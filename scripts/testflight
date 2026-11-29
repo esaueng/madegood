@@ -15,10 +15,8 @@
 #   APP_STORE_CONNECT_KEY_PATH     path to the key's .p8 file
 #   BUILD_NUMBER                   CFBundleVersion for every target; must increase
 # Optional:
-#   MARKETING_VERSION              CFBundleShortVersionString; by default the major.minor
-#                                  from apps/apple/Config/MadeGood.xcconfig plus the number
-#                                  of commits in HEAD's history (0.1.39), so each merge to
-#                                  main ships a higher version
+#   MARKETING_VERSION              CFBundleShortVersionString; defaults to the full version
+#                                  in apps/apple/Config/MadeGood.xcconfig
 #   MADEGOOD_API_URL               API root for session sync (https://…/api); without it
 #                                  the build shows sync as not set up
 #   UPLOAD=0                       export an .ipa instead of uploading it
@@ -36,14 +34,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 test -f "$APP_STORE_CONNECT_KEY_PATH" || { echo "No key file at APP_STORE_CONNECT_KEY_PATH" >&2; exit 1; }
 
 if [ -z "${MARKETING_VERSION:-}" ]; then
-  # A shallow clone would count only its own commits and ship a lower version.
-  if [ "$(git -C "$root" rev-parse --is-shallow-repository)" = true ]; then
-    echo "Shallow clone: fetch the full history or set MARKETING_VERSION" >&2
-    exit 1
-  fi
-  base="$(sed -nE 's/^MARKETING_VERSION *= *([0-9]+)\.([0-9]+).*/\1.\2/p' "$root/apps/apple/Config/MadeGood.xcconfig")"
-  [ -n "$base" ] || { echo "No MARKETING_VERSION in MadeGood.xcconfig" >&2; exit 1; }
-  MARKETING_VERSION="$base.$(git -C "$root" rev-list --count HEAD)"
+  MARKETING_VERSION="$(sed -nE 's/^MARKETING_VERSION *= *([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p' "$root/apps/apple/Config/MadeGood.xcconfig")"
+  [ -n "$MARKETING_VERSION" ] || { echo "No three-part MARKETING_VERSION in MadeGood.xcconfig" >&2; exit 1; }
 fi
 
 work="${WORK_DIR:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/madegood-testflight}"

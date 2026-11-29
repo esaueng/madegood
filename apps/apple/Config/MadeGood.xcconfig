@@ -5,8 +5,7 @@ BUNDLE_ID_PREFIX = app.madegood
 DEVELOPMENT_TEAM =
 CODE_SIGN_STYLE = Automatic
 
-// TestFlight builds keep the major.minor and replace the patch with the commit count
-// (scripts/testflight), so only change this to start a new minor or major version.
+// TestFlight uploads use this exact version. Change it when starting a new App Store version.
 MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1
 

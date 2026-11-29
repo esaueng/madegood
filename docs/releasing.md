@@ -9,20 +9,18 @@ Development identity stored as a secret (step 5 below).
 ## Shipping a build
 
 - **Any time:** Actions → TestFlight → Run workflow (needs write access).
-- **A new minor or major version:** change `MARKETING_VERSION` in
-  `apps/apple/Config/MadeGood.xcconfig` (for example to `0.2.0`), merge, then run the
-  workflow or push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`).
+- For a **new App Store version**, change `MARKETING_VERSION` in
+  `apps/apple/Config/MadeGood.xcconfig` to the version in App Store Connect, merge, then run
+  the workflow or push a matching tag (`git tag v1.0.0 && git push origin v1.0.0` for the
+  first release).
 
-Every build gets a new version and build number without a commit:
+- The **version** (`CFBundleShortVersionString`) is the full value from the xcconfig,
+  `1.0.0` for the first release. TestFlight builds for that release share this version.
+- The **build number** (`CFBundleVersion`) comes from the UTC time of the build
+  (`20261117.91530` for 09:15:30). Each upload gets a new build number, including re-runs
+  on the same commit.
 
-- **Version** (`CFBundleShortVersionString`): the major.minor from the xcconfig plus the
-  number of commits on the built branch, for example `0.1.39`. Main only gains commits,
-  so each merge ships a higher version; running the workflow twice on the same commit
-  gives the same version with a newer build number. The workflow uploads only main's
-  current tip, and stops otherwise: another branch, or a re-run of an older run, would
-  ship a lower version than one already uploaded. A tag must point at that tip too.
-- **Build number** (`CFBundleVersion`): the UTC time of the build (`20261117.91530` for
-  09:15:30), so it always increases, even when an older run is re-run.
+The workflow uploads only main's current tip. A release tag must point at that tip too.
 
 Apple processes an upload in about 10–30 minutes; the **Internal** TestFlight
 group has automatic distribution on, so its testers get the build without further
@@ -133,4 +131,4 @@ BUILD_NUMBER="$(date -u +%Y%m%d).$((10#$(date -u +%H%M%S)))" UPLOAD=0 scripts/te
 
 `UPLOAD=0` exports a signed `.ipa` without uploading. Leave it out to upload, and use a
 build number higher than any already in App Store Connect. Set `MARKETING_VERSION` to
-override the computed version.
+override the version from the xcconfig.

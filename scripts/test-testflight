@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Exercise release version selection without Apple credentials or Xcode.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/scripts" "$scratch/apps/apple/Config" "$scratch/bin"
+cp "$root/scripts/testflight" "$scratch/scripts/testflight"
+printf 'MARKETING_VERSION = 1.0.0\n' > "$scratch/apps/apple/Config/MadeGood.xcconfig"
+touch "$scratch/AuthKey.p8"
+
+cat > "$scratch/bin/xcodebuild" <<'XCODEBUILD'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = archive ]; then
+  printf '%s\n' "$@" > "$WORK_DIR/archive-args"
+  mkdir -p "$WORK_DIR/MadeGood.xcarchive/Products/Applications/MadeGood.app/Watch/MadeGoodWatch.app"
+  echo '** ARCHIVE SUCCEEDED **'
+else
+  echo '** EXPORT SUCCEEDED **'
+fi
+XCODEBUILD
+chmod +x "$scratch/bin/xcodebuild"
+
+export PATH="$scratch/bin:$PATH"
+export APPLE_TEAM_ID=test APP_STORE_CONNECT_KEY_ID=test APP_STORE_CONNECT_ISSUER_ID=test
+export APP_STORE_CONNECT_KEY_PATH="$scratch/AuthKey.p8"
+export BUILD_NUMBER=20261129.1 MADEGOOD_API_URL= UPLOAD=0 WORK_DIR="$scratch/work"
+
+check_version() {
+  MARKETING_VERSION="$1" bash "$scratch/scripts/testflight"
+  grep -Fxq "MARKETING_VERSION=$2" "$WORK_DIR/archive-args"
+  grep -Fxq "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" "$WORK_DIR/archive-args"
+}
+
+check_version '' 1.0.0
+check_version 1.0.2 1.0.2
