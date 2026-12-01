@@ -1,0 +1,149 @@
+name: Preview publish
+
+on:
+  workflow_run:
+    workflows: [Preview build]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: preview-publish-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.source.outputs.pr }}
+      artifact: ${{ steps.source.outputs.artifact }}
+    steps:
+      - name: Find the artifact for the current same-repository PR head
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          expected=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/preview-build.yml" --jq .id)
+          test "$WORKFLOW_ID" = "$expected"
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" --paginate --slurp |
+            jq -r --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" --arg branch "$HEAD_BRANCH" '
+              [.[][] | select(.state == "open" and .head.sha == $sha and .head.ref == $branch
+                and .head.repo.full_name == $repo and .base.repo.full_name == $repo and .base.ref == "main")]
+              | if length == 1 then .[0].number else empty end')
+          if [[ -z "$pr" ]]; then exit 0; fi
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --paginate --slurp |
+            jq -er --arg name "madegood-preview-$RUN_ATTEMPT" '
+              [.[] | .artifacts[] | select(.name == $name and .expired == false
+                and .size_in_bytes > 0 and .size_in_bytes <= 134217728)]
+              | select(length == 1) | .[0].id')
+          [[ "$pr" =~ ^[0-9]+$ && "$artifact" =~ ^[0-9]+$ ]]
+          printf 'pr=%s\nartifact=%s\n' "$pr" "$artifact" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Preview deploy
+    needs: source
+    if: needs.source.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    environment:
+      name: preview
+      url: ${{ steps.upload.outputs.url }}
+    steps:
+      # workflow_run executes the default branch's workflow. Never check out the PR
+      # in this job or restore its build cache. Treat the artifact as upload data.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Prepare upload data with bindings from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.source.outputs.artifact }}
+          D1_PREVIEW_DATABASE_ID: ${{ secrets.D1_PREVIEW_DATABASE_ID }}
+          D1_PRODUCTION_DATABASE_ID: ${{ secrets.D1_PRODUCTION_DATABASE_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/preview.zip"
+          python3 scripts/prepare-preview.py "$RUNNER_TEMP/preview.zip" "$RUNNER_TEMP/preview-package"
+      - name: Recheck the PR head before upload
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.source.outputs.pr }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          matches=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" | jq -r \
+            --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" \
+            '.state == "open" and .head.sha == $sha and .head.repo.full_name == $repo and .base.ref == "main"')
+          printf 'matches=%s\n' "$matches" >> "$GITHUB_OUTPUT"
+      - name: Upload a preview version
+        id: upload
+        if: steps.current.outputs.matches == 'true'
+        working-directory: web
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PREVIEW_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
+          PR: ${{ needs.source.outputs.pr }}
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ ]]
+          alias="pr-$PR"
+          pnpm exec wrangler versions upload --config "$RUNNER_TEMP/preview-package/wrangler.json" \
+            --no-bundle --preview-alias "$alias" | tee "$RUNNER_TEMP/upload.log"
+          url=$(grep -Eo "https://$alias-madegood-preview\.[a-z0-9-]+\.workers\.dev" "$RUNNER_TEMP/upload.log" | head -1)
+          test -n "$url"
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+      - name: Check the preview responds
+        if: steps.upload.outputs.url != ''
+        env:
+          URL: ${{ steps.upload.outputs.url }}
+        run: |
+          curl --fail --silent --show-error --max-time 10 --retry 5 --retry-all-errors \
+            --output /dev/null "$URL/api/health"
+      - name: Link the preview in the pull request
+        if: steps.upload.outputs.url != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.upload.outputs.url }}
+          PR: ${{ needs.source.outputs.pr }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          body=$(printf '<!-- madegood-preview -->\n**Preview:** %s\n\nBuilt from %s. Uses the shared staging database and bucket. Staging migrations are applied separately from `main`.' "$URL" "$SHA")
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp \
+            | jq -r '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- madegood-preview -->")))][0].id // empty')
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi

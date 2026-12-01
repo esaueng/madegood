@@ -105,7 +105,7 @@
   // and for account exports to expire, resume or fail (export-job.ts).
   "triggers": { "crons": ["*/30 * * * *"] },
   "env": {
-    // PR previews share this staging database and bucket in the preview account.
+    // PR previews share this staging database and bucket, separate from production resources.
     "preview": {
       "workers_dev": true,
       "name": "madegood-preview",

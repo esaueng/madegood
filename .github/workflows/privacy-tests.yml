@@ -9,8 +9,11 @@ on:
       - ".github/workflows/history-privacy.yml"
       - ".github/workflows/privacy-tests.yml"
       - ".github/workflows/deploy.yml"
+      - ".github/workflows/preview-*.yml"
       - ".github/workflows/testflight.yml"
       - "scripts/cloudflare-config"
+      - "scripts/prepare-preview.py"
+      - "web/wrangler.jsonc"
       - "docs/self-hosting.md"
       - "docs/releasing.md"
   push:
@@ -20,8 +23,11 @@ on:
       - ".github/workflows/history-privacy.yml"
       - ".github/workflows/privacy-tests.yml"
       - ".github/workflows/deploy.yml"
+      - ".github/workflows/preview-*.yml"
       - ".github/workflows/testflight.yml"
       - "scripts/cloudflare-config"
+      - "scripts/prepare-preview.py"
+      - "web/wrangler.jsonc"
       - "docs/self-hosting.md"
       - "docs/releasing.md"
 
@@ -45,6 +51,7 @@ jobs:
             docs/releasing.md
             docs/self-hosting.md
             scripts/cloudflare-config
+            scripts/prepare-preview.py
             web/wrangler.jsonc
       - name: Run synthetic privacy tests
         run: python3 -m unittest discover -s .github/privacy -p 'test_*.py'
