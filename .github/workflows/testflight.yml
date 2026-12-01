@@ -6,9 +6,9 @@ name: TestFlight
 #
 # Runs when someone with write access starts it (Actions > TestFlight > Run workflow) or
 # pushes a version tag (v1.0.0, ...). Uploads use the exact version in MadeGood.xcconfig.
-# The workflow uses the APPLE_TEAM_ID, APP_STORE_CONNECT_KEY_ID, APP_STORE_CONNECT_ISSUER_ID,
-# APP_STORE_CONNECT_API_KEY (the .p8 contents), and APPLE_SIGNING_P12 with
-# APPLE_SIGNING_P12_PASSWORD repository secrets. See docs/self-hosting.md.
+# Release credentials live only in the protected release environment. The workflow maps
+# its RELEASE_* environment secrets to the names expected by the build. See
+# docs/releasing.md.
 
 on:
   workflow_dispatch:
@@ -25,8 +25,11 @@ concurrency:
 jobs:
   upload:
     name: Archive and upload
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: xcode-27
     timeout-minutes: 45
+    environment:
+      name: release
     env:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       TUIST_DISABLE_ANALYTICS: "1"
@@ -62,7 +65,7 @@ jobs:
 
       - name: Write the API key
         env:
-          KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          KEY: ${{ secrets.RELEASE_APP_STORE_CONNECT_API_KEY }}
         run: |
           umask 077
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/AuthKey.p8"
@@ -75,12 +78,12 @@ jobs:
       # uses Apple's cloud-managed certificate.
       - name: Install the signing certificate
         env:
-          P12: ${{ secrets.APPLE_SIGNING_P12 }}
-          P12_PASSWORD: ${{ secrets.APPLE_SIGNING_P12_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          P12: ${{ secrets.RELEASE_APPLE_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.RELEASE_APPLE_SIGNING_P12_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.RELEASE_APPLE_TEAM_ID }}
         run: |
           if [ -z "$P12" ] || [ -z "$P12_PASSWORD" ]; then
-            echo "::error::Set the APPLE_SIGNING_P12 and APPLE_SIGNING_P12_PASSWORD secrets (docs/self-hosting.md); without them every run creates a new Apple Development certificate."
+            echo "::error::Set the RELEASE_APPLE_SIGNING_P12 and RELEASE_APPLE_SIGNING_P12_PASSWORD release environment secrets (docs/releasing.md)."
             exit 1
           fi
           umask 077
@@ -128,14 +131,14 @@ jobs:
 
       - name: Archive and upload
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.RELEASE_APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
           WORK_DIR: ${{ runner.temp }}/testflight
-          # Repository secret, not a variable: secrets are masked in the log, and the URL
-          # names the deployer's Workers subdomain. The API root the app syncs with.
-          MADEGOOD_API_URL: ${{ secrets.MADEGOOD_API_URL }}
+          # Release environment secret, not a variable: secrets are masked in the log, and
+          # the URL names the deployer's Workers subdomain. The API root the app syncs with.
+          MADEGOOD_API_URL: ${{ secrets.RELEASE_MADEGOOD_API_URL }}
         run: scripts/testflight
 
       - name: Remove the API key
@@ -153,10 +156,10 @@ jobs:
       - name: Redact the logs
         if: failure()
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          MADEGOOD_API_URL: ${{ secrets.MADEGOOD_API_URL }}
+          APPLE_TEAM_ID: ${{ secrets.RELEASE_APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_ISSUER_ID }}
+          MADEGOOD_API_URL: ${{ secrets.RELEASE_MADEGOOD_API_URL }}
         run: |
           shopt -s nullglob
           # The API URL's host names the deployer's Workers subdomain; redact it in any form.

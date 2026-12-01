@@ -64,10 +64,11 @@ is created by the first `wrangler deploy`, from the `migrations` block in
 `wrangler.jsonc`; there is nothing to create by hand. Live sharing is off unless
 `VOYAGE_LIVE_LOCAL=1` (local development only for now).
 
-For a separate preview environment (`env.preview` in `wrangler.jsonc`), create
-`madegood-preview` and `madegood-tracks-preview` the same way; previews use no queue
-([Upload post-processing](#upload-post-processing)). Previews never touch
-production data.
+Use a **separate Cloudflare account** for the preview environment (`env.preview` in
+`wrangler.jsonc`). Create `madegood-preview` and `madegood-tracks-preview` there;
+previews use no queue ([Upload post-processing](#upload-post-processing)). The account
+boundary prevents pull-request code from reaching production even if it captures the
+preview credential.
 
 ## API rate limits
 
@@ -146,11 +147,19 @@ pnpm exec wrangler secret put WEATHERKIT_TEAM_ID
 pnpm exec wrangler secret put WEATHERKIT_SERVICE_ID
 ```
 
-Set them directly on each Worker that should fetch wind (add `--env preview` to
-enable it on the preview Worker). For local development use the same names in the
-gitignored `web/.dev.vars`, with the key quoted as multiline PEM or with escaped
-newlines. With any value missing, session detail responses omit wind. Upload
-post-processing runs independently of WeatherKit.
+Set them directly on the production Worker. Leave WeatherKit disabled on previews by
+default: pull-request code can read and transmit every binding available to the preview
+Worker. If preview wind is required, create a separate WeatherKit key and Services ID,
+install only those preview-specific values with `--env preview`, and never reuse the
+production private key. For local development use the same names in the gitignored
+`web/.dev.vars`, with the key quoted as multiline PEM or with escaped newlines. With any
+value missing, session detail responses omit wind. Upload post-processing runs
+independently of WeatherKit.
+
+During a migration from an older setup, delete every old preview Worker version and
+alias so none remains reachable with its prior bindings. If the production WeatherKit
+key was ever installed on a preview Worker, rotate the production key and revoke the old
+key in Apple Developer; removing a Worker secret does not invalidate a copied key.
 
 ## Deploying
 
@@ -195,20 +204,58 @@ also turn the production `workers.dev` address off (`"workers_dev": false` in `w
 as this repository does) — then point the deploy workflow's health check at your domain. Register that domain and `https://<domain>/api/auth/web/apple/callback` on the
 Sign in with Apple Services ID, and point `MADEGOOD_API_URL` at `https://<domain>/api`.
 
-Set in the repository (Settings → Secrets and variables → Actions):
+Configure two GitHub environments under Settings → Environments:
 
-| Name | Kind | Value |
+- `preview` holds only credentials for the separate preview Cloudflare account. Pull
+  requests use it automatically, so never put production authority in this environment.
+- `production` allows only the protected `main` branch. Add required reviewers and
+  prevent self-review when more than one production operator is available.
+
+Store these as **environment secrets**, never repository or organization secrets:
+
+| Environment | Name | Value |
 |---|---|---|
-| `CLOUDFLARE_API_TOKEN` | secret | An API token with Workers Scripts, D1 and Queues edit on the account (plus R2 edit if the workflow should create buckets; it does not today) |
-| `CLOUDFLARE_ACCOUNT_ID` | secret | Your account ID |
-| `D1_DATABASE_ID` | secret | The `madegood` database's ID |
-| `D1_PREVIEW_DATABASE_ID` | secret | The `madegood-preview` database's ID |
+| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Preview-account token with Workers Scripts and D1 edit |
+| `preview` | `CLOUDFLARE_PREVIEW_ACCOUNT_ID` | Preview Cloudflare account ID |
+| `preview` | `D1_PREVIEW_DATABASE_ID` | The preview account's `madegood-preview` database ID |
+| `production` | `CLOUDFLARE_PRODUCTION_API_TOKEN` | Production-account token with Workers Scripts, D1 and Queues edit |
+| `production` | `CLOUDFLARE_PRODUCTION_ACCOUNT_ID` | Production Cloudflare account ID |
+| `production` | `D1_DATABASE_ID` | The production account's `madegood` database ID |
 
-The IDs aren't credentials, but they're secrets rather than variables so GitHub masks them
-in the public workflow logs (Cloudflare's CI guides store `CLOUDFLARE_ACCOUNT_ID` the same way).
+Use fresh, distinct API tokens for these environments; do not copy the legacy token.
+Before merging the workflow change, perform this cutover while the old deployment is
+allowed to fail closed:
 
-`scripts/cloudflare-config` writes the database and rate limit namespace IDs into the
-runner's copy of `wrangler.jsonc`, leaving the repository placeholders in place.
+1. Cancel every queued or running **Deploy** and **Deploy cleanup** workflow run. GitHub
+   reads repository and organization secrets when a run is queued, so deletion alone
+   does not remove a value already attached to a run.
+2. Delete `CLOUDFLARE_API_TOKEN` and the legacy account/database ID secrets at repository
+   scope. If an organization secret supplied any of them, remove this repository's access
+   there too.
+3. Revoke the legacy Cloudflare token at Cloudflare. A token copied from a workflow
+   remains valid after its GitHub secret is deleted.
+4. Only after revocation, use the Cloudflare dashboard or a separate owner credential to
+   inventory and delete **every** D1 database named `madegood-pr-*` in the old Cloudflare
+   account, including databases for pull requests that are still open. Revocation before
+   this final sweep prevents an already queued old workflow from recreating a database.
+   Those old previews stop working during the cutover; rerun their preview deployment
+   after this workflow change lands. A later cleanup run searches only the new preview
+   account and cannot remove an old-account resource.
+
+The workflows intentionally do not fall back to the legacy names. The account and
+database IDs are stored as secrets so GitHub masks them in public workflow logs.
+
+For a public repository, GitHub blocks `pull_request_target` by default beginning
+December 2, 2026. Before relying on automatic cleanup, create an active workflow
+execution policy under Settings → Actions → Policies that targets only
+`.github/workflows/deploy-cleanup.yml` and explicitly allows the `pull_request_target`
+event. Confirm in Policy insights that this workflow is allowed; do not create a
+repository-wide exception. Private and internal repositories are not affected by that
+default policy.
+
+`scripts/cloudflare-config --environment preview|production` writes only that
+environment's database and rate limit namespace IDs into the runner's copy of
+`web/wrangler.jsonc`, leaving the repository placeholders in place.
 Set the `JWT_SIGNING_KEY` secret on both Workers once by hand (above).
 
 ## Database migrations
@@ -398,10 +445,10 @@ Then `mise install`, and in `apps/apple`: `tuist install && tuist generate`.
 
 **TestFlight.** [docs/releasing.md](releasing.md) covers the workflow, secrets and App
 Store Connect setup. The CI runner has no `Local.xcconfig`, so a TestFlight build gets
-`MADEGOOD_API_URL` from `apps/apple/Config/MadeGood.xcconfig`, which is empty upstream:
-**TestFlight builds have no sync until it is set there** (an API URL is public, so a
-fork can commit its own). A fork also needs `BUNDLE_ID_PREFIX` in that file or passed
-to `scripts/testflight` as a build setting.
+`MADEGOOD_API_URL` from the protected `release` environment's
+`RELEASE_MADEGOOD_API_URL` secret. The checked-in value remains empty, so local builds
+have no sync unless `Local.xcconfig` supplies it. A fork also needs `BUNDLE_ID_PREFIX`
+in that file or passed to `scripts/testflight` as a build setting.
 
 ## Data and deletion
 

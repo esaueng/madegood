@@ -9,10 +9,10 @@ name: Deploy
 #   preview R2 bucket; nothing touches production data.
 # - Pushes to main: production (`madegood`).
 #
-# Real resource IDs are not in the repository (AGENTS.md). They come from repository
-# secrets (CLOUDFLARE_ACCOUNT_ID, D1_DATABASE_ID, D1_PREVIEW_DATABASE_ID, as Cloudflare's
-# CI docs recommend, so the public logs mask them) and the CLOUDFLARE_API_TOKEN secret, and scripts/cloudflare-config writes them into the
-# runner's copy of web/wrangler.jsonc.
+# Real resource IDs are not in the repository (AGENTS.md). Preview credentials live only
+# in the preview environment and target a separate Cloudflare account; production
+# credentials live only in the production environment. scripts/cloudflare-config writes
+# the selected environment's database ID into the runner's copy of web/wrangler.jsonc.
 
 on:
   pull_request:
@@ -43,11 +43,6 @@ concurrency:
   group: deploy-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || 'production' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-  D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
-  D1_PREVIEW_DATABASE_ID: ${{ secrets.D1_PREVIEW_DATABASE_ID }}
-
 jobs:
   preview:
     name: Preview deploy
@@ -62,6 +57,9 @@ jobs:
     environment:
       name: preview
       url: ${{ steps.upload.outputs.url }}
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PREVIEW_ACCOUNT_ID }}
+      D1_PREVIEW_DATABASE_ID: ${{ secrets.D1_PREVIEW_DATABASE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +74,7 @@ jobs:
         id: db
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           NAME: madegood-pr-${{ github.event.pull_request.number }}
         run: |
           find_id() {
@@ -94,11 +92,11 @@ jobs:
       - name: Fill in resource IDs
         env:
           D1_PREVIEW_DATABASE_ID: ${{ steps.db.outputs.id }}
-        run: scripts/cloudflare-config web/wrangler.jsonc
+        run: scripts/cloudflare-config --environment preview web/wrangler.jsonc
       - name: Apply migrations to this PR's database
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
         run: pnpm exec wrangler d1 migrations apply DB --remote --env preview
       - name: Build for the preview environment
         working-directory: web
@@ -109,7 +107,7 @@ jobs:
         id: upload
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_API_TOKEN }}
           ALIAS: pr-${{ github.event.pull_request.number }}
         run: |
           set -o pipefail
@@ -151,6 +149,9 @@ jobs:
     environment:
       name: production
       url: https://madegood.app
+    env:
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PRODUCTION_ACCOUNT_ID }}
+      D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,7 +163,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Fill in resource IDs
-        run: scripts/cloudflare-config web/wrangler.jsonc
+        run: scripts/cloudflare-config --environment production web/wrangler.jsonc
       # Build before touching the database, so a failed build changes nothing. Migrations
       # must keep the running version working (expand, deploy, then contract; see
       # docs/self-hosting.md), because they apply before the new code is live.
@@ -177,7 +178,7 @@ jobs:
       - name: Create the post-processing and export queues if missing
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
         run: |
           for queue in madegood-postprocess madegood-postprocess-dlq madegood-exports; do
             pnpm exec wrangler queues info "$queue" > /dev/null 2>&1 \
@@ -186,12 +187,12 @@ jobs:
       - name: Apply migrations to the production database
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
         run: pnpm exec wrangler d1 migrations apply DB --remote
       - name: Deploy
         working-directory: web
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
         run: pnpm exec wrangler deploy
       - name: Check production responds
         run: |
