@@ -8,12 +8,28 @@ on:
       - ".github/privacy/**"
       - ".github/workflows/history-privacy.yml"
       - ".github/workflows/privacy-tests.yml"
+      - ".github/workflows/deploy.yml"
+      - ".github/workflows/preview-*.yml"
+      - ".github/workflows/testflight.yml"
+      - "scripts/cloudflare-config"
+      - "scripts/prepare-preview.py"
+      - "web/wrangler.jsonc"
+      - "docs/self-hosting.md"
+      - "docs/releasing.md"
   push:
     branches: [main]
     paths:
       - ".github/privacy/**"
       - ".github/workflows/history-privacy.yml"
       - ".github/workflows/privacy-tests.yml"
+      - ".github/workflows/deploy.yml"
+      - ".github/workflows/preview-*.yml"
+      - ".github/workflows/testflight.yml"
+      - "scripts/cloudflare-config"
+      - "scripts/prepare-preview.py"
+      - "web/wrangler.jsonc"
+      - "docs/self-hosting.md"
+      - "docs/releasing.md"
 
 permissions:
   contents: read
@@ -30,6 +46,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            docs/releasing.md
+            docs/self-hosting.md
+            scripts/cloudflare-config
+            scripts/prepare-preview.py
+            web/wrangler.jsonc
       - name: Run synthetic privacy tests
         run: python3 -m unittest discover -s .github/privacy -p 'test_*.py'

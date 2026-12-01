@@ -8,11 +8,15 @@ environment:
   D1_DATABASE_ID          production database (`madegood`)
   D1_PREVIEW_DATABASE_ID  preview database (`madegood-preview`)
 
-Rate limit namespaces are derived from those IDs so preview deployments keep
+Pass --environment to rewrite only the selected deployment. Omitting it keeps the
+legacy local behavior and requires both IDs.
+
+Rate limit namespaces are derived from those IDs so staging and production keep
 separate counters. The account comes from CLOUDFLARE_ACCOUNT_ID, which Wrangler
 reads itself.
 Never commit the rewritten file.
 """
+import argparse
 from hashlib import sha256
 import os
 import re
@@ -26,10 +30,24 @@ PLACEHOLDERS = {
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("path", nargs="?", default="web/wrangler.jsonc")
+    parser.add_argument("--environment", choices=("preview", "production"))
+    return parser.parse_args()
+
+
 def main() -> int:
-    path = Path(sys.argv[1] if len(sys.argv) > 1 else "web/wrangler.jsonc")
+    args = parse_args()
+    path = Path(args.path)
     text = path.read_text(encoding="utf-8")
+    selected = {
+        "preview": {"D1_PREVIEW_DATABASE_ID"},
+        "production": {"D1_DATABASE_ID"},
+    }.get(args.environment, set(PLACEHOLDERS))
     for variable, (placeholder, namespaces) in PLACEHOLDERS.items():
+        if variable not in selected:
+            continue
         value = os.environ.get(variable, "").strip()
         if not UUID.fullmatch(value):
             print(f"{variable} is missing or not a database UUID", file=sys.stderr)
@@ -48,7 +66,8 @@ def main() -> int:
                 return 1
             text = text.replace(field, f'"namespace_id": "{base + offset}"')
     path.write_text(text, encoding="utf-8")
-    print(f"Filled database and rate limit namespace IDs into {path}")
+    label = args.environment or "all"
+    print(f"Filled {label} database and rate limit namespace IDs into {path}")
     return 0
 
 
