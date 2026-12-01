@@ -28,20 +28,41 @@ class DeploymentCredentialTests(unittest.TestCase):
         self.assertIn("--environment production", text)
 
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", text)
-        self.assertEqual(text.count("secrets.CLOUDFLARE_PREVIEW_API_TOKEN"), 3)
+        self.assertEqual(text.count("secrets.CLOUDFLARE_PREVIEW_API_TOKEN"), 1)
+        self.assertEqual(text.count("secrets.CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN"), 1)
         self.assertEqual(text.count("secrets.CLOUDFLARE_PRODUCTION_API_TOKEN"), 3)
 
-    def test_cleanup_uses_only_trusted_code_and_the_preview_environment(self):
-        text = (WORKFLOWS / "deploy-cleanup.yml").read_text()
+    def test_pr_preview_uses_shared_staging_without_d1_admin_operations(self):
+        text = (WORKFLOWS / "deploy.yml").read_text()
+        preview = text.split("\n  preview:\n", 1)[1].split("\n  preview-schema:\n", 1)[0]
 
-        self.assertIn("pull_request_target:", text)
-        self.assertIn("name: preview", text)
-        self.assertIn("secrets.CLOUDFLARE_PREVIEW_API_TOKEN", text)
-        self.assertIn("secrets.CLOUDFLARE_PREVIEW_ACCOUNT_ID", text)
-        self.assertIn("api.cloudflare.com/client/v4/accounts/", text)
-        self.assertNotIn("actions/checkout", text)
-        self.assertNotIn("pnpm", text)
-        self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", text)
+        self.assertIn("github.event_name == 'pull_request'", preview)
+        self.assertIn("name: preview\n", preview)
+        self.assertIn("D1_PREVIEW_DATABASE_ID: ${{ secrets.D1_PREVIEW_DATABASE_ID }}", preview)
+        self.assertIn("secrets.CLOUDFLARE_PREVIEW_API_TOKEN", preview)
+        self.assertNotIn("secrets.CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN", preview)
+        self.assertNotIn("secrets.CLOUDFLARE_PRODUCTION_", preview)
+        self.assertNotIn("wrangler d1 ", preview)
+        self.assertNotIn("madegood-pr-", preview)
+        self.assertFalse((WORKFLOWS / "deploy-cleanup.yml").exists())
+
+    def test_shared_staging_migrations_are_limited_to_protected_main(self):
+        text = (WORKFLOWS / "deploy.yml").read_text()
+        schema = text.split("\n  preview-schema:\n", 1)[1].split("\n  production:\n", 1)[0]
+
+        self.assertIn(
+            "    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+            " && github.ref == 'refs/heads/main'\n",
+            schema,
+        )
+        self.assertIn("name: preview-schema\n", schema)
+        self.assertIn("D1_PREVIEW_DATABASE_ID: ${{ secrets.D1_PREVIEW_DATABASE_ID }}", schema)
+        self.assertIn("secrets.CLOUDFLARE_PREVIEW_ACCOUNT_ID", schema)
+        self.assertIn("secrets.CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN", schema)
+        self.assertIn("wrangler d1 migrations apply DB --remote --env preview", schema)
+        self.assertNotIn("ref:", schema)  # Checkout uses the triggering main SHA.
+        self.assertNotIn("secrets.CLOUDFLARE_PREVIEW_API_TOKEN", schema)
+        self.assertNotIn("secrets.CLOUDFLARE_PRODUCTION_", schema)
 
     def test_testflight_uses_only_the_release_environment(self):
         text = (WORKFLOWS / "testflight.yml").read_text()
@@ -96,8 +117,9 @@ class DeploymentCredentialTests(unittest.TestCase):
             cloudflare.index("Revoke the legacy Cloudflare token"),
             cloudflare.index("Only after revocation"),
         )
-        self.assertIn("targets only\n`.github/workflows/deploy-cleanup.yml`", cloudflare)
-        self.assertIn("explicitly allows the `pull_request_target`", cloudflare)
+        self.assertIn("`preview-schema` allows only the protected `main` branch", cloudflare)
+        self.assertIn("| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Preview-account token with Workers Scripts edit |", cloudflare)
+        self.assertIn("| `preview-schema` | `CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN` | Distinct preview-account token with D1 edit |", cloudflare)
         self.assertIn("Leave WeatherKit disabled on previews by\ndefault", cloudflare)
         self.assertIn("never reuse the\nproduction private key", cloudflare)
         self.assertIn("delete every old preview Worker version and\nalias", cloudflare)

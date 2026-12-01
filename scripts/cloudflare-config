@@ -11,7 +11,7 @@ environment:
 Pass --environment to rewrite only the selected deployment. Omitting it keeps the
 legacy local behavior and requires both IDs.
 
-Rate limit namespaces are derived from those IDs so preview deployments keep
+Rate limit namespaces are derived from those IDs so staging and production keep
 separate counters. The account comes from CLOUDFLARE_ACCOUNT_ID, which Wrangler
 reads itself.
 Never commit the rewritten file.

@@ -89,7 +89,7 @@ Account exports keep their separate daily budget.
 
 Cloudflare uses the configured namespace numbers at deployment. With
 `scripts/cloudflare-config`, the local placeholders are replaced with stable
-numbers derived from the D1 database IDs, including the per-PR preview database.
+numbers derived from the D1 database IDs. PR previews share the staging counters.
 This uses the existing D1 secrets in GitHub Actions. If you fill in the config
 by hand, assign a distinct positive integer string to each binding in each
 environment in your deployment copy. Each number must be unused by other
@@ -171,12 +171,20 @@ curl https://<host>/api/health  # {"status":"ok","version":"…","db":"ok"}
 ```
 
 The Vite plugin bakes the environment's bindings into the build output, so select the
-environment when **building**, not only when deploying:
+environment when **building**, not only when deploying. Apply initial migrations to the
+shared preview database from a trusted checkout of `main`, using a preview-account
+credential with D1 edit. Use a separate preview deploy credential for the deployment:
+
+From the repository root of the deployment checkout, set `D1_PREVIEW_DATABASE_ID`
+and `CLOUDFLARE_ACCOUNT_ID` to the preview resources. Fill in the ID before running
+Wrangler:
 
 ```sh
-pnpm exec wrangler d1 migrations apply DB --remote --env preview
-CLOUDFLARE_ENV=preview pnpm deploy
+scripts/cloudflare-config --environment preview web/wrangler.jsonc
+pnpm -C web exec wrangler d1 migrations apply DB --remote --env preview
 ```
+
+Then switch to the preview deploy credential and run `CLOUDFLARE_ENV=preview pnpm -C web deploy`.
 
 To serve the site on your own domain, add a custom domain to the Worker in the
 Cloudflare dashboard (Workers → your Worker → Settings → Domains and routes). Web
@@ -189,12 +197,13 @@ fork:
 
 - Each pull request that touches `web/` uploads a preview version of
   `madegood-preview` at `pr-<number>-madegood-preview.<subdomain>.workers.dev` and
-  links it in a comment. Each PR gets its own D1 database, `madegood-pr-<number>`,
-  which `deploy-cleanup.yml` deletes when the PR closes; previews share the preview R2
-  bucket. Preview versions cannot apply Durable Object migrations, so the preview
-  environment has no Durable Object bindings.
-- Each push to `main` that touches `web/` builds, creates the post-processing queues
-  if they are missing, applies migrations, then deploys production.
+  links it in a comment. All PR previews share `madegood-preview` (D1) and
+  `madegood-tracks-preview` (R2) in the preview account. Use synthetic data only.
+  Preview versions cannot apply Durable Object migrations, so the preview environment
+  has no Durable Object bindings. Closing a PR leaves the shared database in place.
+- Each push to `main` that touches `web/` applies merged migrations to shared staging in
+  a separate job. The production job builds, creates missing post-processing queues,
+  applies migrations to production D1, then deploys production.
 
 **One public address.** Set `CANONICAL_ORIGIN` in `web/wrangler.jsonc` (production `vars`)
 and `VITE_CANONICAL_ORIGIN` in the production build step of `.github/workflows/deploy.yml` to
@@ -204,10 +213,13 @@ also turn the production `workers.dev` address off (`"workers_dev": false` in `w
 as this repository does) — then point the deploy workflow's health check at your domain. Register that domain and `https://<domain>/api/auth/web/apple/callback` on the
 Sign in with Apple Services ID, and point `MADEGOOD_API_URL` at `https://<domain>/api`.
 
-Configure two GitHub environments under Settings → Environments:
+Configure three GitHub environments under Settings → Environments:
 
 - `preview` holds only credentials for the separate preview Cloudflare account. Pull
   requests use it automatically, so never put production authority in this environment.
+- `preview-schema` allows only the protected `main` branch. It holds a separate D1
+  migration credential for the shared database. PR deploys use a Workers token without
+  D1 API permissions.
 - `production` allows only the protected `main` branch. Add required reviewers and
   prevent self-review when more than one production operator is available.
 
@@ -215,16 +227,20 @@ Store these as **environment secrets**, never repository or organization secrets
 
 | Environment | Name | Value |
 |---|---|---|
-| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Preview-account token with Workers Scripts and D1 edit |
+| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Preview-account token with Workers Scripts edit |
 | `preview` | `CLOUDFLARE_PREVIEW_ACCOUNT_ID` | Preview Cloudflare account ID |
 | `preview` | `D1_PREVIEW_DATABASE_ID` | The preview account's `madegood-preview` database ID |
+| `preview-schema` | `CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN` | Distinct preview-account token with D1 edit |
+| `preview-schema` | `CLOUDFLARE_PREVIEW_ACCOUNT_ID` | Same preview account ID |
+| `preview-schema` | `D1_PREVIEW_DATABASE_ID` | Same `madegood-preview` database ID |
 | `production` | `CLOUDFLARE_PRODUCTION_API_TOKEN` | Production-account token with Workers Scripts, D1 and Queues edit |
 | `production` | `CLOUDFLARE_PRODUCTION_ACCOUNT_ID` | Production Cloudflare account ID |
 | `production` | `D1_DATABASE_ID` | The production account's `madegood` database ID |
 
 Use fresh, distinct API tokens for these environments; do not copy the legacy token.
-Before merging the workflow change, perform this cutover while the old deployment is
-allowed to fail closed:
+Before merging the workflow change, initialize the shared staging database from
+protected `main` so the first PR preview can use it. Perform this cutover while the
+old deployment is allowed to fail closed:
 
 1. Cancel every queued or running **Deploy** and **Deploy cleanup** workflow run. GitHub
    reads repository and organization secrets when a run is queued, so deletion alone
@@ -239,19 +255,12 @@ allowed to fail closed:
    account, including databases for pull requests that are still open. Revocation before
    this final sweep prevents an already queued old workflow from recreating a database.
    Those old previews stop working during the cutover; rerun their preview deployment
-   after this workflow change lands. A later cleanup run searches only the new preview
-   account and cannot remove an old-account resource.
+   with the updated workflow to use the shared staging database. If a per-PR workflow
+   ran in the new account during the cutover, inventory and remove its obsolete
+   `madegood-pr-*` databases there after taking its D1 credential out of PR runs.
 
 The workflows intentionally do not fall back to the legacy names. The account and
 database IDs are stored as secrets so GitHub masks them in public workflow logs.
-
-For a public repository, GitHub blocks `pull_request_target` by default beginning
-December 2, 2026. Before relying on automatic cleanup, create an active workflow
-execution policy under Settings → Actions → Policies that targets only
-`.github/workflows/deploy-cleanup.yml` and explicitly allows the `pull_request_target`
-event. Confirm in Policy insights that this workflow is allowed; do not create a
-repository-wide exception. Private and internal repositories are not affected by that
-default policy.
 
 `scripts/cloudflare-config --environment preview|production` writes only that
 environment's database and rate limit namespace IDs into the runner's copy of
@@ -263,9 +272,14 @@ Set the `JWT_SIGNING_KEY` secret on both Workers once by hand (above).
 - The schema lives in `web/src/server/db/schema.ts` (Drizzle).
 - `pnpm -C web db:generate` writes a new SQL file to `web/migrations/`, the folder
   `wrangler d1 migrations apply` reads. Never edit a migration that has been applied;
-  add a new one. That includes migrations only a PR preview has applied: preview
-  databases record them as done and skip a rewritten file.
+  add a new one. Databases record them as done and skip a rewritten file.
 - Migrations are applied with Wrangler only. The tests apply the same files.
+- The automated staging migration job runs only from protected `main`. Test unmerged
+  migrations locally or in CI, or use a disposable database for a hosted test that
+  needs the new schema. A PR preview's runtime can change the shared staging data and
+  schema. If staging must be rebuilt, replace its database, update
+  `D1_PREVIEW_DATABASE_ID` in both preview environments, apply `main` migrations, and
+  redeploy the previews that should use the replacement.
 - Production applies migrations just before deploying the new code, so the version
   already running must keep working with the new schema. Change the schema in steps:
   add new columns or tables first (expand), deploy code that uses them, and only drop
