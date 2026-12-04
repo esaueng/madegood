@@ -164,16 +164,38 @@ import Testing
         }
         #expect(try SessionSelection(session: session(preStart)).sailingManeuvers(windFromDegreesTrue: 0).isEmpty)
 
+        // A fix below 0.2 m/s is stationary; 0.2–0.5 m/s would be a light-air bridge.
         for missing in ["course", "speed", "stationary"] {
             var gps = tackTrack
             switch missing {
             case "course": gps[16].course = nil
             case "speed": gps[16].speed = nil
-            default: gps[16].speed = 0.3
+            default: gps[16].speed = 0.1
             }
             let selection = try SessionSelection(session: session(gps))
             #expect(selection.sailingManeuvers(windFromDegreesTrue: 0).isEmpty, "Unreliable \(missing)")
         }
+    }
+
+    /// Review F5: a light-air tack slower than the 0.5 m/s course floor was split in two.
+    /// A slow fix (0.2–0.5 m/s) is bridged when a fix with a course follows within 10 s;
+    /// its own course and course accuracy are not used.
+    @Test func aSlowFixInsideATurnIsBridged() throws {
+        var gps = tackTrack
+        gps[16].speed = 0.3
+        gps[16].course = nil
+        let bridged = try SessionSelection(session: session(gps)).sailingManeuvers(windFromDegreesTrue: 0)
+        #expect(bridged.count == 1)
+        // The bridged fix is the slowest in the turn.
+        #expect((bridged.first?.speedLossPercent ?? 0) > 90)
+        gps[16].courseAccuracy = 180
+        #expect(try SessionSelection(session: session(gps)).sailingManeuvers(windFromDegreesTrue: 0).count == 1)
+        // Live agrees, including on the bridged fix's speed.
+        var engine = SessionEngine(sport: .sailing)
+        engine.ingest(.event(SessionEvent(t: 0, type: .start)))
+        for fix in gps { engine.ingest(.gps(fix)) }
+        engine.ingest(.event(SessionEvent(t: 31, type: .stop)))
+        #expect(engine.snapshot.sailing?.maneuverCount == 0)  // no wind estimate from one tack
     }
 
     @Test func rejectsNonManeuvers() throws {

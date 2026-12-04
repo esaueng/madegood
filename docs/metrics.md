@@ -298,10 +298,11 @@ them from the detector and writes a local page to review them.
 
 ## Sailing maneuvers
 
-Session detail's Moments section lists tacks and gybes. It uses a session-wide
+Session detail's Moments section lists tacks and gybes. It starts from a
 wind-from direction (degrees clockwise from true north): the one the user enters, or
-else the track's own estimate (below). Without either, it asks for a direction. The
-user's direction is used only in the open detail view.
+else the track's own estimate (below), moved by persistent shifts the turns show
+(below, "Wind shifts"). Without either, it asks for a direction. The user's direction
+is used only in the open detail view.
 
 With a direction, replay looks for a sustained course change across the wind axis with
 a Doppler speed dip. An upwind crossing is a tack and a downwind crossing is a gybe;
@@ -310,12 +311,27 @@ Each retained span is analyzed independently. Pauses, GPS gaps and unreliable co
 or speed interrupt the evidence within a span. A reported course uncertainty greater
 than 20° also interrupts the evidence.
 
+**Light air.** A fix needs 0.5 m/s for its course to count. A slower fix, down to
+0.2 m/s, does not interrupt the evidence when a fix with a course follows within
+10 s of the last one (a light-air tack): its speed counts toward the speed dip, VMG
+and the tack totals, its course is interpolated along the shorter arc between the
+fixes either side, and its own course and course uncertainty are not used. A longer
+or slower stop (in irons, a capsize) still interrupts the evidence. These two limits
+have not been checked against light-air recordings yet.
+
 | Rule | Value |
 |---|---|
 | Course | The receiver's course, median of three to remove single-fix spikes |
-| Turn | More than 60° and less than 180°, crossing the axis, at most 20 s from the approach leg to the departure leg, at most 20° of counter-turn |
+| Turn | More than 60° and less than 180°, crossing the axis, at most 20 s from the approach leg to the departure leg, at most 20° of counter-turn, at most 45° between consecutive fixes |
 | Legs | At least three fixes over 3 s within a 12° band, either side of the turn |
 | Speed dip | The lowest speed in the turn at least 10 % below the slower leg's mean |
+| Dead-run gybe | Only when the wind's side is known (entered, or chosen by a forecast). A turn of 60° or less across dead downwind counts when 10 s legs either side (12° band) have mean courses 8–30° from dead downwind on opposite sides, more than 20° apart, with the usual dip and 20 s limit |
+
+The 10 % dip has not been checked against labelled recordings: a well-rolled tack at
+1 Hz may lose less, and is then missed. Dead-run gybes without a dip are not counted,
+since GPS course alone cannot tell them from heading up on the same gybe or from
+sailing by the lee; a 10 s leg either side keeps wave wobbles out. Their thresholds
+have not been checked against labelled recordings either.
 
 Each maneuver reports:
 
@@ -333,33 +349,77 @@ cursor to the crossing. Both use the displayed selection's clock.
 
 **Wind estimate (PLAN §5).** Sailing time is binned by course over ground: 5° bins,
 each fix weighted by the time to the next fix (at most 5 s), only at 1.0 m/s (about
-1.9 kn) or faster and with the same run breaks as maneuvers. A leg's mass is the time
-within ±12.5° of a bin. The estimate takes the pair of bins 70–110° apart with the most
-combined mass, where each has at least 20 s and both together at least 60 s. Each leg's
-direction is the time-weighted circular mean of courses within ±17.5°, and the wind is
-the direction midway between the two legs.
+1.9 kn) or faster and with the same run breaks as maneuvers (bridged light-air fixes
+are left out). A course's mass is the time within ±12.5° of its bin.
+
+1. **Legs.** Each local maximum of the mass with at least 20 s is moved to the
+   time-weighted circular mean of the courses within ±17.5° (twice, so it settles on
+   the mode); legs within 5° are merged.
+2. **Candidate axes.** Every pair of legs whose mean courses are 70–110° apart (with
+   5° either way for noise), each with at least 20 s and both together at least 60 s,
+   is a candidate. Its axis is the direction midway between the two legs. Other legs
+   whose courses lie 15–62.5° from the axis's other end support it: gybing legs when
+   the pair is a beat, beating legs when it is a run.
+3. **Choice.** The axis whose legs (pair and supporting) explain the most time wins.
+   When another axis explains at least 85 % as much (a beat and a run 90° apart fit
+   both ways), the turns decide: each turn found without a wind (below, "Wind shifts")
+   votes for the axis within 15° of its direction, and the axis with more votes wins.
+   Tacks and gybes dip in speed across the true axis; bear-aways and round-ups at
+   marks rarely dip below the slower leg's speed, so they rarely vote.
 
 The legs fix the wind's axis, not its side: two legs 90° apart are as consistent with
 beating as with gybing downwind. A prior picks the side, the Apple Weather direction when
-the user has fetched it, but only when it lies within 60° of one end of the axis (and
-so at least 120° from the other). A forecast further from both, across the axis, is
-inconclusive and decides nothing. Without a side (no prior, or an inconclusive one)
-the estimate is reported as an axis, and the analysis uses one end of it (as if the
-legs were upwind) only to find axis crossings: the apps then never say upwind or
-downwind, tack or gybe, or starboard or port, and show one maneuver count, |VMG| along
-the axis and the angle to the axis. A direction the user enters is taken as resolved.
+the user has fetched it (or the user's own direction), but only when it lies within 60°
+of one end of an axis (and so at least 120° from the other). With such a prior only
+the axes it agrees with are candidates, so it also chooses between axes the courses
+cannot tell apart. A forecast further from both ends of every axis is inconclusive and
+decides nothing. Without a side (no prior, or an inconclusive one) the estimate is
+reported as an axis, and the analysis uses the pair's bisector (as if the two legs
+were upwind) only to find axis crossings: the apps then never say upwind or downwind,
+tack or gybe, or starboard or port, and show one maneuver count, |VMG| along the axis
+and the angle to the axis. A direction the user enters is taken as resolved.
 
-**Axis confidence** is the share of sailing time on the two legs, scaled by
-min(1, shorter leg's time ÷ 120 s). It rates the axis only, not the side, and is a
-heuristic for whether to show the estimate, not a probability. **Axis uncertainty**
-(±) is the mean circular standard deviation of the courses within ±17.5° of each leg,
-at least 2.5°.
+**Light-air estimate.** When the courses at 1.0 m/s or faster give no estimate, the
+same rules run on the courses at 0.6 m/s (about 1.2 kn) or faster. Such an estimate is
+marked light air and its confidence is capped at 0.5: course is noisier when slow, and
+no light-air recording has checked it yet.
 
-**Accuracy.** No labelled real sailing recordings exist yet. `SailingWindTests` checks
-the PLAN §5 targets (wind within ±10°, ≥ 95 % of maneuvers found, < 5 % false
-positives) on synthetic beats and downwind runs with course noise, uneven tacks and
-directions across north, with hand-computed VMG and tack totals. Real labelled
-sessions still have to confirm them.
+**Axis confidence** is the share of sailing time on the legs the axis explains (pair
+and supporting), scaled by min(1, shorter pair leg's time ÷ 120 s). When another axis
+fitted at least 85 % as well, it is also scaled by (v + 1) ÷ (v + w + 2), where v is the
+chosen axis's turn votes and w the best other axis's: 0.5 with no turns to decide.
+It rates the axis only, not the side, and is a heuristic for whether to show the
+estimate, not a probability. **Axis uncertainty** (±) is the mean circular standard
+deviation of the courses within ±17.5° of each of the pair's legs, at least 2.5°.
+
+**Wind shifts.** One direction for a whole session misses tacks after a big persistent
+shift: the legs no longer straddle the old axis. The analysis therefore follows the
+wind through the session from its turns. A turn is found without a wind with the same
+rules as a tack or gybe (more than 60° and less than 180°, legs, counter-turn, step and
+speed dip) except the axis crossing; its direction is midway between its legs' mean
+courses on the arc it turned through, which is the wind for a tack and downwind for a
+gybe. Starting from the entered or estimated direction:
+
+| Rule | Value |
+|---|---|
+| Sample | Each turn's direction as an offset from the starting axis (either end), ignored beyond 70° (most likely a mark rounding) |
+| Confirmed | A sample needs a neighbouring sample (the turn before or after) within 15°; a lone one is ignored, so is an oscillation that swings back each tack |
+| Local offset | The median of the confirmed sample and up to two confirmed samples either side; within ±10° it is taken as no shift |
+| Between turns | The offset is interpolated linearly in time; before the first and after the last confirmed turn it is held |
+
+Maneuvers, VMG and the tack totals use the local wind. The session's direction stays
+the one shown (the estimate, or the user's). When a shift is found during a leg, the
+interpolation spreads it between the turns either side, an approximation. Shift tracking
+has been checked on synthetic persistent and oscillating shifts only; how it behaves
+on real races still needs labelled recordings.
+
+**Accuracy.** No labelled real sailing recordings exist yet. `SailingWindTests` and
+`SailingWindReviewTests` check the PLAN §5 targets (wind within ±10°, ≥ 95 % of
+maneuvers found, < 5 % false positives) on synthetic beats and downwind runs with
+course noise, uneven tacks and directions across north; a beat next to a reach; a
+one-sided beat followed by a run; windward–leeward laps; a 60° persistent veer;
+oscillating shifts; light-air tacks; and dead-run gybes, with hand-computed VMG and
+tack totals. Real labelled sessions still have to confirm them.
 
 **VMG.** True wind angle (TWA) is the wind's direction relative to the course over
 ground, positive with the wind over the starboard side (starboard tack). VMG =
@@ -375,26 +435,35 @@ Doppler speed × cos(TWA): positive upwind, negative downwind.
 | Angle to the axis | Time-weighted mean of min(\|TWA\|, 180° − \|TWA\|) while not reaching, degrees |
 
 These use the intervals between consecutive fixes in a run, with each interval's mean
-speed and its first fix's course, at most 5 s long and at 1.0 m/s or faster. Intervals
-that touch a maneuver's approach-to-departure range are left out. Reaching (80–100°)
-counts toward the tack totals but neither VMG.
+speed and its first fix's course against the local wind at that time, at most 5 s
+long. Every interval of a run counts, however slow, so light patches do not bias the
+means toward the faster time; time below 0.5 m/s (outside a bridge) is not in any run
+and is left out. Intervals that touch a maneuver's approach-to-departure range are left
+out. Reaching (80–100°) counts toward the tack totals but neither VMG.
 
 **Live.** The watch and iPhone run the same rules over the engine's accepted fixes so
-far (raw course, as after the session), with the same run breaks, including a gap of
-more than 5 s between accepted fixes. Every 10 s they re-estimate the wind (without a
-prior, so only its axis is known) and look for maneuvers in the observations since a
-minute before the previous scan. The shown axis follows the estimate while it stays
+far (raw course, as after the session), with the same run breaks and light-air
+bridges, including a gap of more than 5 s between accepted fixes. Every 10 s they find
+turns in the observations since a minute before the previous scan, re-estimate the
+wind (without a prior, so only its axis is known) and its shifts, and look for
+maneuvers in the same observations. The kept axis follows the estimate while it stays
 within 10°; a different axis replaces it only after winning six refreshes in a row with
-at least 10 % more time on its legs, so two near-equal axes cannot alternate. Every
-observation is rescanned when the shown axis has moved more than 10° since the last
-rescan, at most once every 5 minutes, and once more when the session stops, so a turn
-completed after the last refresh still counts. Live, a turn once counted is never
-removed (counts only grow); session detail recomputes from scratch. The estimate
-appears once both legs have their time, which on a beat is shortly after the first
-tack. The live page shows the axis (both ends, and a line rather than an arrow), |VMG|
-from the current speed (3 s mean) and smoothed course, the angle to the axis, and the
-total of tacks and gybes. Manual pauses, GPS anchors and unreliable course break the
-runs. After the session the analysis is one pass over the selection.
+at least 10 % more time on its legs, so two near-equal axes cannot alternate (a first
+estimate from 1.0 m/s courses replaces a light-air one at once). Every observation is
+rescanned when the wind has moved more than 10° since the last rescan (at the turns,
+or the starting direction), at most once every 5 minutes. When the session stops, the
+turns, the estimate and the shifts are recomputed over everything exactly as session
+detail does and every observation is rescanned, so a turn completed after the last
+refresh still counts and the final count normally matches session detail's (without a
+user direction or forecast). Live, a turn once counted is never removed (counts only
+grow), so one counted earlier against an axis since replaced still counts; session
+detail recomputes from scratch. The estimate appears once both legs have their
+time, which on a beat is shortly after the first tack. The live page shows the axis at
+the current local wind (both ends, and a line rather than an arrow), |VMG| from the
+current speed (3 s mean) and smoothed course, the angle to the axis, and the total of
+tacks and gybes. Live has no dead-run gybes (its side is never known). Manual pauses,
+GPS anchors and unreliable course break the runs. After the session the analysis is
+one pass over the selection.
 
 `waterkit-replay` prints the wind axis, the maneuver count and VMG along the axis for
 sailing recordings (it has no prior).
@@ -519,16 +588,21 @@ current setting, including for older sessions and trims. The Watch summary
 uses the setting from the start of the recording.
 
 **Estimated gybes** reuse sailing's course-over-ground detector, including its
-stable approach and departure legs and Doppler speed dip. For windsurfing, the
-two dominant headings may be 65–170° apart in the course histogram. They must
-account for at least half of the course time observed at 3 m/s or faster. The
-detector checks both possible ends of the wind axis and allows turns under
-240° (sailing uses 180°), since a gybe from an upwind reach can take the longer
-arc. If turns cluster around just one end of the axis, that end is assumed
-downwind and those turns count. The count is blank when there is too little
-evidence for the axis or qualifying turns cross both ends. This assumption can
-mistake upwind tacks for gybes and miss turns on other headings or between
-reciprocal reaches.
+stable approach and departure legs, with three windsurfing differences: no speed dip
+is needed (a planing gybe keeps its speed), consecutive fixes may be up to 90° apart
+with the fixes either side of the crossing up to half that step from the axis (a carve
+at 1 Hz), and turns may be up to 240° (sailing uses 180°), since a gybe from an upwind
+reach can take the longer arc.
+
+With a wind-from direction (an API option; the apps do not pass one yet) only turns
+across its downwind axis count. Without one, the two dominant headings may be 65–170°
+apart in the course histogram, measured between their mean courses. They must account
+for at least half of the course time observed at 3 m/s or faster. The detector checks
+both possible ends of the wind axis. If turns cluster around just one end of the axis,
+that end is assumed downwind and those turns count. The count is blank when there is
+too little evidence for the axis or qualifying turns cross both ends. Without a
+direction this assumption counts an upwind tack as a gybe, and turns on other headings
+or between reciprocal reaches (180° apart, no axis) are missed.
 The count is independent of the user's planing threshold and has been checked
 against synthetic tracks.
 
