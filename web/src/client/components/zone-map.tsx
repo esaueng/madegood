@@ -1,14 +1,14 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { StyleSpecification } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import MapGL, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
 import { NotForNavigation } from "@/components/ui/not-for-navigation";
 import type { PrivacyZone } from "@/lib/api";
 import { isMapUnavailableError, MAP_UNAVAILABLE_MESSAGE } from "@/lib/map-support";
 import { useDarkTheme } from "@/lib/theme";
 import { mapStyle } from "./session/track-map";
-import type { Draft } from "./settings/zone-actions";
+import type { CenterSource, Draft } from "./settings/zone-actions";
 
 export type { Draft };
 
@@ -52,15 +52,20 @@ export default function ZoneMap({
   zones,
   draft,
   onPick,
-  onCenterChange,
+  onMapChange,
 }: {
   zones: PrivacyZone[];
   draft: Draft | null;
   onPick: (lat: number, lon: number) => void;
-  /** The map's center once it loads and after every pan or zoom, for "Add zone at map center". */
-  onCenterChange?: (center: { lat: number; lon: number } | null) => void;
+  /**
+   * The live map once it loads (null when it can't be shown or unmounts), for "Add zone at map
+   * center", which reads the center at the moment it is pressed.
+   */
+  onMapChange?: (map: CenterSource | null) => void;
 }) {
   const dark = useDarkTheme();
+  // The map is gone once this unmounts; never leave the parent holding it.
+  useEffect(() => () => onMapChange?.(null), [onMapChange]);
   const style = useMemo(() => themedStyle(dark), [dark]);
   const color = dark ? ZONE_COLOR.dark : ZONE_COLOR.light;
   const [unavailable, setUnavailable] = useState(false);
@@ -96,17 +101,10 @@ export default function ZoneMap({
         onError={(event) => {
           if (isMapUnavailableError(event.error)) {
             setUnavailable(true);
-            onCenterChange?.(null);
+            onMapChange?.(null);
           } else console.error(event.error);
         }}
-        onLoad={(event) => {
-          const c = event.target.getCenter();
-          onCenterChange?.({ lat: c.lat, lon: c.lng });
-        }}
-        onMoveEnd={(event) => {
-          const c = event.target.getCenter();
-          onCenterChange?.({ lat: c.lat, lon: c.lng });
-        }}
+        onLoad={(event) => onMapChange?.(event.target)}
         initialViewState={
           first
             ? { latitude: first.lat, longitude: first.lon, zoom: 12 }

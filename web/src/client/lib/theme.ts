@@ -130,11 +130,25 @@ function systemDarkQuery(): SchemeQuery | null {
 }
 
 /**
- * Whether the page is dark now: Light or Dark as chosen, or the system setting under System.
+ * The choice applied to the page now: `<html data-theme>`, which every switch sets even when
+ * storage refuses to save it. Storage alone would say System after a blocked save.
+ */
+export function appliedThemePreference(
+  root: ThemeRoot | undefined = (globalThis as { document?: { documentElement: ThemeRoot } })
+    .document?.documentElement,
+): ThemePreference {
+  const theme = root?.dataset.theme;
+  return theme === "light" || theme === "dark" ? theme : "system";
+}
+
+/**
+ * Whether the page is dark now: Light or Dark as applied, or the system setting under System.
  * For drawing that CSS can't reach, such as map paint colors.
  */
 export function useDarkTheme(): boolean {
-  const [preference] = useThemePreference();
+  // Re-renders on every choice, in this tab or another; the page's attribute is the answer.
+  useThemePreference();
+  const preference = appliedThemePreference();
   const [systemDark, setSystemDark] = useState(() => systemDarkQuery()?.matches ?? false);
   useEffect(() => {
     const query = systemDarkQuery();

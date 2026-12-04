@@ -22,8 +22,8 @@ export function settingsSections({ sharing }: { sharing: boolean }): SettingsSec
     { id: "appearance", label: "Appearance" },
     { id: "zones", label: "Privacy zones" },
     { id: "heart-rate", label: "Heart rate" },
-    { id: "data", label: "Your data" },
-    { id: "delete", label: "Delete account" },
+    { id: "export-data", label: "Your data" },
+    { id: "delete-account", label: "Delete account" },
   ];
 }
 

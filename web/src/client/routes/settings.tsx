@@ -13,10 +13,12 @@ import {
 } from "@/components/settings/settings-layout";
 import { useCurrentSection } from "@/components/settings/use-current-section";
 import {
+  type CenterSource,
   draftAt,
-  type MapCenter,
+  FIELD,
+  formatRadius,
   ROW_BUTTON,
-  ZoneActions,
+  ZoneControls,
 } from "@/components/settings/zone-actions";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -57,9 +59,6 @@ const UNIT_OPTIONS: readonly { value: Units; label: string }[] = [
   { value: "metric", label: "Metric" },
   { value: "imperial", label: "Imperial" },
 ];
-
-/** Form fields in Settings: 44 px tall on phones, 36 px from `sm` up. */
-const FIELD = "h-11 rounded-[10px] border bg-background px-3 sm:h-9";
 
 function useSaveSettings(userId: string | undefined) {
   const queryClient = useQueryClient();
@@ -512,17 +511,15 @@ function DefaultVisibility({ me, save }: { me: Me; save: SettingsSave }) {
   );
 }
 
-const RADII = [100, 200, 500, 1000, 2000, 5000];
-
-const formatRadius = (radiusM: number) =>
-  radiusM < 1000 ? `${radiusM} m` : `${radiusM / 1000} km`;
-
 function Zones({ sharingSetting }: { sharingSetting: boolean | undefined }) {
   const queryClient = useQueryClient();
   const zones = useQuery({ queryKey: ["me", "zones"], queryFn: fetchZones });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [locating, setLocating] = useState(false);
-  const [center, setCenter] = useState<MapCenter | null>(null);
+  const [map, setMap] = useState<CenterSource | null>(null);
+  // A button (not a map click) that starts a draft bumps `key`, remounting the draft row with
+  // focus on its radius; a map click leaves focus where it is.
+  const [draftStart, setDraftStart] = useState({ key: 0, focus: false });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["me", "zones"] });
   const add = useMutation({
     mutationFn: addZone,
@@ -532,51 +529,23 @@ function Zones({ sharingSetting }: { sharingSetting: boolean | undefined }) {
     },
   });
   const remove = useMutation({ mutationFn: deleteZone, onSuccess: refresh });
-  const pick = (lat: number, lon: number) => setDraft((d) => draftAt({ lat, lon }, d));
+  const pick = (lat: number, lon: number) => {
+    setDraft((d) => draftAt({ lat, lon }, d));
+    setDraftStart((s) => (s.focus ? { key: s.key, focus: false } : s));
+  };
+  const pickFromButton = (lat: number, lon: number) => {
+    setDraft((d) => draftAt({ lat, lon }, d));
+    setDraftStart((s) => ({ key: s.key + 1, focus: true }));
+  };
 
   return (
     <SettingsGroup id="zones" title="Privacy zones">
       <Suspense fallback={<div className="h-72 animate-pulse border-b bg-muted sm:h-80" />}>
-        <ZoneMap zones={zones.data ?? []} draft={draft} onPick={pick} onCenterChange={setCenter} />
+        <ZoneMap zones={zones.data ?? []} draft={draft} onPick={pick} onMapChange={setMap} />
       </Suspense>
       <SettingsRow>
         <p className="text-sm text-muted-foreground">{privacyZonesIntro(sharingSetting)}</p>
       </SettingsRow>
-      {draft && (
-        <SettingsRow className="bg-accent/60">
-          <RowText
-            label="New zone"
-            description="Shown solid on the map. Pick a radius, then add it."
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-sm font-semibold">
-              Radius
-              <select
-                className={FIELD}
-                value={draft.radiusM}
-                onChange={(e) => setDraft({ ...draft, radiusM: Number(e.target.value) })}
-              >
-                {RADII.map((r) => (
-                  <option key={r} value={r}>
-                    {formatRadius(r)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Button
-              className={ROW_BUTTON}
-              disabled={add.isPending}
-              onClick={() => add.mutate(draft)}
-            >
-              Add zone
-            </Button>
-            <Button variant="ghost" className={ROW_BUTTON} onClick={() => setDraft(null)}>
-              Cancel
-            </Button>
-          </div>
-          {add.isError && <ErrorText className="basis-full">{add.error.message}</ErrorText>}
-        </SettingsRow>
-      )}
       {zones.data && zones.data.length > 0 ? (
         <ul aria-label="Saved privacy zones" className="divide-y border-t">
           {zones.data.map((zone, i) => (
@@ -606,25 +575,37 @@ function Zones({ sharingSetting }: { sharingSetting: boolean | undefined }) {
           </SettingsRow>
         )
       )}
-      <SettingsRow>
-        <ZoneActions
-          center={center}
-          locating={locating}
-          canLocate={typeof navigator !== "undefined" && "geolocation" in navigator}
-          onAddAtCenter={(c) => pick(c.lat, c.lon)}
-          onLocate={() => {
+      <ZoneControls
+        actions={{
+          map,
+          locating,
+          canLocate: typeof navigator !== "undefined" && "geolocation" in navigator,
+          onAddAtCenter: (c) => pickFromButton(c.lat, c.lon),
+          onLocate: () => {
             setLocating(true);
             navigator.geolocation.getCurrentPosition(
               (p) => {
                 setLocating(false);
-                pick(p.coords.latitude, p.coords.longitude);
+                pickFromButton(p.coords.latitude, p.coords.longitude);
               },
               () => setLocating(false),
               { enableHighAccuracy: false, timeout: 10_000 },
             );
-          }}
-        />
-      </SettingsRow>
+          },
+        }}
+        draftKey={draftStart.key}
+        draft={
+          draft && {
+            draft,
+            focusOnMount: draftStart.focus,
+            saving: add.isPending,
+            error: add.isError ? add.error.message : null,
+            onRadius: (radiusM) => setDraft({ ...draft, radiusM }),
+            onSave: () => add.mutate(draft),
+            onCancel: () => setDraft(null),
+          }
+        }
+      />
     </SettingsGroup>
   );
 }
@@ -658,7 +639,7 @@ function ExportData() {
     job && job.progress.total > 0 ? Math.floor((100 * job.progress.done) / job.progress.total) : 0;
   const limited = start.error instanceof ApiError && start.error.status === 429;
   return (
-    <SettingsGroup id="data" title="Your data">
+    <SettingsGroup id="export-data" title="Your data">
       <SettingsRow>
         <RowText
           label="Export everything"
@@ -758,7 +739,7 @@ function DeleteAccount({ me, onDeleted }: { me: Me; onDeleted: () => void }) {
   });
   const mismatch = remove.error instanceof ApiError && remove.error.status === 409;
   return (
-    <SettingsGroup id="delete" title="Delete account" danger>
+    <SettingsGroup id="delete-account" title="Delete account" danger>
       {confirming ? (
         <div
           className="grid gap-3 bg-destructive-soft px-4 py-4 text-sm sm:px-5"
