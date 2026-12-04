@@ -126,11 +126,12 @@ enum SyntheticPaddle {
 
     @Test func windowsHaveExactlyTheRequestedLength() {
         // Uneven spacing: a window anchored at a fix and cut at exactly 2 s averages 3.5 m/s.
-        // (Stretching to the next fix gave 3.0; a window starting between fixes reaches 4.0.)
+        // (Stretching to the next fix gave 3.0.) The best starts between fixes: 0.5–2.5 s,
+        // with 2 m/s at both edges, averages 4.0.
         let fixes = [(0.0, 0.0), (1.5, 6.0), (3.0, 0.0)].map {
             GPSFix(t: $0.0, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: $0.1)
         }
-        #expect(SessionStats.bestAverageSpeed(fixes, window: 2) == 3.5)
+        #expect(SessionStats.bestAverageSpeed(fixes, window: 2) == 4)
     }
 
     @Test func averageSpeedUsesDopplerNotPositionChanges() {

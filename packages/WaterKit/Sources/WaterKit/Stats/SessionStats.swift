@@ -209,10 +209,8 @@ extension SessionStats {
 
 /// Doppler speed as a piecewise-linear function of time between consecutive fixes.
 ///
-/// Windowed bests use windows of exactly the requested length that start or end at a
-/// fix, with the other edge interpolated. That is exact for evenly spaced fixes (1 Hz
-/// GPS); for uneven spacing a window starting between fixes can do slightly better. The
-/// final metric definitions are documented in docs/metrics.md as they are built.
+/// Windowed bests use windows of exactly the requested length. Both edges may fall
+/// between fixes; `bestWindow` finds the exact best for this model (docs/metrics.md).
 struct SpeedProfile: Sendable {
     let t: [Double]
     let v: [Double]
@@ -238,16 +236,7 @@ struct SpeedProfile: Sendable {
 
     /// Best mean speed over any `window`-second span with no interval longer than the window.
     func bestMean(window: Double) -> Double? {
-        guard t.count >= 2, window > 0 else { return nil }
-        var best: Double?
-        for anchor in t {
-            for (start, end) in [(anchor, anchor + window), (anchor - window, anchor)] {
-                guard let area = integral(from: start, to: end, maxGap: window) else { continue }
-                let mean = area / window
-                best = max(best ?? mean, mean)
-            }
-        }
-        return best
+        bestWindow(window)?.speed
     }
 
     /// Integral of speed over [a, b], or nil if the span leaves the data or crosses a gap.

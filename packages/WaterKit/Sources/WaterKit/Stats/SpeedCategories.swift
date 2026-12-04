@@ -1,8 +1,10 @@
+import Foundation
+
 /// A windowed best speed and the time span it covers, in seconds since session start.
 public struct SpeedBest: Sendable, Hashable {
     /// Mean Doppler speed over the span, m/s.
     public var speed: Double
-    /// The span's bounds. The start may fall between fixes; the end is a fix.
+    /// The span's bounds. Either may fall between fixes.
     public var range: ClosedRange<Double>
 
     public init(speed: Double, range: ClosedRange<Double>) {
@@ -13,15 +15,16 @@ public struct SpeedBest: Sendable, Hashable {
 
 /// Speedsurfing categories (docs/PLAN.md §5, "Windsurfing / wing"; docs/metrics.md
 /// "Windsurf speed categories"). Every value comes from Doppler speed, m/s. A category
-/// is nil until the session has a span that qualifies.
+/// is nil until the session has a span that qualifies. These are personal bests, not
+/// certified records.
 public struct SpeedCategories: Sendable, Hashable {
     /// Best 2 s mean; the same value as `LiveMetrics.maxSpeed2s`.
     public var peak2s: SpeedBest?
     /// Best 10 s mean; the same value as `LiveMetrics.maxSpeed10s`.
     public var best10s: SpeedBest?
-    /// Mean of the five non-overlapping 10 s windows with the highest total (they may touch).
+    /// Mean of the best 10 s of each of the five fastest runs (docs/metrics.md "Runs").
     public var best5x10s: Double?
-    /// The five windows behind `best5x10s`, in time order; empty until there are five.
+    /// The five windows behind `best5x10s`, one per run, in time order; empty until there are five.
     public var best5x10sRanges: [ClosedRange<Double>]
     /// Fastest 100 m, 500 m and nautical mile (1852 m) of Doppler distance.
     public var best100m: SpeedBest?
@@ -29,7 +32,7 @@ public struct SpeedCategories: Sendable, Hashable {
     public var nauticalMile: SpeedBest?
     /// Best 1 hour mean.
     public var hour: SpeedBest?
-    /// Fastest 500 m run whose end is within 50 m of its start.
+    /// Fastest 250–500 m out and back through one turn, ending within 50 m of its start.
     public var alpha500: SpeedBest?
 
     public init(
@@ -69,7 +72,9 @@ public struct SpeedCategories: Sendable, Hashable {
             .sorted { $0.t < $1.t }
         var tracker = SpeedCategoryTracker()
         for fix in usable {
-            tracker.ingest(t: fix.t, speed: fix.speed ?? 0, latitude: fix.latitude, longitude: fix.longitude)
+            tracker.ingest(
+                t: fix.t, speed: fix.speed ?? 0, latitude: fix.latitude, longitude: fix.longitude,
+                course: fix.course, courseAccuracy: fix.courseAccuracy)
         }
         var categories = tracker.categories
         // The same arithmetic as the engine's max speeds, so the values match exactly.
@@ -80,12 +85,86 @@ public struct SpeedCategories: Sendable, Hashable {
     }
 }
 
-/// Streaming speedsurfing categories over accepted fixes. Each fix costs amortised O(1)
-/// plus O(windows ending in the last 10 s) for 5 × 10 s, so it runs live on the watch.
+/// Exact window searches over Doppler speed that is linear between fixes.
+///
+/// A best window may start and end anywhere, not only at fixes. Between breakpoints
+/// (where neither edge crosses a fix) the mean over a fixed time is quadratic in the end
+/// time, and the time over a fixed distance is smooth with one turning point, so the best
+/// is at a breakpoint or where the speeds at the two edges are equal.
+enum LinearSpeed {
+    /// Speed at `time` within segment i, [t[i], t[i+1]].
+    static func value(_ t: [Double], _ v: [Double], segment i: Int, at time: Double) -> Double {
+        let h = t[i + 1] - t[i]
+        guard h > 0 else { return v[i + 1] }
+        return v[i] + (v[i + 1] - v[i]) * (time - t[i]) / h
+    }
+
+    /// Index i of the segment [t[i], t[i+1]] holding `x` (clamped to the first and last segment).
+    static func segment(_ values: [Double], containing x: Double) -> Int {
+        var low = 0
+        var high = values.count - 2
+        while low < high {
+            let mid = (low + high + 1) / 2
+            if values[mid] <= x { low = mid } else { high = mid - 1 }
+        }
+        return max(0, low)
+    }
+
+    /// Every window of `window` seconds ending in segment k, (t[k], t[k+1]], and starting at
+    /// or after `earliest` (itself at or after t[0]), that could have the highest mean:
+    /// windows with an edge on a fix, the earliest window, and turning points between.
+    static func timeWindowCandidates(
+        t: [Double], v: [Double], endSegment k: Int, window w: Double, earliest: Double
+    ) -> [(start: Double, end: Double)] {
+        let hi = t[k + 1]
+        let lo = max(t[k], earliest + w)
+        guard hi >= lo else { return [] }
+        var candidates = [(start: max(earliest, hi - w), end: hi)]
+        if lo > t[k] { candidates.append((earliest, lo)) }
+        var j = segment(t, containing: lo - w)
+        var a = lo
+        while a < hi {
+            // The start stays in segment j while the end runs from a to b.
+            let b = min(hi, t[j + 1] + w)
+            // d(mean)/d(end) ∝ v(end) − v(start), linear here; a maximum where it falls through 0.
+            let fa = value(t, v, segment: k, at: a) - value(t, v, segment: j, at: a - w)
+            let fb = value(t, v, segment: k, at: b) - value(t, v, segment: j, at: b - w)
+            if fa > 0, fb < 0 {
+                let end = a + (b - a) * fa / (fa - fb)
+                candidates.append((max(earliest, end - w), end))
+            }
+            guard b < hi else { break }
+            candidates.append((t[j + 1], b))
+            j += 1
+            a = b
+        }
+        return candidates
+    }
+
+    /// The root of `f` in [a, b], where f(a) and f(b) have opposite signs, by bisection.
+    static func root(_ a: Double, _ b: Double, _ f: (Double) -> Double) -> Double {
+        var low = a
+        var high = b
+        let lowNegative = f(a) < 0
+        for _ in 0..<200 {
+            let mid = (low + high) / 2
+            guard mid > low, mid < high else { break }
+            if (f(mid) < 0) == lowNegative { low = mid } else { high = mid }
+        }
+        return (low + high) / 2
+    }
+}
+
+/// Streaming speedsurfing categories over accepted fixes, cheap enough to run live on the
+/// watch: each fix costs a few windows plus, after a turn, the alpha starts within 500 m.
 ///
 /// Speed is linear between fixes (the trapezoid rule), so Doppler distance is exact for
-/// that model. Every span ends at a fix; its start is interpolated. A span never crosses
-/// an interval longer than `maxGap` between fixes, nor a `breakRun()`.
+/// that model, and every best is exact for it too: a span may start and end between fixes
+/// (alpha ends at a fix; see `updateAlpha`). A span never crosses an interval longer than
+/// `maxGap` between fixes, nor a `breakRun()`.
+///
+/// Runs (docs/metrics.md "Runs") are directional stretches separated by turns and stops;
+/// 5 × 10 s takes one window per run and alpha spans exactly one turn.
 public struct SpeedCategoryTracker: Sendable {
     /// Longest interval between fixes a span may cross, s (`SessionStats.maxSpeedGap`).
     public static let maxGap = 10.0
@@ -94,31 +173,22 @@ public struct SpeedCategoryTracker: Sendable {
     public static let hourWindow = 3600.0
     /// Category distances, m.
     public static let distances = (short: 100.0, medium: 500.0, nauticalMile: 1852.0)
-    /// Alpha: the run is `distances.medium` long and ends within this radius of its start, m.
+    /// Alpha: the run ends within this radius of its start, m.
     public static let alphaRadius = 50.0
+    /// Alpha: Doppler distance from start to end, m. 250 m is the minimum GPSResults and GP3S use.
+    public static let alphaDistance = 250.0...500.0
+    /// Alpha: the run after the turn holds a heading at least this far from the run before, degrees.
+    public static let alphaReversal = 120.0
+    /// A fix slower than this is a stop, which ends a run, m/s.
+    public static let stopSpeed = 1.0
+    /// A course further than this from the run's heading is a turn, degrees. The gybe
+    /// detector also needs more than 60° between its approach and departure legs.
+    public static let turnAngle = 60.0
+    /// A steady stretch is at most this long, s (as the gybe detector's stable legs).
+    static let steadyMaximumSpan = 5.0
+    /// Times closer than this are the same instant: rounding in the 50 m check, s (1 µs).
+    static let timeRounding = 1e-6
 
-    /// A set of non-overlapping 10 s windows and the sum of their means.
-    private struct Choice: Sendable {
-        var total: Double
-        /// In time order.
-        var ranges: [ClosedRange<Double>]
-    }
-
-    /// The best choice of j windows (j = 0...5) among the windows ending at or before `end`.
-    private struct Prefix: Sendable {
-        let end: Double
-        let best: [Choice?]
-    }
-
-    private static let noChoices: [Choice?] =
-        [Choice(total: 0, ranges: [])] + Array(repeating: nil, count: fiveByTenCount)
-
-    // The current run, oldest first. `d` is cumulative Doppler distance from the run start.
-    private var t: [Double] = []
-    private var v: [Double] = []
-    private var d: [Double] = []
-    private var lat: [Double] = []
-    private var lon: [Double] = []
     /// A fix the GPS filter accepted after a position jump. Alpha starts may not precede
     /// it; a start between it and the next fix is interpolated from its position.
     private struct Anchor: Sendable {
@@ -127,36 +197,68 @@ public struct SpeedCategoryTracker: Sendable {
         let longitude: Double
     }
 
+    /// A run that ended in a turn, as the run after it needs it for alpha.
+    private struct Turn: Sendable {
+        /// Heading of the run before the turn, degrees true.
+        let heading: Double
+        /// Start of that run's steady stretch: the earliest alpha start.
+        let steadyStart: Double
+        /// When that run ended: the latest alpha start.
+        let end: Double
+    }
+
+    private struct Run: Sendable {
+        var start: Double
+        /// Mean course over the first steady stretch, and that stretch's start; nil until
+        /// the course has settled (in or after a turn, or while getting going).
+        var heading: Double?
+        var steadyStart: Double?
+        /// Best 10 s inside this run.
+        var best: SpeedBest?
+        /// Set when this run began with a turn from a run with a heading.
+        var turn: Turn?
+    }
+
+    // The current stretch of continuous evidence, oldest first. `d` is cumulative Doppler
+    // distance from its start.
+    private var t: [Double] = []
+    private var v: [Double] = []
+    private var d: [Double] = []
+    private var lat: [Double] = []
+    private var lon: [Double] = []
     private var anchor: Anchor?
     /// An anchor without a Doppler speed, until the next fix places it in the run.
     private var pendingAnchor: Anchor?
-    /// Spans that meet within this much are touching, not overlapping, s.
-    static let touchTolerance = 1e-6
-    /// A category over a fixed distance (m) or time (s), and its best so far.
-    private struct Span: Sendable {
-        let length: Double
-        /// Largest index j with the span's start at or after fix j; -1 until a span fits.
-        var pointer = -1
-        var best: SpeedBest?
+
+    private var run = Run(start: -.infinity)
+    /// Reliable courses since the run started, newest last, at most `steadyMaximumSpan` old.
+    private var courses: [(t: Double, course: Double)] = []
+    /// A fix whose course left the run's heading, waiting for the next reliable course to
+    /// confirm it. Until then the run is scored both ways: carrying on, and as a new run
+    /// from that fix, so the turn lands at that fix whenever it is confirmed.
+    private struct PendingTurn: Sendable {
+        let t: Double
+        /// The run's best 10 s up to the turn.
+        let bestBefore: SpeedBest?
+        /// The best 10 s of the run that would start at the turn.
+        var bestAfter: SpeedBest?
     }
 
-    private var best100m = Span(length: distances.short)
-    private var best500m = Span(length: distances.medium)
-    private var nauticalMile = Span(length: distances.nauticalMile)
-    private var best10s = Span(length: tenSecondWindow)
-    private var hour = Span(length: hourWindow)
+    private var pendingTurn: PendingTurn?
+    /// Best 10 s of the fastest finished runs, at most `fiveByTenCount`.
+    private var runBests: [SpeedBest] = []
+
+    private var best100m: SpeedBest?
+    private var best500m: SpeedBest?
+    private var nauticalMile: SpeedBest?
+    private var hour: SpeedBest?
     private var alpha500: SpeedBest?
-    // 5 × 10 s, as weighted interval selection over windows in end order. `recent` holds
-    // the windows a future window could still overlap; `settled` is the best choice among
-    // the windows before them, and `latest` among all windows so far.
-    private var recent: [Prefix] = []
-    private var recentStart = 0
-    private var settled = noChoices
-    private var latest = noChoices
 
     public init() {}
 
-    /// End the current run: no span may cross this point (a removed interval).
+    /// End the current stretch of evidence: no span may cross this point (a removed
+    /// interval or a GPS gap). The directional run carries on if the course does, so a
+    /// gap never makes one run count twice.
     public mutating func breakRun() {
         t.removeAll(keepingCapacity: true)
         v.removeAll(keepingCapacity: true)
@@ -165,11 +267,6 @@ public struct SpeedCategoryTracker: Sendable {
         lon.removeAll(keepingCapacity: true)
         anchor = nil
         pendingAnchor = nil
-        best100m.pointer = -1
-        best500m.pointer = -1
-        nauticalMile.pointer = -1
-        best10s.pointer = -1
-        hour.pointer = -1
     }
 
     /// Mark an accepted anchor fix that has no Doppler speed. Alpha may start at it, but
@@ -181,8 +278,10 @@ public struct SpeedCategoryTracker: Sendable {
 
     /// Add an accepted fix with a Doppler speed. `isAnchor` marks a fix the GPS filter
     /// accepted after a position jump: alpha's start-to-end check may not span it.
+    /// `course` is the receiver's course over ground, degrees true, which finds runs.
     public mutating func ingest(
-        t time: Double, speed: Double, latitude: Double, longitude: Double, isAnchor: Bool = false
+        t time: Double, speed: Double, latitude: Double, longitude: Double, isAnchor: Bool = false,
+        course: Double? = nil, courseAccuracy: Double? = nil
     ) {
         guard time.isFinite, speed.isFinite, speed >= 0, latitude.isFinite, longitude.isFinite else { return }
         if let last = t.last {
@@ -210,25 +309,111 @@ public struct SpeedCategoryTracker: Sendable {
         }
         pendingAnchor = nil
 
-        best100m = updatedDistance(best100m)
-        best500m = updatedDistance(best500m)
-        nauticalMile = updatedDistance(nauticalMile)
+        let usableCourse: Double? =
+            if let course, course.isFinite, (0...360).contains(course),
+                SailingManeuverDetector.reliableCourseAccuracy(courseAccuracy),
+                speed >= SailingEvidenceBuilder.minimumCourseSpeed
+            {
+                course
+            } else {
+                nil
+            }
+        let stopped = speed < Self.stopSpeed
+        // A course off the heading is a turn once the next reliable course is off it too;
+        // if that one is back on the heading, it was a one-fix spike. A stop confirms it.
+        // Fixes without a reliable course in between neither confirm nor cancel it.
+        if let pending = pendingTurn {
+            if stopped || usableCourse.map({ deviation($0) > Self.turnAngle }) == true {
+                run.best = pending.bestBefore
+                endRun(at: pending.t, turned: true)
+                run.best = pending.bestAfter
+            } else if usableCourse != nil {
+                pendingTurn = nil
+            }
+        }
+        if n > 0 {
+            let k = n - 1
+            best100m = bestDistance(Self.distances.short, endSegment: k, current: best100m)
+            best500m = bestDistance(Self.distances.medium, endSegment: k, current: best500m)
+            nauticalMile = bestDistance(Self.distances.nauticalMile, endSegment: k, current: nauticalMile)
+            hour = bestTime(Self.hourWindow, endSegment: k, earliest: t[0], current: hour)
+            run.best = bestTime(
+                Self.tenSecondWindow, endSegment: k, earliest: max(run.start, t[0]), current: run.best)
+            if var pending = pendingTurn {
+                pending.bestAfter = bestTime(
+                    Self.tenSecondWindow, endSegment: k, earliest: max(pending.t, t[0]), current: pending.bestAfter)
+                pendingTurn = pending
+            }
+        }
+        if !stopped, let course = usableCourse { follow(course, at: time) }
         updateAlpha()
-        let (tenSeconds, mean) = updatedTime(best10s)
-        best10s = tenSeconds
-        if let mean { addWindow(mean: mean, range: (time - Self.tenSecondWindow)...time) }
-        hour = updatedTime(hour).span
+        if stopped { endRun(at: time, turned: false) }
         compact()
     }
 
     public var categories: SpeedCategories {
-        let five = latest[Self.fiveByTenCount]
+        let five = Self.fastest(runBests + (run.best.map { [$0] } ?? []))
+        let complete = five.count == Self.fiveByTenCount
         return SpeedCategories(
-            best10s: best10s.best,
-            best5x10s: five.map { $0.total / Double(Self.fiveByTenCount) },
-            best5x10sRanges: five?.ranges ?? [],
-            best100m: best100m.best, best500m: best500m.best, nauticalMile: nauticalMile.best, hour: hour.best,
-            alpha500: alpha500)
+            best5x10s: complete ? five.reduce(0) { $0 + $1.speed } / Double(Self.fiveByTenCount) : nil,
+            best5x10sRanges: complete ? five.map(\.range).sorted { $0.lowerBound < $1.lowerBound } : [],
+            best100m: best100m, best500m: best500m, nauticalMile: nauticalMile, hour: hour, alpha500: alpha500)
+    }
+
+    // MARK: - Runs
+
+    /// The fastest `fiveByTenCount` bests; ties keep the earlier run.
+    private static func fastest(_ bests: [SpeedBest]) -> [SpeedBest] {
+        Array(
+            bests.sorted {
+                $0.speed != $1.speed ? $0.speed > $1.speed : $0.range.lowerBound < $1.range.lowerBound
+            }
+            .prefix(fiveByTenCount))
+    }
+
+    private func deviation(_ course: Double) -> Double {
+        guard let heading = run.heading else { return 0 }
+        return abs(GPSFilter.signedDifference(from: heading, to: course))
+    }
+
+    private mutating func endRun(at time: Double, turned: Bool) {
+        if let best = run.best { runBests = Self.fastest(runBests + [best]) }
+        var next = Run(start: time)
+        if turned, let heading = run.heading, let steadyStart = run.steadyStart {
+            next.turn = Turn(heading: heading, steadyStart: steadyStart, end: time)
+        }
+        run = next
+        pendingTurn = nil
+        courses.removeAll { $0.t < time }
+    }
+
+    /// Track a reliable course: settle the run's heading, or watch for a turn away from it.
+    private mutating func follow(_ course: Double, at time: Double) {
+        courses.append((time, course))
+        courses.removeAll { time - $0.t > Self.steadyMaximumSpan }
+        if run.heading != nil {
+            if deviation(course) > Self.turnAngle {
+                pendingTurn = PendingTurn(t: time, bestBefore: run.best, bestAfter: nil)
+            }
+            return
+        }
+        // The gybe detector's stable leg: at least three fixes over 3 s or more, at most
+        // 5 s, within a 12° band.
+        var low = 0.0
+        var high = 0.0
+        var sum = 0.0
+        for (count, entry) in courses.reversed().enumerated() {
+            let offset = GPSFilter.signedDifference(from: course, to: entry.course)
+            low = min(low, offset)
+            high = max(high, offset)
+            guard high - low <= SailingManeuverDetector.maximumLegSpread else { return }
+            sum += offset
+            if count + 1 >= 3, time - entry.t >= SailingManeuverDetector.stableLegDuration {
+                run.heading = GPSFilter.normalize(course + sum / Double(count + 1))
+                run.steadyStart = entry.t
+                return
+            }
+        }
     }
 
     // MARK: - Spans
@@ -242,10 +427,16 @@ public struct SpeedCategoryTracker: Sendable {
 
     /// Doppler distance from fix i to `time` within segment i (t[i] <= time <= t[i+1]).
     private func distance(from i: Int, to time: Double) -> Double {
-        let x = time - t[i]
+        let x = min(time, t[i + 1]) - t[i]
         guard x > 0 else { return 0 }
         let h = t[i + 1] - t[i]
         return v[i] * x + (v[i + 1] - v[i]) / (2 * h) * x * x
+    }
+
+    /// Cumulative Doppler distance at `time` (t[0] <= time <= t.last).
+    private func cumulative(at time: Double) -> Double {
+        let i = LinearSpeed.segment(t, containing: time)
+        return d[i] + distance(from: i, to: time)
     }
 
     /// The time in segment i at which cumulative distance reaches `target`
@@ -262,123 +453,202 @@ public struct SpeedCategoryTracker: Sendable {
         return t[i] + min(h, max(0, x))
     }
 
-    /// Advance a distance pointer to the latest start of a span of `distance` ending at
-    /// the newest fix, and return that start time.
-    private func advance(_ pointer: inout Int, distance: Double) -> Double? {
-        let n = t.count - 1
-        let target = d[n] - distance
-        while pointer + 1 < n, d[pointer + 1] <= target { pointer += 1 }
-        guard pointer >= 0 else { return nil }
-        return time(in: pointer, reaching: target)
+    /// The time at which cumulative distance reaches `target` (d[0] <= target <= d.last).
+    private func time(reaching target: Double) -> Double {
+        time(in: LinearSpeed.segment(d, containing: target), reaching: target)
     }
 
-    private func updatedDistance(_ span: Span) -> Span {
-        var span = span
-        guard let start = advance(&span.pointer, distance: span.length), let end = t.last, end > start else {
-            return span
+    private func speed(at time: Double, segment i: Int) -> Double {
+        LinearSpeed.value(t, v, segment: i, at: time)
+    }
+
+    /// The best of `current` and every span ending in segment k with the highest mean over
+    /// `window` seconds and a start at or after `earliest`.
+    private func bestTime(_ window: Double, endSegment k: Int, earliest: Double, current: SpeedBest?) -> SpeedBest? {
+        var best = current
+        let candidates = LinearSpeed.timeWindowCandidates(
+            t: t, v: v, endSegment: k, window: window, earliest: earliest)
+        for (start, end) in candidates.sorted(by: { ($0.end, $0.start) < ($1.end, $1.start) }) {
+            let mean = (d[k] + distance(from: k, to: end) - cumulative(at: start)) / window
+            if Self.improves(mean, on: best) { best = SpeedBest(speed: mean, range: start...end) }
         }
-        let speed = span.length / (end - start)
-        if Self.improves(speed, on: span.best) { span.best = SpeedBest(speed: speed, range: start...end) }
-        return span
+        return best
     }
 
+    /// The best of `current` and the fastest `length` metres ending in segment k.
+    private func bestDistance(_ length: Double, endSegment k: Int, current: SpeedBest?) -> SpeedBest? {
+        guard d[k + 1] - length >= d[0] else { return current }
+        // As the end runs through segment k, the start runs through segments j...; the time
+        // taken has a minimum where the speeds at the two ends are equal (rising at the end).
+        func end(at target: Double) -> Double { time(in: k, reaching: target) }
+        var candidates: [(start: Double, end: Double)] = [(time(reaching: d[k + 1] - length), t[k + 1])]
+        var a = t[k]
+        if d[k] - length < d[0] {
+            a = end(at: d[0] + length)
+            candidates.append((t[0], a))
+        }
+        var j = LinearSpeed.segment(d, containing: max(d[0], d[k] - length))
+        while true {
+            let reachesNext = j + 1 <= k && d[j + 1] + length < d[k + 1]
+            let b = reachesNext ? end(at: d[j + 1] + length) : t[k + 1]
+            let segment = j
+            func start(_ e: Double) -> Double {
+                time(in: segment, reaching: d[k] + distance(from: k, to: e) - length)
+            }
+            func g(_ e: Double) -> Double { speed(at: start(e), segment: segment) - speed(at: e, segment: k) }
+            if b > a, g(a) < 0, g(b) > 0 {
+                let e = LinearSpeed.root(a, b, g)
+                candidates.append((start(e), e))
+            }
+            guard reachesNext else { break }
+            // While stopped, distance stands still: only the last fix of the stop can start
+            // the fastest span, so skip the rest in one step.
+            let next = min(k, max(j + 1, LinearSpeed.segment(d, containing: d[j + 1])))
+            candidates.append((t[next], b))
+            j = next
+            a = max(a, b)
+        }
+        var best = current
+        for (start, end) in candidates.sorted(by: { ($0.end, $0.start) < ($1.end, $1.start) }) where end > start {
+            let speed = length / (end - start)
+            if Self.improves(speed, on: best) { best = SpeedBest(speed: speed, range: start...end) }
+        }
+        return best
+    }
+
+    // MARK: - Alpha
+
+    /// Alpha ending at the newest fix, which must be on the run after a turn, once that run
+    /// has settled on a heading reversed from the one before, within the gybe detector's
+    /// 20 s. The start lies on the steady part of the run before, 250–500 m of Doppler
+    /// distance back, within 50 m of the end fix. The end stays at a fix, so the 50 m check
+    /// is against a recorded position.
     private mutating func updateAlpha() {
-        let p500 = best500m.pointer
-        guard p500 >= 0, let end = t.last else { return }
-        let target = d[t.count - 1] - Self.distances.medium
-        guard target >= d[p500] else { return }
-        var start = time(in: p500, reaching: target)
-        guard end > start else { return }
-        // Interpolate the start position along the segment; at these distances a straight
-        // line between two fixes is well inside GPS noise. An anchor inside the segment
-        // replaces the position before the jump.
-        var from = (t: t[p500], lat: lat[p500], lon: lon[p500])
-        if let anchor {
-            guard start >= anchor.t - Self.touchTolerance else { return }
-            start = max(start, anchor.t)
-            if anchor.t > from.t { from = (anchor.t, anchor.latitude, anchor.longitude) }
-        }
-        let next = (t: t[p500 + 1], lat: lat[p500 + 1], lon: lon[p500 + 1])
-        let f = next.t > from.t ? (start - from.t) / (next.t - from.t) : 0
-        let startLat = from.lat + (next.lat - from.lat) * f
-        // Across the antimeridian, interpolate the short way round.
-        var dLon = next.lon - from.lon
-        if dLon > 180 { dLon -= 360 } else if dLon < -180 { dLon += 360 }
-        let startLon = from.lon + dLon * f
-        let gap = Geo.distance(lat1: startLat, lon1: startLon, lat2: lat[t.count - 1], lon2: lon[t.count - 1])
-        guard gap <= Self.alphaRadius else { return }
-        let speed = Self.distances.medium / (end - start)
-        if Self.improves(speed, on: alpha500) { alpha500 = SpeedBest(speed: speed, range: start...end) }
-    }
-
-    /// Update a fixed-time best for the window ending at the newest fix, with its mean.
-    private func updatedTime(_ span: Span) -> (span: Span, mean: Double?) {
-        var span = span
+        // The end must still be on the run's heading, not already turning away again.
+        guard pendingTurn == nil, let turn = run.turn, let heading = run.heading, let steadyStart = run.steadyStart,
+            steadyStart - turn.end <= SailingManeuverDetector.maximumTurnDuration,
+            abs(GPSFilter.signedDifference(from: turn.heading, to: heading)) >= Self.alphaReversal
+        else { return }
         let n = t.count - 1
-        let start = t[n] - span.length
-        guard n > 0, t[0] <= start else { return (span, nil) }
-        while span.pointer + 1 < n, t[span.pointer + 1] <= start { span.pointer += 1 }
-        span.pointer = max(0, span.pointer)
-        let mean = (d[n] - d[span.pointer] - distance(from: span.pointer, to: start)) / span.length
-        if Self.improves(mean, on: span.best) { span.best = SpeedBest(speed: mean, range: start...t[n]) }
-        return (span, mean)
-    }
+        let e = t[n]
+        let total = d[n]
+        let span = Self.alphaDistance
+        guard total - span.lowerBound >= d[0] else { return }
+        var low = max(turn.steadyStart, t[0], anchor?.t ?? -.infinity)
+        if total - span.upperBound > d[0] { low = max(low, time(reaching: total - span.upperBound)) }
+        let high = min(turn.end, time(reaching: total - span.lowerBound))
+        // The start lies on the run before the turn, up to the turn itself (the limit of
+        // starts just before it that also qualify). After a GPS gap or re-anchor at the
+        // turn, nothing of that run is left to start from, and there is no alpha.
+        guard low <= high, low < turn.end else { return }
 
-    // MARK: - 5 × 10 s
+        // Positions on a local flat projection around the end fix: within millimetres of
+        // great-circle distance at 50 m, and the short way round across the antimeridian.
+        let metresPerDegree = Geo.earthRadius * .pi / 180
+        let scale = cos(lat[n] * .pi / 180)
+        func local(_ latitude: Double, _ longitude: Double) -> (x: Double, y: Double) {
+            var dLon = (longitude - lon[n]).truncatingRemainder(dividingBy: 360)
+            if dLon > 180 { dLon -= 360 } else if dLon < -180 { dLon += 360 }
+            return (dLon * scale * metresPerDegree, (latitude - lat[n]) * metresPerDegree)
+        }
+        func average(_ s: Double) -> Double { (total - cumulative(at: s)) / (e - s) }
 
-    /// Add the 10 s window ending at the newest fix. The best choice of j windows is
-    /// either the best without it, or the best j − 1 among windows ending by its start,
-    /// plus it. Windows end in time order, so those that can no longer overlap a future
-    /// window move from `recent` into `settled`. Ties keep the earlier choice.
-    private mutating func addWindow(mean: Double, range: ClosedRange<Double>) {
-        while recentStart < recent.count, recent[recentStart].end <= range.lowerBound + Self.touchTolerance {
-            settled = recent[recentStart].best
-            recentStart += 1
-        }
-        if recentStart > 64, recentStart * 2 > recent.count {
-            recent.removeFirst(recentStart)
-            recentStart = 0
-        }
-        var best = latest
-        for j in 1...Self.fiveByTenCount {
-            guard let before = settled[j - 1] else { continue }
-            let total = before.total + mean
-            if best[j].map({ total > $0.total * (1 + 1e-12) }) ?? true {
-                best[j] = Choice(total: total, ranges: before.ranges + [range])
+        var candidates: [Double] = []
+        var j = LinearSpeed.segment(t, containing: low)
+        while j < n, t[j] <= high {
+            defer { j += 1 }
+            var from = (t: t[j], position: local(lat[j], lon[j]))
+            if let anchor, anchor.t > t[j], anchor.t < t[j + 1] {
+                from = (anchor.t, local(anchor.latitude, anchor.longitude))
+            }
+            let p0 = max(low, from.t)
+            let p1 = min(high, t[j + 1])
+            guard p0 <= p1 else { continue }
+            // Position is linear in time along the segment, so the part within 50 m of the
+            // end is one interval: |A + Δu|² <= r² for u in [0, 1].
+            let to = local(lat[j + 1], lon[j + 1])
+            let h = t[j + 1] - from.t
+            let (ax, ay) = from.position
+            let (dx, dy) = (to.x - ax, to.y - ay)
+            let qa = dx * dx + dy * dy
+            let qb = ax * dx + ay * dy
+            let qc = ax * ax + ay * ay - Self.alphaRadius * Self.alphaRadius
+            var near = p0...p1
+            if qa > 0, h > 0 {
+                let disc = qb * qb - qa * qc
+                guard disc >= 0 else { continue }
+                let root = disc.squareRoot()
+                let u0 = (-qb - root) / qa
+                let u1 = (-qb + root) / qa
+                let s0 = max(p0, from.t + u0 * h)
+                let s1 = min(p1, from.t + u1 * h)
+                guard s0 <= s1 else { continue }
+                near = s0...s1
+            } else if qc > 0 {
+                continue
+            }
+            // A start at the turn counts only as the limit of starts just before it, so some
+            // of them must be within 50 m too, by more than rounding.
+            guard near.lowerBound < turn.end - Self.timeRounding else { continue }
+            candidates += [near.lowerBound, near.upperBound]
+            // The average rises while the speed at the start is below it; with speed rising
+            // along the segment it peaks where they are equal.
+            let segment = j
+            func g(_ s: Double) -> Double { average(s) - speed(at: s, segment: segment) }
+            if near.upperBound > near.lowerBound, g(near.lowerBound) > 0, g(near.upperBound) < 0 {
+                candidates.append(LinearSpeed.root(near.lowerBound, near.upperBound, g))
             }
         }
-        latest = best
-        recent.append(Prefix(end: range.upperBound, best: best))
+        for s in candidates.sorted() where s < e {
+            let speed = average(s)
+            if Self.improves(speed, on: alpha500) { alpha500 = SpeedBest(speed: speed, range: s...e) }
+        }
     }
 
     // MARK: - Memory
 
     /// Drop fixes no future span can start from, in batches.
     private mutating func compact() {
+        guard let last = t.indices.last, last > 2048 else { return }
         let keep = min(
-            best100m.pointer, best500m.pointer, nauticalMile.pointer, best10s.pointer, hour.pointer)
+            LinearSpeed.segment(t, containing: t[last] - Self.hourWindow),
+            LinearSpeed.segment(d, containing: d[last] - Self.distances.nauticalMile))
         guard keep > 2048 else { return }
         t.removeFirst(keep)
         v.removeFirst(keep)
         d.removeFirst(keep)
         lat.removeFirst(keep)
         lon.removeFirst(keep)
-        best100m.pointer -= keep
-        best500m.pointer -= keep
-        nauticalMile.pointer -= keep
-        best10s.pointer -= keep
-        hour.pointer -= keep
     }
 }
 
 extension SpeedProfile {
-    /// The best mean over `window` and its range, for windows that end at a fix (as live).
-    func bestWindow(_ window: Double) -> SpeedBest? {
+    /// The best mean over `window` seconds and its range. The window may start and end
+    /// between fixes but not cross an interval longer than `maxGap` (default: the window).
+    func bestWindow(_ window: Double, maxGap: Double? = nil) -> SpeedBest? {
         guard t.count >= 2, window > 0 else { return nil }
         var best: SpeedBest?
-        for end in t {
-            let start = end - window
-            guard let area = integral(from: start, to: end, maxGap: window) else { continue }
+        for k in 0..<(t.count - 1) {
+            guard let candidate = bestWindow(window, endingInSegment: k, maxGap: maxGap ?? window),
+                !(best.map { $0.speed >= candidate.speed } ?? false)
+            else { continue }
+            best = candidate
+        }
+        return best
+    }
+
+    /// The best mean over `window` seconds among windows ending in segment k,
+    /// (t[k], t[k+1]], that cross no interval longer than `maxGap`. Ties keep the earliest.
+    func bestWindow(_ window: Double, endingInSegment k: Int, maxGap: Double) -> SpeedBest? {
+        guard window > 0, k >= 0, k + 1 < t.count, t[k + 1] - t[k] <= maxGap else { return nil }
+        // The earliest start: the first fix after the last long interval within reach.
+        var first = k
+        while first > 0, t[first] > t[k] - window, t[first] - t[first - 1] <= maxGap { first -= 1 }
+        let candidates = LinearSpeed.timeWindowCandidates(
+            t: t, v: v, endSegment: k, window: window, earliest: t[first])
+        var best: SpeedBest?
+        for (start, end) in candidates.sorted(by: { ($0.end, $0.start) < ($1.end, $1.start) }) {
+            guard let area = integral(from: start, to: end, maxGap: maxGap) else { continue }
             let mean = area / window
             if !(best.map { $0.speed >= mean } ?? false) { best = SpeedBest(speed: mean, range: start...end) }
         }

@@ -82,15 +82,17 @@ import Testing
         #expect(SessionReplay(track: gapped).metrics.maxSpeed10sRange == nil)
 
         // 5 s intervals are not gaps, for the route or the windows.
-        let track = syntheticTrack([0.0, 5, 10, 12].map { fix($0, metres: $0 * 8, speed: 8) })
+        let track = syntheticTrack([0.0, 5, 9, 12].map { fix($0, metres: $0 * 8, speed: 8) })
         let replay = SessionReplay(track: track)
         let window = try #require(replay.metrics.maxSpeed10sRange)
+        // Every window averages 8 m/s; the earliest, 0–10 s, wins and ends between fixes.
         #expect(window == 0...10)
         let timeline = SessionReplayTimeline(replay: replay, recordedFixes: track.gps)
         #expect(timeline.points.map(\.routeSegment) == [0, 0, 0, 0])
         #expect(timeline.selection(at: 2, speedWindow: window).speed == 8)
-        #expect(timeline.speedCurve(in: window).map(\.elapsed) == [0, 5, 10])
-        #expect(timeline.speedCurve(in: window).map(\.speed) == [8, 8, 8])
+        #expect(timeline.selection(at: 9, speedWindow: window).speed == 8)
+        #expect(timeline.speedCurve(in: window).map(\.elapsed) == [0, 5, 9, 10])
+        #expect(timeline.speedCurve(in: window).map(\.speed) == [8, 8, 8, 8])
     }
 
     @Test func theWinningWindowCurveLeavesOutAnUntrustedReading() throws {
