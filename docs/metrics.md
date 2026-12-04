@@ -352,27 +352,29 @@ each fix weighted by the time to the next fix (at most 5 s), only at 1.0 m/s (ab
 1.9 kn) or faster and with the same run breaks as maneuvers (bridged light-air fixes
 are left out). A course's mass is the time within ±12.5° of its bin.
 
-1. **Legs.** Each local maximum of the mass with at least 20 s is moved to the
-   time-weighted circular mean of the courses within ±17.5° (twice, so it settles on
-   the mode); legs within 5° are merged.
+1. **Legs.** Each local maximum of the time within ±7.5° of a bin is moved to the
+   time-weighted circular mean of the courses within ±12.5° (twice, so it settles on
+   the mode, and a reach 15° away does not pull it); legs within 5° are merged. A
+   leg's time is its mass.
 2. **Candidate axes.** Every pair of legs whose mean courses are 70–110° apart (with
    5° either way for noise), each with at least 20 s and both together at least 60 s,
    is a candidate. Its axis is the direction midway between the two legs. Other legs
-   whose courses lie 15–62.5° from the axis's other end support it: gybing legs when
-   the pair is a beat, beating legs when it is a run.
-3. **Choice.** The axis whose legs (pair and supporting) explain the most time wins.
-   When another axis explains at least 85 % as much (a beat and a run 90° apart fit
-   both ways), the turns decide: each turn found without a wind (below, "Wind shifts")
-   votes for the axis within 15° of its direction, and the axis with more votes wins.
-   Tacks and gybes dip in speed across the true axis; bear-aways and round-ups at
-   marks rarely dip below the slower leg's speed, so they rarely vote.
+   with at least 20 s whose courses lie 15–62.5° from the axis's other end support it:
+   gybing legs when the pair is a beat, beating legs when it is a run.
+3. **Choice.** Courses can fit more than one axis (a beat and a run 90° apart fit
+   both ways), so the turns vote: each turn found without a wind (below, "Wind
+   shifts") votes for the axes within 15° of its direction. Tacks and gybes dip in
+   speed across the true axis; bear-aways and round-ups at marks rarely dip below the
+   slower leg's speed, so they rarely vote. Among the axes whose legs (pair and
+   supporting) explain at least half as much time as the best, the one with the
+   highest explained time × (votes + 1) wins.
 
 The legs fix the wind's axis, not its side: two legs 90° apart are as consistent with
 beating as with gybing downwind. A prior picks the side, the Apple Weather direction when
 the user has fetched it (or the user's own direction), but only when it lies within 60°
 of one end of an axis (and so at least 120° from the other). With such a prior only
-the axes it agrees with are candidates, so it also chooses between axes the courses
-cannot tell apart. A forecast further from both ends of every axis is inconclusive and
+the axes it agrees with are candidates, those within 30° of it if there are any, so
+it also chooses between axes the courses cannot tell apart. A forecast further from both ends of every axis is inconclusive and
 decides nothing. Without a side (no prior, or an inconclusive one) the estimate is
 reported as an axis, and the analysis uses the pair's bisector (as if the two legs
 were upwind) only to find axis crossings: the apps then never say upwind or downwind,
@@ -386,8 +388,9 @@ no light-air recording has checked it yet.
 
 **Axis confidence** is the share of sailing time on the legs the axis explains (pair
 and supporting), scaled by min(1, shorter pair leg's time ÷ 120 s). When another axis
-fitted at least 85 % as well, it is also scaled by (v + 1) ÷ (v + w + 2), where v is the
-chosen axis's turn votes and w the best other axis's: 0.5 with no turns to decide.
+explains at least 85 % as much time, or the votes chose an axis that explains less
+than the best, it is also scaled by (v + 1) ÷ (v + w + 2), where v is the chosen
+axis's turn votes and w the best other axis's: 0.5 with no turns to decide.
 It rates the axis only, not the side, and is a heuristic for whether to show the
 estimate, not a probability. **Axis uncertainty** (±) is the mean circular standard
 deviation of the courses within ±17.5° of each of the pair's legs, at least 2.5°.
@@ -403,8 +406,9 @@ gybe. Starting from the entered or estimated direction:
 | Rule | Value |
 |---|---|
 | Sample | Each turn's direction as an offset from the starting axis (either end), ignored beyond 70° (most likely a mark rounding) |
-| Confirmed | A sample needs a neighbouring sample (the turn before or after) within 15°; a lone one is ignored, so is an oscillation that swings back each tack |
-| Local offset | The median of the confirmed sample and up to two confirmed samples either side; within ±10° it is taken as no shift |
+| Confirmed | A sample within ±10° of the starting axis counts; otherwise it needs a neighbouring sample (the turn before or after) within 15°, or a candidate axis of the course histogram (two sustained legs, step 2 above) within 15°. A lone sample with neither is ignored, and so is an oscillation that swings back each tack |
+| Regime | Consecutive confirmed samples within 15° of each other |
+| Local offset | The median of the confirmed sample and up to two confirmed samples either side in the same regime; within ±10° it is taken as no shift |
 | Between turns | The offset is interpolated linearly in time; before the first and after the last confirmed turn it is held |
 
 Maneuvers, VMG and the tack totals use the local wind. The session's direction stays

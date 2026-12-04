@@ -22,7 +22,8 @@ import Testing
         var beat = CourseHistogram()
         beat.add(course: 315, seconds: 300)
         beat.add(course: 45, seconds: 600)
-        #expect(beat.windEstimate().map { abs(GPSFilter.signedDifference(from: 0, to: $0.fromDegrees)) < 0.001 } == true)
+        #expect(
+            beat.windEstimate().map { abs(GPSFilter.signedDifference(from: 0, to: $0.fromDegrees)) < 0.001 } == true)
     }
 
     @Test func aBeatThenAPortReachKeepsWindTacksAndVMG() throws {
@@ -141,10 +142,11 @@ import Testing
         #expect(abs((analysis.upwindVMG ?? 0) - 2.5 * cos(Double.pi / 4)) < 0.15)
     }
 
-    @Test func oscillatingShiftsAndOneOddTurnDoNotMoveTheWind() throws {
+    @Test func oscillatingShiftsStayBoundedAndAnOddTurnIsIgnored() throws {
         // Each tack in a wind 12° either side of 000°, alternately, the course lifting or
         // heading along each leg between them. Then one 64° bear-away with a dip
-        // (centred 65° off the wind): a lone sample, ignored.
+        // (centred 65° off the wind): a lone sample, ignored. Each tack's legs are in the
+        // course histogram, so the trace may follow the swings, but never further.
         let winds = (0..<7).map { $0 % 2 == 0 ? 12.0 : -12.0 }
         var segments: [ProbeTrack.Segment] = []
         var side = -1.0
@@ -157,7 +159,8 @@ import Testing
         segments += [.leg(57, 2.5, 30, to: 33), .leg(33, 2.5, 30), .turn(33, 97, 2.5), .leg(97, 2.5, 90)]
         let track = ProbeTrack(segments)
         let analysis = try SessionSelection(session: track.session()).sailingAnalysis(windFromDegreesTrue: 0)
-        #expect(analysis.windTrace?.points.isEmpty == true)
+        let trace = try #require(analysis.windTrace)
+        #expect(trace.points.allSatisfy { abs(GPSFilter.signedDifference(from: 0, to: $0.fromDegrees)) <= 13 })
         track.expectMatches(analysis.maneuvers)
     }
 
@@ -186,13 +189,16 @@ import Testing
     @Test func aLongStopOrAStopBelowTheBridgeSpeedStillEndsTheEvidence() throws {
         // A capsize: 0.1 m/s for 40 s, then on the other tack. No tack.
         let capsize = ProbeTrack([.leg(315, 2.5, 60), .leg(315, 0.1, 40), .leg(45, 2.5, 60)])
-        #expect(try SessionSelection(session: capsize.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
+        #expect(
+            try SessionSelection(session: capsize.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
         // In irons at 0.3 m/s for 12 s: longer than a bridge.
         let irons = ProbeTrack([.leg(315, 2.5, 60), .leg(330, 0.3, 12, to: 30), .leg(45, 2.5, 60)])
-        #expect(try SessionSelection(session: irons.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
+        #expect(
+            try SessionSelection(session: irons.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
         // A 360° penalty turn is no tack either.
         let penalty = ProbeTrack([.leg(315, 2.5, 60), .leg(315, 1.5, 12, to: 675), .leg(315, 2.5, 60)])
-        #expect(try SessionSelection(session: penalty.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
+        #expect(
+            try SessionSelection(session: penalty.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
     }
 
     @Test func aLightAirBeatGetsAnEstimateThatSaysSo() throws {
@@ -256,7 +262,8 @@ import Testing
             wobble.append(.leg(up ? 165 : 195, up ? 3.3 : 2.6, 4, to: up ? 195 : 165, toSpeed: up ? 2.6 : 3.3))
         }
         let wobbling = ProbeTrack(wobble + [.leg(170, 3, 30)], noise: 1)
-        #expect(try SessionSelection(session: wobbling.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
+        #expect(
+            try SessionSelection(session: wobbling.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
 
         // A limit: a dead-run gybe without a speed dip cannot be told from heading up on
         // the same gybe, or sailing by the lee, so it is not counted.
@@ -277,7 +284,8 @@ import Testing
                 .leg(315, 2.0, 60), .turn(315, 405, 2.0, dip: 0.92, seconds: 4), .leg(45, 2.0, 60),
                 .turn(45, -45, 2.0, dip: 0.92, seconds: 4), .leg(315, 2.0, 60),
             ], noise: 1)
-        #expect(try SessionSelection(session: track.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
+        #expect(
+            try SessionSelection(session: track.session()).sailingAnalysis(windFromDegreesTrue: 0).maneuvers.isEmpty)
     }
 
     // MARK: Windsurfing #6
@@ -317,6 +325,77 @@ import Testing
         #expect(selection.windsurfAnalysis(windFromDegreesTrue: 0)?.estimatedGybeCount == 0)
         // Without a direction the turns at one end are assumed to be gybes (a limit).
         #expect(selection.windsurfAnalysis()?.estimatedGybeCount == 1)
+    }
+
+    // MARK: Independent review regressions
+
+    /// Review 1: a beat, a run and a broad reach fit a 097.5° axis by 19 % more time; the
+    /// 85 % cutoff kept the one tack from voting, so the axis was 90° off at 1.0.
+    @Test func aTackOutvotesAnAxisThatOnlyTheCoursesPrefer() throws {
+        let track = ProbeTrack([
+            .leg(315, 2.5, 300), .turn(315, 405, 2.5, label: .tack), .leg(45, 2.5, 600),
+            .leg(45, 2.5, 15, to: 150), .leg(150, 3.5, 400), .leg(150, 3.5, 15, to: 250), .leg(250, 3, 300),
+        ])
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis()
+        let estimate = try #require(analysis.estimate)
+        #expect(CourseHistogram.axisDifference(estimate.fromDegrees, 0) <= 10, "\(estimate.fromDegrees)")
+        #expect(estimate.axisConfidence < 0.7)
+        track.expectMatches(analysis.maneuvers)
+        try track.expectLiveMatches(analysis)
+    }
+
+    /// Review 2: one tack in 000°, then two in 060°. The lone first sample was ignored and
+    /// the 060° regime held back over it, so session detail lost the tack live counted.
+    @Test func aLoneTackBeforeAShiftKeepsTheStartingWind() throws {
+        let track = ProbeTrack([
+            .leg(315, 2.5, 90), .turn(315, 405, 2.5, label: .tack), .leg(45, 2.5, 90),
+            .leg(45, 2.5, 20, to: 105), .leg(105, 2.5, 90), .turn(105, 15, 2.5, label: .tack), .leg(15, 2.5, 90),
+            .turn(15, 105, 2.5, label: .tack), .leg(105, 2.5, 90),
+        ])
+        let user = try SessionSelection(session: track.session()).sailingAnalysis(windFromDegreesTrue: 0)
+        track.expectMatches(user.maneuvers)
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis()
+        track.expectMatches(analysis.maneuvers, checkTypes: false)
+        try track.expectLiveMatches(analysis)
+    }
+
+    /// Review 3: without a wind estimate every refresh rescanned the whole history for
+    /// turns (quadratic over a long passage).
+    @Test func aPassageWithoutAnEstimateScansLinearly() {
+        var tracker = SailingTracker()
+        let count = 8 * 3600
+        for t in 0..<count { tracker.ingest(t: Double(t), speed: 3, course: 90, courseAccuracy: nil) }
+        tracker.finish(at: Double(count))
+        #expect(tracker.wind == nil)
+        // Each 10 s refresh looks back a minute; the stop scans everything once.
+        #expect(tracker.scannedObservations <= 10 * count, "\(tracker.scannedObservations)")
+    }
+
+    /// Review 4: a reach 15° from a beat leg pulled that leg's mean past the 115° limit,
+    /// so the beat 315°/065° (wind 010°) gave no estimate.
+    @Test func aReachNearABeatLegDoesNotPullItsMean() throws {
+        var histogram = CourseHistogram()
+        histogram.add(course: 315, seconds: 300)
+        histogram.add(course: 65, seconds: 300)
+        let beat = try #require(histogram.windEstimate())
+        histogram.add(course: 80, seconds: 700)
+        let estimate = try #require(histogram.windEstimate())
+        #expect(abs(GPSFilter.signedDifference(from: beat.fromDegrees, to: estimate.fromDegrees)) < 0.001)
+        #expect(estimate.legCourses.map { $0.rounded() } == [65, 315])
+    }
+
+    /// Review 5: a forecast of 000° agreed (within 60°) with both 000° and 055°, and the
+    /// axis with more time won although the forecast matched the other exactly.
+    @Test func aPriorPrefersTheAxisItMatches() throws {
+        var histogram = CourseHistogram()
+        for (course, seconds) in [(315.0, 120.0), (45, 120), (10, 600), (100, 600)] {
+            histogram.add(course: course, seconds: seconds)
+        }
+        let estimate = try #require(histogram.windEstimate(prior: 0))
+        #expect(estimate.side == .resolvedByPrior)
+        #expect(abs(GPSFilter.signedDifference(from: 0, to: estimate.fromDegrees)) < 1, "\(estimate.fromDegrees)")
+        let far = try #require(histogram.windEstimate(prior: 50))
+        #expect(abs(GPSFilter.signedDifference(from: 55, to: far.fromDegrees)) < 1)
     }
 
     // MARK: Live and session detail agree
@@ -376,7 +455,9 @@ struct ProbeTrack {
         }
         var t = 0.0
         for segment in segments {
-            if let label = segment.label { labels.append(SessionEvent(t: t + Double(segment.seconds) / 2, type: label)) }
+            if let label = segment.label {
+                labels.append(SessionEvent(t: t + Double(segment.seconds) / 2, type: label))
+            }
             for i in 0..<segment.seconds {
                 let fraction = Double(i) / Double(max(1, segment.seconds))
                 let course = segment.course + ((segment.toCourse ?? segment.course) - segment.course) * fraction
@@ -464,7 +545,9 @@ struct ProbeTrack {
                 CourseHistogram.axisDifference(wind.fromDegrees, end) <= 1, "\(name): \(wind.fromDegrees) vs \(end)",
                 sourceLocation: sourceLocation)
         default:
-            Issue.record("\(name): live wind \(String(describing: live.wind)), post \(String(describing: analysis.windTrace))", sourceLocation: sourceLocation)
+            Issue.record(
+                "\(name): live wind \(String(describing: live.wind)), post \(String(describing: analysis.windTrace))",
+                sourceLocation: sourceLocation)
         }
     }
 }

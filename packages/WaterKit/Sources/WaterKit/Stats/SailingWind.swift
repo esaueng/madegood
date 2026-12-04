@@ -44,6 +44,10 @@ public struct WindEstimate: Sendable, Hashable {
     /// most `lightAirConfidenceCap`.
     public var lightAir: Bool
 
+    /// Every candidate axis the courses offered (pairs of legs 70–110° apart), degrees:
+    /// a lone turn across one of them is a tack or gybe between sustained legs.
+    var candidateAxes: [Double] = []
+
     /// Light-air courses are noisier, and no light-air recording has checked them yet.
     public static let lightAirConfidenceCap = 0.5
 
@@ -85,8 +89,11 @@ public struct CourseHistogram: Sendable, Hashable {
     public static let legAngleRange = 70.0...110.0
     /// A leg's mass is the time within ±12.5° of its bin (five bins).
     static let legHalfWidth = 2
-    /// The leg direction is the circular mean of courses within ±17.5° of its bin.
+    /// The axis uncertainty is the spread of courses within ±17.5° of a leg's bin.
     static let refineHalfWidth = 3
+    /// A leg's direction is the circular mean of courses within ±12.5° of its bin, so a
+    /// reach 15° away does not pull it.
+    static let legRefineHalfWidth = 2
     /// Each leg needs this much time, and the two together `minimumPairTime`, s.
     public static let minimumLegTime = 20.0
     public static let minimumPairTime = 60.0
@@ -96,9 +103,14 @@ public struct CourseHistogram: Sendable, Hashable {
     /// end, degrees: gybing between 120° and 165° true wind angle when the two legs are
     /// a beat, or beating when they are a run.
     static let supportingLegOffsets = 15.0...62.5
-    /// Another axis whose legs explain at least this share of the leader's time also
-    /// fits the courses; the turns then choose between them.
+    /// Another axis whose legs explain at least this share of the chosen axis's time
+    /// fits the courses about as well, which lowers the confidence.
     static let rivalShare = 0.85
+    /// Axes explaining at least this share of the leader's time can win on turn votes.
+    static let votingShare = 0.5
+    /// A prior prefers axes within this many degrees of it to those merely within
+    /// `WindEstimate.priorAgreement`.
+    static let priorPreference = 30.0
     /// Axes closer than this are the same axis, degrees.
     static let sameAxis = 10.0
     /// A turn (`SailingTurn`) votes for an axis within this many degrees of its
@@ -129,11 +141,11 @@ public struct CourseHistogram: Sendable, Hashable {
     /// The wind estimate (docs/metrics.md, "Sailing wind and VMG"): the legs are the
     /// modes of the course distribution, measured as circular means. Every pair of legs
     /// 70–110° apart is a candidate axis, and legs on its other end that fit a beat or
-    /// a run support it. The axis whose legs explain the most time wins; when another
-    /// fits nearly as well, the one more tacks and gybes turned across wins, at a lower
-    /// confidence. A prior (degrees true: a forecast, or the user's direction) within
-    /// `WindEstimate.priorAgreement` of one end of an axis keeps only such axes and
-    /// picks that end; otherwise the two legs are assumed upwind and the side is left
+    /// a run support it. Tacks and gybes vote for the axis they turned across, and the
+    /// axis with the most explained time × (votes + 1) wins, at a lower confidence when
+    /// the courses fit another axis about as well. A prior (degrees true: a forecast, or the user's direction) within
+    /// `WindEstimate.priorAgreement` of one end of an axis keeps only such axes
+    /// (those within `priorPreference` if any) and picks that end; otherwise the two legs are assumed upwind and the side is left
     /// unresolved. Nil until two legs have enough time.
     public func windEstimate(prior: Double? = nil) -> WindEstimate? {
         windEstimate(prior: prior, legAngles: Self.legAngleRange)
@@ -172,7 +184,7 @@ public struct CourseHistogram: Sendable, Hashable {
                 var supporting: [Double] = []
                 if supportingLegs {
                     // Heaviest first; a course's time counts once where leg windows overlap.
-                    for leg in legs.indices.sorted(by: { legs[$0].time > legs[$1].time }) where leg != i && leg != j {
+                    for leg in legs.indices where leg != i && leg != j {
                         let course = legs[leg].course
                         let offset = abs(GPSFilter.signedDifference(from: bisector + 180, to: course))
                         guard Self.supportingLegOffsets.contains(offset),
@@ -198,7 +210,12 @@ public struct CourseHistogram: Sendable, Hashable {
         var pool = candidates
         var side = WindEstimate.Side.unresolved
         if let prior, prior.isFinite {
-            let agreeing = candidates.filter { Self.axisDifference(prior, $0.bisector) <= WindEstimate.priorAgreement }
+            // Axes near the prior first: a forecast 55° off still agrees, but one that
+            // matches is better evidence.
+            let near = candidates.filter { Self.axisDifference(prior, $0.bisector) <= Self.priorPreference }
+            let agreeing =
+                near.isEmpty
+                ? candidates.filter { Self.axisDifference(prior, $0.bisector) <= WindEstimate.priorAgreement } : near
             if agreeing.isEmpty {
                 side = .priorInconclusive(GPSFilter.normalize(prior))
             } else {
@@ -208,20 +225,22 @@ public struct CourseHistogram: Sendable, Hashable {
         }
         pool.sort { ($0.explained, $0.pairTime, -$0.order) > ($1.explained, $1.pairTime, -$1.order) }
         let leader = pool[0]
+        // The courses can fit more than one axis (a beat and a run 90° apart do). Tacks
+        // and gybes turn across the wind's axis, with a speed dip; bear-aways and
+        // round-ups at marks rarely dip, so they rarely vote. An axis's score is its
+        // explained time × (votes + 1), among axes explaining at least `votingShare`
+        // of the leader's time.
+        let contenders = pool.filter { $0.explained >= Self.votingShare * leader.explained }
+        func score(_ candidate: Candidate) -> Double { candidate.explained * Double(candidate.votes + 1) }
         var chosen = leader
+        for contender in contenders where score(contender) > score(chosen) { chosen = contender }
+        let others = contenders.filter { Self.axisDifference($0.bisector, chosen.bisector) > Self.sameAxis }
         var ambiguity = 1.0
-        let rivals = pool.dropFirst().filter {
-            Self.axisDifference($0.bisector, leader.bisector) > Self.sameAxis
-                && $0.explained >= Self.rivalShare * leader.explained
-        }
-        if !rivals.isEmpty {
-            // The courses fit more than one axis (a beat and a run 90° apart do). Tacks
-            // and gybes turn across the wind's axis, with a speed dip; bear-aways and
-            // round-ups at marks rarely dip, so they rarely vote.
-            for rival in rivals where rival.votes > chosen.votes { chosen = rival }
-            let otherVotes = ([leader] + rivals)
-                .filter { Self.axisDifference($0.bisector, chosen.bisector) > Self.sameAxis }
-                .map(\.votes).max() ?? 0
+        if chosen.explained < leader.explained
+            || others.contains(where: { $0.explained >= Self.rivalShare * chosen.explained })
+        {
+            // The turns, not the courses, chose: say so in the confidence.
+            let otherVotes = others.map(\.votes).max() ?? 0
             ambiguity = Double(chosen.votes + 1) / Double(chosen.votes + otherVotes + 2)
         }
 
@@ -235,10 +254,12 @@ public struct CourseHistogram: Sendable, Hashable {
         let share = totalTime > 0 ? min(1, chosen.explained / totalTime) : 0
         let confidence = share * min(1, chosen.shorterLeg / Self.fullConfidenceLegTime) * ambiguity
         let spread = (spread(Self.bin(of: chosen.first)) + spread(Self.bin(of: chosen.second))) / 2
-        return WindEstimate(
+        var estimate = WindEstimate(
             fromDegrees: direction, axisConfidence: confidence, axisUncertainty: max(Self.binWidth / 2, spread),
             legCourses: [chosen.first, chosen.second].sorted(), legAngle: chosen.separation, side: side,
             supportingLegCourses: chosen.supporting.sorted())
+        estimate.candidateAxes = candidates.map(\.bisector)
+        return estimate
     }
 
     /// The sailing estimate: from courses at `minimumSailingSpeed` or faster, or else
@@ -271,27 +292,27 @@ public struct CourseHistogram: Sendable, Hashable {
         return (-Self.legHalfWidth...Self.legHalfWidth).reduce(0) { $0 + weights[((bin + $1) % n + n) % n] }
     }
 
-    /// The legs: local maxima of the leg mass with at least `minimumLegTime`, each moved
-    /// to the circular mean of the courses around it (twice, so a plateau settles on its
-    /// mode), and merged within a bin.
+    /// The legs: local maxima of the time within ±7.5° of a bin, each moved to the
+    /// circular mean of the courses within ±12.5° (twice, so a plateau or a noisy leg
+    /// settles on its mode), merged within a bin. A leg's time is its mass.
     private func legs() -> [(course: Double, time: Double)] {
         let n = Self.binCount
-        let masses = (0..<n).map { mass(around: $0) }
+        let peaks = (0..<n).map { bin in (-1...1).reduce(0) { $0 + weights[((bin + $1) % n + n) % n] } }
         var legs: [(course: Double, time: Double)] = []
         for bin in 0..<n
-        where masses[bin] >= Self.minimumLegTime && masses[bin] >= masses[(bin + n - 1) % n]
-            && masses[bin] >= masses[(bin + 1) % n]
-        {
-            guard var course = refined(bin) else { continue }
+        where peaks[bin] > 0 && peaks[bin] >= peaks[(bin + n - 1) % n] && peaks[bin] >= peaks[(bin + 1) % n] {
+            guard var course = refined(bin, halfWidth: Self.legRefineHalfWidth) else { continue }
             for _ in 0..<2 {
-                guard let next = refined(Self.bin(of: course)) else { break }
+                guard let next = refined(Self.bin(of: course), halfWidth: Self.legRefineHalfWidth) else { break }
                 course = next
             }
-            guard !legs.contains(where: { abs(GPSFilter.signedDifference(from: $0.course, to: course)) < Self.binWidth })
+            guard
+                !legs.contains(where: { abs(GPSFilter.signedDifference(from: $0.course, to: course)) < Self.binWidth })
             else { continue }
             legs.append((course, mass(around: Self.bin(of: course))))
         }
-        return legs
+        // Only legs with enough time pair or support; heaviest first.
+        return legs.filter { $0.time >= Self.minimumLegTime }.sorted { $0.time > $1.time }
     }
 
     /// Time-weighted circular standard deviation of courses around a bin, degrees.
@@ -316,10 +337,10 @@ public struct CourseHistogram: Sendable, Hashable {
     }
 
     /// Time-weighted circular mean course around a bin, degrees true.
-    private func refined(_ bin: Int) -> Double? {
+    private func refined(_ bin: Int, halfWidth: Int = refineHalfWidth) -> Double? {
         let n = Self.binCount
         var (s, c) = (0.0, 0.0)
-        for offset in -Self.refineHalfWidth...Self.refineHalfWidth {
+        for offset in -halfWidth...halfWidth {
             let index = ((bin + offset) % n + n) % n
             s += sines[index]
             c += cosines[index]
@@ -362,10 +383,11 @@ public struct SailingTackTotals: Sendable, Hashable {
 /// direction, the user's or the estimate's, moved by persistent shifts that consecutive
 /// tacks and gybes show. Each turn's direction (`SailingTurn.through`) is a local sample
 /// of the wind's axis. A sample further than `maximumTurnOffset` from the starting axis
-/// (most likely a mark rounding) or without a neighbouring sample within `agreement` is
-/// ignored. Each remaining turn's offset is the median of its own and up to
-/// `neighbours` samples either side, and offsets within `deadband` are taken as no
-/// shift. Between turns the offset is interpolated; before the first and after the last
+/// (most likely a mark rounding) is ignored, and so is one beyond `deadband` without a
+/// neighbouring sample within `agreement` or a course-histogram axis (a pair of
+/// sustained legs) within `agreement`. Consecutive samples within `agreement` form a
+/// regime; each turn's offset is the median of its own and up to `neighbours` samples
+/// either side in its regime, and offsets within `deadband` are taken as no shift. Between turns the offset is interpolated; before the first and after the last
 /// it is held. With no shift the trace is the starting direction throughout.
 public struct SailingWindTrace: Sendable, Hashable {
     public struct Point: Sendable, Hashable {
@@ -388,7 +410,8 @@ public struct SailingWindTrace: Sendable, Hashable {
     public let points: [Point]
     private let offsets: [Double]
 
-    init(anchor: Double, turns: [SailingTurn] = []) {
+    /// `supportedAxes` are the course histogram's candidate axes (`WindEstimate`).
+    init(anchor: Double, turns: [SailingTurn] = [], supportedAxes: [Double] = []) {
         self.anchor = anchor
         var samples: [(t: Double, offset: Double)] = []
         for turn in turns.sorted(by: { $0.t < $1.t }) {
@@ -397,15 +420,30 @@ public struct SailingWindTrace: Sendable, Hashable {
             if offset > 90 { offset -= 180 } else if offset <= -90 { offset += 180 }
             if abs(offset) <= Self.maximumTurnOffset { samples.append((turn.t, offset)) }
         }
+        // A sample counts when its neighbour agrees, when it agrees with the start, or
+        // when two sustained legs either side of the same axis back it.
         let confirmed = samples.indices.filter { i in
-            [i - 1, i + 1].contains {
-                samples.indices.contains($0) && abs(samples[$0].offset - samples[i].offset) <= Self.agreement
-            }
+            abs(samples[i].offset) <= Self.deadband
+                || supportedAxes.contains {
+                    CourseHistogram.axisDifference(anchor + samples[i].offset, $0) <= Self.agreement
+                }
+                || [i - 1, i + 1].contains {
+                    samples.indices.contains($0) && abs(samples[$0].offset - samples[i].offset) <= Self.agreement
+                }
         }.map { samples[$0] }
+        // Regimes: consecutive confirmed samples within `agreement` of each other. The
+        // median never reaches across a shift into the next regime.
+        var regime = [Int](repeating: 0, count: confirmed.count)
+        for i in confirmed.indices.dropFirst() {
+            let joined = abs(confirmed[i].offset - confirmed[i - 1].offset) <= Self.agreement
+            regime[i] = regime[i - 1] + (joined ? 0 : 1)
+        }
         let local: [(t: Double, offset: Double)] = confirmed.indices.map { i in
-            let window = confirmed[max(0, i - Self.neighbours)...min(confirmed.count - 1, i + Self.neighbours)]
-            let sorted = window.map(\.offset).sorted()
-            let median = sorted.count % 2 == 1
+            let window = (max(0, i - Self.neighbours)...min(confirmed.count - 1, i + Self.neighbours))
+                .filter { regime[$0] == regime[i] }
+            let sorted = window.map { confirmed[$0].offset }.sorted()
+            let median =
+                sorted.count % 2 == 1
                 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
             return (confirmed[i].t, abs(median) <= Self.deadband ? 0 : median)
         }
@@ -505,7 +543,7 @@ extension SessionSelection {
             downwindVMG: nil, pointingAngle: nil, starboard: SailingTackTotals(), port: SailingTackTotals(),
             axisVMG: nil, axisAngle: nil)
         guard track.sport == .sailing, let wind else { return analysis }
-        let trace = SailingWindTrace(anchor: wind, turns: turns)
+        let trace = SailingWindTrace(anchor: wind, turns: turns, supportedAxes: estimate?.candidateAxes ?? [])
         analysis.windTrace = trace
         analysis.maneuvers = SailingManeuverDetector.detect(
             in: runs, wind: trace.fromDegrees(at:), rules: analysis.windResolved ? .resolvedSailing : .sailing)
@@ -571,7 +609,8 @@ extension SessionSelection {
         -> WindEstimate?
     {
         CourseHistogram.sailingEstimate(
-            main: courseHistogram(runs), lightAir: courseHistogram(runs, minimumSpeed: CourseHistogram.minimumLightAirSpeed),
+            main: courseHistogram(runs),
+            lightAir: courseHistogram(runs, minimumSpeed: CourseHistogram.minimumLightAirSpeed),
             prior: prior, turns: turns.map(\.through))
     }
 
@@ -687,8 +726,10 @@ struct SailingTracker: Sendable {
     /// The estimate kept (with hysteresis; see `axisSwitchRefreshes`).
     private(set) var estimate: WindEstimate?
     private(set) var trace: SailingWindTrace?
-    /// For tests: how many times every observation was rescanned.
+    /// For tests: how many times every observation was rescanned, and how many
+    /// observations all scans visited.
     private(set) var fullRescans = 0
+    private(set) var scannedObservations = 0
 
     /// The estimate as shown: its direction is the trace's latest.
     var wind: WindEstimate? {
@@ -794,8 +835,12 @@ struct SailingTracker: Sendable {
             turns.sort { $0.t < $1.t }
         }
         updateWind(final: final)
-        guard let direction = estimate?.fromDegrees else { return }
-        let trace = SailingWindTrace(anchor: direction, turns: turns)
+        guard let direction = estimate?.fromDegrees else {
+            // The turns are scanned; without a wind there is nothing else to scan yet.
+            lastScan = t
+            return
+        }
+        let trace = SailingWindTrace(anchor: direction, turns: turns, supportedAxes: estimate?.candidateAxes ?? [])
         self.trace = trace
         let moved = scanTrace.map { trace.difference(from: $0) } ?? .infinity
         let rescanDue = moved > Self.rescanWindChange && t - lastFullRescan >= Self.minimumRescanInterval
@@ -822,7 +867,8 @@ struct SailingTracker: Sendable {
     }
 
     /// Observations from `start` on, split into runs.
-    private func runs(from start: Int) -> [[SailingObservation]] {
+    private mutating func runs(from start: Int) -> [[SailingObservation]] {
+        scannedObservations += observations.count - start
         var result: [[SailingObservation]] = []
         var index = start
         while index < observations.count {
