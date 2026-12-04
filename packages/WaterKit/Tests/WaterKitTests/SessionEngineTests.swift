@@ -183,6 +183,19 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         #expect(approx(m.maxSpeed10s, SessionStats.bestAverageSpeed(fixes, window: 10)!, tolerance: 1e-9))
     }
 
+    @Test func sparseFixesKeepTheFixBeforeTheWindowStart() {
+        // Review regression: fixes 9 s apart at 4, 12, 12, 4 m/s. The best 10 s is
+        // 8.5–18.5 s (11.97778 m/s); by 27 s the buffer had dropped the 0 s fix that
+        // places its start, leaving 8–18 s (11.95556).
+        let fixes = [(0.0, 4.0), (9, 12), (18, 12), (27, 4)].map {
+            GPSFix(t: $0.0, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: $0.1)
+        }
+        let m = simulate(.windsurfing, fixes.map(Sample.gps)).snapshot
+        #expect(approx(m.maxSpeed10s, 119.77777777777777 / 10, tolerance: 1e-9))
+        #expect(m.maxSpeed10sRange.map { abs($0.lowerBound - 8.5) < 1e-9 && abs($0.upperBound - 18.5) < 1e-9 } == true)
+        #expect(approx(m.maxSpeed10s, SessionStats.bestAverageSpeed(fixes, window: 10)!, tolerance: 1e-12))
+    }
+
     @Test func maxSpeedWindowsKeepTheEarliestExactTie() {
         // This run outlasts the recent speed buffer. The original winners remain available.
         let fixes = Run(speed: { _ in 2 }).fixes(0...60)

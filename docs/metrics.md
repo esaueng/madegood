@@ -680,9 +680,11 @@ run begins after a turn or a stop:
   reported, and 0.5 m/s or faster). Until it settles, for instance while still turning
   out of a gybe or getting going, a run has no heading.
 - **Turn.** A run with a heading ends at a fix whose course is more than 60° off it (the
-  gybe detector also needs more than 60° between its legs), unless the next fix is back
-  within 60° (a one-fix spike). A next fix without a reliable course confirms the turn.
-  The next run starts at that fix, so the turn is the start of the run after it.
+  gybe detector also needs more than 60° between its legs), unless the next reliable course is back
+  within 60° (a one-fix spike). Fixes without a reliable course in between neither
+  confirm nor cancel it; a stop confirms it. The next run starts at that fix (or, after
+  fixes without a course, at the last of them), so the turn is the start of the run
+  after it.
 - **Stop.** A fix under 1 m/s (about 2 kn) ends the run there.
 - **GPS gaps** (more than 5 s between fixes), re-anchors, manual pauses, vehicle legs
   and trim cuts stop every span, but not the run: after one, the run carries on while
@@ -709,6 +711,8 @@ The 2 s, 10 s, 100 m, 500 m, nautical mile and hour may include turns.
 - that next run settled on a heading at least 120° from the one before, within 20 s of
   the turn (the gybe detector's longest turn). A full circle, or a turn that ends up
   running the same way, never qualifies;
+- the end fix is still on that run's heading, not turning away again (so a loop never
+  scores partway into its second turn);
 - its Doppler distance is 250–500 m, and its start is within 50 m of the end fix.
 
 The score is the span's Doppler distance over its time. The end is at a fix, so the 50 m

@@ -232,7 +232,8 @@ Metric definitions get their own doc (`docs/metrics.md`) as each one is built.
 ### Windsurfing / wing
 - Speedsurfing categories from Doppler speed: 2 s peak, 10 s average, best 5×10 s,
   100 m, 500 m, nautical mile, 1 hour, alpha 500 (fastest out and back of up to 500 m
-  through a gybe, ending within 50 m of its start). 5×10 s takes one 10 s per run.
+  through one turn, normally a gybe, ending within 50 m of its start). 5×10 s takes
+  one 10 s per run.
 - Gybe count, % of time planing (speed above a per-user threshold).
 
 ### Motorboating

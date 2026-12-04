@@ -231,8 +231,11 @@ public struct SpeedCategoryTracker: Sendable {
     private var run = Run(start: -.infinity)
     /// Reliable courses since the run started, newest last, at most `steadyMaximumSpan` old.
     private var courses: [(t: Double, course: Double)] = []
-    /// A fix whose course left the run's heading, waiting for the next fix to confirm it.
+    /// A fix whose course left the run's heading, waiting for the next reliable course to
+    /// confirm it.
     private var pendingTurn: Double?
+    /// The previous fix's time, across breaks.
+    private var previousTime: Double?
     /// Best 10 s of the fastest finished runs, at most `fiveByTenCount`.
     private var runBests: [SpeedBest] = []
 
@@ -307,14 +310,18 @@ public struct SpeedCategoryTracker: Sendable {
                 nil
             }
         let stopped = speed < Self.stopSpeed
-        // A turn seen at the previous fix ends the run there unless this fix is back on
-        // the heading (a one-fix course spike).
+        // A course off the heading is a turn once the next reliable course is off it too;
+        // if that one is back on the heading, it was a one-fix spike. A stop confirms it.
         if let pending = pendingTurn {
-            pendingTurn = nil
-            if stopped || usableCourse.map({ deviation($0) > Self.turnAngle }) ?? true {
-                endRun(at: pending, turned: true)
+            if stopped || usableCourse.map({ deviation($0) > Self.turnAngle }) == true {
+                // Fixes without a course since the pending one have already scored for
+                // this run, so the run ends at the latest of them.
+                endRun(at: max(pending, previousTime ?? pending), turned: true)
+            } else if usableCourse != nil {
+                pendingTurn = nil
             }
         }
+        previousTime = time
         if n > 0 {
             let k = n - 1
             best100m = bestDistance(Self.distances.short, endSegment: k, current: best100m)
@@ -478,8 +485,11 @@ public struct SpeedCategoryTracker: Sendable {
                 candidates.append((start(e), e))
             }
             guard reachesNext else { break }
-            candidates.append((t[j + 1], b))
-            j += 1
+            // While stopped, distance stands still: only the last fix of the stop can start
+            // the fastest span, so skip the rest in one step.
+            let next = min(k, max(j + 1, LinearSpeed.segment(d, containing: d[j + 1])))
+            candidates.append((t[next], b))
+            j = next
             a = max(a, b)
         }
         var best = current
@@ -498,7 +508,8 @@ public struct SpeedCategoryTracker: Sendable {
     /// distance back, within 50 m of the end fix. The end stays at a fix, so the 50 m check
     /// is against a recorded position.
     private mutating func updateAlpha() {
-        guard let turn = run.turn, let heading = run.heading, let steadyStart = run.steadyStart,
+        // The end must still be on the run's heading, not already turning away again.
+        guard pendingTurn == nil, let turn = run.turn, let heading = run.heading, let steadyStart = run.steadyStart,
             steadyStart - turn.end <= SailingManeuverDetector.maximumTurnDuration,
             abs(GPSFilter.signedDifference(from: turn.heading, to: heading)) >= Self.alphaReversal
         else { return }

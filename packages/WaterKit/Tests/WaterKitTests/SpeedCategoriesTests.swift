@@ -259,6 +259,30 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
         #expect(SpeedCategories.analyze(route).best5x10s != nil)
     }
 
+    @Test func courseDropoutsDoNotConfirmSpikes() {
+        // Review regression: 70 s east at 10 m/s with a reversed course at 12, 24, 36 and
+        // 48 s, each followed by a fix with no course. Four false turns made five runs.
+        var route = fixes(0...70, speed: { _ in 10 })
+        for spike in [12, 24, 36, 48] {
+            route[spike].course = 270
+            route[spike + 1].course = nil
+        }
+        #expect(SpeedCategories.analyze(route).best5x10s == nil)
+        // A reversal that holds after the dropout is still a turn.
+        var turned = shuttle([8, 9, 10, 11, 12])
+        turned[60].course = nil
+        #expect(close(SpeedCategories.analyze(turned).best5x10s, 10))
+    }
+
+    @Test func stoppedFixesDoNotSlowTheDistanceSearch() {
+        // Review regression: a long stop leaves a flat stretch of Doppler distance. The
+        // fastest span starts at the last stopped fix, as before the search skipped it.
+        let route = fixes(0...20_200, speed: { $0 < 30 || $0 > 20_030 ? 7 : 0 })
+        let c = SpeedCategories.analyze(route)
+        #expect(close(c.best100m?.speed, 7))
+        #expect(close(c.best500m?.speed, 7))
+    }
+
     // MARK: - Alpha (review #4)
 
     @Test func alphaNeedsTheEndNearTheStart() {
@@ -306,6 +330,34 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
         let c = SpeedCategories.analyze(lead + circle(from: 30, east: 300) + exit.dropFirst())
         #expect(c.alpha500 == nil)
         #expect(close(c.best500m?.speed, 10))
+    }
+
+    @Test func aLoopDoesNotScoreAnAlphaInItsSecondTurn() {
+        // Review regression: a 1 Hz loop at 10 m/s, two 100 m straights joined by 30 m
+        // semicircles. An end fix already turning away again scored an alpha (0–33 s).
+        let r = 30.0
+        let metresPerDegree = Geo.earthRadius * .pi / 180
+        let semicircle = Double.pi * r
+        let route = (0...38).map { second -> GPSFix in
+            let s = 10 * Double(second)
+            var (x, y, theta): (Double, Double, Double)
+            if s < 100 {
+                (x, y, theta) = (s, 0, 0)
+            } else if s < 100 + semicircle {
+                let phi = (s - 100) / r
+                (x, y, theta) = (100 + r * sin(phi), r - r * cos(phi), phi)
+            } else if s < 200 + semicircle {
+                (x, y, theta) = (100 - (s - 100 - semicircle), 2 * r, .pi)
+            } else {
+                let phi = (s - 200 - semicircle) / r
+                (x, y, theta) = (-r * sin(phi), r + r * cos(phi), .pi + phi)
+            }
+            return GPSFix(
+                t: Double(second), latitude: y / metresPerDegree, longitude: x / metresPerDegree,
+                horizontalAccuracy: 5, speed: 10,
+                course: (90 - theta * 180 / .pi + 720).truncatingRemainder(dividingBy: 360))
+        }
+        #expect(SpeedCategories.analyze(route).alpha500 == nil)
     }
 
     @Test func alphaInterpolatesAcrossTheAntimeridian() {

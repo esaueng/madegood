@@ -679,8 +679,9 @@ public struct SessionEngine: LiveAnalyzer {
 
     private mutating func appendRecent(_ fix: GPSFix) {
         recent.append(fix)
+        // Keep the fix at or before the cutoff too: a window can start between it and the next.
         let keep = fix.t - 2 * Self.maxSpeedWindows.long
-        if let firstKept = recent.firstIndex(where: { $0.t >= keep }), firstKept > 0 {
+        if let firstKept = recent.lastIndex(where: { $0.t <= keep }), firstKept > 0 {
             recent.removeFirst(firstKept)
         }
     }
