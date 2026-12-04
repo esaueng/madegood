@@ -109,28 +109,11 @@ public struct StrokeDetector: LiveAnalyzer {
         /// ...and this absolute floor, which keeps sensor noise at rest from counting.
         public var thresholdFloor = 0.25
         /// After a peak the signal must fall below -hysteresisFactor × threshold before
-        /// the next cycle can start...
+        /// the next cycle can start.
         public var hysteresisFactor = 0.3
-        /// A lobe that has swung below that level ends a cycle once the signal also swings
-        /// below minus this share of the lobe's height (the cycle's other half) or the next
-        /// lobe starts, whichever comes first, so steady strokes count however small their
-        /// recovery swing; if the window goes quiet first, the motion stopped after it and it
-        /// is not a cycle (where the samples end, see `stretchEndPeriods`). Where a
-        /// stretch of paddling starts and ends in the same phase of the cycle (a single
-        /// cycle between rests, as at a stop), that lobe is cut in two, one part at each end,
-        /// and its last part, followed only by the filters' tail, counted a second time.
-        public var swingShare = 0.17
         /// Peaks closer than max(minCycleGap, minGapFraction × typical period) are one cycle, s.
         public var minCycleGap = 0.33
         public var minGapFraction = 0.45
-        /// A lobe smaller than this share of the last counted one, and closer to it than
-        /// minGapFraction × the cadence the autocorrelation shows now, is part of its cycle.
-        public var innerLobeShare = 0.75
-        /// Where the samples end (the end of the recording, a sensor gap), a lobe that swung
-        /// below the hysteresis level and is still waiting for the cycle's other half or the
-        /// next lobe counts when its peak is this many median periods after the last cycle's,
-        /// or when it is the first since the start, the last gap or the last quiet window.
-        public var stretchEndPeriods = 0.6...1.6
         /// A longer interval between cycles is a pause: it does not count toward the rate, s.
         /// Slower paddling raises it to `pauseCycles` times the cadence, up to
         /// `longestCyclePeriod`: a fixed 4 s left kayak below 30 spm (and canoe below 15)
@@ -305,9 +288,6 @@ public struct StrokeDetector: LiveAnalyzer {
     private var meanSquare = 0.0
     private var inLobe = false
     private var lobePeak = (t: 0.0, value: 0.0)
-    /// A lobe that swung below the hysteresis level without the cycle's other half, waiting
-    /// for it (`swingShare`) or the next lobe to make it a cycle.
-    private var pendingLobe: EndedLobe?
     /// When the current lobe rose above the threshold, and when the last counted cycle's did.
     private var lobeStart = 0.0
     private var lastLobeStart: Double?
@@ -319,10 +299,6 @@ public struct StrokeDetector: LiveAnalyzer {
     private var cycleGravity = Vector3.zero
     private var lastPeak: Double?
     private var periods: [Double] = []
-    /// Cycles counted since the start, the last sensor gap or the last quiet window.
-    private var stretchCycles = 0
-    /// The last counted cycle's lobe height.
-    private var lastCycleHeight = 0.0
     private var latestTime: Double?
     private var strokeCount = 0
     // Sides
@@ -438,7 +414,6 @@ public struct StrokeDetector: LiveAnalyzer {
     public mutating func finish() {
         if let index = binIndex, binCount > 0 { closeBin(index) }
         if let lastSampleTime { settlePendingAxis(stretchEnd: lastSampleTime) }
-        endStretch()
     }
 
     public var snapshot: Metrics {
@@ -506,7 +481,6 @@ public struct StrokeDetector: LiveAnalyzer {
     private mutating func restart(stretchEnd: Double) {
         // Strokes in a stretch shorter than the axis window still count.
         settlePendingAxis(stretchEnd: stretchEnd)
-        endStretch()
         restarts += 1
         resetFilters()
         window.removeAll()
@@ -532,34 +506,8 @@ public struct StrokeDetector: LiveAnalyzer {
         lastLobeStart = nil
         signDecisions.removeAll()
         periods.removeAll()
-        stretchCycles = 0
         gravitySum = .zero
         gravityCount = 0
-    }
-
-    /// The samples end here (the end of the recording, or a sensor gap), not the motion. A
-    /// lobe that swung below the hysteresis level and is waiting for the cycle's other half
-    /// or the next lobe counts when it is the stretch's first, or when it comes where the
-    /// cycles before it put the next one (`stretchEndPeriods` of their median period after
-    /// the last); a lobe still above that level (its peak may be still to come) counts only
-    /// when it is the stretch's first. Otherwise, a second lobe without a rhythm (the other
-    /// end of a single cycle between rests, cut where the samples end) or a lobe inside a
-    /// cycle (a J-stroke's pry), it does not.
-    private mutating func endStretch() {
-        if inLobe {
-            inLobe = false
-            if stretchCycles == 0 { cycleEnded(endLobe()) }
-        }
-        guard let pending = pendingLobe else { return }
-        var continuesRhythm = false
-        if let lastPeak, !periods.isEmpty {
-            continuesRhythm = config.stretchEndPeriods.contains((pending.peak - lastPeak) / Self.median(periods))
-        }
-        if stretchCycles == 0 || continuesRhythm {
-            confirmPendingLobe()
-        } else {
-            dropPendingLobe()
-        }
     }
 
     private mutating func resetFilters() {
@@ -848,11 +796,9 @@ public struct StrokeDetector: LiveAnalyzer {
         detect(x, at: t)
     }
 
-    /// The level a lobe must rise above to start a cycle.
-    private var threshold: Double { max(config.thresholdFloor, config.thresholdFactor * meanSquare.squareRoot()) }
-
     private mutating func detect(_ x: Double, at t: Double) {
         defer { previous = (previous?.old ?? x, x) }
+        let threshold = max(config.thresholdFloor, config.thresholdFactor * meanSquare.squareRoot())
         if inLobe {
             if x > lobePeak.value {
                 lobePeak = (t, x)
@@ -868,20 +814,9 @@ public struct StrokeDetector: LiveAnalyzer {
             }
             if x < -config.hysteresisFactor * threshold {
                 inLobe = false
-                let lobe = endLobe()
-                if x < -config.swingShare * lobe.height {
-                    cycleEnded(lobe)
-                } else {
-                    pendingLobe = lobe
-                }
+                cycleEnded(peak: lobePeak.t)
             }
-        } else if let pending = pendingLobe, x < -config.swingShare * pending.height {
-            // The cycle's other half.
-            pendingLobe = nil
-            cycleEnded(pending)
         } else if x > threshold {
-            // The next lobe: the one before it was a stroke, however small its other half.
-            confirmPendingLobe()
             inLobe = true
             lobeStart = t
             lobePeak = (t, x)
@@ -889,47 +824,11 @@ public struct StrokeDetector: LiveAnalyzer {
         }
     }
 
-    /// A lobe whose swing ended it: its peak, height and start, and the wrist's gravity since
-    /// the cycle before (which starts afresh for the next one).
-    private struct EndedLobe {
-        var peak: Double
-        var height: Double
-        var start: Double
-        var gravitySum: Vector3
-        var gravityCount: Int
-    }
-
-    private mutating func endLobe() -> EndedLobe {
-        defer {
-            gravitySum = .zero
-            gravityCount = 0
-        }
-        return EndedLobe(
-            peak: lobePeak.t, height: lobePeak.value, start: lobeStart, gravitySum: gravitySum,
-            gravityCount: gravityCount)
-    }
-
-    /// The pending lobe is a cycle (the next lobe started, or the stretch ended).
-    private mutating func confirmPendingLobe() {
-        guard let pending = pendingLobe else { return }
-        pendingLobe = nil
-        cycleEnded(pending)
-    }
-
-    /// The pending lobe is not a cycle: its gravity goes to the next one.
-    private mutating func dropPendingLobe() {
-        guard let pending = pendingLobe else { return }
-        pendingLobe = nil
-        gravitySum = Vector3(
-            x: gravitySum.x + pending.gravitySum.x, y: gravitySum.y + pending.gravitySum.y,
-            z: gravitySum.z + pending.gravitySum.z)
-        gravityCount += pending.gravityCount
-    }
-
-    private mutating func cycleEnded(_ lobe: EndedLobe) {
-        let peak = lobe.peak
+    private mutating func cycleEnded(peak: Double) {
         if isPaused(at: peak) {
             // Paddled during a manual pause: not counted, and not a period either side.
+            gravitySum = .zero
+            gravityCount = 0
             return
         }
         // The recent periods, or the cadence (or its latest estimate, before a change is
@@ -941,24 +840,8 @@ public struct StrokeDetector: LiveAnalyzer {
             typical = [median, cadence, lastCadenceEstimate].compactMap { $0 }.min()
         }
         let minimumGap = max(config.minCycleGap, config.minGapFraction * (typical ?? 0))
-        // A smaller lobe inside the cycle the cadence shows now (a J-stroke's pry, a wobble in
-        // the recovery). The autocorrelation does not depend on which lobes counted, so once
-        // one such lobe has counted, the short periods it made cannot keep the next one in.
-        // Only smaller lobes: after a change to faster paddling the estimate can read the
-        // old, slower cycle for a few seconds, and the faster strokes are not smaller.
-        var insideCycle = false
-        if let estimate = lastCadenceEstimate, let lastPeak {
-            insideCycle =
-                lobe.height < config.innerLobeShare * lastCycleHeight
-                && peak - lastPeak < config.minGapFraction * estimate
-        }
-        if let lastPeak, peak - lastPeak < minimumGap || insideCycle {
-            // Part of the previous cycle: a harmonic, or a wobble at the catch. Its gravity
-            // goes to the next cycle.
-            gravitySum = Vector3(
-                x: gravitySum.x + lobe.gravitySum.x, y: gravitySum.y + lobe.gravitySum.y,
-                z: gravitySum.z + lobe.gravitySum.z)
-            gravityCount += lobe.gravityCount
+        if let lastPeak, peak - lastPeak < minimumGap {
+            // Part of the previous cycle: a harmonic, or a wobble at the catch.
             return
         }
         var period: Double?
@@ -978,18 +861,18 @@ public struct StrokeDetector: LiveAnalyzer {
             }
         }
         lastPeak = peak
-        lastCycleHeight = lobe.height
-        stretchCycles += 1
-        lastLobeStart = lobe.start
-        signDecisions.removeAll { $0 < min(peak, lobe.start) }
+        lastLobeStart = lobeStart
+        signDecisions.removeAll { $0 < min(peak, lobeStart) }
         strokeCount += strokesPerCycle
-        if lobe.gravityCount > 0 {
-            let count = Double(lobe.gravityCount)
+        if gravityCount > 0 {
             cycleGravity = Vector3(
-                x: lobe.gravitySum.x / count, y: lobe.gravitySum.y / count, z: lobe.gravitySum.z / count)
+                x: gravitySum.x / Double(gravityCount), y: gravitySum.y / Double(gravityCount),
+                z: gravitySum.z / Double(gravityCount))
         }
+        gravitySum = .zero
+        gravityCount = 0
         if recordsCycles {
-            cycles.append(Cycle(t: peak, period: period, side: tracksSide ? sides.side : nil, peak: lobe.height))
+            cycles.append(Cycle(t: peak, period: period, side: tracksSide ? sides.side : nil, peak: lobePeak.value))
         }
         if tracksSide {
             // A confirmed switch moves the cycles that started it to the new side.
@@ -1052,21 +935,11 @@ public struct StrokeDetector: LiveAnalyzer {
                 quietWindows += 1
                 // The signal has come to rest: a lobe still waiting for its swing below the
                 // hysteresis level ends here, as noise would have ended it, so whether it
-                // counts does not depend on how noisy the rest is. A lobe that would still
-                // need the cycle's other half (`swingShare` of its height, deeper than that
-                // level), or that swung below that level and is still waiting for it, does
-                // not count: the motion stopped after it. Neither depends on the noise.
+                // counts does not depend on how noisy the rest is.
                 if inLobe {
                     inLobe = false
-                    let lobe = endLobe()
-                    if config.swingShare * lobe.height <= config.hysteresisFactor * threshold {
-                        cycleEnded(lobe)
-                    } else {
-                        pendingLobe = lobe
-                    }
+                    cycleEnded(peak: lobePeak.t)
                 }
-                dropPendingLobe()
-                stretchCycles = 0
             }
             axis = nil
             weakerThanMomentsSince = nil
