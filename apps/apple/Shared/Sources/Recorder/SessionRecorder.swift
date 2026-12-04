@@ -451,8 +451,9 @@ final class SessionRecorder {
     func lap() { userEvent(.lap) }
 
     /// Records a man-overboard press (PLAN §5, `SessionController.markManOverboard`) as a
-    /// `mob` event with the marked position and how old it was, or without a position
-    /// when the press is still waiting for the first fix.
+    /// `mob` event with the marked position, how old it was, when it was measured
+    /// relative to the press, its accuracy and whether the pin is approximate; or without
+    /// a position when the press is still waiting for the first fix.
     func recordManOverboard(_ result: ManOverboard.MarkResult) {
         guard isRecording, let now = monotonicClock?.readNow() else { return }
         var data: [String: JSONValue]?
@@ -460,7 +461,10 @@ final class SessionRecorder {
             data = [
                 "lat": .number(mark.latitude), "lon": .number(mark.longitude),
                 "positionAge": .number((mark.positionAge * 10).rounded() / 10),
+                "positionOffset": .number((mark.positionOffset * 10).rounded() / 10),
+                "approximate": .bool(mark.isApproximatePin),
             ]
+            if let accuracy = mark.positionAccuracy { data?["hacc"] = .number((accuracy * 10).rounded() / 10) }
         }
         writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .mob, data: data))
         ingest(.event(SessionEvent(t: now.mono - startUnix, type: .mob, data: data)))
@@ -502,7 +506,7 @@ final class SessionRecorder {
             ManOverboard.shared.update(
                 ManOverboard.Position(
                     latitude: line.lat, longitude: line.lon, at: Date(timeIntervalSince1970: line.ts),
-                    speed: line.spd, course: line.crs))
+                    speed: line.spd, course: line.crs, courseAccuracy: line.crsacc, accuracy: line.hacc))
             if StartLineController.shared.warning != nil {
                 StartLineController.shared.recorded(
                     GPSFix(

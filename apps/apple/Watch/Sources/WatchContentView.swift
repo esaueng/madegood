@@ -451,7 +451,7 @@ private struct SessionPages: View {
     @State private var banner: SessionRecorder.DistanceAlertEvent?
     private let hero: LiveScreen
 
-    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, map }
+    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map }
 
     init(recorder: SessionRecorder, startedAt: Date, sport: Sport) {
         self.recorder = recorder
@@ -478,6 +478,9 @@ private struct SessionPages: View {
             }
             if UserSettings.profile(for: sport).tracksSailing {
                 SailingPage(recorder: recorder, sport: sport).tag(Page.sailing)
+            }
+            if sport == .motorboating {
+                MotorboatPage(recorder: recorder, sport: sport).tag(Page.motorboat)
             }
             MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
         }
@@ -905,6 +908,53 @@ private struct SailingPage: View {
     }
 }
 
+/// The motorboat trip page (docs/metrics.md, "Motorboating"): this trip's distance,
+/// engine time and the fuel estimate from the burn rates synced from the iPhone, so a
+/// watch on its own shows them too. The log total needs the iPhone's library, so it is
+/// shown there only.
+private struct MotorboatPage: View {
+    let recorder: SessionRecorder
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        let display = UserSettings.display(for: sport)
+        let metrics = recorder.metrics
+        let settings = store[sport]
+        let estimate = metrics.flatMap { settings.fuelModel?.estimate($0) }
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Trip log")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.brightPetrol)
+                .accessibilityIdentifier("page.motorboat")
+            Text(display.distance(metrics?.distance ?? 0))
+                .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+                .accessibilityLabel("Trip")
+                .accessibilityIdentifier("metric.trip")
+            Field(label: "Engine", value: metrics.map { Formatting.elapsed($0.underWayTime) } ?? "–")
+            Field(
+                label: "Fuel (est.)",
+                value: settings.fuelModel == nil ? "–" : MotorboatFuelText.text(estimate, unit: settings.fuelUnit))
+            Text(settings.fuelModel == nil ? "Set a burn rate on iPhone" : "Estimate, not a measurement")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("motorboat.content")
+        .clearOfPageIndicator()
+    }
+}
+
+/// The fuel estimate's text on the watch, in the user's volume unit.
+enum MotorboatFuelText {
+    static func text(_ estimate: FuelEstimate?, unit: VolumeUnit) -> String {
+        estimate.map { unit.display($0.litres).text } ?? "–"
+    }
+}
+
 /// A label and its value on one line. A metric's label takes its color (Theme.Metric);
 /// others stay grey.
 private struct Field: View {
@@ -1284,6 +1334,15 @@ private struct SummaryView: View {
                         }
                         if sailing.windFrom != nil {
                             Field(label: sailing.windTitle, value: sailing.windText)
+                        }
+                    }
+                    if summary.sport == .motorboating {
+                        Field(label: "Engine", value: Formatting.elapsed(metrics.underWayTime))
+                        if let model = SettingsStore.shared[.motorboating].fuelModel {
+                            Field(
+                                label: "Fuel (est.)",
+                                value: MotorboatFuelText.text(
+                                    model.estimate(metrics), unit: SettingsStore.shared[.motorboating].fuelUnit))
                         }
                     }
                     if !metrics.laps.isEmpty {

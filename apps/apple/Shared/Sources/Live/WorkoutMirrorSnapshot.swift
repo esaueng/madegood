@@ -8,6 +8,9 @@ struct LiveReadings: Codable, Equatable, Sendable {
     var distance: Double
     /// Moving time under way (motorboat engine time), s. Nil from older watch builds.
     var underWayTime: Double?
+    /// Moving time with no Doppler speed, s (charged at the under-way fuel rate). Nil from
+    /// older watch builds.
+    var noSpeedTime: Double?
     var speed: Double?
     var averageSpeed: Double?
     var maxSpeed10s: Double?
@@ -28,6 +31,7 @@ struct LiveReadings: Codable, Equatable, Sendable {
         movingTime = metrics?.movingTime ?? 0
         distance = metrics?.distance ?? 0
         underWayTime = metrics?.underWayTime
+        noSpeedTime = metrics?.noSpeedTime
         speed = metrics?.speed
         averageSpeed = metrics?.averageSpeed
         maxSpeed10s = metrics?.maxSpeed10s

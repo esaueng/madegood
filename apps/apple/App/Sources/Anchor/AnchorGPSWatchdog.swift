@@ -296,11 +296,18 @@ final class AnchorGPSWatchdog {
             guard let deadline = snapshot.pending[other],
                 canCancelPendingAnchorAlarm(deadline: deadline, now: clock().wallTime)
             else { continue }
-            if try system.cancelPending(other) {
-                knownAlarms.pending.removeValue(forKey: other)
-                if ownership.currentID == other { ownership.currentID = nil }
-                persistDeadline()
+            let result = try system.cancelPending(other)
+            guard result != .notCancelled else { continue }
+            knownAlarms.pending.removeValue(forKey: other)
+            if ownership.currentID == other { ownership.currentID = nil }
+            if result == .cancelledLate, loss.request != nil {
+                // The app was suspended between the check and the cancel long enough
+                // for the alarm to have started ringing: never leave that silenced
+                // without a word. Sound the backup again now; Stop snoozes it as usual.
+                loss.alertNow(at: clock().uptime)
+                reconcileRequested = true
             }
+            persistDeadline()
         }
     }
 
@@ -317,12 +324,22 @@ final class AnchorGPSWatchdog {
     }
 }
 
+/// What an automatic cancel of a pending anchor alarm did.
+enum AnchorCancelResult: Equatable {
+    /// The alarm was not pending, or was too close to due to cancel safely.
+    case notCancelled
+    case cancelled
+    /// Cancelled, but iOS ran the cancel so long after the check that the alarm may
+    /// already have started ringing: the caller sounds it again.
+    case cancelledLate
+}
+
 struct AnchorSystemAlarms {
     typealias Snapshot = AnchorGPSLoss.Alarms
 
     var snapshot: @MainActor () throws -> Snapshot
     var schedule: @MainActor (UUID, Date) async throws -> Void
-    var cancelPending: @MainActor (UUID) throws -> Bool
+    var cancelPending: @MainActor (UUID) throws -> AnchorCancelResult
     var stopSounding: @MainActor (UUID) throws -> Bool
     var observeChanges: @MainActor (@MainActor (Snapshot) -> Void) async -> Void
 
@@ -357,20 +374,39 @@ struct AnchorSystemAlarms {
 
 func canCancelPendingAnchorAlarm(deadline: Date, now: Date) -> Bool {
     // AlarmKit offers no atomic check-and-cancel. If iOS suspends the app past
-    // this 10 s margin between calls, cancel can remove an alarm that started ringing.
+    // this 10 s margin between calls, cancel can remove an alarm that started ringing;
+    // `guardedAnchorCancel` detects that and the caller sounds the alarm again.
     deadline.timeIntervalSince(now) > 10
+}
+
+/// Cancels a pending alarm due at `deadline` only while it is more than 10 s from due,
+/// and reports a cancel that finished, by the monotonic clock, within a second of when
+/// the alarm was due or later: it may have removed an alarm that had started ringing.
+func guardedAnchorCancel(
+    deadline: Date, wallNow: Date, monotonicNow: () -> TimeInterval, cancel: () throws -> Void
+) rethrows -> AnchorCancelResult {
+    let checkedAt = monotonicNow()
+    let remaining = deadline.timeIntervalSince(wallNow)
+    guard canCancelPendingAnchorAlarm(deadline: deadline, now: wallNow) else { return .notCancelled }
+    try cancel()
+    return monotonicNow() - checkedAt >= remaining - 1 ? .cancelledLate : .cancelled
 }
 
 @MainActor
 @discardableResult
-func cancelPendingAnchorAlarm(id: UUID) throws -> Bool {
+func cancelPendingAnchorAlarm(id: UUID) throws -> AnchorCancelResult {
     let manager = AlarmManager.shared
+    let monotonic = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+    let checkedAt = monotonic()
     guard let alarm = try manager.alarms.first(where: { $0.id == id }),
-        alarm.state == .scheduled, case .fixed(let deadline) = alarm.schedule,
-        canCancelPendingAnchorAlarm(deadline: deadline, now: .now)
-    else { return false }
-    try manager.cancel(id: id)
-    return true
+        alarm.state == .scheduled, case .fixed(let deadline) = alarm.schedule
+    else { return .notCancelled }
+    // Time the window from before the state read: the alarm can start ringing any time
+    // after AlarmKit reported it scheduled.
+    let elapsedBeforeCheck = monotonic() - checkedAt
+    return try guardedAnchorCancel(
+        deadline: deadline.addingTimeInterval(-elapsedBeforeCheck), wallNow: .now, monotonicNow: monotonic,
+        cancel: { try manager.cancel(id: id) })
 }
 
 @MainActor

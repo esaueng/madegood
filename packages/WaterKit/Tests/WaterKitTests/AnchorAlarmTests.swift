@@ -57,7 +57,8 @@ struct AnchorAlarmTests {
     @Test func threeOptimisticFixesNearTheBoundaryDoNotConfirmDrift() throws {
         var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 10))
         for time in [0.0, 150, 300] {
-            #expect(alarm.assess(fix(time, 12, accuracy: 1)) == .withinOrUncertain)
+            // Beyond the radius, so it no longer renews the GPS backup either.
+            #expect(alarm.assess(fix(time, 12, accuracy: 1)) == .uncertainBeyondRadius)
         }
         #expect(!alarm.isDrifting)
     }
@@ -80,8 +81,8 @@ struct AnchorAlarmTests {
         #expect(alarm.ingest(fix(10, 50)) == true)
     }
 
-    @Test(arguments: [60.0, 150.0])
-    func sparseOutsideFixesConfirmDriftAndNeverPostponeTheWatchdog(interval: Double) throws {
+    @Test(arguments: [(60.0, [120.0]), (150.0, [])] as [(Double, [Double])])
+    func sparseOutsideFixesNeverPostponeTheWatchdog(interval: Double, alerts: [Double]) throws {
         var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 10))
         var loss = AnchorGPSLoss()
         loss.arm(at: 0)
@@ -94,8 +95,83 @@ struct AnchorAlarmTests {
             loss.recordFix(at: time, assessment: assessment)
             #expect(loss.request == original)
         }
-        #expect(alertTimes == [2 * interval])
+        // Fixes 150 s apart are no evidence of persistent drift; the GPS backup, which
+        // they never renew, sounds at 120 s instead.
+        #expect(alertTimes == alerts)
         #expect(original.deadline == 120)
+    }
+
+    /// Review regression: three outside fixes minutes apart, with no confidently inside
+    /// fix between them, confirmed drift from stale evidence.
+    @Test func outsideEvidenceLapsesAcrossLongGaps() throws {
+        var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
+        #expect(alarm.assess(fix(0, 48, accuracy: 2)) == .outside)
+        #expect(alarm.assess(fix(90, 48, accuracy: 2)) == .outside)
+        #expect(alarm.assess(fix(200, 48, accuracy: 2)) == .outside)
+        #expect(!alarm.isDrifting)
+        // Three within the gap of each other do confirm, crossing fixes between them or not.
+        #expect(alarm.assess(fix(230, 44, accuracy: 2)) == .uncertainBeyondRadius)
+        #expect(alarm.assess(fix(259, 48, accuracy: 2)) == .outside)
+        #expect(alarm.assess(fix(318, 48, accuracy: 2)) == .driftConfirmed)
+        #expect(alarm.isDrifting)
+    }
+
+    /// Review regression: near the boundary the alarm could never confirm drift, yet the
+    /// fixes kept renewing the GPS backup, so a boat dragging just past the radius was
+    /// never alerted. A fix beyond the radius whose accuracy crosses it keeps the evidence
+    /// and leaves the backup due.
+    @Test(arguments: [(43.0, 1.0), (50.0, 20.0)])
+    func sustainedAmbiguityBeyondTheRadiusLetsTheBackupSound(distance: Double, accuracy: Double) throws {
+        var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
+        var loss = AnchorGPSLoss()
+        loss.arm(at: 0)
+        let original = try #require(loss.request)
+        for second in stride(from: 1.0, through: 600, by: 1) {
+            let assessment = alarm.assess(fix(second, distance, accuracy: accuracy))
+            #expect(assessment == .uncertainBeyondRadius)
+            loss.recordFix(at: second, assessment: assessment)
+        }
+        #expect(loss.request == original)
+        #expect(!alarm.isDrifting)
+    }
+
+    @Test func crossingFixWithinTheRadiusRenewsTheBackup() throws {
+        var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
+        var loss = AnchorGPSLoss()
+        loss.arm(at: 0)
+        let assessment = alarm.assess(fix(10, 38, accuracy: 5))
+        #expect(assessment == .withinOrUncertain)
+        loss.recordFix(at: 10, assessment: assessment)
+        #expect(loss.request?.deadline == 160)
+    }
+
+    @Test func placementUsesTheAlarmsOwnMargin() throws {
+        let alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
+        func place(_ distance: Double, _ accuracy: Double?) -> AnchorAlarm.Placement? {
+            let point = Geo.destination(lat: anchor.latitude, lon: anchor.longitude, bearing: 90, distance: distance)
+            return alarm.placement(
+                at: try! #require(AnchorAlarm.Point(latitude: point.lat, longitude: point.lon)), accuracy: accuracy)
+        }
+        #expect(place(30, 5) == .inside)
+        #expect(place(38, 5) == .edgeInside)
+        #expect(place(43, 1) == .edgeOutside)  // 43 − max(1, 5) = 38: not confidently outside
+        #expect(place(46, 1) == .outside)
+        #expect(place(66, 25) == .outside)
+        #expect(place(66, 26) == nil)
+        #expect(place(66, nil) == nil)
+        #expect(place(66, -1) == nil)
+    }
+
+    @Test func alertNowMakesTheBackupDueAndRenewsAfterwards() throws {
+        var loss = AnchorGPSLoss()
+        loss.alertNow(at: 5)
+        #expect(loss.request == nil)
+        loss.arm(at: 0)
+        loss.recordFix(at: 10, assessment: .withinOrUncertain)
+        loss.alertNow(at: 20)
+        #expect(loss.request?.deadline == 20)
+        loss.recordFix(at: 21, assessment: .withinOrUncertain)
+        #expect(loss.request?.deadline == 171)
     }
 
     @Test func confidentlyInsideFixAfterGPSLossResetsEvidence() throws {

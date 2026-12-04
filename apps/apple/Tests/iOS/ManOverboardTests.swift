@@ -41,10 +41,26 @@ final class ManOverboardTests: XCTestCase {
             id: id, latitude: point.lat, longitude: point.lon, markedAt: date, positionAt: date, positionAge: 0)
     }
 
-    private func position(speed: Double?, course: Double?) -> ManOverboard.Position {
+    private func position(speed: Double?, course: Double?, courseAccuracy: Double? = 5) -> ManOverboard.Position {
         let at = Date(timeIntervalSince1970: 1_010)
         return ManOverboard.Position(
-            latitude: origin.lat, longitude: origin.lon, at: at, speed: speed, course: course, receivedAt: at)
+            latitude: origin.lat, longitude: origin.lon, at: at, speed: speed, course: course,
+            courseAccuracy: courseAccuracy, receivedAt: at)
+    }
+
+    /// A fix measured `offset` s from `now` (on both clocks), as if delivered at once.
+    private func fix(
+        _ offset: TimeInterval, from now: (date: Date, uptime: TimeInterval), lat: Double? = nil,
+        accuracy: Double? = nil
+    ) -> ManOverboard.Position {
+        let at = now.date.addingTimeInterval(offset)
+        return ManOverboard.Position(
+            latitude: lat ?? origin.lat, longitude: origin.lon, at: at, accuracy: accuracy, receivedAt: at,
+            receivedUptime: now.uptime + offset)
+    }
+
+    private func now() -> (date: Date, uptime: TimeInterval) {
+        (Date(), ProcessInfo.processInfo.systemUptime)
     }
 
     private func freshFix() -> ManOverboard.Position {
@@ -66,6 +82,10 @@ final class ManOverboardTests: XCTestCase {
         let target = mark(at: (225, 150))
         let fixes = [
             position(speed: 0.4, course: 90), position(speed: 3, course: nil), position(speed: nil, course: 90),
+            // Review regression: moving slowly with a course uncertain by 90°, or of
+            // unknown accuracy, the arrow must not turn with that course.
+            position(speed: 0.6, course: 90, courseAccuracy: 90), position(speed: 3, course: 90, courseAccuracy: nil),
+            position(speed: 3, course: 90, courseAccuracy: -1),
         ]
         for fix in fixes {
             let guidance = ManOverboard.guidance(from: fix, to: target)
@@ -89,7 +109,9 @@ final class ManOverboardTests: XCTestCase {
         let marked = ManOverboard.makeMark(from: late, markedAt: now, uptime: 102)
         XCTAssertEqual(marked.positionAge, 32, accuracy: 0.001)
         XCTAssertTrue(marked.isFromStalePosition)
-        XCTAssertEqual(ManOverboardNotes.markQuality(marked), "Marked from a position 32 s old")
+        XCTAssertTrue(marked.isApproximatePin)
+        XCTAssertEqual(
+            ManOverboardNotes.markQuality(marked), "Approximate mark — position from 32 s before MOB was pressed")
     }
 
     func testAgeAdvancesOnTheMonotonicClockNotTheWallClock() {
@@ -108,7 +130,109 @@ final class ManOverboardTests: XCTestCase {
         guard case .marked(let marked) = manOverboard.press() else { return XCTFail("did not mark") }
         XCTAssertGreaterThanOrEqual(marked.positionAge, 40)
         XCTAssertNil(manOverboard.guidance(), "no guidance from a stale fix")
-        XCTAssertTrue(ManOverboardNotes.markQuality(marked)?.hasPrefix("Marked from a position 4") == true)
+        XCTAssertTrue(
+            ManOverboardNotes.markQuality(marked)?.hasPrefix("Approximate mark — position from 4") == true)
+        manOverboard.stopOwnUpdates()
+    }
+
+    // MARK: Where the pin goes (review finding 1)
+
+    /// A 90 s old fix at 10 m/s is ~900 m behind: the press pins it at once as an
+    /// approximate mark, a fix measured 60 s after the press (where the boat went next)
+    /// never moves it, and a fix from 3 s after the press does, as an exact mark.
+    func testAStalePinMovesOnlyToAFixFromTheMomentOfThePress() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        manOverboard.update(fix(-90, from: start, lat: 9.99))
+        guard case .marked(let pinned) = manOverboard.press(at: start.date) else { return XCTFail("did not mark") }
+        XCTAssertTrue(pinned.isApproximatePin)
+        XCTAssertEqual(pinned.positionOffset, -90, accuracy: 0.5)
+
+        manOverboard.update(fix(60, from: start, lat: 10.01))
+        var current = try XCTUnwrap(manOverboard.mark)
+        XCTAssertEqual(current.latitude, 9.99, "a later boat position never replaces the pin")
+        XCTAssertTrue(current.isApproximatePin)
+
+        manOverboard.update(fix(3, from: start, lat: 10.0, accuracy: 5))
+        current = try XCTUnwrap(manOverboard.mark)
+        XCTAssertEqual(current.latitude, 10.0)
+        XCTAssertEqual(current.id, pinned.id)
+        XCTAssertEqual(current.markedAt, start.date)
+        XCTAssertFalse(current.isApproximatePin)
+        XCTAssertEqual(ManOverboardNotes.markQuality(current), "Position from 3 s after MOB was pressed")
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// The report's fallback case: a cached fix resolves a waiting press, and the first
+    /// fresh fix, measured 60 s after the press, must not move the pin ~600 m ahead or
+    /// drop the approximate label.
+    func testAFallbackPinIsNotMovedToTheBoatsLaterPosition() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        XCTAssertEqual(manOverboard.press(at: start.date), .awaitingFix)
+        manOverboard.lastKnownPosition = { self.fix(-30, from: start, lat: 9.99, accuracy: 20) }
+        XCTAssertTrue(manOverboard.resolveAwaitingWithLastKnown())
+        manOverboard.update(fix(60, from: start, lat: 10.01, accuracy: 5))
+        let pin = try XCTUnwrap(manOverboard.mark)
+        XCTAssertEqual(pin.latitude, 9.99)
+        XCTAssertEqual(pin.isApproximate, true)
+        XCTAssertEqual(
+            ManOverboardNotes.markQuality(pin), "Approximate mark — position from 30 s before MOB was pressed")
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// A waiting press whose first fix is measured a minute later is pinned there, but
+    /// shown as approximate, with the offset.
+    func testALateFirstFixIsAnApproximatePin() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        XCTAssertEqual(manOverboard.press(at: start.date), .awaitingFix)
+        manOverboard.update(fix(60, from: start))
+        let pin = try XCTUnwrap(manOverboard.mark)
+        XCTAssertTrue(pin.isApproximatePin)
+        XCTAssertNil(pin.isApproximate, "a real fix, not a cached one")
+        XCTAssertEqual(
+            ManOverboardNotes.markQuality(pin), "Approximate mark — position from 1 min after MOB was pressed")
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// The freshest good fix wins: a recent cached fix over an older session fix, and a
+    /// poor-accuracy pin is approximate until a good fix from the press replaces it.
+    func testThePressUsesTheFixNearestThePressAndFlagsPoorAccuracy() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        manOverboard.update(fix(-60, from: start, lat: 9.99))
+        manOverboard.lastKnownPosition = { self.fix(-2, from: start, lat: 10.002, accuracy: 40) }
+        guard case .marked(let pinned) = manOverboard.press(at: start.date) else { return XCTFail("did not mark") }
+        XCTAssertEqual(pinned.latitude, 10.002)
+        XCTAssertTrue(pinned.isApproximatePin)
+        XCTAssertEqual(ManOverboardNotes.markQuality(pinned), "Approximate mark — position from 2 s before MOB was pressed")
+
+        manOverboard.update(fix(4, from: start, lat: 10.0, accuracy: 4))
+        let refined = try XCTUnwrap(manOverboard.mark)
+        XCTAssertEqual(refined.latitude, 10.0)
+        XCTAssertFalse(refined.isApproximatePin)
+        XCTAssertNil(refined.isApproximate)
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// A position older than `fallbackMaxAge` does not pin the press: it waits for a fix.
+    func testAVeryOldPositionDoesNotPinThePress() {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        manOverboard.update(fix(-600, from: start))
+        XCTAssertEqual(manOverboard.press(at: start.date), .awaitingFix)
+        manOverboard.stopOwnUpdates()
+    }
+
+    func testMobEventFieldsKeepPositionTimeDistinctFromThePress() {
+        let start = now()
+        let pin = ManOverboard.makeMark(
+            from: fix(-45, from: start, accuracy: 12), markedAt: start.date, uptime: start.uptime)
+        XCTAssertEqual(pin.positionOffset, -45, accuracy: 0.001)
+        XCTAssertEqual(pin.positionAge, 45, accuracy: 0.001)
+        XCTAssertEqual(pin.positionAccuracy, 12)
+        XCTAssertTrue(pin.isApproximatePin)
     }
 
     // MARK: Marking without a session
@@ -150,8 +274,10 @@ final class ManOverboardTests: XCTestCase {
         let marked = try XCTUnwrap(manOverboard.mark)
         XCTAssertEqual(marked.latitude, 10.001)
         XCTAssertEqual(marked.isApproximate, true)
-        XCTAssertGreaterThanOrEqual(marked.positionAge, 60)
-        XCTAssertEqual(ManOverboardNotes.markQuality(marked), "Approximate mark — 1 min old")
+        // Its age at the press, not at the fallback.
+        XCTAssertEqual(marked.positionAge, 60, accuracy: 1)
+        XCTAssertEqual(
+            ManOverboardNotes.markQuality(marked), "Approximate mark — position from 1 min before MOB was pressed")
         XCTAssertNil(manOverboard.awaitingFixSince)
         manOverboard.stopOwnUpdates()
     }
@@ -632,7 +758,7 @@ final class ManOverboardTests: XCTestCase {
         let guided = activityState().withManOverboard(
             isActive: true, guidance: guidance, fixAt: fixAt, mark: stale, locationIssue: nil, display: display)
         XCTAssertEqual(SessionActivityController.staleDate(for: guided), fixAt.addingTimeInterval(10))
-        XCTAssertEqual(guided.manOverboardNote, "Marked from a position 32 s old")
+        XCTAssertEqual(guided.manOverboardNote, "Approximate mark — position from 32 s before MOB was pressed")
         XCTAssertNil(SessionActivityController.staleDate(for: activityState()))
 
         let final = SessionActivityController.finalState(guided)

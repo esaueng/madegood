@@ -38,7 +38,8 @@ struct AnchorAlarmView: View {
                     Section {
                         AnchorSwingGauge(
                             distance: reading?.distance, accuracy: position?.accuracy,
-                            isUsable: position?.isUsable == true, isDragging: anchorWatch.isAlarming,
+                            placement: anchorWatch.placement,
+                            isDragging: anchorWatch.isAlarming || anchorWatch.isDriftConfirmed,
                             radius: watch.radius, distanceText: length(reading?.distance, unit: unit),
                             radiusText: length(watch.radius, unit: unit))
                         LabeledContent("Bearing to anchor", value: bearing(reading?.bearing))
@@ -116,7 +117,7 @@ struct AnchorAlarmView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("The alarm uses location while armed, including with the screen locked.")
                             Text(
-                                "If iOS suspends the app during automatic cancellation, an alarm may be silenced just as it starts ringing."
+                                "If iOS suspends the app during automatic cancellation, an alarm may stop just as it starts ringing. The app then sounds it again."
                             )
                         }
                     }
@@ -172,14 +173,15 @@ struct AnchorAlarmView: View {
     }
 
     private func status(position: AnchorWatch.Position?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let dragging = anchorWatch.isAlarming || anchorWatch.isDriftConfirmed
+        return VStack(alignment: .leading, spacing: 8) {
             Label {
-                Text(anchorWatch.isAlarming ? "Anchor dragging" : anchorWatch.watch == nil ? "Alarm off" : "Armed")
+                Text(dragging ? "Anchor dragging" : anchorWatch.watch == nil ? "Alarm off" : "Armed")
                     .font(.headline)
                     .accessibilityIdentifier("anchor.status")
             } icon: {
-                Image(systemName: anchorWatch.isAlarming ? "exclamationmark.triangle.fill" : "scope")
-                    .foregroundStyle(anchorWatch.isAlarming ? Color.red : Color.accentColor)
+                Image(systemName: dragging ? "exclamationmark.triangle.fill" : "scope")
+                    .foregroundStyle(dragging ? Color.red : Color.accentColor)
             }
             if anchorWatch.alarmPermissionDenied {
                 Text("Allow Alarms in Settings to hear the drift alert.")
@@ -196,6 +198,9 @@ struct AnchorAlarmView: View {
                     anchorWatch.watch == nil
                         ? "Waiting for an accurate GPS fix."
                         : "GPS is unavailable or too weak to confirm drift.")
+            } else if !dragging, anchorWatch.placement == .edgeOutside {
+                Text("GPS can’t confirm the boat is inside the circle. The GPS backup alarm sounds if this lasts.")
+                    .accessibilityIdentifier("anchor.uncertain")
             }
         }
         .font(.subheadline)
@@ -217,36 +222,42 @@ struct AnchorAlarmView: View {
 }
 
 /// The distance to the anchor, large, over how much of the swing circle it uses. The bar
-/// follows what the alarm can know: full and red while the drift alarm sounds, empty while
-/// the GPS is too weak to tell, and otherwise placed with the fix's accuracy margin (red
-/// only when even the near edge of the fix is outside, coral when its far edge reaches 80 %
-/// of the radius). It never decides anything; the drift alarm does, in AnchorWatch.
+/// shows the alarm's own placement of the current fix (`AnchorWatch.placement`), so it
+/// never disagrees with the alarm: full and red while drift is confirmed, empty while the
+/// GPS is too weak to tell, red when the alarm counts the fix confidently outside, coral
+/// when the fix's accuracy crosses the radius or reaches 80 % of it, and otherwise placed
+/// by distance. It never decides anything; the drift alarm does, in AnchorWatch.
 struct AnchorSwingGauge: View {
     let distance: Double?
     let accuracy: Double?
-    let isUsable: Bool
+    let placement: AnchorAlarm.Placement?
     let isDragging: Bool
     let radius: Double
     let distanceText: String
     let radiusText: String
 
     enum Zone {
-        case unknown, inside, nearEdge, outside, dragging
+        case unknown, inside, nearEdge, possiblyOutside, outside, dragging
     }
 
     static func zone(
-        distance: Double?, accuracy: Double?, isUsable: Bool, isDragging: Bool, radius: Double
+        placement: AnchorAlarm.Placement?, distance: Double?, accuracy: Double?, isDragging: Bool, radius: Double
     ) -> Zone {
         if isDragging { return .dragging }
-        guard isUsable, let distance, let accuracy, radius > 0 else { return .unknown }
-        if distance - accuracy > radius { return .outside }
-        if distance + accuracy >= radius * 0.8 { return .nearEdge }
-        return .inside
+        guard let placement, radius > 0 else { return .unknown }
+        switch placement {
+        case .outside: return .outside
+        case .edgeOutside: return .possiblyOutside
+        case .edgeInside: return .nearEdge
+        case .inside:
+            if let distance, let accuracy, distance + accuracy >= radius * 0.8 { return .nearEdge }
+            return .inside
+        }
     }
 
     var body: some View {
         let zone = Self.zone(
-            distance: distance, accuracy: accuracy, isUsable: isUsable, isDragging: isDragging, radius: radius)
+            placement: placement, distance: distance, accuracy: accuracy, isDragging: isDragging, radius: radius)
         let share = distance.map { radius > 0 ? $0 / radius : 0 } ?? 0
         let (fill, tint, note, spoken): (Double, Color, String, String) =
             switch zone {
@@ -254,6 +265,11 @@ struct AnchorSwingGauge: View {
             case .unknown:
                 (0, .clear, "GPS too weak to place the boat in the circle", "GPS too weak to place the boat")
             case .outside: (1, .red, "Outside the \(radiusText) swing radius", "outside the swing circle")
+            case .possiblyOutside:
+                (
+                    min(1, share), Theme.coral, "Possibly outside the \(radiusText) swing radius",
+                    "possibly outside the swing circle"
+                )
             case .nearEdge:
                 (
                     share, Theme.coral, "Near the edge of the \(radiusText) swing radius",

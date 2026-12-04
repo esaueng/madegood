@@ -49,6 +49,12 @@ final class AnchorWatch: NSObject {
         }
     }
 
+    /// The alarm's placement of one fix it assessed.
+    private struct Assessed {
+        let placement: AnchorAlarm.Placement
+        let measuredAt: ContinuousClock.Instant
+    }
+
     private static let storageKey = "anchorWatch.configuration"
     // Keep the original stable ID for upgrades. A second slot lets a clock
     // correction install a replacement before cancelling the old alarm.
@@ -75,6 +81,21 @@ final class AnchorWatch: NSObject {
 
     private(set) var watch: AnchorAlarm?
     private(set) var position: Position?
+    private var assessed: Assessed?
+
+    /// Where the alarm placed the current position, for the swing gauge: nil unless the
+    /// alarm assessed this very fix and it is still fresh and usable. The gauge shows
+    /// this and never classifies a fix itself.
+    var placement: AnchorAlarm.Placement? {
+        guard let position, position.isUsable, let assessed, assessed.measuredAt == position.measuredAt else {
+            return nil
+        }
+        return assessed.placement
+    }
+
+    /// Drift confirmed and not yet cleared by a confidently inside fix, whether or not
+    /// the alarm is sounding (a Stop snoozes it, it does not clear drift).
+    var isDriftConfirmed: Bool { watch?.isDrifting == true }
     private(set) var locationBlocked = false
     private(set) var alarmPermissionDenied = false
     private(set) var alarmError = false
@@ -262,6 +283,7 @@ final class AnchorWatch: NSObject {
         driftRevision += 1
         saved = nil
         watch = nil
+        assessed = nil
         alarmError = false
         persist()
         reconcileSound()
@@ -328,6 +350,9 @@ final class AnchorWatch: NSObject {
         guard let assessment = watch?.assess(
             GPSFix(t: seconds, latitude: point.latitude, longitude: point.longitude, horizontalAccuracy: accuracy)
         ) else { return }
+        assessed =
+            assessment == .unusable
+            ? nil : watch?.placement(at: point, accuracy: accuracy).map { Assessed(placement: $0, measuredAt: measuredAt) }
         let confirmedOutside = watch?.isDrifting == true
         if wasDrifting != confirmedOutside {
             let cancelSnooze = !confirmedOutside && saved?.snooze != nil
@@ -388,7 +413,7 @@ final class AnchorWatch: NSObject {
             guard scheduleTask == nil else { return }
 
             if !wantsDriftAlarm {
-                try cancelDriftPending(in: snapshot)
+                if try cancelDriftPending(in: snapshot) { soundDriftAgain() }
                 return
             }
             if driftSounding { return }
@@ -400,14 +425,14 @@ final class AnchorWatch: NSObject {
                 return remaining <= 0 ? (-1...1.5).contains(fixedRemaining) : abs(fixedRemaining - remaining) <= 1
             }) {
                 alarmError = false
-                try cancelDriftPending(in: snapshot, keeping: current.key)
+                if try cancelDriftPending(in: snapshot, keeping: current.key) { soundDriftAgain() }
             } else if let next = Self.soundSlots.first(where: { snapshot.pending[$0] == nil }) {
                 let delay = remaining.map { max(1, $0) } ?? 2
                 scheduleDriftAlarm(id: next, deadline: now.wallTime.addingTimeInterval(delay))
             } else {
                 // Keep the earlier fallback while freeing a slot. Imminent
                 // pending alarms will fire on their own and are left alone.
-                try cancelDriftPending(in: snapshot, keeping: snapshot.earliestPending?.key)
+                if try cancelDriftPending(in: snapshot, keeping: snapshot.earliestPending?.key) { soundDriftAgain() }
                 retryDriftReconciliation()
             }
         } catch {
@@ -416,11 +441,27 @@ final class AnchorWatch: NSObject {
         }
     }
 
-    private func cancelDriftPending(in snapshot: AnchorSystemAlarms.Snapshot, keeping id: UUID? = nil) throws {
+    /// Returns whether a cancel may have silenced an alarm that had started ringing
+    /// (`AnchorCancelResult.cancelledLate`).
+    private func cancelDriftPending(in snapshot: AnchorSystemAlarms.Snapshot, keeping id: UUID? = nil) throws -> Bool {
+        var late = false
         for (other, deadline) in snapshot.pending where other != id {
             guard canCancelPendingAnchorAlarm(deadline: deadline, now: clock().wallTime) else { continue }
-            _ = try system.cancelPending(other)
+            if try system.cancelPending(other) == .cancelledLate { late = true }
         }
+        return late
+    }
+
+    /// After a cancel that may have silenced a drift alarm as it started ringing, sound
+    /// it again while the watch is armed: the user stops a drift alarm, the app never
+    /// silences one without a word.
+    private func soundDriftAgain() {
+        guard watch != nil else { return }
+        driftRevision += 1
+        saved?.snooze = nil
+        saved?.alertPending = true
+        persist()
+        Task { [weak self] in self?.reconcileSound() }
     }
 
     private func scheduleDriftAlarm(id: UUID, deadline: Date) {

@@ -25,7 +25,8 @@ analysis from the raw recording.
 | Paddling 1 km splits | no | yes (replay) | no |
 | Paddling 100-stroke intervals | no | yes (replay, from the raw recording) | no |
 | Sailing wind axis, VMG, tacks and gybes | yes | yes | yes |
-| Motorboat trip log, engine time, fuel estimate | yes | yes | no (the website shows the distance) |
+| Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the website shows the distance) |
+| Motorboat log total | iPhone only (it needs the iPhone's library) | yes | no |
 
 The website shows what the summary stores, plus the track (map, speed and heart-rate
 charts). Units are converted for display only. In the apps they are set per sport and
@@ -622,18 +623,33 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
   ("Log to date"), the trip plus every saved motorboat session whose recording started
   before it. Order uses the original recording start, so trimming never changes it.
 - **Engine time:** moving time made of intervals whose mean Doppler speed (the mean of
-  the two fixes' speeds, or the one known) is at least 1.0 m/s (about 1.9 kn). It follows
-  the same pauses, auto-pause roll-backs and GPS gaps as moving time, so it never
-  exceeds it. It is not stored in the session summary.
+  the two fixes' trusted speeds, or the one known) is at least 1.0 m/s (about 1.9 kn).
+  It follows the same pauses, auto-pause roll-backs and GPS gaps as moving time, so it
+  never exceeds it. It is not stored in the session summary.
 - **Trailer and road legs** are not detected automatically. A speed limit like paddling's
   "Transport" cannot tell a trailer at 20 m/s (39 kn) from a fast RIB, and a false
   detection would erase the run and everything after it until the boat next stopped.
   Pausing during the drive, or trimming it afterwards, leaves it out of the trip,
   engine time, fuel and the max speeds.
-- **Fuel (estimate):** `burn under way × engine time + idle burn × (moving time −
-  engine time)`, from rates the user enters in litres or US gallons per hour (stored as
-  L/h; idle defaults to 0). Without an under-way rate there is no estimate. It is always
-  labeled an estimate: actual burn depends on load, trim and sea state.
+- **Time without speed:** moving time made of intervals with no trusted Doppler speed at
+  either fix: the reading is missing, or less accurate than the 2 m/s limit in "GPS
+  cleaning". The engine cannot tell running from idling there, so it is neither engine
+  time nor idle time. It follows the same pauses, roll-backs and GPS gaps. A bridged gap
+  has a trusted under-way speed at both ends, so it is always engine time.
+- **Fuel (estimate):** `(burn under way × (engine time + time without speed) + idle burn
+  × (moving time − engine time − time without speed)) / 3600`, with times in seconds
+  and rates in litres per hour, giving litres. Time without speed is charged at the
+  under-way rate (the higher one) so that an estimate that cannot tell does not run
+  short; the screens say how much time that was. Users enter rates in litres or US
+  gallons per hour (1 US gal = 3.785411784 L); they are stored as L/h, and the estimate
+  is converted to the user's unit for display only. Idle defaults to 0. Without an
+  under-way rate there is no estimate. It is always labeled an estimate.
+- **Known limits of the fuel estimate:** it has two rates, not a curve, so drifting with
+  the engine off at 1 m/s or more counts as under way, and running tied up counts as
+  idle (or nothing, if auto-pause removed that time). Session detail applies today's
+  rates to a saved trip, so changing a rate changes old estimates. Time the engine
+  leaves out (a GPS gap that is not bridged, fixes the GPS filter rejected) is not
+  moving time and burns nothing in the estimate.
 
 ## Windsurf speed categories
 
@@ -735,29 +751,46 @@ from the most recent position to the selected anchor point. Bearing is omitted a
 the anchor itself. The swing radius is stored in metres and displayed in metres or
 feet according to the motorboat distance setting. The circle is not for navigation.
 
-A fix is confidently outside when its distance minus horizontal accuracy exceeds
-the radius, using at least 5 m of accuracy for that comparison. With good GPS
-(reported accuracy of 5 m or better), drift confirmation requires fixes more than
-5 m beyond the selected swing radius. Drift is confirmed after three distinct
-confidently outside fixes, regardless of how far apart they arrive. A confidently
-inside fix (distance plus reported accuracy below the radius) resets the count
-and clears the confirmed drift state.
-A fix whose accuracy circle touches or crosses the boundary leaves the count
-unchanged. Fixes with unknown accuracy, accuracy worse than 25 m, or locations
-older than 15 s do not enter the calculation. These readings are live only and do
-not change the session summary or track format.
+Each usable fix is placed against the swing radius using its horizontal accuracy:
+
+| Placement | Rule | Effect |
+|---|---|---|
+| Inside | distance + accuracy < radius | Clears the outside count and confirmed drift; renews the GPS backup |
+| Edge, within | the accuracy circle crosses the radius, distance ≤ radius | Leaves the count unchanged; renews the GPS backup |
+| Edge, beyond | the accuracy circle crosses the radius, distance > radius, not confidently outside | Leaves the count unchanged; does not renew the GPS backup |
+| Outside | distance − max(accuracy, 5 m) > radius | Counts toward drift; does not renew the GPS backup |
+
+With good GPS (reported accuracy of 5 m or better), confident outside therefore needs
+fixes more than 5 m beyond the selected swing radius. Drift is confirmed after three
+distinct confidently outside fixes, each arriving no more than 60 s after the previous
+confidently outside fix; a longer gap starts the count again from that fix, so three
+fixes minutes apart do not confirm drift on stale evidence. A confidently inside fix
+resets the count and clears the confirmed drift state. Fixes with unknown accuracy,
+accuracy worse than 25 m, or locations older than 15 s do not enter the calculation.
+These readings are live only and do not change the session summary or track format.
+
+The swing gauge on the Anchor Alarm screen shows the alarm's own placement of the
+current fix, never a classification of its own: red "outside" only when the alarm
+counts the fix confidently outside, "possibly outside" for an edge fix beyond the
+radius, near the edge for an edge fix within it or an inside fix whose accuracy reaches
+80 % of the radius, and "dragging" while drift is confirmed, including during a snooze.
 
 The iPhone schedules a GPS backup alarm for 120 s after arming. Only usable fixes
-that are confidently inside or overlap the swing circle before drift is confirmed
-can renew it. After drift is confirmed, an overlapping fix preserves the GPS
-fallback deadline. After the first eligible fix, renewals are coalesced to one
-per 30 s of fix time. Each renewal sets a deadline 150 s after its fix, giving
-the latest eligible fix at least 120 s and up to 150 s before the backup is due.
-The app installs the replacement before cancelling the previous scheduled alarm.
-Alarm changes and a once-per-minute foreground check restore missing coverage. An alarm that disappears before it
-has been observed ringing is restored at its original deadline, or as soon as
-AlarmKit can schedule it if overdue. Significant clock changes and foreground
-checks reconcile both fixed system alarms against saved monotonic deadlines.
+that place the boat inside the swing circle or on its edge within the radius, before
+drift is confirmed, can renew it. So a boat whose fixes keep straddling the boundary
+beyond the radius (for example 50 m ±20 m from a 40 m circle, or 43 m ±1 m) gets the
+GPS backup alarm within 150 s even though drift is never confirmed, and so does a boat
+whose fixes are all worse than 25 m (in a cabin). The backup alarm says "Check anchor and
+GPS", distinct from "Anchor dragging". After drift is confirmed, no fix renews the GPS
+fallback deadline until a confidently inside fix clears drift. After the first eligible
+fix, renewals are coalesced to one per 30 s of fix time. Each renewal sets a deadline
+150 s after its fix, giving the latest eligible fix at least 120 s and up to 150 s before
+the backup is due. The app installs the replacement before cancelling the previous
+scheduled alarm. Alarm changes and a once-per-minute foreground check restore missing
+coverage. An alarm that disappears before it has been observed ringing is restored at
+its original deadline, or as soon as AlarmKit can schedule it if overdue. Significant
+clock changes and foreground checks reconcile both fixed system alarms against saved
+monotonic deadlines.
 
 Use Stop on the system alarm or in the Anchor Alarm screen. Stopping the current
 GPS backup snoozes it for 120 s. The next eligible fix can renew it immediately.
@@ -767,9 +800,48 @@ drift is still confirmed. A confidently inside fix clears the scheduled drift
 re-alert when it can still be safely cancelled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
-AlarmKit reads state and cancels in separate calls. If iOS suspends the app beyond
-that margin between the calls, an automatic cancel can remove an alarm that has
-just started ringing.
+AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
+The app times the two calls on the monotonic clock: if the cancel finished within a
+second of the alarm's due time or later (iOS suspended the app between the calls), the
+alarm may have started ringing, so the app sounds it again at once (the GPS backup due
+in 1 s, or the drift alarm) while the anchor watch is armed. Stop then works as above.
+
+Known limits:
+
+- Delivery with the iPhone locked, suspended or force-quit for hours, and the battery
+  cost, are not yet verified on a physical device
+  ([#112](https://github.com/esaueng/madegood/issues/112)). Re-sounding after a late
+  cancel only happens when iOS runs the app again after the cancel.
+- The anchor point is the selected map point or a single fix; its own error is not
+  known to the alarm. A centre set from a fix 8 m off moves every distance by up to 8 m.
+- Three confidently outside fixes can be correlated GPS error (multipath near a quay),
+  and the 5 m margin and three-fix count are not yet calibrated against measured false
+  alarms.
+
+## Man overboard
+
+A press marks the pin from the position measured nearest the press in time, from the
+latest position this device has (a recording's accepted fixes or the MOB screens' own
+location updates) and CoreLocation's cached fix, if it is at most 120 s old and its
+reported accuracy, when known, is 50 m or better. Times compare on the monotonic clock.
+With no such position, the press waits for the first fix, and after 15 s falls back to a
+cached fix that recent and accurate.
+
+The pin is exact when its fix was measured within 10 s of the press, either side, with
+an accuracy of 25 m or better (or unknown, for a recording's filtered fixes). Otherwise
+it is **approximate**: the screens, the Live Activity and the watch say so, with how long
+before or after the press the fix was measured, and a cached fix never takes the
+guidance target from a mark made from a real fix. For 30 s after the press, a later fix
+can replace an approximate pin only when it was measured no more than 10 s after the
+press and either is an exact pin or was measured nearer the press than the current pin:
+the pin moves toward the moment of the press, never to where the boat went afterwards.
+
+Guidance needs a fix at most 10 s old. Distance is great-circle and the bearing initial
+true. The arrow turns with the course over ground only at 0.5 m/s or faster with a
+course accuracy of 30° or better; otherwise it points from true north. A recording's
+`mob` event stores the pin, its age at the press (`positionAge`), the signed offset of its
+fix from the press (`positionOffset`, s), its accuracy (`hacc`, m) and whether it is
+approximate. A press still waiting for a fix stores no position.
 
 ## Session summary
 
