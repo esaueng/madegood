@@ -670,7 +670,9 @@ public struct SessionEngine: LiveAnalyzer {
                 // Bridged gaps are left out here: paddling splits and planing need observed steps.
                 if interval.observed { movementIntervals?.append(movement) }
                 rememberStep(
-                    Step(start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay, observed: interval.observed))
+                    Step(
+                        start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay,
+                        observed: interval.observed))
             }
             guard config.enabled else { return }
             // A fix without a trusted speed breaks the hold, as a gap does.
@@ -725,7 +727,9 @@ public struct SessionEngine: LiveAnalyzer {
         case .autoPaused:
             if dt > 0 {
                 rememberStep(
-                    Step(start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay, observed: interval.observed))
+                    Step(
+                        start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay,
+                        observed: interval.observed))
             }
             if let rhythmStart = rhythmSince(at: t) {
                 resumeOnRhythm(from: rhythmStart, at: t)
@@ -784,16 +788,20 @@ public struct SessionEngine: LiveAnalyzer {
     private mutating func resumeOnRhythm(from rhythmStart: Double, at t: Double) {
         let floor = max(autoPausedSince ?? -.infinity, lapStart.since)
         var since = max(rhythmStart, floor)
+        // An unbridged gap leaves no step: start at the first fix after it, this one when
+        // no step ends after `since`.
+        var observedSince = false
         for step in recentSteps where step.end > since {
-            // An unbridged gap leaves no step: start at the first fix after it.
             if step.start > since { since = step.start }
             if step.observed {
                 if step.start >= floor { since = min(since, step.start) }
+                observedSince = true
                 break
             }
             // A bridged gap: start at its end.
             since = step.end
         }
+        if !observedSince { since = max(since, t) }
         if let fast, fast.since < since, fast.since >= floor { since = fast.since }
         var credited: [MovementInterval] = []
         for step in recentSteps where step.start >= since {
