@@ -342,12 +342,14 @@ private struct CountdownTimerPage: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                .frame(maxWidth: 130, maxHeight: 130)
+                // Small enough to leave the buttons their full height.
+                .frame(maxWidth: 110, maxHeight: 110)
+                // Tapped with wet fingers at the gun: at least 44 pt tall, full width.
                 HStack(spacing: 6) {
                     Button(role: .cancel) {
                         controller.cancelCountdown()
                     } label: {
-                        Image(systemName: "xmark")
+                        Image(systemName: "xmark").countdownButtonLabel()
                     }
                     .accessibilityLabel("Cancel countdown")
                     .accessibilityIdentifier("countdown.cancel")
@@ -356,6 +358,9 @@ private struct CountdownTimerPage: View {
                             controller.sync()
                         } label: {
                             Text("Sync").font(.footnote.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .countdownButtonLabel()
                         }
                         .tint(Theme.brightPetrol)
                         .accessibilityHint("Rounds to the nearest minute")
@@ -364,14 +369,14 @@ private struct CountdownTimerPage: View {
                     Button {
                         controller.startNow()
                     } label: {
-                        Image(systemName: "play.fill")
+                        Image(systemName: "play.fill").countdownButtonLabel()
                     }
                     .tint(.green)
                     .accessibilityLabel("Start now")
                     .accessibilityIdentifier("countdown.startNow")
                 }
                 .buttonStyle(.glass)
-                .controlSize(.small)
+                .controlSize(.regular)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -531,10 +536,13 @@ private struct MetricsPage: View {
     @State private var store = SettingsStore.shared
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = HeroNumber.size
+    @ScaledMetric(relativeTo: .title3) private var rowSize = HeroNumber.rowSize
 
     var body: some View {
         let display = UserSettings.display(for: sport)
         let metrics = recorder.metrics
+        let largeText = dynamicTypeSize.isAccessibilitySize
         // Always-on updates about once a minute, so seconds would just be wrong.
         TimelineView(.periodic(from: startedAt, by: isLuminanceReduced ? 60 : 1)) { context in
             let elapsed = context.date.timeIntervalSince(startedAt)
@@ -543,17 +551,9 @@ private struct MetricsPage: View {
             let content = VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
-                    // The big number's name, unless a pause or lap needs the space.
-                    if let state = metrics?.pauseState, let label = LiveDisplay.pauseLabel(state) {
-                        Text(label).foregroundStyle(.yellow)
-                            .accessibilityIdentifier("pauseBadge")
-                    } else if let lap = LiveDisplay.lapLabel(metrics) {
-                        Text(lap).foregroundStyle(Theme.brightPetrol)
-                            .accessibilityIdentifier("metric.lap")
-                    } else if !dynamicTypeSize.isAccessibilitySize {
-                        // Left out at the largest sizes, where the time needs the line.
-                        Text(hero.title).foregroundStyle(heroColor).accessibilityHidden(true)
-                    }
+                    // The big number's name, unless a pause or lap needs the space. At the
+                    // largest sizes, where the time needs this line, each gets a line below.
+                    if !largeText { statusOrTitle(metrics: metrics, showsTitle: true) }
                     Spacer(minLength: 4)
                     if hero != .time {
                         Text(time).monospacedDigit().foregroundStyle(Theme.Metric.time).layoutPriority(1)
@@ -561,11 +561,18 @@ private struct MetricsPage: View {
                 }
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
+                if largeText {
+                    Group {
+                        heroTitle
+                        statusOrTitle(metrics: metrics, showsTitle: false)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(heroValue(display: display, metrics: metrics, time: time))
-                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
+                        .heroNumber(size: heroSize, rowSize: rowSize)
                         .accessibilityHint(hero.title)
                         .accessibilityIdentifier("metric.\(hero.rawValue)")
                     if hero == .heartRate, let zone { zoneLabel(zone) }
@@ -596,12 +603,30 @@ private struct MetricsPage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // The elapsed time sits top right, where the page dots are.
             .clearOfPageIndicator()
-            // Larger values where the watch has the room, as it has below these rows.
-            ViewThatFits(in: .vertical) {
-                content.environment(\.largeFieldValues, true)
-                content
-            }
+            // Larger values where the watch has the room, as it has below these rows; at
+            // the largest sizes the hero and the first rows fill the page and the rest
+            // scroll.
+            FittingRows(content: content)
         }
+    }
+
+    /// A pause or lap, else (when `showsTitle`) the big number's name.
+    @ViewBuilder
+    private func statusOrTitle(metrics: LiveMetrics?, showsTitle: Bool) -> some View {
+        if let state = metrics?.pauseState, let label = LiveDisplay.pauseLabel(state) {
+            Text(label).foregroundStyle(.yellow)
+                .accessibilityIdentifier("pauseBadge")
+        } else if let lap = LiveDisplay.lapLabel(metrics) {
+            Text(lap).foregroundStyle(Theme.brightPetrol)
+                .accessibilityIdentifier("metric.lap")
+        } else if showsTitle {
+            heroTitle
+        }
+    }
+
+    /// The big number's name in its color.
+    private var heroTitle: some View {
+        Text(hero.title).foregroundStyle(heroColor).accessibilityIdentifier("metric.title")
     }
 
     private var heroColor: Color {
@@ -630,7 +655,11 @@ private struct MetricsPage: View {
     }
 
     private func heroValue(display: LiveDisplay, metrics: LiveMetrics?, time: String) -> String {
-        switch hero {
+        #if DEBUG
+            // A fixed value for UI tests of a value too wide for one line (a long always-on time).
+            if let value = UserDefaults.standard.string(forKey: "uiTestHeroValue") { return value }
+        #endif
+        return switch hero {
         case .speed, .map: display.speed(metrics?.speed)
         case .distance: display.distance(metrics?.distance ?? 0)
         case .time: time
@@ -646,19 +675,20 @@ private struct StrokesPage: View {
     let sport: Sport
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = HeroNumber.size
+    @ScaledMetric(relativeTo: .title3) private var rowSize = HeroNumber.rowSize
 
     var body: some View {
         let display = UserSettings.display(for: sport)
         let metrics = recorder.metrics
         let strokes = recorder.strokes
+        let largeText = dynamicTypeSize.isAccessibilitySize
         TimelineView(.periodic(from: startedAt, by: isLuminanceReduced ? 60 : 1)) { context in
             let elapsed = context.date.timeIntervalSince(startedAt)
             let content = VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
-                    if !dynamicTypeSize.isAccessibilitySize {
-                        Text("Stroke rate").foregroundStyle(Theme.brightPetrol).accessibilityHidden(true)
-                    }
+                    if !largeText { strokeRateTitle }
                     Spacer(minLength: 4)
                     Text(isLuminanceReduced ? Formatting.duration(elapsed) : Formatting.elapsed(elapsed))
                         .monospacedDigit()
@@ -667,11 +697,13 @@ private struct StrokesPage: View {
                 }
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
+                // At the largest sizes the title takes a line of its own.
+                if largeText {
+                    strokeRateTitle.font(.footnote.weight(.medium)).lineLimit(1)
+                }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(strokes?.strokeRate.map { "\(Int($0.rounded()))" } ?? "–")
-                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
+                        .heroNumber(size: heroSize, rowSize: rowSize)
                     Text("spm").font(.footnote).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
@@ -694,10 +726,63 @@ private struct StrokesPage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .clearOfPageIndicator()
-            ViewThatFits(in: .vertical) {
-                content.environment(\.largeFieldValues, true)
-                content
-            }
+            FittingRows(content: content)
+        }
+    }
+
+    private var strokeRateTitle: some View {
+        Text("Stroke rate").foregroundStyle(Theme.brightPetrol).accessibilityHidden(true)
+    }
+}
+
+/// The big number at the top of a metrics page. It scales with the text size and never
+/// gets smaller than the rows below it, so it stays the page's hero at the largest sizes.
+private enum HeroNumber {
+    /// Points at the default text size.
+    static let size: CGFloat = 40
+    /// The rows' largest value font (`.title3`) at the default text size, in points
+    /// (approximate: watchOS sizes its text styles by case size).
+    static let rowSize: CGFloat = 20
+}
+
+extension Text {
+    /// The hero number: `size` points, or smaller steps down to a fifth larger than
+    /// `rowSize` to fit the line. A value still too wide there (a long time in always-on,
+    /// "20 h 59 min") wraps between words, and as a last resort shrinks, rather than lose
+    /// its end.
+    fileprivate func heroNumber(size: CGFloat, rowSize: CGFloat) -> some View {
+        let size = max(size, rowSize * 1.6)
+        let floor = rowSize * 1.2
+        return ViewThatFits(in: .horizontal) {
+            heroLine(size)
+            heroLine(max(floor, size * 0.85))
+            heroLine(max(floor, size * 0.72))
+            heroLine(floor)
+            heroFont(floor).lineLimit(2).minimumScaleFactor(0.5)
+        }
+    }
+
+    private func heroLine(_ size: CGFloat) -> some View {
+        heroFont(size).lineLimit(1)
+    }
+
+    private func heroFont(_ size: CGFloat) -> Text {
+        font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+    }
+}
+
+/// A metrics page's rows: with larger values where the watch has the room, as it has
+/// below them; at the regular size where that fits; otherwise (at the largest text sizes)
+/// scrolling, with the hero and the first rows on screen and the rest below.
+private struct FittingRows<Content: View>: View {
+    let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.environment(\.largeFieldValues, true)
+            content
+            ScrollView { content }
+                .accessibilityIdentifier("metrics.scroll")
         }
     }
 }
@@ -746,16 +831,19 @@ private struct SpeedPage: View {
 
 /// The sailing sport page (PLAN §6): VMG large, heading, the wind arrow once the track
 /// gives an estimate, and the maneuver count (docs/metrics.md, "Sailing wind and VMG").
+/// Until there is an estimate, a note in place of VMG says when it comes.
 private struct SailingPage: View {
     let recorder: SessionRecorder
     let sport: Sport
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize = HeroNumber.size * 0.9
+    @ScaledMetric(relativeTo: .title3) private var rowSize = HeroNumber.rowSize
 
     var body: some View {
         let display = UserSettings.display(for: sport)
         let metrics = recorder.metrics
         let sailing = metrics?.sailing.map(SailingReadings.init)
-        VStack(alignment: .leading, spacing: 2) {
+        let content = VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("Sailing")
@@ -772,15 +860,30 @@ private struct SailingPage: View {
                         .opacity(isLuminanceReduced ? 0.6 : 1)
                 }
             }
-            Text(display.vmg(sailing?.vmg))
-                .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-                .accessibilityLabel(sailing?.vmgTitle ?? "VMG")
-                .accessibilityValue(sailing?.vmg == nil ? "Unavailable" : display.vmg(sailing?.vmg))
-                .accessibilityIdentifier("metric.vmg")
+            if sailing?.windFrom == nil {
+                // An empty state rather than a lone dash: VMG needs the wind.
+                Label {
+                    Text("Wind appears after a tack, once both tacks have some time.")
+                } icon: {
+                    Image(systemName: "wind")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 2)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("sailing.empty")
+            } else {
+                Text(display.vmg(sailing?.vmg))
+                    .heroNumber(size: heroSize, rowSize: rowSize)
+                    .accessibilityLabel(sailing?.vmgTitle ?? "VMG")
+                    .accessibilityValue(sailing?.vmg == nil ? "Unavailable" : display.vmg(sailing?.vmg))
+                    .accessibilityIdentifier("metric.vmg")
+            }
             Field(label: "Heading", value: LiveDisplay.course(metrics?.course))
-            Field(label: sailing?.windTitle ?? "Wind axis", value: sailing?.windText ?? "–")
+            if let sailing, sailing.windFrom != nil {
+                Field(label: sailing.windTitle, value: sailing.windText)
+            }
             ForEach(sailing?.maneuverRows ?? [("maneuvers", "Tacks/gybes", 0)], id: \.id) { row in
                 Field(label: row.title, value: "\(row.count)")
             }
@@ -788,11 +891,17 @@ private struct SailingPage: View {
                 Field(label: sailing.angleTitle, value: sailing.angleText)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sailing.content")
         // The wind dial sits top right, where the page dots are.
         .clearOfPageIndicator()
+        // At the largest text sizes the rows scroll below VMG.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -891,7 +1000,7 @@ private struct ControlsPage: View {
                 }
             }
             GridRow {
-                ControlButton(title: "MOB", symbol: "figure.wave", tint: .red, style: .prominent) {
+                ControlButton(title: "MOB", symbol: "figure.wave", tint: Theme.manOverboard, style: .prominent) {
                     SessionController.shared.markManOverboard()
                     showManOverboard()
                 }
@@ -997,7 +1106,9 @@ struct ManOverboardPage: View {
                                 .foregroundStyle(.orange)
                                 .accessibilityIdentifier("mob.markQuality")
                         }
-                        Text(mark.markedAt, style: .relative).font(.footnote).foregroundStyle(.secondary)
+                        Text("Marked \(Formatting.duration(context.date.timeIntervalSince(mark.markedAt))) ago")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("mob.markedAt")
                     }
                     if let newSession {
                         NavigationLink("New session") { newSession() }
@@ -1049,6 +1160,11 @@ struct ManOverboardPage: View {
 }
 
 extension View {
+    /// A countdown button's label: fills its share of the row, and is at least 44 pt tall.
+    fileprivate func countdownButtonLabel() -> some View {
+        frame(maxWidth: .infinity, minHeight: 44)
+    }
+
     /// Keeps the page clear of the vertical page indicator (the dots on the right edge of
     /// a `.verticalPage` TabView). The dots are 6 pt wide and sit 2 pt from the edge on
     /// every watch size, so 10 pt leaves a small gap.

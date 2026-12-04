@@ -18,12 +18,19 @@ final class WatchSailingUITests: XCTestCase {
         goToPage(3, app)
         XCTAssertTrue(element("page.sailing", in: app).waitForExistence(timeout: 10))
         attachScreenshot("1 sailing before an estimate")
+        // Regression check from the design review: before an estimate the page says when
+        // the wind comes, rather than showing a lone dash for VMG.
+        let empty = element("sailing.empty", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertTrue(empty.label.contains("Wind appears after a tack"), "empty state: \(empty.label)")
+        XCTAssertFalse(app.staticTexts["metric.vmg"].exists)
         // Only the axis is known live: both ends, and one maneuver count.
         let wind = app.staticTexts["field.Wind axis"]
         waitFor(wind, label: "(00[0-5]|35[5-9])°/(17[5-9]|18[0-5])°", timeout: 120, app: app)
         let maneuvers = app.staticTexts["field.Tacks/gybes"]
         waitFor(maneuvers, label: "[1-9][0-9]*", timeout: 30, app: app)
         XCTAssertEqual(app.staticTexts["metric.vmg"].label, "VMG")
+        XCTAssertFalse(empty.exists)
         XCTAssertFalse(app.staticTexts["field.Tacks"].exists)
         attachScreenshot("2 sailing with wind")
 

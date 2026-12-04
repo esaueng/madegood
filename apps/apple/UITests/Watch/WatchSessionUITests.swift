@@ -70,6 +70,12 @@ final class WatchSessionUITests: XCTestCase {
         app.buttons["control.mob"].tap()
         XCTAssertTrue(app.staticTexts["mob.distance"].waitForExistence(timeout: 10))
         attachScreenshot("6 man overboard")
+        // Design review: the time since the mark reads as a sentence, not a bare "4sec".
+        let markedAt = app.staticTexts["mob.markedAt"]
+        XCTAssertTrue(markedAt.waitForExistence(timeout: 5))
+        XCTAssertNotNil(
+            markedAt.label.range(of: "^Marked [0-9]+ (s|min) ago$", options: .regularExpression),
+            "marked at: \(markedAt.label)")
         // The MOB page is now page 1, so the controls are page 2.
         goToPage(2, app)
         XCTAssertTrue(app.buttons["control.end"].waitForExistence(timeout: 10))
