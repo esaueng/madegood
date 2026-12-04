@@ -61,10 +61,11 @@ but it still restarts the departure run.
   the mooring. It is dated back to the waking fix, and the detector hands over every
   fix since then so the new leg starts where the boat started moving. Without a
   confirmation within 300 s of the wake, the detector goes back to Moored. If the boat
-  is still making way, it wakes again from the current fix, measured from the same
-  mooring. If the boat has stopped and is now clearly more than 75 m from the old
-  mooring, as after a dragged anchor or a move to another berth, the mooring restarts
-  at its new position.
+  is clearly more than 75 m from the mooring and still moving (0.5 m/s or more), it
+  wakes again from the current fix, measured from the same mooring. If the boat has
+  stopped, or the fix has no Doppler speed, and it is now clearly more than 75 m from
+  the old mooring, as after a dragged anchor or a move to another berth, the mooring
+  restarts at its new position.
 - **Under way.** A fix below 0.5 m/s starts a stop where it was taken. A fix at or
   above 1.0 m/s, or one clearly more than 100 m from where the stop started, cancels it.
   A stop that lasts 600 s is an arrival, dated back to the stop's first fix. The mean

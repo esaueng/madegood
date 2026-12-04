@@ -301,6 +301,31 @@ import Testing
         #expect(departure?.at == 301)
     }
 
+    /// Re-check of #217: a boat still moving below `underwayAbove` at the wake timeout
+    /// keeps the original mooring, so the departure that follows is still confirmed.
+    @Test func aSlowlyMovingBoatAtTheTimeoutKeepsTheMooring() throws {
+        var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
+        #expect(detector.ingest(fix(0, east: 80, speed: nil)) == nil)
+        #expect(detector.phase == .departing)
+        #expect(detector.ingest(fix(25, east: 120, speed: 0.7)) == nil)
+        #expect(detector.ingest(fix(50, east: 140, speed: 0.7)) == nil)
+        for t in stride(from: 75.0, through: 300, by: 25) {
+            #expect(detector.ingest(fix(t, east: 158, speed: 0.7)) == nil)
+        }
+        #expect(detector.phase == .departing)
+        let mooring = try #require(detector.mooring)
+        #expect(distance(from: mooring, toEast: 0, north: 0) < 1)
+        var departure: (confirmedAt: Double, at: Double)?
+        for t in stride(from: 301.0, through: 400, by: 1) {
+            if case .departed(let at, _) = detector.ingest(fix(t, east: 158 + 1.2 * (t - 300), speed: 1.2)) {
+                departure = (t, at)
+                break
+            }
+        }
+        #expect(departure?.confirmedAt == 361)
+        #expect(departure?.at == 300)
+    }
+
     /// Re-check of #217: a reported stationary pause is not time spent making way.
     @Test func aStationaryPauseRestartsTheDepartureRun() {
         var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
