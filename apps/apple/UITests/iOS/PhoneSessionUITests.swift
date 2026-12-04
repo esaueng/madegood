@@ -151,8 +151,9 @@ final class PhoneSessionUITests: XCTestCase {
         recent.tap()
         XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 10))
         let watchStatus = element("status.watchWorkout", in: app)
+        // Without the fix, the open session stays on top and the watch session never shows.
         XCTAssertTrue(watchStatus.waitForExistence(timeout: 30), "the open session hid the watch session")
-        XCTAssertFalse(element("session.panel", in: app).exists)
+        XCTAssertTrue(element("session.panel", in: app).waitForNonExistence(timeout: 5), "the open session stayed")
     }
 
     /// At the largest text size, "Not for navigation" sits on the map above the panel instead
