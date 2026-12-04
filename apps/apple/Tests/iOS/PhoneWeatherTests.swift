@@ -290,7 +290,7 @@ final class PhoneWeatherTests: XCTestCase {
         let query = try XCTUnwrap(SessionWeatherWind.query(track: selection.track, duration: selection.duration))
 
         let originalGPX = GPXWriter().data(for: selection)
-        let originalTrack = selection.replay.analyzedTrack(from: selection.track)
+        let originalTrack = selection.analyzedTrack()
         let originalPayload = SessionUploadSnapshot(track: originalTrack, endedAt: end)
         let originalTrackBytes = try TrackCodec.encodeJSON(originalTrack)
 
@@ -298,10 +298,19 @@ final class PhoneWeatherTests: XCTestCase {
         XCTAssertFalse(selection.sailingAnalysis().windResolved)
         XCTAssertTrue(selection.sailingAnalysis(windPrior: weather.wind.fromDegrees).windResolved)
 
-        let uploadedTrack = selection.replay.analyzedTrack(from: selection.track)
+        let uploadedTrack = selection.analyzedTrack()
         XCTAssertEqual(try TrackCodec.encodeJSON(uploadedTrack), originalTrackBytes)
         XCTAssertEqual(SessionUploadSnapshot(track: uploadedTrack, endedAt: end), originalPayload)
         XCTAssertEqual(GPXWriter().data(for: selection), originalGPX)
+
+        let enteredTrack = selection.analyzedTrack(windFromDegreesTrue: 10)
+        let enteredPayload = SessionUploadSnapshot(track: enteredTrack, endedAt: end)
+        guard case .object(let summary) = enteredPayload.summary else {
+            return XCTFail("Expected a sailing summary in the upload")
+        }
+        XCTAssertEqual(summary["windFrom"], .number(10))
+        XCTAssertEqual(summary["windSource"], .string("user"))
+        XCTAssertEqual(summary["windResolved"], .bool(true))
     }
 
     func testSessionQueryUsesCircularMeanAndRoundsIt() throws {

@@ -6,7 +6,7 @@ import { distanceM, ZONE_MARGIN_M } from "./voyage-sharing";
 
 export type Zone = { lat: number; lon: number; radiusM: number };
 
-/** Event types others may see, with only these numeric data fields. Marks and MOB stay private. */
+/** Event types others may see, with their allowed numeric data fields. Marks and MOB stay private. */
 const SHARED_EVENTS: Record<string, readonly string[]> = {
   start: [],
   stop: [],
@@ -28,6 +28,32 @@ const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const SHARED_SAILING_NUMBERS = [
+  "windFrom",
+  "axisConfidence",
+  "maneuverCount",
+  "tackCount",
+  "gybeCount",
+  "upwindVMG",
+  "downwindVMG",
+  "pointing",
+  "starboardTime",
+  "portTime",
+  "axisVMG",
+  "axisAngle",
+] as const;
+
+export function sharedSailingSummary(source: Record<string, unknown>): Record<string, unknown> {
+  const shared: Record<string, unknown> = {};
+  for (const key of SHARED_SAILING_NUMBERS) {
+    if (finite(source[key])) shared[key] = source[key];
+  }
+  if (typeof source.windResolved === "boolean") shared.windResolved = source.windResolved;
+  if (source.windSource === "user" || source.windSource === "estimate")
+    shared.windSource = source.windSource;
+  return shared;
+}
 
 /**
  * Web Mercator's latitude limit (atan(sinh(π))), where maps clamp positions. Shared
@@ -183,10 +209,14 @@ export function shareTrack(
     if (!record(event) || !finite(event.t) || typeof event.type !== "string") continue;
     const fields = SHARED_EVENTS[event.type];
     if (!Object.hasOwn(SHARED_EVENTS, event.type) || !fields) continue;
-    const data: Record<string, number> = {};
+    const data: Record<string, number | boolean> = {};
     for (const key of fields) {
       const value = record(event.data) ? event.data[key] : undefined;
       if (finite(value)) data[key] = value;
+    }
+    if (event.type === "tack" || event.type === "gybe") {
+      const resolved = record(event.data) ? event.data.resolved : undefined;
+      if (typeof resolved === "boolean") data.resolved = resolved;
     }
     events.push(
       Object.keys(data).length > 0
@@ -208,7 +238,10 @@ export function shareTrack(
     hr: { t: [], bpm: [] },
     events,
   };
-  if (summary !== null) shared.summary = summary;
+  const sailing =
+    track.sport === "sailing" && record(track.summary) ? sharedSailingSummary(track.summary) : {};
+  if (summary !== null || Object.keys(sailing).length > 0)
+    shared.summary = { ...summary, ...sailing };
   if (typeof track.analyzerVersion === "string") shared.analyzerVersion = track.analyzerVersion;
   return shared;
 }

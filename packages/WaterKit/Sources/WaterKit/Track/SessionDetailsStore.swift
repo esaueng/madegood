@@ -1,7 +1,6 @@
 import Foundation
 
-/// A name and notes the user gave a session. Both stay on the device: they are not part
-/// of the raw recording or track formats (see docs/formats.md, "Local session details").
+/// The local name, notes and wind direction the user gave a session.
 public struct SessionDetails: Equatable, Hashable, Sendable {
     /// Longest name kept, in characters.
     public static let maxNameLength = 100
@@ -12,16 +11,20 @@ public struct SessionDetails: Equatable, Hashable, Sendable {
     public private(set) var name: String
     /// Free text without leading or trailing blank space; empty means no notes.
     public private(set) var notes: String
+    /// Wind-from direction in degrees true, when entered by the user.
+    public private(set) var windFromDegreesTrue: Double?
 
     /// Normalizes what was typed: a name becomes one line without surrounding spaces,
     /// notes lose leading and trailing blank space, and both are cut to their limits.
-    public init(name: String = "", notes: String = "") {
+    public init(name: String = "", notes: String = "", windFromDegreesTrue: Double? = nil) {
         let line = name.split(whereSeparator: \.isNewline).joined(separator: " ")
         self.name = Self.trimmed(String(Self.trimmed(line).prefix(Self.maxNameLength)))
         self.notes = Self.trimmed(String(Self.trimmed(notes).prefix(Self.maxNotesLength)))
+        self.windFromDegreesTrue = windFromDegreesTrue.flatMap { (0...360).contains($0) ? $0 : nil }
     }
 
-    public var isEmpty: Bool { name.isEmpty && notes.isEmpty }
+    public var hasNameOrNotes: Bool { !name.isEmpty || !notes.isEmpty }
+    public var isEmpty: Bool { !hasNameOrNotes && windFromDegreesTrue == nil }
 
     private static func trimmed(_ text: String) -> String {
         guard let first = text.firstIndex(where: { !$0.isWhitespace }),
@@ -31,7 +34,7 @@ public struct SessionDetails: Equatable, Hashable, Sendable {
     }
 }
 
-/// Stores one replaceable name and notes file per session. Supply a directory outside
+/// Stores one replaceable details file per session. Supply a directory outside
 /// the raw recording tree, since raw sharing archives the entire recording folder.
 /// The caller removes a session's file when the session is deleted.
 public struct SessionDetailsStore: Sendable {
@@ -47,6 +50,7 @@ public struct SessionDetailsStore: Sendable {
         let version: Int
         var name: String?
         var notes: String?
+        var windFromDegreesTrue: Double?
     }
 
     private let directory: URL
@@ -55,7 +59,7 @@ public struct SessionDetailsStore: Sendable {
         self.directory = directory
     }
 
-    /// Nil when the session has no saved name or notes. Malformed or newer files throw;
+    /// Nil when the session has no saved details. Malformed or newer files throw;
     /// callers keep the file and leave it unedited rather than overwrite what they can't read.
     public func load(sessionId: UUID) throws -> SessionDetails? {
         let data: Data
@@ -68,7 +72,8 @@ public struct SessionDetailsStore: Sendable {
         let header = try decoder.decode(Header.self, from: data)
         guard header.version == 1 else { throw Error.unsupportedVersion(header.version) }
         let record = try decoder.decode(Record.self, from: data)
-        let details = SessionDetails(name: record.name ?? "", notes: record.notes ?? "")
+        let details = SessionDetails(
+            name: record.name ?? "", notes: record.notes ?? "", windFromDegreesTrue: record.windFromDegreesTrue)
         return details.isEmpty ? nil : details
     }
 
@@ -77,7 +82,7 @@ public struct SessionDetailsStore: Sendable {
         guard !details.isEmpty else { return try remove(sessionId: sessionId) }
         let record = Record(
             version: 1, name: details.name.isEmpty ? nil : details.name,
-            notes: details.notes.isEmpty ? nil : details.notes)
+            notes: details.notes.isEmpty ? nil : details.notes, windFromDegreesTrue: details.windFromDegreesTrue)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(record)

@@ -7,10 +7,12 @@ struct SessionMomentsSection: View {
     let display: LiveDisplay
     let highlightedTitle: String?
     let strokeIntervals: [PaddlingStrokeInterval]
+    let windEditable: Bool
+    let saveWind: (Double?) throws -> Void
     let windChanged: () -> Void
     let select: (SessionReplayView.Highlight) -> Void
 
-    @State private var wind: Double?
+    private var wind: Double? { source.windFromDegreesTrue }
     @State private var editingWind = false
     @State private var sailingResult: (request: SailingRequest, analysis: SailingAnalysis)?
     /// Fetched forecasts and fetch state per query; only the one for the displayed
@@ -104,12 +106,12 @@ struct SessionMomentsSection: View {
 
     @ViewBuilder
     private var sailingSection: some View {
-        let request = SailingRequest(source: source, wind: wind, prior: currentForecast?.fromDegrees)
+        let request = SailingRequest(source: sourceWithoutWind, wind: wind, prior: currentForecast?.fromDegrees)
         let current = sailingResult?.request == request ? sailingResult?.analysis : nil
         // A new wind or forecast prior for the same recording keeps the previous answer on
         // screen until the new one is ready. Swapping a long maneuver list for one progress
         // row collapsed the list, and the scroll position jumped when the rows came back.
-        let analysis = current ?? (sailingResult?.request.source == source ? sailingResult?.analysis : nil)
+        let analysis = current ?? (sailingResult?.request.source == request.source ? sailingResult?.analysis : nil)
         let isUpdating = current == nil && analysis != nil
         Section {
             Button {
@@ -119,13 +121,13 @@ struct SessionMomentsSection: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .disabled(!windEditable)
             .accessibilityHint("Edit the wind direction used for this analysis")
             .accessibilityIdentifier("moments.wind.edit")
             .sheet(isPresented: $editingWind) {
                 SessionWindEditor(wind: wind) { value in
                     guard wind != value else { return }
-                    wind = value
-                    windChanged()
+                    try saveWind(value)
                 }
             }
 
@@ -160,6 +162,13 @@ struct SessionMomentsSection: View {
         .task(id: request) {
             await analyzeSailing(request)
         }
+    }
+
+    /// Wind edits keep the previous result visible for the same recording and selection.
+    private var sourceWithoutWind: SessionLibrary.Source {
+        var result = source
+        result.windFromDegreesTrue = nil
+        return result
     }
 
     /// "Wind axis" while only the axis is known, else "True wind from".
@@ -361,8 +370,9 @@ private struct SessionWindEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @State private var text = ""
+    @State private var saveFailed = false
     let wind: Double?
-    let apply: (Double?) -> Void
+    let apply: (Double?) throws -> Void
 
     private var numberFormat: FloatingPointFormatStyle<Double> {
         .number.locale(locale).grouping(.never)
@@ -397,7 +407,7 @@ private struct SessionWindEditor: View {
                     }
                 } footer: {
                     Text(
-                        "Enter degrees clockwise from true north. This value is used only here. Leave it blank to clear."
+                        "Enter degrees clockwise from true north. The saved track and synced session use this direction. Leave it blank to clear."
                     )
                 }
             }
@@ -409,12 +419,19 @@ private struct SessionWindEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
-                        apply(value)
-                        dismiss()
+                        do {
+                            try apply(value)
+                            dismiss()
+                        } catch {
+                            saveFailed = true
+                        }
                     }
                     .disabled(invalid)
                     .accessibilityIdentifier("moments.wind.apply")
                 }
+            }
+            .alert("Couldn't save the wind direction", isPresented: $saveFailed) {
+                Button("OK") {}
             }
         }
         .onAppear { text = wind.map { $0.formatted(numberFormat) } ?? "" }

@@ -20,6 +20,7 @@ export type Track = {
   segments: [number, number][];
   hr: HeartRate[];
   events: TrackEvent[];
+  summary?: Record<string, unknown>;
   /** Seconds from start to the last sample. */
   endT: number;
 };
@@ -103,6 +104,9 @@ export function parseTrack(json: unknown): Track {
     segments: replaySegment ? segmentsOf(fixes, [], Infinity) : segmentsOf(fixes, events),
     hr,
     events,
+    ...(typeof doc.summary === "object" && doc.summary !== null && !Array.isArray(doc.summary)
+      ? { summary: doc.summary as Record<string, unknown> }
+      : {}),
     endT,
   };
 }

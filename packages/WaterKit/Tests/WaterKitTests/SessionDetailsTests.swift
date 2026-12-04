@@ -63,6 +63,22 @@ struct SessionDetailsTests {
         #expect(try SessionDetailsStore(directory: folder.url).load(sessionId: id) == nil)
     }
 
+    @Test func savesWindEvenWithoutNameOrNotes() throws {
+        let folder = try TempFolder()
+        let store = SessionDetailsStore(directory: folder.url)
+        let id = UUID()
+        let windOnly = SessionDetails(windFromDegreesTrue: 0)
+        try store.save(windOnly, sessionId: id)
+        #expect(try store.load(sessionId: id) == windOnly)
+        #expect(!windOnly.hasNameOrNotes)
+
+        let edited = SessionDetails(name: "Evening race", notes: "Gusty", windFromDegreesTrue: 350.5)
+        try store.save(edited, sessionId: id)
+        #expect(try store.load(sessionId: id) == edited)
+        try store.save(SessionDetails(name: edited.name, notes: edited.notes), sessionId: id)
+        #expect(try store.load(sessionId: id) == SessionDetails(name: "Evening race", notes: "Gusty"))
+    }
+
     @Test func unknownVersionIsReportedAndItsBytesArePreserved() throws {
         let folder = try TempFolder()
         let id = UUID()

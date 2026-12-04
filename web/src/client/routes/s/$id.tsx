@@ -57,12 +57,13 @@ function SessionPage() {
     queryFn: () => fetchSession(id),
     retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
   });
+  const sailing = session.data?.sport === "sailing";
   const track = useQuery({
-    queryKey: ["session", id, "track"],
+    queryKey: ["session", id, "track", sailing ? session.data?.updatedAt : null],
     queryFn: () => fetchTrack(apiFetch, id),
     retry: (count, error) => !(error instanceof TrackTooLargeError) && count < 2,
     enabled: session.data?.hasTrack === true,
-    staleTime: Number.POSITIVE_INFINITY,
+    staleTime: sailing ? 0 : Number.POSITIVE_INFINITY,
   });
 
   useEffect(() => {
@@ -96,6 +97,8 @@ function SessionPage() {
   }
 
   const s = session.data;
+  const trackSummary = track.data?.summary;
+  const sailingSummary = num(trackSummary?.windFrom) === null ? s.summary : trackSummary;
   return (
     <article className="grid gap-6 py-6">
       <Header session={s} showProfile={!session.isFetching} />
@@ -120,6 +123,7 @@ function SessionPage() {
         </p>
       )}
       <SpeedBests session={s} units={units} />
+      {sailing && <SailingStats summary={sailingSummary ?? null} units={units} />}
       {s.wind?.source === "weatherkit" && <SessionWind wind={s.wind} units={units} />}
       {track.data && <Maneuvers track={track.data} />}
       <Laps session={s} units={units} />
@@ -419,28 +423,86 @@ function SpeedBests({ session, units }: { session: Session; units: Units }) {
   );
 }
 
+function SailingStats({ summary, units }: { summary: Session["summary"]; units: Units }) {
+  const wind = num(summary?.windFrom);
+  if (!summary || wind === null) return null;
+  const resolved = summary.windResolved === true;
+  const direction = Math.round(wind) % 360;
+  const windText = resolved ? `${direction}°` : `${direction}° / ${(direction + 180) % 360}°`;
+  const source = summary.windSource === "user" ? "entered" : "estimated";
+  const speedStats = resolved
+    ? ([
+        ["VMG upwind", summary.upwindVMG],
+        ["VMG downwind", summary.downwindVMG],
+      ] as const)
+    : ([["VMG along the wind axis", summary.axisVMG]] as const);
+  const angle = num(resolved ? summary.pointing : summary.axisAngle);
+  const confidence = num(summary.axisConfidence);
+  const starboard = num(summary.starboardTime);
+  const port = num(summary.portTime);
+  return (
+    <section>
+      <h2 className="mb-2 font-semibold">Sailing</h2>
+      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Stat label={resolved ? "True wind from" : "Wind axis"} value={`${windText} (${source})`} />
+        {source === "estimated" && confidence !== null && (
+          <Stat label="Wind axis confidence" value={`${Math.round(confidence * 100)}%`} />
+        )}
+        {speedStats.map(([label, field]) => {
+          const value = num(field);
+          return value === null ? null : (
+            <Stat key={label} label={label} value={formatSpeed(value, units)} />
+          );
+        })}
+        {angle !== null && (
+          <Stat
+            label={resolved ? "Pointing" : "Angle to the wind axis"}
+            value={`${Math.round(angle)}°`}
+          />
+        )}
+        {resolved && starboard !== null && (
+          <Stat label="Time on starboard tack" value={formatDuration(starboard)} />
+        )}
+        {resolved && port !== null && (
+          <Stat label="Time on port tack" value={formatDuration(port)} />
+        )}
+      </dl>
+    </section>
+  );
+}
+
 function Maneuvers({ track }: { track: Track }) {
   const maneuvers = track.events.filter((e) => MANEUVER_TYPES.has(e.type));
   if (maneuvers.length === 0) return null;
-  const count = (type: string) => maneuvers.filter((m) => m.type === type).length;
+  const tacks = maneuvers.filter((m) => m.type === "tack" && m.data?.resolved === true).length;
+  const gybes = maneuvers.filter((m) => m.type === "gybe" && m.data?.resolved === true).length;
+  const unresolved = maneuvers.length - tacks - gybes;
+  const counts = [
+    tacks > 0 ? `${tacks} ${tacks === 1 ? "tack" : "tacks"}` : null,
+    gybes > 0 ? `${gybes} ${gybes === 1 ? "gybe" : "gybes"}` : null,
+    unresolved > 0 ? `${unresolved} with unknown wind side` : null,
+  ].filter(Boolean);
   return (
     <section>
       <h2 className="mb-2 font-semibold">
-        Maneuvers{" "}
-        <span className="font-normal text-muted-foreground">
-          · {count("tack")} tacks · {count("gybe")} gybes
-        </span>
+        Maneuvers <span className="font-normal text-muted-foreground">· {counts.join(" · ")}</span>
       </h2>
       <ol className="grid max-h-72 gap-1 overflow-y-auto rounded-xl border p-2 text-sm">
         {maneuvers.map((m, i) => {
           const duration = num(m.data?.durationS);
+          const angle = num(m.data?.angleDeg);
+          const speedLoss = num(m.data?.speedLossPct);
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: events have no ID and never reorder.
             <li key={`${m.t}-${i}`} className="flex justify-between gap-4 px-2 py-1 tabular-nums">
-              <span className="capitalize">{m.type}</span>
+              <span>
+                {m.data?.resolved === true ? (m.type === "tack" ? "Tack" : "Gybe") : "Tack or gybe"}
+              </span>
               <span className="text-muted-foreground">
                 {formatDuration(m.t)}
                 {duration !== null && ` · ${duration.toFixed(1)} s`}
+                {angle !== null && ` · Turn ${Math.round(angle)}°`}
+                {speedLoss !== null && ` · Speed loss ${Math.round(speedLoss)}%`}
               </span>
             </li>
           );

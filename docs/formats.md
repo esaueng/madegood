@@ -286,7 +286,7 @@ rewrites it when the analysis changes. Times are `t`, seconds since
   "gps": { "t": [0, 1], "lat": [0.0001, 0.00011], "lon": [0.0002, 0.0002],
            "spd": [2.5, null], "crs": [10.0, null], "hacc": [4.0, 3.5] },
   "hr": { "t": [0.5], "bpm": [92] },
-  "events": [ { "t": 1.2, "type": "tack", "data": { "durationS": 8.1 } } ],
+  "events": [ { "t": 1.2, "type": "tack", "data": { "durationS": 8.1, "resolved": true, "auto": true } } ],
   "summary": { },
   "analyzerVersion": "1.0.0"
 }
@@ -321,6 +321,12 @@ capture the results of that analysis. Diagnostic analysis of a track v1 file in
 
 Raw motion data is not part of a track.
 
+Generated sailing maneuvers use `tack` and `gybe` with `durationS` (seconds),
+`speedLossPct` (percent), `angleDeg` (degrees), `resolved` (whether the wind side is
+known) and `auto: true` so replay can regenerate them. With an unknown wind side, the
+type identifies the crossing relative to the assumed axis and readers show “Tack or
+gybe.” Older tracks may omit these data keys and the sailing summary.
+
 ### Upload
 
 `PUT /api/sessions/<id>/track` takes the gzipped file exactly as written: the body is
@@ -354,8 +360,9 @@ track v1:
 - Shared copies are built only for tracks up to 8 MiB inflated and 500,000 fixes; above
   that, others get 422 `track_too_large` and only the owner can download the track.
 - `hr` is empty. Events are limited to `start`, `stop`, `pause`, `resume`, `lap`, `tack`
-  and `gybe`, with no `data` except a numeric `durationS` on maneuvers.
-- `summary` holds only the numbers the API shares with other viewers.
+  and `gybe`, with only a numeric `durationS` and boolean `resolved` in maneuver data.
+- `summary` holds the API's allowed fields for other viewers. Allowed sailing fields
+  from the track take precedence over the metadata summary.
 
 ---
 
@@ -443,21 +450,24 @@ extension still see separate track segments.
 
 ## Local session details
 
-A name and notes the user gives a session live in one JSON file per session, named
+A session's user-entered name, notes and wind direction live in one JSON file per session, named
 `<lowercase-session-id>.json` in an app-owned `SessionDetails` directory beside the
 trims, outside the recording folders:
-`{"name":"Evening race","notes":"Gusty at the mark.","version":1}`.
+`{"name":"Evening race","notes":"Gusty at the mark.","version":1,"windFromDegreesTrue":270}`.
 
 - `version` is required; a reader rejects a version it does not know and leaves the
   file untouched, and the app doesn't let the user edit until it can read it.
 - `name` and `notes` are optional strings; an absent or empty one means none. The
-  writer omits empty ones and removes the file when both are empty.
+  writer omits empty ones and removes the file when it has no saved details.
+- `windFromDegreesTrue` is optional and holds a wind-from direction in degrees true
+  from 0 to 360. An absent or invalid value leaves the direction to the sailing analysis.
 - A name is one line without surrounding white space, at most 100 characters; notes
   have no leading or trailing white space and hold at most 10,000 characters. Readers
   apply the same rules to what they read.
 
 The file stays on the device. It is not part of the raw recording, track v1, uploads,
-shared copies or raw-recording shares. A GPX export uses the name, when there is one,
+shared copies or raw-recording shares. Sailing analysis uses the saved direction and
+includes it in the resulting track and summary. A GPX export uses the name, when there is one,
 for its `<metadata>` and `<trk>` names in place of the sport's. Deleting a session
 keeps its file while the session is in Recently Deleted; it is removed when the session
 is deleted for good.

@@ -566,13 +566,19 @@ describe("visibility", () => {
     const owner = await signIn();
     const other = await signIn();
     const id = crypto.randomUUID();
-    expect((await putSession(owner.accessToken, id)).status).toBe(201);
+    expect(
+      (await putSession(owner.accessToken, id, metadata({ sport: "sailing", summary: undefined })))
+        .status,
+    ).toBe(201);
     const withHr = {
       ...JSON.parse(trackJson(id)),
+      sport: "sailing",
+      summary: { windFrom: 270, windSource: "estimate", windResolved: false, secret: "x" },
       hr: { t: [0, 1], bpm: [120, 125] },
       events: [
         { t: 0.5, type: "mark", data: { lat: 0.0001, lon: 0.0002 } },
-        { t: 1, type: "tack", data: { durationS: 6, note: "x" } },
+        { t: 1, type: "tack", data: { durationS: 6, resolved: false, note: "x" } },
+        { t: 2, type: "gybe", data: { durationS: 7, resolved: "x" } },
       ],
     };
     expect((await putTrack(owner.accessToken, id, await gzip(JSON.stringify(withHr)))).status).toBe(
@@ -583,7 +589,15 @@ describe("visibility", () => {
     for (const token of [other.accessToken, null]) {
       const shared = JSON.parse(await gunzip(await (await getTrack(token, id)).arrayBuffer()));
       expect(shared.hr).toEqual({ t: [], bpm: [] });
-      expect(shared.events).toEqual([{ t: 1, type: "tack", data: { durationS: 6 } }]);
+      expect(shared.summary).toEqual({
+        windFrom: 270,
+        windSource: "estimate",
+        windResolved: false,
+      });
+      expect(shared.events).toEqual([
+        { t: 1, type: "tack", data: { durationS: 6, resolved: false } },
+        { t: 2, type: "gybe", data: { durationS: 7 } },
+      ]);
       expect(shared.gps.lat).toEqual([0.0001, 0.00011]);
     }
     const mine = JSON.parse(
@@ -594,7 +608,7 @@ describe("visibility", () => {
 
   // Regression test from review of #37: a coordinate in the summary must not reach anyone
   // but the owner.
-  it("shows others only the shared summary numbers, never positions or heart rate", async () => {
+  it("shows others the allowed summary fields and excludes positions and heart rate", async () => {
     const owner = await signIn();
     const other = await signIn();
     const id = crypto.randomUUID();
@@ -604,6 +618,13 @@ describe("visibility", () => {
       elapsed: 3600,
       maxSpeed10s: 2.4,
       best500m: 2.2,
+      windFrom: 270,
+      windSource: "estimate",
+      windResolved: false,
+      axisConfidence: 0.7,
+      axisVMG: 2,
+      maneuverCount: 4,
+      portTime: { lat: 0.0001, lon: 0.0002 },
       heartRateMax: 150,
       start: { lat: 0.0001, lon: 0.0002 },
       laps: [
@@ -623,6 +644,12 @@ describe("visibility", () => {
         elapsed: 3600,
         maxSpeed10s: 2.4,
         best500m: 2.2,
+        windFrom: 270,
+        windSource: "estimate",
+        windResolved: false,
+        axisConfidence: 0.7,
+        axisVMG: 2,
+        maneuverCount: 4,
         laps: [{ start: 0, end: 600, distance: 1000, movingTime: 590, auto: true }],
       });
     }
