@@ -264,8 +264,11 @@ so closed laps keep their totals.
 live heart-rate readings until resume. Automatic pauses and detected transport keep
 HealthKit running so the live builder remains available for heart-rate readings.
 HealthKit's duration and energy can therefore include automatic pauses. The saved
-Health route excludes manual pauses and the backdated automatic intervals. Changes
-made to the recording after saving do not update Health.
+Health route excludes manual pauses and the backdated automatic intervals. A pause or
+resume held behind GPS fixes (paddling, up to 3 s, see "Moving time and auto-pause")
+reaches HealthKit when the engine reads it, dated to the tap, and fixes still held at the
+stop reach the engine before the workout reads its pauses. Changes made to the recording
+after saving do not update Health.
 
 ## Session replay
 

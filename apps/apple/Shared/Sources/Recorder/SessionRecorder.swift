@@ -599,7 +599,14 @@ final class SessionRecorder {
         }
         writtenGeneratedEvents = generated.count
         metrics = published(snapshot)
-        if isRecording { workout?.updatePause(snapshot.pauseState, at: sample.t) }
+        // HealthKit follows the engine's pause state at the sample's time, not the held tap
+        // `published` shows: a pause held behind fixes reaches it when the engine reads it,
+        // dated to the tap, so the Health route's pauses are the session's. Taps that
+        // `stop()` releases still reach it; the stop itself (the engine is then finished)
+        // never resumes it.
+        if isRecording || state == .stopping, !snapshot.isFinished {
+            workout?.updatePause(snapshot.pauseState, at: sample.t)
+        }
         checkDistanceAlert()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -751,6 +758,15 @@ final class SessionRecorder {
         motion?.stop()
         heading?.stop()
         await stoppedLocation?.value
+        // Samples already in flight at `motion.stop()` reach the detector before its last bin
+        // closes, as they reach the saved recording session detail reads, and before the
+        // held fixes go to the engine with the stop.
+        await motion?.drain()
+        // Before the workout stops: the held fixes and the taps queued behind them reach the
+        // engine (and HealthKit's manual pauses), and their route points the workout, so the
+        // automatic pauses it reads, and the route it saves, are the session's.
+        releaseFixes(force: true)
+        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         let saveWorkout = stoppingSport.map(UserSettings.savesWorkout) ?? false
         savedToHealth =
             await workout?.stop(
@@ -764,12 +780,6 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        // Samples already in flight at `motion.stop()` reach the detector before its last bin
-        // closes, as they reach the saved recording session detail reads, and before the
-        // held fixes go to the engine with the stop.
-        await motion?.drain()
-        releaseFixes(force: true)
-        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         liveStrokes?.finish()
         updateStrokes()
         writers[.events]?.append(RawFormat.EventLine(ts: stopped.unix, mono: stopped.mono, type: .stop))
