@@ -563,6 +563,105 @@ import Testing
         }
     }
 
+    /// A canoe stroke with a short, strong drive and a long, gentle recovery, as the detector
+    /// sees it after its band-pass: a periodic Gaussian drive pulse (σ 0.1 s) less its mean,
+    /// so the drive peaks near 1.8 rad/s and the recovery stays near −0.21, about 12 % of it
+    /// (and, for a J-stroke, a pry of 0.3 of the drive 0.35 s after it: about 16 %). The
+    /// rotation is built from that shape's harmonics divided by the band-pass's response
+    /// (`Biquad`, 0.3–3 Hz at 25 Hz, and the 40 ms bins), so the filtered signal is the shape
+    /// whatever the filters do to a sharp pulse. Returns the motion and each drive's peak time.
+    static func asymmetricStrokes(rate: Double, strokeRate: Double, duration: Double, jStroke: Bool) -> (
+        motion: [MotionSample], cycleTimes: [Double]
+    ) {
+        let period = 60 / strokeRate
+        let sigma = 0.1
+        let center = 0.3
+        let pulses: [(offset: Double, size: Double)] = jStroke ? [(0, 1), (0.35, 0.3)] : [(0, 1)]
+        let mean = pulses.reduce(0) { $0 + $1.size } * sigma * (2 * Double.pi).squareRoot() / period
+        let scale = 1.8 / (1 - mean) / (1 + 0.04).squareRoot()
+        let highPass = Biquad.highPass(cutoff: 0.3, sampleRate: 25)
+        let lowPass = Biquad.lowPass(cutoff: 3, sampleRate: 25)
+        func response(_ filter: Biquad, _ omega: Double) -> (re: Double, im: Double) {
+            // (b0 + b1 z⁻¹ + b2 z⁻²) / (1 + a1 z⁻¹ + a2 z⁻²) at z = e^{iω}.
+            let nre = filter.b0 + filter.b1 * cos(omega) + filter.b2 * cos(2 * omega)
+            let nim = -filter.b1 * sin(omega) - filter.b2 * sin(2 * omega)
+            let dre = 1 + filter.a1 * cos(omega) + filter.a2 * cos(2 * omega)
+            let dim = -filter.a1 * sin(omega) - filter.a2 * sin(2 * omega)
+            let d = dre * dre + dim * dim
+            return ((nre * dre + nim * dim) / d, (nim * dre - nre * dim) / d)
+        }
+        // Each harmonic's amplitude and phase in the raw rotation.
+        let harmonics: [(frequency: Double, re: Double, im: Double)] = (1...14).map { (k: Int) in
+            let f = Double(k) / period
+            let omega = 2 * Double.pi * f * 0.04
+            let hp = response(highPass, omega)
+            let lp = response(lowPass, omega)
+            let box = sin(Double.pi * f * 0.04) / (Double.pi * f * 0.04)
+            let gain = (re: (hp.re * lp.re - hp.im * lp.im) * box, im: (hp.re * lp.im + hp.im * lp.re) * box)
+            // The target's coefficient: 2 × mean share × Gaussian decay, at each pulse's phase.
+            var re = 0.0
+            var im = 0.0
+            for pulse in pulses {
+                let share = 2 * pulse.size * sigma * (2 * Double.pi).squareRoot() / period
+                let size = share * exp(-pow(2 * Double.pi * f * sigma, 2) / 2)
+                let phase = -2 * Double.pi * f * (center + pulse.offset)
+                re += size * cos(phase)
+                im += size * sin(phase)
+            }
+            let g = gain.re * gain.re + gain.im * gain.im
+            return (f, (re * gain.re + im * gain.im) / g, (im * gain.re - re * gain.im) / g)
+        }
+        let pose = PaddleMotionSimulator.pose(side: 0)
+        let down = PaddleMotionSimulator.apply(pose, [0, 0, -9.81])
+        var random = SplitMix64(seed: 5)
+        var motion: [MotionSample] = []
+        var t = 0.0
+        while t < duration {
+            var r = 0.0
+            for harmonic in harmonics {
+                let angle = 2 * Double.pi * harmonic.frequency * t
+                r += harmonic.re * cos(angle) - harmonic.im * sin(angle)
+            }
+            r *= scale
+            let rotation = PaddleMotionSimulator.apply(pose, [r, 0.2 * r, 0])
+            motion.append(
+                MotionSample(
+                    t: t,
+                    userAcceleration: Vector3(
+                        x: random.gaussian() * 0.2, y: random.gaussian() * 0.2, z: random.gaussian() * 0.2),
+                    gravity: Vector3(x: down[0], y: down[1], z: down[2]),
+                    rotationRate: Vector3(
+                        x: rotation[0] + random.gaussian() * 0.05, y: rotation[1] + random.gaussian() * 0.05,
+                        z: rotation[2] + random.gaussian() * 0.05),
+                    attitude: .identity))
+            t += 1 / rate
+        }
+        let cycleTimes = stride(from: center, to: duration, by: period).map { $0 }
+        return (motion, cycleTimes)
+    }
+
+    /// Re-check of the merge with #228 (blocking): the single-cycle fix needed a swing below
+    /// 0.17 of the lobe's height before a lobe ended a cycle, so a canoe stroke whose recovery
+    /// is only 12.5 % of its drive never ended one: 0 of 13 steady cycles at 25 spm (the rule
+    /// before it counted 13). That swing is now needed only where the window goes quiet
+    /// after the lobe; the next stroke confirms a steady one. A J-stroke's pry after the drive
+    /// is part of the same cycle.
+    @Test(arguments: [100.0, 50.0], [false, true])
+    func strokesWithASmallRecoveryCount(rate: Double, jStroke: Bool) {
+        let paddling = Self.asymmetricStrokes(rate: rate, strokeRate: 25, duration: 60, jStroke: jStroke)
+        let cycles = Self.detectorCycles(paddling.motion, sport: .canoe).map(\.t)
+        let steady = 25.0..<57.0
+        let truth = paddling.cycleTimes.filter { steady.contains($0) }
+        let found = cycles.filter { steady.contains($0) }
+        #expect(truth.count == 13)
+        #expect(found.count == truth.count, "\(found.count) of \(truth.count) cycles")
+        for t in truth {
+            #expect(found.contains { abs($0 - t) < 0.3 }, "no cycle near \(t)")
+        }
+        // Session detail counts them all too: the swell gate keeps strokes of one size.
+        #expect(StrokeAnalysis.detect(motion: paddling.motion, sport: .canoe).cycles.map(\.t) == cycles)
+    }
+
     /// Merge with #228 (`PaddlingMovingTimeTests.aCarryFoundLateDoesNotRaiseTheStrokeGate`):
     /// canoe paddling, a 60 s carry with a big arm swing, then gentle paddling (0.4 of the
     /// first). The sign follows the skewness of moments averaged over 60 s, and third moments

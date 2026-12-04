@@ -233,6 +233,13 @@ public struct FootStrikeDetector: Sendable {
         return strike
     }
 
+    /// Closes the last bin at the end of the motion; returns a strike that confirms. Once:
+    /// the bin is empty afterwards.
+    public mutating func finish() -> Double? {
+        guard let binIndex else { return nil }
+        return closeBin(binIndex)
+    }
+
     private mutating func closeBin(_ index: Int) -> Double? {
         guard count > 0 else { return nil }
         defer {
@@ -304,14 +311,22 @@ extension PaddlingActivity {
             detector.advance(to: t)
         }
 
-        /// Ends the motion after `last`: the detector closes its last bin and settles an
-        /// axis still waiting for a full window (`StrokeDetector.finish()`). Cycles this finds
-        /// are known at the middle of the bin after `last`'s, where a closing sample used to
-        /// land.
+        /// Ends the motion after `last`: the stroke detector closes its last bin and settles
+        /// an axis still waiting for a full window (`StrokeDetector.finish()`), and the
+        /// foot-strike detector closes its last bin, so a strike that bin confirms counts.
+        /// What they find is known at the middle of the bin after `last`'s, where a closing
+        /// sample would land.
         public mutating func finish(after last: MotionSample) {
-            detector.finish()
             let binInterval = detector.config.binInterval
-            collectCycles(knownAt: ((last.t / binInterval).rounded(.down) + 1.5) * binInterval)
+            let knownAt = ((last.t / binInterval).rounded(.down) + 1.5) * binInterval
+            detector.finish()
+            if let strike = footStrikes.finish() {
+                let step = Step(t: strike, knownAt: knownAt)
+                activity.steps.append(step)
+                walking.add(step)
+            }
+            forgetWalk(at: knownAt)
+            collectCycles(knownAt: knownAt)
         }
 
         private mutating func collectCycles(knownAt: Double) {

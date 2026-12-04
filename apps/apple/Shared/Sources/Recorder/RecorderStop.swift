@@ -32,6 +32,9 @@ enum RecorderStop {
     }
 
     /// The end of a recording, in order; returns `stopWorkout`'s result.
+    /// 0. `finishMotion`: the stroke and foot-strike detectors close their last bins
+    ///    (`LiveStrokes.finish()`), so what they find there reaches the engine with the fixes
+    ///    still held behind it, as session detail replays it with them.
     /// 1. `releaseHeld`: the fixes delivered so far (`DeliveryInbox`) and those held for
     ///    motion, with the taps behind them, reach the engine (and the route the workout
     ///    saves).
@@ -44,9 +47,10 @@ enum RecorderStop {
     /// 5. `ingestStop`: the engine reads the stop and finishes.
     @MainActor
     static func run(
-        releaseHeld: () -> Void, automaticPauses: () -> [ClosedRange<Double>],
+        finishMotion: () -> Void, releaseHeld: () -> Void, automaticPauses: () -> [ClosedRange<Double>],
         stopWorkout: ([ClosedRange<Double>]) async -> Bool, ingestDelivered: () -> Void, ingestStop: () -> Void
     ) async -> Bool {
+        finishMotion()
         releaseHeld()
         let pauses = automaticPauses()
         let saved = await stopWorkout(pauses)

@@ -795,13 +795,15 @@ final class SessionRecorder {
         // closes, as they reach the saved recording session detail reads, and before the
         // held fixes go to the engine.
         await motion?.drain()
-        // The held fixes and the taps behind them reach the engine (and the route's pauses)
-        // before the workout reads the automatic pauses and saves the route; the engine reads
+        // The motion's last bins close and the held fixes and the taps behind them reach the
+        // engine (and the route's pauses) before the workout reads the automatic pauses and
+        // saves the route; the engine reads
         // the stop only after HealthKit's collection has ended and what it delivered, and any
         // fix still held, has reached the engine (`RecorderStop.run`).
         let saveWorkout = stoppingSport.map(UserSettings.savesWorkout) ?? false
         let stoppingWorkout = workout
         savedToHealth = await RecorderStop.run(
+            finishMotion: { liveStrokes?.finish() },
             releaseHeld: {
                 if let liveSession { ingestDeliveredFixes(session: liveSession) }
                 releaseFixes(force: true)
@@ -820,7 +822,6 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        liveStrokes?.finish()
         updateStrokes()
         writers[.events]?.append(RawFormat.EventLine(ts: stopped.unix, mono: stopped.mono, type: .stop))
         #if os(iOS)

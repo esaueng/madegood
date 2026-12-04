@@ -28,7 +28,7 @@ final class RecorderStopTests: XCTestCase {
 
         let inbox = DeliveryInbox<HRSample>()
         _ = await RecorderStop.run(
-            releaseHeld: {},
+            finishMotion: {}, releaseHeld: {},
             automaticPauses: { engine.autoPausedIntervals },
             stopWorkout: { _ in
                 for reading in late { inbox.post(reading) }
@@ -61,7 +61,7 @@ final class RecorderStopTests: XCTestCase {
 
         var route: [Double] = []
         _ = await RecorderStop.run(
-            releaseHeld: {},
+            finishMotion: {}, releaseHeld: {},
             automaticPauses: { engine.autoPausedIntervals },
             stopWorkout: { automaticPauses in
                 route = self.route(
@@ -105,7 +105,7 @@ final class RecorderStopTests: XCTestCase {
         isRecording = false
         var excluded: [Range<Double>] = []
         _ = await RecorderStop.run(
-            releaseHeld: { ingest(.event(SessionEvent(t: 99, type: .resume))) },
+            finishMotion: {}, releaseHeld: { ingest(.event(SessionEvent(t: 99, type: .resume))) },
             automaticPauses: { engine.autoPausedIntervals },
             stopWorkout: { automaticPauses in
                 excluded = pause.excludedIntervals(automatic: automaticPauses)
@@ -161,6 +161,7 @@ final class RecorderStopTests: XCTestCase {
         }
 
         _ = await RecorderStop.run(
+            finishMotion: {},
             releaseHeld: {
                 ingestDelivered()
                 release(force: true)

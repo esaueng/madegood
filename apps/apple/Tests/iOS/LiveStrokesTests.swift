@@ -117,6 +117,67 @@ final class LiveStrokesTests: XCTestCase {
         try checkStrokeRhythmMatchesSessionDetail(motionLead: 0.5)
     }
 
+    /// Re-check of #178: the boat drifts at 0.3 m/s from 5 s, and the motion is a canoeist's
+    /// three seconds at 80 spm from 20 s; the fixes go on to the stop at 27 s. The detector
+    /// finds those 3 cycles only when `finish()` settles its axis, and `stop()` called it
+    /// after the fixes held behind the motion had gone to the engine, so live never resumed
+    /// (5 s moving) while session detail did (12 s). `RecorderStop.run` now finishes the
+    /// motion first, so its evidence reaches the engine before those fixes.
+    @MainActor
+    func testStopFinishesTheMotionBeforeTheHeldFixes() async throws {
+        var simulator = PaddleMotionSimulator(sport: .canoe, segments: [.init(duration: 3, strokeRate: 80)])
+        simulator.sampleRate = 50
+        simulator.startTime = 20
+        simulator.seed = 1
+        let samples = simulator.generate().samples.filter { $0.t < 23 }
+        let speed: (Double) -> Double = { t in t < 5 ? 1.5 : 0.3 }
+        var along = 0.0
+        let fixes = (0...27).map { second -> GPSFix in
+            let t = Double(second)
+            if second > 0 { along += speed(t - 1) }
+            return GPSFix(
+                t: t, latitude: 10, longitude: -30 + along / 109_640, horizontalAccuracy: 5, speed: speed(t), course: 90
+            )
+        }
+        let stop = SessionEvent(t: 27, type: .stop)
+
+        let clock = Uptime()
+        let strokes = LiveStrokes(sport: .canoe, startMono: startUptime, now: clock.read)
+        var engine = SessionEngine(sport: .canoe)
+        var motion = samples[...]
+        var hold = FixHold<GPSFix>()
+        // As `SessionRecorder.releaseFixes` and `applyFix`.
+        func release(now: Double, force: Bool) {
+            for fix in hold.release(motionTime: strokes.motionTime ?? -.infinity, now: now, force: force) {
+                engine.ingest(activity: strokes.takeActivity())
+                engine.ingest(.gps(fix))
+            }
+        }
+        for fix in fixes {
+            let delivered = motion.prefix { $0.t <= fix.t + 0.5 }
+            feed(Array(delivered), to: strokes, clock: clock)
+            motion = motion.dropFirst(delivered.count)
+            hold.hold(fix, at: fix.t)
+            release(now: fix.t, force: false)
+        }
+        XCTAssertFalse(hold.isEmpty)
+        _ = await RecorderStop.run(
+            finishMotion: { strokes.finish() }, releaseHeld: { release(now: stop.t, force: true) },
+            automaticPauses: { engine.autoPausedIntervals }, stopWorkout: { _ in true }, ingestDelivered: {},
+            ingestStop: { engine.ingest(.event(stop)) })
+
+        let meta = RawFormat.Meta(
+            sessionId: UUID(), sport: .canoe, startedAt: 0, endedAt: 27,
+            device: .init(kind: "watch", model: "Watch0,0", os: "watchOS 26.0"), app: .init(version: "0", build: "0"),
+            requestedRates: [:])
+        let selection = try SessionSelection(
+            session: RawSession(meta: meta, gps: fixes, motion: samples, events: [stop]))
+        XCTAssertEqual(selection.replay.metrics.movingTime, 12)
+        XCTAssertEqual(engine.snapshot.movingTime, selection.replay.metrics.movingTime)
+        XCTAssertEqual(engine.generatedEvents, selection.replay.events.filter { $0.data?["auto"] == .bool(true) })
+        XCTAssertEqual(engine.snapshot.distance, selection.replay.metrics.distance, accuracy: 1e-9)
+    }
+
     /// Review of the paddling metrics PR: motion evidence delivered after the fix it is for
     /// (a late motion callback). The boat slows to 0.3 m/s at 10 s; paddling starts at 16 s
     /// and its rhythm is confirmed at 18.6 s, in time for the fix at 20 s, which would
