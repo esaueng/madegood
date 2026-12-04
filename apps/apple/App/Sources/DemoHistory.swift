@@ -2,14 +2,24 @@ import Foundation
 import WaterKit
 
 /// Synthetic past sessions for UI tests and design review: launch a Debug build with
-/// `-demoHistory` and three recordings are written to the store if they are not there
-/// yet. Positions are around a fake origin in open water, never a real place.
+/// `-demoHistory -demoHistoryNamespace <uuid>` and three recordings are written to that
+/// isolated demo library if they are not there yet. Positions are around a fake origin in
+/// open water, never a real place.
 enum DemoHistory {
     static let launchArgument = "-demoHistory"
+
+    /// Whether a launch with these arguments seeds demo sessions: only into an isolated demo
+    /// library, never the real one, where they could be synced or offered by Upload Earlier
+    /// Sessions. Always false in Release.
+    static func seeds(arguments: [String]) -> Bool {
+        (arguments.contains(launchArgument) || arguments.contains("-demoMoments"))
+            && RecordingStore.demoNamespace(arguments: arguments) != nil
+    }
 
     static func seedIfRequested() {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
+            guard seeds(arguments: arguments) else { return }
             // Dates count from DemoClock's pinned day, so screenshots never show the run date.
             let now = DemoClock.now.timeIntervalSince1970
             let day = 86_400.0

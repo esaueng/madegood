@@ -49,11 +49,50 @@ export const POLICY_SECTIONS = [
 export const POLICY_LAST_UPDATED: string | null = null;
 
 /**
- * The rest of the Sharing section. While sharing is off it sits in a closed `<details>`; when
- * sharing is on nothing is folded, so readers see what unlisted and public sessions expose.
+ * Whether sharing is available on this server (GET /api/config `sharing`): `undefined` until
+ * the configuration has loaded (or if it fails to), so the page never claims either way early.
  */
-function SharingDetails({ sharing, children }: { sharing: boolean; children: ReactNode }) {
-  if (sharing) return <div className="grid gap-3">{children}</div>;
+export type SharingAvailability = boolean | undefined;
+
+/**
+ * The Sharing section's opening, from the same value as the fold below it: the "unavailable"
+ * notice only while sharing is off, nothing extra when it is on, and a neutral line while the
+ * server's setting is unknown.
+ */
+function SharingNotice({ sharing }: { sharing: SharingAvailability }) {
+  if (sharing === true) return null;
+  if (sharing === undefined) {
+    return (
+      <p>
+        Whether sessions can be shared depends on how this server is set up. This section describes
+        how sharing works when it is available.
+      </p>
+    );
+  }
+  return (
+    <p>
+      <strong>Sharing is unavailable for now.</strong> Every session is private: only you can see
+      it, on this website and in the iPhone app. Nothing can be made unlisted or public, and public
+      profiles cannot be enabled. When sharing was switched off, every unlisted or public session
+      became private and every public profile was turned off, so their links and previews stopped
+      working for others. The rest of this section describes how sharing works when it is available.
+    </p>
+  );
+}
+
+/**
+ * The rest of the Sharing section. While sharing is off, or not yet known, it sits in a closed
+ * `<details>`; when sharing is on nothing is folded, so readers see what unlisted and public
+ * sessions expose.
+ */
+function SharingDetails({
+  sharing,
+  children,
+}: {
+  sharing: SharingAvailability;
+  children: ReactNode;
+}) {
+  if (sharing === true) return <div className="grid gap-3">{children}</div>;
   return (
     <details className="group grid gap-3 rounded-card border bg-card px-4 sm:px-5">
       <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-4 font-semibold [&::-webkit-details-marker]:hidden">
@@ -69,10 +108,10 @@ function SharingDetails({ sharing, children }: { sharing: boolean; children: Rea
 }
 
 /**
- * The policy page. `sharing` is whether sharing is available on this server (GET /api/config;
- * routes/privacy.tsx passes it); it only decides whether the Sharing details are folded.
+ * The policy page. `sharing` is whether sharing is available on this server (routes/privacy.tsx
+ * passes it from GET /api/config); it decides the Sharing section's notice and fold together.
  */
-export function PrivacyPolicy({ sharing = false }: { sharing?: boolean } = {}) {
+export function PrivacyPolicy({ sharing }: { sharing?: SharingAvailability } = {}) {
   return (
     <>
       <SubHero
@@ -321,16 +360,9 @@ export function PrivacyPolicy({ sharing = false }: { sharing?: boolean } = {}) {
         </Section>
 
         <Section id="sharing" title="Sharing">
-          <p>
-            <strong>Sharing is unavailable for now.</strong> Every session is private: only you can
-            see it, on this website and in the iPhone app. Nothing can be made unlisted or public,
-            and public profiles cannot be enabled. When sharing was switched off, every unlisted or
-            public session became private and every public profile was turned off, so their links
-            and previews stopped working for others. The rest of this section describes how sharing
-            works when it is available.
-          </p>
-          {/* How sharing works when it is available: folded away while sharing is off on this
-              server, and shown in full when it is on (a self-hosted copy can turn it on). */}
+          <SharingNotice sharing={sharing} />
+          {/* How sharing works: shown in full when this server has sharing on (a self-hosted
+              copy can turn it on), folded away while it is off or not yet known. */}
           <SharingDetails sharing={sharing}>
             <p>
               A new upload takes your account's <strong>Visibility of new sessions</strong> setting,

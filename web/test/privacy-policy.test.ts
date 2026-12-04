@@ -25,8 +25,9 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
+/** The policy as text, on a server where sharing is off (the default deployment). */
 async function renderPolicy() {
-  return textOf(PrivacyPolicy()).replace(/\s+/g, " ");
+  return textOf(PrivacyPolicy({ sharing: false })).replace(/\s+/g, " ");
 }
 
 /** The link targets in the policy, for checking where its history links point. */
@@ -188,7 +189,7 @@ function elementsOf(node: ReactNode): { type: unknown; props: Props }[] {
 }
 
 describe("/privacy layout", () => {
-  const tree = PrivacyPolicy();
+  const tree = PrivacyPolicy({ sharing: false });
   const all = elementsOf(tree);
   const sections = all
     .filter((e) => typeof e.type === "function" && e.type.name === "Section")
@@ -227,9 +228,51 @@ describe("/privacy layout", () => {
     expect(text).toContain("Visibility of new sessions");
     expect(text).toContain("Turning sharing off.");
     expect(text).not.toContain("How sharing works when it is available");
-    // Off is the default, as GET /api/config reports until it loads.
-    expect(elementsOf(PrivacyPolicy({ sharing: false })).some((e) => e.type === "details")).toBe(
-      true,
+  });
+});
+
+// Review of #239: the notice said "unavailable" while the configuration was still loading, and
+// whatever the server's setting, it must agree with the fold below it.
+describe("/privacy sharing notice", () => {
+  const OFF_NOTICE = "Sharing is unavailable for now. Every session is private";
+  const NEUTRAL_NOTICE =
+    "Whether sessions can be shared depends on how this server is set up. This section describes how sharing works when it is available.";
+  const stateOf = (sharing: boolean | undefined) => {
+    const tree = PrivacyPolicy({ sharing });
+    return {
+      text: textOf(tree).replace(/\s+/g, " "),
+      folded: elementsOf(tree).some((e) => e.type === "details"),
+    };
+  };
+
+  it("makes no claim either way while the configuration loads, and keeps the details folded", () => {
+    // Undefined is what routes/privacy.tsx passes until GET /api/config answers.
+    for (const tree of [PrivacyPolicy({ sharing: undefined }), PrivacyPolicy()]) {
+      const text = textOf(tree).replace(/\s+/g, " ");
+      const folded = elementsOf(tree).some((e) => e.type === "details");
+      expect(text).toContain(NEUTRAL_NOTICE);
+      expect(text).not.toContain("unavailable");
+      expect(text).not.toContain("switched off");
+      expect(folded).toBe(true);
+    }
+  });
+
+  it("says sharing is unavailable, and folds the details, when it is off", () => {
+    const { text, folded } = stateOf(false);
+    expect(text).toContain(OFF_NOTICE);
+    expect(text).toContain(
+      "The rest of this section describes how sharing works when it is available.",
     );
+    expect(text).not.toContain(NEUTRAL_NOTICE);
+    expect(folded).toBe(true);
+  });
+
+  it("drops both notices, and unfolds the details, when it is on", () => {
+    const { text, folded } = stateOf(true);
+    expect(text).not.toContain("unavailable");
+    expect(text).not.toContain(NEUTRAL_NOTICE);
+    expect(text).not.toContain("describes how sharing works when it is available");
+    expect(text).toContain("Visibility of new sessions");
+    expect(folded).toBe(false);
   });
 });

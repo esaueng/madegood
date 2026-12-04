@@ -3,9 +3,13 @@ import WaterKit
 
 /// Where raw recordings live on this device: `Documents/Recordings/<sessionId>/`.
 enum RecordingStore {
-    static var demoNamespace: UUID? {
+    static var demoNamespace: UUID? { demoNamespace(arguments: ProcessInfo.processInfo.arguments) }
+
+    /// The isolated demo library a launch with these arguments uses (`-demoHistory` or
+    /// `-demoMoments` with `-demoHistoryNamespace <uuid>` in a Debug build), or nil for the
+    /// real one.
+    static func demoNamespace(arguments: [String]) -> UUID? {
         #if DEBUG
-            let arguments = ProcessInfo.processInfo.arguments
             if arguments.contains("-demoHistory") || arguments.contains("-demoMoments"),
                 let index = arguments.firstIndex(of: "-demoHistoryNamespace"),
                 arguments.indices.contains(index + 1)
