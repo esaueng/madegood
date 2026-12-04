@@ -113,7 +113,7 @@ function Settings() {
           Heart Rate Zones. These settings apply to all sports and sync to your Apple Watch.
         </p>
       </section>
-      <Zones sharingSetting={siteConfig.data?.sharing} />
+      <Zones sharingSetting={siteConfig.isError ? undefined : siteConfig.data?.sharing} />
       <ExportData />
       <DeleteAccount me={me} onDeleted={() => setDeleted(true)} />
     </div>

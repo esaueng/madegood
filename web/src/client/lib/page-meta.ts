@@ -39,9 +39,21 @@ export function pageMeta(pathname: string, notFound: boolean): PageMeta | null {
   return PAGE_META[path] ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
 }
 
-/** Route matching ignores case and trailing slashes, so the lookups do too. */
+/**
+ * Route matching ignores case and trailing slashes, so the lookups do too. The router also
+ * percent-encodes some characters in a match's pathname that the address keeps as typed
+ * (`@` becomes `%40`), so both sides are decoded before comparing.
+ */
 const normalize = (pathname: string) =>
-  (pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname).toLowerCase() || "/";
+  (pathname.length > 1 ? decode(pathname).replace(/\/+$/, "") : pathname).toLowerCase() || "/";
+
+const decode = (pathname: string) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname;
+  }
+};
 
 /**
  * Whether the router is showing its not-found page: the deepest match covers less than the

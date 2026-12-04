@@ -44,6 +44,15 @@ describe("page titles", () => {
     expect(isNotFound("/", "/")).toBe(false);
   });
 
+  // Re-check of #225: the router keeps "@" in the address but encodes it in the match, so a
+  // profile link was titled "Page not found".
+  it("compares encoded and literal characters as the same path", () => {
+    expect(isNotFound("/u/@skipper~abc", "/u/%40skipper~abc")).toBe(false);
+    expect(isNotFound("/u/%40skipper~abc", "/u/@skipper~abc")).toBe(false);
+    expect(isNotFound("/u/%E0%A4%A", "/u/%E0%A4%A")).toBe(false);
+    expect(isNotFound("/u/@skipper~abc/nope", "/u/%40skipper~abc")).toBe(true);
+  });
+
   it("leaves session and profile pages to set their own title", () => {
     expect(pageMeta("/s/abc", false)).toBeNull();
     expect(pageMeta("/u/abc", false)).toBeNull();
