@@ -108,7 +108,7 @@ public struct StrokeAnalysis: Sendable, Hashable {
             sport: session.meta.sport, events: session.pauseEventsOnMonotonicClock ?? session.events,
             config: config, toSessionTime: { session.meta.version >= 4 ? $0 : clock.fromMono($0 + origin) }
         ) { consume in
-            try RawSessionReader.forEachMotion(in: folder) { sample in
+            _ = try RawSessionReader.forEachMotion(in: folder) { sample in
                 var sample = sample
                 sample.t -= origin
                 consume(sample)

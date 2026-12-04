@@ -56,11 +56,22 @@ import Testing
         let after = clock.anchor(unix: Self.start + 120 + step, uptime: 120)
         let receipt = clock.anchor(unix: Self.start + 121 + step, uptime: 121)
         let delayed = clock.sampleTime(
-            unix: Self.start + 119.5, receivedAt: receipt, beforeStep: before, afterStep: after)
+            unix: Self.start + 119.5, receivedAt: receipt, steps: [(before, after)])
         let fresh = clock.sampleTime(
-            unix: Self.start + 120.5 + step, receivedAt: receipt, beforeStep: before, afterStep: after)
+            unix: Self.start + 120.5 + step, receivedAt: receipt, steps: [(before, after)])
         #expect(delayed == Self.start + 119.5)
         #expect(fresh == Self.start + 120.5)
+    }
+
+    @Test func delayedSampleCanPredateMultipleCorrections() {
+        let clock = RawFormat.MonotonicClock(startUnix: Self.start, startUptime: 0)
+        let before = clock.anchor(unix: Self.start + 119, uptime: 119)
+        let forward = clock.anchor(unix: Self.start + 180, uptime: 120)
+        let backward = clock.anchor(unix: Self.start + 121, uptime: 121)
+        let receipt = clock.anchor(unix: Self.start + 122, uptime: 122)
+        let delayed = clock.sampleTime(
+            unix: Self.start + 119.5, receivedAt: receipt, steps: [(before, forward), (forward, backward)])
+        #expect(delayed == Self.start + 119.5)
     }
 
     @Test func motionStreamsAcrossMembersAndChunkBoundaries() throws {

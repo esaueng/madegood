@@ -137,16 +137,23 @@ public enum RawFormat {
             startUnix + (uptime - startUptime)
         }
 
-        /// Projects a sensor's UTC time using the offsets observed around the most recent
-        /// clock step. A sample whose UTC can belong to either segment uses the newer one.
+        /// Projects a sensor's UTC time into the newest plausible clock segment. A step
+        /// happened between the last reading before it and the first reading after it.
         public func sampleTime(
-            unix: Double, receivedAt: ClockAnchor, beforeStep: ClockAnchor? = nil,
-            afterStep: ClockAnchor? = nil
+            unix: Double, receivedAt: ClockAnchor,
+            steps: [(before: ClockAnchor, after: ClockAnchor)] = []
         ) -> Double {
             let current = receivedAt.mono + (unix - receivedAt.unix)
-            if let beforeStep, let afterStep, current < beforeStep.mono || current > receivedAt.mono {
-                let previous = beforeStep.mono + (unix - beforeStep.unix)
-                if previous <= afterStep.mono, previous <= receivedAt.mono { return previous }
+            if let last = steps.last, current >= last.before.mono, current <= receivedAt.mono {
+                return current
+            }
+            for index in steps.indices.reversed() {
+                let step = steps[index]
+                let candidate = step.before.mono + (unix - step.before.unix)
+                let from = index == steps.startIndex ? -Double.infinity : steps[index - 1].before.mono
+                if candidate >= from, candidate <= step.after.mono, candidate <= receivedAt.mono {
+                    return candidate
+                }
             }
             return min(current, receivedAt.mono)
         }

@@ -1742,7 +1742,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             // acknowledgement goes again: the watch asks again when the earlier one was lost
             // (the app quit before sending it), and only an acknowledgement lets it finish.
             if Self.holds(chunk, in: folder),
-                chunk.expectedFiles == nil || RecordingStore.transferManifest(in: folder) == chunk.expectedFiles
+                chunk.file != RawFormat.metaFileName || RecordingStore.hasTransferManifest(chunk.expectedFiles, in: folder)
             {
                 MessageTransfer.removeStaging(of: chunk, in: folder)
                 if chunk.file != RawFormat.metaFileName || RecordingStore.transferManifest(in: folder)?.isEmpty != true {

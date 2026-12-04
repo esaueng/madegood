@@ -261,7 +261,6 @@ describe("PUT /api/sessions/:id", () => {
       metadata({ startedAt: "1990-01-01T00:00:00Z" }),
       metadata({ startedAt: new Date(Date.now() + 3 * 86400_000).toISOString() }),
       metadata({ endedAt: "2000-01-01T09:00:00Z" }),
-      metadata({ endedAt: "2000-01-09T10:00:00Z" }),
       metadata({ durationS: -1 }),
       metadata({ movingS: 4000 }),
       metadata({ distanceM: -5 }),

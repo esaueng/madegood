@@ -213,8 +213,7 @@ final class HeadingSource: NSObject, CLLocationManagerDelegate {
 final class RecorderClock: Sendable {
     private struct State {
         var last: RawFormat.ClockAnchor
-        var beforeStep: RawFormat.ClockAnchor?
-        var afterStep: RawFormat.ClockAnchor?
+        var steps: [(before: RawFormat.ClockAnchor, after: RawFormat.ClockAnchor)] = []
     }
 
     let base: RawFormat.MonotonicClock
@@ -233,8 +232,7 @@ final class RecorderClock: Sendable {
     func sampleTime(unix: Double) -> Double {
         state.withLock { state in
             let receipt = observe(&state)
-            return base.sampleTime(
-                unix: unix, receivedAt: receipt, beforeStep: state.beforeStep, afterStep: state.afterStep)
+            return base.sampleTime(unix: unix, receivedAt: receipt, steps: state.steps)
         }
     }
 
@@ -243,8 +241,7 @@ final class RecorderClock: Sendable {
         // Offsets normally vary by only the time between reading Date and uptime.
         // Remember the readings bracketing a step, including one first seen by a sensor.
         if abs((now.unix - state.last.unix) - (now.mono - state.last.mono)) > 0.5 {
-            state.beforeStep = state.last
-            state.afterStep = now
+            state.steps.append((before: state.last, after: now))
         }
         state.last = now
         return now

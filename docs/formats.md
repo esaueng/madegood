@@ -94,7 +94,7 @@ unix = anchor.unix + (mono - anchor.mono)
 
 Version 4 writes an additional `mono` value on GPS, heart rate, heading and event rows.
 For sensor rows it projects the original sensor time using the clock offset at receipt
-or the preceding offset when a delayed sample belongs there. When both offsets fit a
+or a preceding offset when a delayed sample belongs there. When both offsets fit a
 repeated UTC reading, it uses the more recent offset. The original UTC `ts` remains available in the raw
 recording. Motion already uses monotonic `ts`. Session elapsed time is
 `t = mono - meta.startedAt`; the stop uses the monotonic time captured when Stop is

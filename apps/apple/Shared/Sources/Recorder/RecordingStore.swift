@@ -80,6 +80,11 @@ enum RecordingStore {
         return try? JSONDecoder().decode([String: Int64].self, from: data)
     }
 
+    static func hasTransferManifest(_ expected: [String: Int64]?, in folder: URL) -> Bool {
+        guard let stored = transferManifest(in: folder) else { return false }
+        return expected.map { stored == $0 } ?? true
+    }
+
     static func saveTransferManifest(_ expected: [String: Int64]?, metaSize: Int64?, in folder: URL) throws {
         // An older sender has no way to prove which optional streams exist. Keep its
         // data staged until a watch update sends the complete list.

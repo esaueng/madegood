@@ -44,8 +44,10 @@ final class RecordingTransferTests: XCTestCase {
             device: .init(kind: "watch", model: "Watch0,0", os: "watchOS"),
             app: .init(version: "0", build: "0"), version: 3)
         let bytes = try RawFormat.encodeMeta(meta)
-        try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
         try bytes.write(to: root.appendingPathComponent("meta.json"))
+        XCTAssertFalse(RecordingStore.hasTransferManifest(nil, in: root), "a pre-upgrade copy needs staging")
+        try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
+        XCTAssertTrue(RecordingStore.hasTransferManifest(nil, in: root), "a legacy retry is already staged")
         let receiving = RecordingStore.entry(in: root)
         XCTAssertNil(receiving.meta)
         let files = ["meta.json": Int64(bytes.count)]
