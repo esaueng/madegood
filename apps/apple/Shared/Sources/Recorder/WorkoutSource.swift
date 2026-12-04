@@ -17,16 +17,22 @@ import WaterKit
 /// starts the session's activity at once (Apple requires a running workout within 30 s
 /// of the press); collection, and so the saved workout, still begins at `start`.
 final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate, Sendable {
+    private struct Recording {
+        let id: UUID
+        let startedAt: Date
+        var pause = WorkoutPause()
+        // Keep accepted fixes until stop: insertion into HealthKit is irreversible, but
+        // auto-pause and transport detection can exclude fixes already seen.
+        var route: [RawFormat.GPSLine]?
+    }
+
     private let store: HKHealthStore
     private let lastHeartRateDate = Mutex<Date?>(nil)
     private let state = Mutex<(session: HKWorkoutSession?, builder: HKLiveWorkoutBuilder?)>((nil, nil))
     /// Counts the sessions this source has run, so an interruption handled later (after an
     /// actor hop) can tell whether it is about the session that is current now.
     private let generation = Mutex(0)
-    private let route = Mutex<HKWorkoutRouteBuilder?>(nil)
-    /// Route inserts run one after another; `stop` waits for the last before finishing.
-    private let routeInserts = Mutex<Task<Void, Never>?>(nil)
-    private let routePoints = Mutex(0)
+    private let recording = Mutex<Recording?>(nil)
     private let isStopping = Mutex(false)
     /// Called (on an arbitrary queue) if the workout fails or ends without `stop`, which
     /// means the app no longer has guaranteed background time. Carries the session's
@@ -61,7 +67,7 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     /// Begins the workout: the prepared session if there is a usable one for `sport`,
     /// otherwise a new one. Heart rate goes to `writer` and `onHeartRate` from here on.
     func start(
-        sport: Sport, at date: Date, writer: RawStreamWriter, clock: RecorderClock? = nil,
+        sport: Sport, sessionID: UUID, at date: Date, writer: RawStreamWriter, clock: RecorderClock? = nil,
         onHeartRate: @escaping @Sendable (RawFormat.HRLine) -> Void = { _ in }
     ) async throws {
         heartRateSink.withLock { $0 = (writer, clock, onHeartRate) }
@@ -87,12 +93,14 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
             (session, builder) = try makeSession(sport: sport)
             install(session, builder)
         }
-        route.withLock { $0 = HKWorkoutRouteBuilder(healthStore: store, device: nil) }
-
         // An activity already started for the Action button keeps running; only collection
         // starts now, so the workout begins at zero, not at the countdown.
         if Self.canStart(session.state) { session.startActivity(with: date) }
         try await builder.beginCollection(at: date)
+        let canSaveRoute = store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized
+        recording.withLock {
+            $0 = Recording(id: sessionID, startedAt: date, route: canSaveRoute ? [] : nil)
+        }
     }
 
     /// Ends a session that was prepared but never started. Nothing is saved.
@@ -141,90 +149,133 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         let session = try HKWorkoutSession(healthStore: store, configuration: configuration)
         let builder = session.associatedWorkoutBuilder()
         builder.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: configuration)
+        // A session pause/resume generates a matching event. The builder collects it
+        // directly, including while the workout is mirrored.
+        builder.shouldCollectWorkoutEvents = true
         session.delegate = self
         builder.delegate = self
         return (session, builder)
     }
 
-    /// Adds accepted positions to the workout route (inserted in the background).
-    func addRoute(_ locations: [CLLocation]) {
-        guard !locations.isEmpty else { return }
-        // Admission happens while holding the route lock: once `stop` has taken the
-        // builder, no insert can join the chain it drains.
-        route.withLock { builder in
-            guard let builder else { return }
-            routeInserts.withLock { chain in
-                let previous = chain
-                chain = Task.detached { [self] in
-                    await previous?.value
-                    do {
-                        try await builder.insertRouteData(locations)
-                        self.routePoints.withLock { $0 += locations.count }
-                    } catch {
-                        print("WorkoutSource: route insert failed: \(error)")
-                    }
-                }
-            }
+    @MainActor
+    func updatePause(_ pause: LiveMetrics.PauseState, at time: Double) {
+        guard let session = state.withLock({ $0.session }) else { return }
+        recording.withLock {
+            $0?.pause.update(pause, at: time, pause: session.pause, resume: session.resume)
         }
+    }
+
+    func addRouteFix(_ fix: RawFormat.GPSLine) {
+        recording.withLock { $0?.route?.append(fix) }
     }
 
     /// Ends the workout and saves it (with route and heart rate) or discards it.
     /// Returns whether a workout was saved to Health.
     @discardableResult
-    func stop(at date: Date, save: Bool = false) async -> Bool {
+    func stop(
+        at date: Date, endMono: Double? = nil, save: Bool = false, automaticPauses: [ClosedRange<Double>] = []
+    ) async -> Bool {
         isStopping.withLock { $0 = true }
         let (session, builder) = state.withLock { state in
             let current = state
             state = (nil, nil)
             return current
         }
-        let routeBuilder = route.withLock { builder in
-            let current = builder
-            builder = nil
+        guard let session, let builder else { return false }
+        let recorded = recording.withLock { recording in
+            let current = recording
+            recording = nil
             return current
         }
-        session?.end()
-        // No new inserts can start now (the route builder is taken); finish the queued ones.
-        let pendingInserts: Task<Void, Never>? = routeInserts.withLock { chain in
-            let last = chain
-            chain = nil
-            return last
-        }
-        await pendingInserts?.value
-        guard let builder else { return false }
+        session.end()
         do {
             try await builder.endCollection(at: date)
         } catch {
             print("WorkoutSource: endCollection failed: \(error)")
         }
-        guard save else {
+        guard save, let recorded else {
             builder.discardWorkout()
-            routeBuilder?.discard()
             return false
         }
         let workout: HKWorkout
         do {
-            guard let saved = try await builder.finishWorkout() else { return false }
+            guard
+                let saved = try await Self.finishPrimaryWorkout(
+                    type: session.type, sessionID: recorded.id,
+                    addMetadata: { try await builder.addMetadata($0) },
+                    finish: { try await builder.finishWorkout() })
+            else {
+                builder.discardWorkout()
+                return false
+            }
             workout = saved
         } catch {
             print("WorkoutSource: saving the workout failed: \(error)")
-            routeBuilder?.discard()
+            builder.discardWorkout()
             return false
         }
-        // The route is optional: the workout is already saved even if it fails (say,
-        // route sharing was denied). An empty route cannot be finished, so it is discarded.
-        if let routeBuilder {
-            if routePoints.withLock({ $0 }) > 0 {
-                do {
-                    try await routeBuilder.finishRoute(with: workout, metadata: nil)
-                } catch {
-                    print("WorkoutSource: saving the route failed: \(error)")
-                }
-            } else {
-                routeBuilder.discard()
-            }
+        if let route = recorded.route, !route.isEmpty {
+            let excluded = recorded.pause.excludedIntervals(automatic: automaticPauses)
+            await saveRoute(
+                route, workout: workout, startMono: recorded.startedAt.timeIntervalSince1970,
+                endMono: endMono ?? date.timeIntervalSince1970, excluding: excluded)
         }
         return true
+    }
+
+    /// Mirrored devices have no save path. A primary uses the recording UUID as the
+    /// HealthKit sync identity, even if the app's own recording is transferred later.
+    static func finishPrimaryWorkout<Workout>(
+        type: HKWorkoutSessionType, sessionID: UUID,
+        addMetadata: ([String: Any]) async throws -> Void, finish: () async throws -> Workout?
+    ) async throws -> Workout? {
+        guard type == .primary else { return nil }
+        try await addMetadata([
+            HKMetadataKeySyncIdentifier: sessionID.uuidString,
+            HKMetadataKeySyncVersion: 1,
+        ])
+        return try await finish()
+    }
+
+    static func routeLocations(
+        _ fixes: ArraySlice<RawFormat.GPSLine>, startMono: Double, endMono: Double, excluding pauses: [Range<Double>]
+    ) -> [CLLocation] {
+        fixes.compactMap { fix in
+            // Match the engine's pause and stop clock. HealthKit still gets the fix's UTC timestamp.
+            let mono = fix.mono ?? fix.ts
+            let time = mono - startMono
+            guard time >= 0, mono <= endMono,
+                !pauses.contains(where: { $0.contains(time) })
+            else { return nil }
+            return SessionRecorder.location(fix)
+        }
+    }
+
+    private func saveRoute(
+        _ fixes: [RawFormat.GPSLine], workout: HKWorkout, startMono: Double, endMono: Double,
+        excluding pauses: [Range<Double>]
+    ) async {
+        let builder = HKWorkoutRouteBuilder(healthStore: store, device: nil)
+        var inserted = false
+        do {
+            let batchSize = 500
+            for index in stride(from: 0, to: fixes.count, by: batchSize) {
+                let batch = fixes[index..<min(index + batchSize, fixes.count)]
+                let locations = Self.routeLocations(batch, startMono: startMono, endMono: endMono, excluding: pauses)
+                guard !locations.isEmpty else { continue }
+                try await builder.insertRouteData(locations)
+                inserted = true
+            }
+            if inserted {
+                try await builder.finishRoute(with: workout, metadata: nil)
+            } else {
+                builder.discard()
+            }
+        } catch {
+            // Route sharing is optional. A route error does not undo the saved workout.
+            print("WorkoutSource: saving the route failed: \(error)")
+            builder.discard()
+        }
     }
 
     static func activityType(for sport: Sport) -> HKWorkoutActivityType {

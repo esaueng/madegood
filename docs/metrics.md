@@ -152,6 +152,13 @@ from rejected fixes) they start again, so an unobserved gap can neither pause no
 resume a session. An auto-pause is never dated back past the start of the current lap,
 so closed laps keep their totals.
 
+**Apple Health.** Manual pauses pause the primary HealthKit workout and can interrupt
+live heart-rate readings until resume. Automatic pauses and detected transport keep
+HealthKit running so the live builder remains available for heart-rate readings.
+HealthKit's duration and energy can therefore include automatic pauses. The saved
+Health route excludes manual pauses and the backdated automatic intervals. Changes
+made to the recording after saving do not update Health.
+
 ## Session replay
 
 The iPhone replay, new track uploads and GPX exports show the analyzer's accepted

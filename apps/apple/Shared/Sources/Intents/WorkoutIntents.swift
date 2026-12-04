@@ -57,10 +57,9 @@
         }
     }
 
-    // Action and side buttons pressed together. The system picks Pause or Resume from the
-    // workout session's state, but MadeGood pauses its own clock and keeps the session
-    // running (sensors stay on), so the system may send Pause again while paused. Both
-    // intents toggle, so each chord flips pause.
+    // Action and side buttons pressed together. The system picks Pause or Resume from
+    // HealthKit's state, which updates asynchronously. Both intents toggle the recorder
+    // so each chord uses MadeGood's current state.
 
     struct PauseSessionIntent: PauseWorkoutIntent {
         static let title: LocalizedStringResource = "Pause Session"
