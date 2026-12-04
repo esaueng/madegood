@@ -183,6 +183,54 @@ import Testing
         #expect(Self.relativeError(after, truth) <= 0.03, "\(after) of \(truth)")
     }
 
+    /// F3: the paddle knocking the boat once a second for 45 s registers as foot strikes,
+    /// then the paddler lands and carries. The knocks are too far apart to be steps, so the
+    /// walk is not dated back over them, and the paddling before it still counts.
+    @Test func paddleKnocksBeforeAPortageAreNotPartOfIt() throws {
+        var scene = MotionScene(sport: .canoe)
+        scene.paddle(45)
+        let landed = scene.end
+        scene.knock(at: Array(stride(from: 0.5, to: landed, by: 1)))
+        scene.walk(60)
+        let launched = scene.end
+        scene.paddle(60)
+        let session = RawSession.synthetic(
+            sport: .canoe, duration: 165,
+            speed: { t in
+                t < landed ? 1.5 : t < launched ? 1.3 : 1.5
+            }, motion: scene.motion)
+        let selection = try SessionSelection(session: session)
+        let portage = try #require(selection.replay.portageIntervals.first)
+        // At most the last knock, taken for a missed strike before the first step, and the
+        // fix before it. Before: dated back over the knocks to 14 s, leaving out 34 s of
+        // paddling.
+        #expect(portage.lowerBound >= landed - 2.5, "\(portage), landed \(landed)")
+        #expect(abs(selection.replay.metrics.movingTime - (landed + 164 - launched)) <= 5)
+    }
+
+    /// F3 then F5: a carry whose arm swings outnumber the gate's 30-lobe window before the
+    /// walk is found (uneven first steps), then drifting in swell. Forgetting the swings
+    /// falls back to the paddling before the carry, so the swell is still left out.
+    @Test func aLateWalkLeavesThePaddlingReferenceForTheSwell() throws {
+        var scene = MotionScene(sport: .canoe)
+        scene.paddle(60)
+        let landed = scene.end
+        scene.walk(60, cadence: 2.2, swing: 5, gaps: Array(repeating: [0.44, 0.68], count: 20).flatMap { $0 } + [0.5])
+        let launched = scene.end
+        scene.swell(120, frequency: 0.4, rotation: 0.8, heave: 2.0)
+        let session = RawSession.synthetic(
+            sport: .canoe, duration: 240,
+            speed: { t in
+                t < landed ? 1.5 : t < launched ? 1.3 : 0.6
+            }, motion: scene.motion)
+        let selection = try SessionSelection(session: session)
+        #expect(selection.replay.portageIntervals.first.map { abs($0.lowerBound - landed) <= 1.5 } == true)
+        let analysis = StrokeAnalysis(session: session, selection: selection)
+        // Before: the swell counted as strokes once the forgotten swings left the gate empty.
+        let swell = analysis.strokes.filter { $0.t >= launched + 2 }.count
+        #expect(swell <= 1, "\(swell) strokes in the swell")
+    }
+
     /// F3 then F5: a portage with a big arm swing must not raise the swell gate's reference
     /// for the gentler paddling after it, upstream at 0.3 m/s.
     @Test func aPortageDoesNotRaiseTheStrokeGate() throws {

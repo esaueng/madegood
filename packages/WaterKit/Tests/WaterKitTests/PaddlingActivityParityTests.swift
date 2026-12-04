@@ -169,10 +169,9 @@ struct LiveRun {
         #expect(abs(analysis.strokeCount - truth) <= 4, "\(analysis.strokeCount) of \(truth)")
     }
 
-    /// Missed strikes do not keep a walk going: after a walk, jolts a double step apart (the
-    /// wrist knocking the boat while paddling on) end it within two of them.
     /// Uneven steps before a walk is found (gaps of 0.40 and 0.72 s in turn, the first too
-    /// short for a step) are part of it.
+    /// short for a step, the second a slow step measured to the detector's 40 ms bin) are
+    /// part of it.
     @Test func aWalkIsDatedBackOverUnevenSteps() {
         var walking = WalkingRhythm(rules: PaddlingActivity.Rules())
         var t = 0.0
@@ -188,6 +187,46 @@ struct LiveRun {
         #expect(walking.walkingSince(at: t - 0.68) == 0)
     }
 
+    /// Jolts a second apart before a walk (the paddle knocking the boat) are not steps: the
+    /// walk is not dated back over them.
+    @Test func aWalkIsNotDatedBackOverPaddleKnocks() {
+        var walking = WalkingRhythm(rules: PaddlingActivity.Rules())
+        for t in 0..<45 { walking.add(PaddlingActivity.Step(t: Double(t), knownAt: Double(t))) }
+        var t = 45.0
+        for _ in 0..<8 {
+            walking.add(PaddlingActivity.Step(t: t, knownAt: t))
+            t += 0.55
+        }
+        // The last knock at most, as a missed strike before the first step. Before: 0, the
+        // first knock.
+        #expect(walking.walkingSince(at: t - 0.55) == 44)
+    }
+
+    /// However long the uneven steps or irregular strikes before a walk go on, it is dated
+    /// back at most `walkingLookback` before its regular strikes.
+    @Test func aWalkIsDatedBackAtMostItsLookback() {
+        let rules = PaddlingActivity.Rules()
+        for gaps in [[0.40, 0.70], [0.45, 0.70]] {
+            var walking = WalkingRhythm(rules: rules)
+            var t = 0.0
+            for index in 0..<120 {
+                walking.add(PaddlingActivity.Step(t: t, knownAt: t))
+                t += gaps[index % 2]
+            }
+            #expect(walking.walkingSince(at: t) == nil)
+            let regular = t
+            for _ in 0..<8 {
+                walking.add(PaddlingActivity.Step(t: t, knownAt: t))
+                t += 0.55
+            }
+            // Before: 0, the first strike, 66 s earlier.
+            let start = walking.walkingSince(at: t - 0.55)
+            #expect(start.map { $0 >= regular - rules.walkingLookback - 1e-9 && $0 < regular } == true, "\(gaps)")
+        }
+    }
+
+    /// Missed strikes do not keep a walk going: after a walk, jolts a double step apart (the
+    /// wrist knocking the boat while paddling on) end it within two of them.
     @Test func missedStrikesDoNotKeepAWalkGoing() {
         var walking = WalkingRhythm(rules: PaddlingActivity.Rules())
         var t = 0.0
@@ -217,5 +256,17 @@ struct LiveRun {
         #expect(gate.threshold(at: 45) == 0.35 * 10)
         gate.forget(from: 25)
         #expect(gate.threshold(at: 45) == 0.35 * 2)
+    }
+
+    /// More swings than the 30-lobe window before the walk is found still leave the earlier
+    /// strokes to fall back on once they are forgotten.
+    @Test func theStrokeGateFallsBackPastAFullWindowOfSwings() {
+        var gate = StrokeGate()
+        for t in stride(from: 0.0, to: 40, by: 1) { gate.learn(peak: 2, at: t) }
+        for t in stride(from: 40.0, to: 100, by: 0.5) { gate.learn(peak: 10, at: t) }
+        #expect(gate.threshold(at: 100) == 0.35 * 10)
+        gate.forget(from: 40)
+        // Before: nil, the reference was empty and every cycle counted.
+        #expect(gate.threshold(at: 100) == 0.35 * 2)
     }
 }

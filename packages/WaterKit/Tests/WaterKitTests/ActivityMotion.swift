@@ -162,12 +162,31 @@ struct MotionScene {
         )
     }
 
-    mutating func walk(_ seconds: Double, swing: Double = 1.5, strike: Double = 4, gaps: [Double]? = nil) {
+    mutating func walk(
+        _ seconds: Double, cadence: Double = 1.8, swing: Double = 1.5, strike: Double = 4, gaps: [Double]? = nil
+    ) {
         seed += 1
         let walk = ActivityMotion.walking(
-            from: end, duration: seconds, swing: swing, strike: strike, rate: rate, seed: seed, gaps: gaps)
+            from: end, duration: seconds, cadence: cadence, swing: swing, strike: strike, rate: rate, seed: seed,
+            gaps: gaps)
         motion += walk.samples
         strikes += walk.strikes
+    }
+
+    /// Adds a jolt like a foot strike (80 ms, peak `strike` m/s² along gravity) to the motion
+    /// at each of `times`: the paddle knocking the boat.
+    mutating func knock(at times: [Double], strike: Double = 4, width: Double = 0.08) {
+        for index in motion.indices {
+            let t = motion[index].t
+            guard let time = times.last(where: { $0 <= t }), t - time < width else { continue }
+            let jolt = strike * sin(.pi * (t - time) / width)
+            let g = motion[index].gravity
+            let norm = (g.x * g.x + g.y * g.y + g.z * g.z).squareRoot()
+            guard norm > 0 else { continue }
+            let a = motion[index].userAcceleration
+            motion[index].userAcceleration = Vector3(
+                x: a.x - jolt * g.x / norm, y: a.y - jolt * g.y / norm, z: a.z - jolt * g.z / norm)
+        }
     }
 
     func trueStrokes(in range: Range<Double>) -> Int {

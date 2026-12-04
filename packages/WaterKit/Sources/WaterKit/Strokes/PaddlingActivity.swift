@@ -99,6 +99,9 @@ public struct PaddlingActivity: Sendable, Hashable, Codable {
         public var walkingSpeed = 0.5...2.5
         /// Walking ends this many longest step intervals after the last strike.
         public var walkingTimeoutSteps = 2.0
+        /// A walk is dated back over the strikes leading into it, but at most this far before
+        /// its regular strikes, s: as far as a resume on a rhythm (`rhythmLookback`).
+        public var walkingLookback = 30.0
         /// Whether walking legs are left out at all.
         public var detectsPortage = true
 
@@ -112,7 +115,8 @@ public struct PaddlingActivity: Sendable, Hashable, Codable {
 /// median lobe of the last `window` counted cycles. Until `minimumReference` have counted,
 /// and again once none has for `lifetime`, every cycle does: nothing is left out before the
 /// session has paddled, and a long stretch of much gentler paddling is left out for at most
-/// `lifetime`.
+/// `lifetime`. It keeps every lobe of the last `lifetime`, not only the window, so when a
+/// walk's arm swings are forgotten the window falls back to the strokes before them.
 ///
 /// Causal, so live and post-session counts agree, and provisional: the fraction is set
 /// between the simulator's paddling (median lobes 1.9–2.8) and synthetic swell and chop
@@ -135,7 +139,7 @@ public struct StrokeGate: Sendable, Hashable {
     /// The lobe a cycle at `t` must reach; nil when every cycle counts.
     public func threshold(at t: Double) -> Double? {
         guard recent.count >= minimumReference, let last = recent.last, t - last.t <= lifetime else { return nil }
-        return fraction * StrokeDetector.median(recent.map(\.peak))
+        return fraction * StrokeDetector.median(recent.suffix(window).map(\.peak))
     }
 
     /// Whether a cycle at `t` with this lobe counts.
@@ -145,9 +149,12 @@ public struct StrokeGate: Sendable, Hashable {
 
     /// Adds a counted cycle's lobe to the reference.
     public mutating func learn(peak: Double, at t: Double) {
-        if let last = recent.last, t - last.t > lifetime { recent.removeAll() }
+        if let stale = recent.firstIndex(where: { t - $0.t <= lifetime }) {
+            recent.removeFirst(stale)
+        } else {
+            recent.removeAll()
+        }
         recent.append(Reference(t: t, peak: peak))
-        if recent.count > window { recent.removeFirst(recent.count - window) }
     }
 
     /// Takes the lobes of cycles from `t` on out of the reference: they turned out not to
@@ -401,10 +408,13 @@ struct WalkingRhythm: Sendable {
     private var intervals: [Double] = []
     /// Whether the run's last interval was a missed strike.
     private var missed = false
-    /// The first strike of the strikes leading up to now with no gap longer than a missed
-    /// strike, even uneven ones: a walk confirmed later is dated back to it.
+    /// The first strike of the strikes leading up to now with no gap longer than a step,
+    /// even uneven ones: a walk confirmed later is dated back to it (at most
+    /// `walkingLookback` before `regularSince`).
     private var strideStart: Double?
     private var lastStrike: Double?
+    /// The first of the strikes that first made the current run regular.
+    private var regularSince: Double?
 
     init(rules: PaddlingActivity.Rules) { self.rules = rules }
 
@@ -412,7 +422,10 @@ struct WalkingRhythm: Sendable {
     private var longest: Double { 1 / rules.stepFrequency.lowerBound }
 
     mutating func add(_ step: PaddlingActivity.Step) {
-        if let lastStrike, step.t - lastStrike <= 2 * longest {
+        // Only a gap a step could make (the slowest step, measured to the foot-strike
+        // detector's bin): jolts further apart, such as the paddle knocking the boat, are not
+        // the start of a walk.
+        if let lastStrike, step.t - lastStrike <= longest + FootStrikeDetector.Config().binInterval {
             strideStart = strideStart ?? lastStrike
         } else {
             strideStart = step.t
@@ -431,10 +444,23 @@ struct WalkingRhythm: Sendable {
                 run.removeAll()
                 intervals.removeAll()
                 missed = false
+                regularSince = nil
             }
         }
         run.append(step.t)
         if intervals.count > 32 { intervals.removeFirst(intervals.count - 32) }
+        if regularSince == nil, isRegular {
+            regularSince = run[max(0, run.count - rules.walkingSteps)]
+        }
+    }
+
+    /// Whether the run's last intervals make a walk, whenever its last strike was.
+    private var isRegular: Bool {
+        let needed = rules.walkingSteps - 1
+        guard rules.detectsPortage, intervals.count >= needed else { return false }
+        let recent = Array(intervals.suffix(needed))
+        let median = StrokeDetector.median(recent)
+        return recent.allSatisfy { abs($0 - median) <= rules.stepRegularity * median }
     }
 
     mutating func reset() {
@@ -443,20 +469,15 @@ struct WalkingRhythm: Sendable {
         missed = false
         strideStart = nil
         lastStrike = nil
+        regularSince = nil
     }
 
-    /// The first strike of the walk going on at `t` (with the uneven steps that led into it),
-    /// or nil when there is none.
+    /// The first strike of the walk going on at `t` (with the uneven steps that led into it,
+    /// back at most `walkingLookback` before its regular strikes), or nil when there is none.
     func walkingSince(at t: Double) -> Double? {
-        let needed = rules.walkingSteps - 1
-        guard rules.detectsPortage, intervals.count >= needed, let last = run.last, let first = run.first else {
-            return nil
-        }
-        let recent = Array(intervals.suffix(needed))
-        let median = StrokeDetector.median(recent)
-        guard recent.allSatisfy({ abs($0 - median) <= rules.stepRegularity * median }) else { return nil }
+        guard isRegular, let last = run.last, let first = run.first, let regularSince else { return nil }
         guard t - last <= rules.walkingTimeoutSteps * longest + rules.evidenceDelay else { return nil }
-        return min(first, strideStart ?? first)
+        return max(min(first, strideStart ?? first), regularSince - rules.walkingLookback)
     }
 }
 
