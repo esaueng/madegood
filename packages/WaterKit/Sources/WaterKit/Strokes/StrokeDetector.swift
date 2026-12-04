@@ -83,6 +83,18 @@ public struct StrokeDetector: LiveAnalyzer {
         /// ...and the sign flips once that skewness is below minus this, so noise around zero
         /// does not flip it back and forth.
         public var polarityDeadBand = 0.05
+        /// The filters start at the first bin (and again after a gap), and for about the
+        /// 0.3 Hz high-pass's time constant (1 / (ζω₀) = 0.75 s) their output carries a
+        /// start-up transient that is not the stroke. The moments leave those bins out, s: on
+        /// a nearly symmetric stroke (canoe at 80 spm) the transient could decide the first
+        /// sign, which the moments later flipped, dropping or adding a cycle where the peak
+        /// moved to the other lobe.
+        public var momentSettling = 0.75
+        /// Over a few cycles the skewness of a symmetric stroke is the part of a cycle the
+        /// moments end in (about ±0.6 / the cycles they cover), not its shape: it crosses the
+        /// dead band one way and back. So the sign flips only once the moments cover this
+        /// much, s; a first axis, or one that has turned, still takes the sign of its skewness.
+        public var polarityFlipMinimumSpan = 6.0
         /// Third moments grow with the cube of the amplitude, so much stronger motion before
         /// (carrying the boat, or harder paddling) held the sign for minutes after it: gentle
         /// strokes after a carry were counted on their smaller lobe. When the axis window's
@@ -210,6 +222,8 @@ public struct StrokeDetector: LiveAnalyzer {
     private var highPass: [Biquad] = []
     private var lowPass: [Biquad] = []
     private var filtersPrimed = false
+    /// Bins through the filters since they started (the first bin, or after a gap).
+    private var filteredBins = 0
     /// The band in use (an index into `lowCuts`).
     private(set) var band = 0
     // Cadence
@@ -530,7 +544,9 @@ public struct StrokeDetector: LiveAnalyzer {
                 lowPass[index].prime(0)
             }
             filtersPrimed = true
+            filteredBins = 0
         }
+        filteredBins += 1
         highPass.withUnsafeMutableBufferPointer { highPass in
             lowPass.withUnsafeMutableBufferPointer { lowPass in
                 bands.withUnsafeMutableBufferPointer { bands in
@@ -545,7 +561,8 @@ public struct StrokeDetector: LiveAnalyzer {
         gravitySum.z += bin[8]
         gravityCount += 1
         processedBins += 1
-        accumulateMoments()
+        // The filters' start-up transient is not the stroke: it stays out of the sign.
+        if Double(filteredBins) * config.binInterval > config.momentSettling { accumulateMoments() }
         trackCadence(at: t)
 
         windowEnd = t
@@ -982,7 +999,9 @@ public struct StrokeDetector: LiveAnalyzer {
                 vector = vector.map { -$0 }
                 skew = -skew
             }
-            if skew < -config.polarityDeadBand {
+            if skew < -config.polarityDeadBand,
+                Double(momentBins) * config.binInterval >= config.polarityFlipMinimumSpan
+            {
                 vector = vector.map { -$0 }
                 polarityFlips += 1
                 decideSign(at: t)

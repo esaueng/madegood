@@ -57,6 +57,30 @@ import Testing
         }
     }
 
+    /// Re-check of c8a402a: counted from the start. Canoe at 80 spm, seed 4, counted 79 of 80
+    /// at 50 Hz (seeds 3 and 8 at 100 Hz): the first sign came from the filters' start-up
+    /// transient and could land on the other lobe of a nearly symmetric stroke, then flipped a
+    /// second later, and the peak that moved to the earlier lobe fell within the minimum gap
+    /// of the last one. Every cycle from t = 0, seeds 1–8, at both rates.
+    @Test(arguments: rates, [Sport.canoe, .kayak, .sup])
+    func strokesCountFromTheStart(rate: Double, sport: Sport) {
+        for strokeRate in sport == .canoe ? [30.0, 60, 80, 100] : [30.0, 60, 80] {
+            for seed: UInt64 in 1...8 {
+                var simulator = PaddleMotionSimulator(
+                    sport: sport, segments: [.init(duration: 60, strokeRate: strokeRate)])
+                simulator.sampleRate = rate
+                simulator.seed = seed
+                let output = simulator.generate()
+                let label = "\(sport) \(strokeRate) spm, seed \(seed), \(rate) Hz"
+                let cycles = StrokeRateInvarianceTests.detectorCycles(output.samples, sport: sport)
+                #expect(
+                    cycles.count == output.cycleTimes.count, "\(label): \(cycles.count) of \(output.cycleTimes.count)")
+                Self.expectExactCycles(
+                    output.samples, sport: sport, truth: output.cycleTimes, window: -1..<61, label)
+            }
+        }
+    }
+
     /// Kayak from 60 to 120 spm (two strokes a cycle), and a change of pace up to twice as
     /// fast and back down (kayak 60, 120, 80 spm; canoe 30, 60, 40).
     @Test(arguments: rates)
@@ -105,9 +129,11 @@ import Testing
     /// within 30 ms of where it peaks (`delay` s after its drive), at most one per drive; and
     /// session detail is exactly the detector's cycles through the swell gate's rule (it keeps
     /// prys of 55 % of the drive or more, and leaves out those of 40 %).
+    /// Returns how many cycles the detector found in the window.
+    @discardableResult
     static func expectDrivesWithPrys(
         _ motion: [MotionSample], truth all: [Double], delay: Double, window: Range<Double>, _ label: String
-    ) {
+    ) -> Int {
         let detected = StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe)
         let cycles = detected.map(\.t)
         let detail = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles.map(\.t)
@@ -118,7 +144,7 @@ import Testing
         }.sorted()
         guard !offsets.isEmpty else {
             Issue.record("\(label): no cycles")
-            return
+            return 0
         }
         // The drives' peaks are within 15 ms of the shape's; a pry is 0.45 s or more away.
         let offset = offsets[offsets.count / 2]
@@ -136,6 +162,7 @@ import Testing
         withKnownIssue(Comment(rawValue: jStrokePry)) {
             #expect(extras.isEmpty, "\(label): \(extras.count) prys counted")
         }
+        return found.count
     }
 
     /// The re-check's J-stroke: 30 spm, pulse σ 0.12 s, a pry of 0.65 of the drive 0.52 s
@@ -153,14 +180,17 @@ import Testing
 
     /// The J-strokes the pry splits (`jStrokePry`), as "spm size delay σ rate": at 30 and
     /// 40 spm with the pry 0.45 or 0.6 s after the drive. At 20 spm, or 0.3 s after the drive
-    /// (where it merges into the drive's lobe), every stroke counts once.
+    /// (where it merges into the drive's lobe), every stroke counts once. "40 0.7 0.45 0.1"
+    /// joined with the start-up fix (no sign flip until the moments cover 6 s, owner
+    /// decision on #178): its first cycles keep the sign that counts the pry (62 for 31).
     static let splitJStrokes: Set<String> = [
         "30 0.4 0.45 0.1 100", "30 0.4 0.45 0.1 50", "30 0.4 0.6 0.1 100", "30 0.4 0.6 0.1 50",
         "30 0.4 0.6 0.12 50", "30 0.55 0.45 0.1 100", "30 0.55 0.45 0.1 50", "30 0.55 0.6 0.1 100",
         "30 0.55 0.6 0.1 50", "30 0.55 0.6 0.12 100", "30 0.55 0.6 0.12 50", "30 0.7 0.45 0.1 100",
         "30 0.7 0.45 0.1 50", "30 0.7 0.6 0.1 100", "30 0.7 0.6 0.1 50", "30 0.7 0.6 0.12 100",
         "30 0.7 0.6 0.12 50", "40 0.55 0.45 0.12 100", "40 0.55 0.45 0.12 50", "40 0.55 0.6 0.1 100",
-        "40 0.55 0.6 0.1 50", "40 0.55 0.6 0.12 100", "40 0.55 0.6 0.12 50", "40 0.7 0.45 0.12 50",
+        "40 0.55 0.6 0.1 50", "40 0.55 0.6 0.12 100", "40 0.55 0.6 0.12 50", "40 0.7 0.45 0.1 100",
+        "40 0.7 0.45 0.1 50", "40 0.7 0.45 0.12 50",
         "40 0.7 0.6 0.1 100", "40 0.7 0.6 0.1 50", "40 0.7 0.6 0.12 100", "40 0.7 0.6 0.12 50",
     ]
 
@@ -180,8 +210,11 @@ import Testing
                         value == value.rounded() ? String(Int(value)) : String(value)
                     }.joined(separator: " ")
                     if Self.splitJStrokes.contains(key) {
-                        Self.expectDrivesWithPrys(
+                        let found = Self.expectDrivesWithPrys(
                             strokes.motion, truth: strokes.cycleTimes, delay: delay, window: 10..<57, label)
+                        if key.hasPrefix("40 0.7 0.45 0.1 ") {
+                            #expect(found == 62, "\(label): \(found) cycles")
+                        }
                     } else {
                         Self.expectExactCycles(
                             strokes.motion, sport: .canoe, truth: strokes.cycleTimes, window: 10..<57, label)
