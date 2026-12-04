@@ -680,11 +680,10 @@ run begins after a turn or a stop:
   reported, and 0.5 m/s or faster). Until it settles, for instance while still turning
   out of a gybe or getting going, a run has no heading.
 - **Turn.** A run with a heading ends at a fix whose course is more than 60° off it (the
-  gybe detector also needs more than 60° between its legs), unless the next reliable course is back
-  within 60° (a one-fix spike). Fixes without a reliable course in between neither
-  confirm nor cancel it; a stop confirms it. The next run starts at that fix (or, after
-  fixes without a course, at the last of them), so the turn is the start of the run
-  after it.
+  gybe detector also needs more than 60° between its legs), unless the next reliable
+  course is back within 60° (a one-fix spike). Fixes without a reliable course in
+  between neither confirm nor cancel it; a stop confirms it. Either way the next run
+  starts at that fix, so the turn is the start of the run after it.
 - **Stop.** A fix under 1 m/s (about 2 kn) ends the run there.
 - **GPS gaps** (more than 5 s between fixes), re-anchors, manual pauses, vehicle legs
   and trim cuts stop every span, but not the run: after one, the run carries on while

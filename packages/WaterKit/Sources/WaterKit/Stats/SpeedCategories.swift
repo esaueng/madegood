@@ -232,10 +232,17 @@ public struct SpeedCategoryTracker: Sendable {
     /// Reliable courses since the run started, newest last, at most `steadyMaximumSpan` old.
     private var courses: [(t: Double, course: Double)] = []
     /// A fix whose course left the run's heading, waiting for the next reliable course to
-    /// confirm it.
-    private var pendingTurn: Double?
-    /// The previous fix's time, across breaks.
-    private var previousTime: Double?
+    /// confirm it. Until then the run is scored both ways: carrying on, and as a new run
+    /// from that fix, so the turn lands at that fix whenever it is confirmed.
+    private struct PendingTurn: Sendable {
+        let t: Double
+        /// The run's best 10 s up to the turn.
+        let bestBefore: SpeedBest?
+        /// The best 10 s of the run that would start at the turn.
+        var bestAfter: SpeedBest?
+    }
+
+    private var pendingTurn: PendingTurn?
     /// Best 10 s of the fastest finished runs, at most `fiveByTenCount`.
     private var runBests: [SpeedBest] = []
 
@@ -312,16 +319,16 @@ public struct SpeedCategoryTracker: Sendable {
         let stopped = speed < Self.stopSpeed
         // A course off the heading is a turn once the next reliable course is off it too;
         // if that one is back on the heading, it was a one-fix spike. A stop confirms it.
+        // Fixes without a reliable course in between neither confirm nor cancel it.
         if let pending = pendingTurn {
             if stopped || usableCourse.map({ deviation($0) > Self.turnAngle }) == true {
-                // Fixes without a course since the pending one have already scored for
-                // this run, so the run ends at the latest of them.
-                endRun(at: max(pending, previousTime ?? pending), turned: true)
+                run.best = pending.bestBefore
+                endRun(at: pending.t, turned: true)
+                run.best = pending.bestAfter
             } else if usableCourse != nil {
                 pendingTurn = nil
             }
         }
-        previousTime = time
         if n > 0 {
             let k = n - 1
             best100m = bestDistance(Self.distances.short, endSegment: k, current: best100m)
@@ -330,6 +337,11 @@ public struct SpeedCategoryTracker: Sendable {
             hour = bestTime(Self.hourWindow, endSegment: k, earliest: t[0], current: hour)
             run.best = bestTime(
                 Self.tenSecondWindow, endSegment: k, earliest: max(run.start, t[0]), current: run.best)
+            if var pending = pendingTurn {
+                pending.bestAfter = bestTime(
+                    Self.tenSecondWindow, endSegment: k, earliest: max(pending.t, t[0]), current: pending.bestAfter)
+                pendingTurn = pending
+            }
         }
         if !stopped, let course = usableCourse { follow(course, at: time) }
         updateAlpha()
@@ -378,7 +390,9 @@ public struct SpeedCategoryTracker: Sendable {
         courses.append((time, course))
         courses.removeAll { time - $0.t > Self.steadyMaximumSpan }
         if run.heading != nil {
-            if deviation(course) > Self.turnAngle { pendingTurn = time }
+            if deviation(course) > Self.turnAngle {
+                pendingTurn = PendingTurn(t: time, bestBefore: run.best, bestAfter: nil)
+            }
             return
         }
         // The gybe detector's stable leg: at least three fixes over 3 s or more, at most

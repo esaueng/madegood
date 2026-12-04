@@ -274,6 +274,14 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
         #expect(close(SpeedCategories.analyze(turned).best5x10s, 10))
     }
 
+    @Test func aTurnConfirmedAfterADropoutKeepsItsTime() {
+        // Re-check regression: a five-leg shuttle whose last leg (120–140 s) has no course
+        // from 121 to 136 s. The run still starts at 120 s, so its 10 s counts.
+        var route = shuttle([10, 10, 10, 10, 10]).filter { $0.t <= 140 }
+        for i in 121...136 { route[i].course = nil }
+        #expect(close(SpeedCategories.analyze(route).best5x10s, 10))
+    }
+
     @Test func stoppedFixesDoNotSlowTheDistanceSearch() {
         // Review regression: a long stop leaves a flat stretch of Doppler distance. The
         // fastest span starts at the last stopped fix, as before the search skipped it.
@@ -357,6 +365,27 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
                 horizontalAccuracy: 5, speed: 10,
                 course: (90 - theta * 180 / .pi + 720).truncatingRemainder(dividingBy: 360))
         }
+        #expect(SpeedCategories.analyze(route).alpha500 == nil)
+    }
+
+    @Test func twoTurnsAcrossACourseDropoutAreNotOneAlpha() {
+        // Re-check regression: 20 s east at 10 m/s, 24 s north at 1.5 m/s, 20 s west at
+        // 10 m/s, ending 36 m from the start. With every course, the north leg is its own
+        // run and there is no alpha. Without the north courses after the first, the turn
+        // still starts at 20 s, and the west heading settles more than 20 s later.
+        let metresPerDegree = Geo.earthRadius * .pi / 180
+        var route = (0...64).map { second -> GPSFix in
+            let t = Double(second)
+            let (x, y, speed, course): (Double, Double, Double, Double) =
+                t < 20
+                ? (10 * t, 0, 10, 90)
+                : t < 44 ? (200, 1.5 * (t - 20), 1.5, 0) : (200 - 10 * (t - 44), 36, 10, 270)
+            return GPSFix(
+                t: t, latitude: y / metresPerDegree, longitude: x / metresPerDegree, horizontalAccuracy: 5,
+                speed: speed, course: course)
+        }
+        #expect(SpeedCategories.analyze(route).alpha500 == nil)
+        for i in 21...43 { route[i].course = nil }
         #expect(SpeedCategories.analyze(route).alpha500 == nil)
     }
 
