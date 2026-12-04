@@ -41,6 +41,13 @@ describe("parseTrack", () => {
     expect(track.endT).toBe(2);
     expect(() => parseTrack({ v: 2 })).toThrow();
   });
+
+  it("keeps the optional summary and wind-side flag of a sailing track", () => {
+    const summary = { windFrom: 270, windSource: "estimate", windResolved: false, axisVMG: 2 };
+    const events = [{ t: 1, type: "tack", data: { resolved: false } }];
+    expect(parseTrack({ v: 1, summary, events })).toMatchObject({ summary, events });
+    expect(parseTrack({ v: 1 }).summary).toBeUndefined();
+  });
 });
 
 describe("segmentsOf", () => {

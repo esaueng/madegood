@@ -24,7 +24,7 @@ struct SessionDetailsEditor: View {
     }
 
     var body: some View {
-        let edited = SessionDetails(name: name, notes: notes)
+        let edited = SessionDetails(name: name, notes: notes, windFromDegreesTrue: original.windFromDegreesTrue)
         NavigationStack {
             Form {
                 Section {
@@ -58,7 +58,7 @@ struct SessionDetailsEditor: View {
                     }
                 }
             }
-            .navigationTitle(original.isEmpty ? "Add Name & Notes" : "Edit Name & Notes")
+            .navigationTitle(original.hasNameOrNotes ? "Edit Name & Notes" : "Add Name & Notes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -87,7 +87,7 @@ struct SessionDetailsEditor: View {
             }
         }
         .background {
-            if original.isEmpty {
+            if !original.hasNameOrNotes {
                 FocusAfterPresentation {
                     if focus == nil { focus = .name }
                 }

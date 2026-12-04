@@ -439,18 +439,22 @@ final class SessionSync {
         case .trimmed(let value):
             trim = value.retainedRanges.map { "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: ",")
         }
-        let analysis = [
-            String(describing: source.entry.revision),
-            "analyzer=\(SessionReplay.analyzerVersion)",
-        ].joined(separator: "|")
-        return SessionUploadRevision(trim: trim, analysis: analysis)
+        let analysis =
+            [
+                String(describing: source.entry.revision),
+                "analyzer=\(SessionReplay.analyzerVersion)",
+            ] + (source.windFromDegreesTrue.map { ["windFrom=\($0)"] } ?? [])
+        return SessionUploadRevision(trim: trim, analysis: analysis.joined(separator: "|"))
     }
 
     private nonisolated static func prepare(_ source: SessionLibrary.Source) -> Prepared? {
-        guard let loaded = source.analyze(), !loaded.trimUnavailable, let endedAt = loaded.session.meta.endedAt
+        guard let loaded = source.analyze(), !loaded.trimUnavailable, let endedAt = loaded.session.meta.endedAt,
+            let originalTrack = loaded.originalAnalyzedTrack
         else { return nil }
         let selection = loaded.selection
-        let track = selection.replay.analyzedTrack(from: selection.track)
+        let track =
+            loaded.trim == nil
+            ? originalTrack : selection.analyzedTrack(windFromDegreesTrue: source.windFromDegreesTrue)
         let end =
             loaded.trim == nil
             ? Date(timeIntervalSince1970: endedAt) : track.startedAt.addingTimeInterval(selection.duration)

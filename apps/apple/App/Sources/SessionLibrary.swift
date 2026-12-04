@@ -31,7 +31,7 @@ final class SessionLibrary {
         var summary: Summary?
         /// The name and notes the user gave it; empty when there are none.
         var details = SessionDetails()
-        /// A saved name and notes file this version can't read (a newer app wrote it).
+        /// A saved details file this version can't read (a newer app wrote it).
         /// It is kept, and editing waits until an update can read it.
         var detailsUnreadable = false
 
@@ -55,8 +55,8 @@ final class SessionLibrary {
     private(set) var items: [Item] = []
     /// Deleted sessions that can still be recovered, most recently deleted first.
     private(set) var deleted: [DeletedItem] = []
-    /// Posted on the main actor after a trim is saved or removed.
-    static let didChangeTrim = Notification.Name("SessionLibrary.didChangeTrim")
+    /// Posted on the main actor after a trim or wind override is saved or removed.
+    static let didChangeAnalysisInputs = Notification.Name("SessionLibrary.didChangeAnalysisInputs")
     enum SavedTrim: Hashable, Sendable {
         case original
         case trimmed(SessionTrim)
@@ -71,6 +71,7 @@ final class SessionLibrary {
     struct Source: Hashable, Sendable {
         var entry: RecordingStore.Entry
         var savedTrim: SavedTrim
+        var windFromDegreesTrue: Double?
 
         func analyze() -> LoadedSession? {
             guard let session = try? RawSessionReader.read(folder: entry.folder, includeMotion: false),
@@ -81,15 +82,20 @@ final class SessionLibrary {
             let trimmed = savedTrim.trim.flatMap {
                 try? SessionSelection(session: session, trim: $0, profile: profile)
             }
+            let originalAnalyzedTrack: Track?
             if session.meta.endedAt != nil {
+                let track = original.analyzedTrack(windFromDegreesTrue: windFromDegreesTrue)
                 SessionLibrary.writeTrackFile(
-                    original.replay.analyzedTrack(from: original.track), folder: entry.folder,
-                    analyzedRevision: entry.revision)
+                    track, source: self)
+                originalAnalyzedTrack = track
+            } else {
+                originalAnalyzedTrack = nil
             }
             return LoadedSession(
                 session: session, profile: profile, original: original, selection: trimmed ?? original,
                 trim: trimmed == nil ? nil : savedTrim.trim,
-                trimUnavailable: savedTrim == .unreadable || (savedTrim.trim != nil && trimmed == nil))
+                trimUnavailable: savedTrim == .unreadable || (savedTrim.trim != nil && trimmed == nil),
+                originalAnalyzedTrack: originalAnalyzedTrack)
         }
     }
 
@@ -100,6 +106,7 @@ final class SessionLibrary {
         var selection: SessionSelection
         var trim: SessionTrim?
         var trimUnavailable: Bool
+        let originalAnalyzedTrack: Track?
     }
 
     enum EditError: Error {
@@ -190,7 +197,7 @@ final class SessionLibrary {
         updated.savedTrim = trim.map(SavedTrim.trimmed) ?? .original
         cache[source.entry.folder] = (updated, summary)
         reload()
-        NotificationCenter.default.post(name: Self.didChangeTrim, object: nil)
+        NotificationCenter.default.post(name: Self.didChangeAnalysisInputs, object: nil)
         return updated
     }
 
@@ -198,6 +205,21 @@ final class SessionLibrary {
     /// recording is gone (deleted from another screen), so no file outlives it, and while a
     /// newer app's file is there, so it isn't overwritten.
     func updateDetails(_ details: SessionDetails, sessionId: UUID, folder: URL) throws {
+        try editDetails(sessionId: sessionId, folder: folder) { current in
+            SessionDetails(name: details.name, notes: details.notes, windFromDegreesTrue: current.windFromDegreesTrue)
+        }
+    }
+
+    func updateWind(_ wind: Double?, sessionId: UUID, folder: URL) throws {
+        try editDetails(sessionId: sessionId, folder: folder) { current in
+            SessionDetails(name: current.name, notes: current.notes, windFromDegreesTrue: wind)
+        }
+        NotificationCenter.default.post(name: Self.didChangeAnalysisInputs, object: nil)
+    }
+
+    private func editDetails(
+        sessionId: UUID, folder: URL, update: (SessionDetails) -> SessionDetails
+    ) throws {
         defer { reload() }
         // Under the transfer's lock, as `delete` removes the folder under it: either the
         // recording is still there when this saves, or the delete removes the file after.
@@ -205,8 +227,10 @@ final class SessionLibrary {
             guard (try? RawSessionReader.readMeta(folder: folder))?.sessionId == sessionId else {
                 throw EditError.recordingChanged
             }
-            if case .failure = Self.loadDetails(sessionId: sessionId) { throw EditError.detailsUnreadable }
-            try Self.detailsStore.save(details, sessionId: sessionId)
+            guard case .success(let details) = Self.loadDetails(sessionId: sessionId) else {
+                throw EditError.detailsUnreadable
+            }
+            try Self.detailsStore.save(update(details ?? SessionDetails()), sessionId: sessionId)
         }
     }
 
@@ -366,21 +390,27 @@ final class SessionLibrary {
         } catch {
             savedTrim = .unreadable
         }
-        return Source(entry: entry, savedTrim: savedTrim)
+        return Source(
+            entry: entry, savedTrim: savedTrim,
+            windFromDegreesTrue: meta.sport == .sailing ? savedWind(sessionId: meta.sessionId) : nil)
+    }
+
+    private nonisolated static func savedWind(sessionId: UUID) -> Double? {
+        (try? detailsStore.load(sessionId: sessionId))?.windFromDegreesTrue
     }
 
     /// Serializes track-file writes, so the freshness check and the write happen together.
     private nonisolated static let trackWrites = NSLock()
 
-    /// Only publish a track for the revision of the raw files used by its analysis.
-    private nonisolated static func writeTrackFile(
-        _ track: Track, folder: URL, analyzedRevision: [RawSessionReader.FileRevision]
-    ) {
+    /// Only publish a track for the raw files and wind override used by its analysis.
+    private nonisolated static func writeTrackFile(_ track: Track, source: Source) {
+        let folder = source.entry.folder
         let url = folder.appendingPathComponent(RecordingStore.trackFileName)
         trackWrites.lock()
         defer { trackWrites.unlock() }
         guard FileManager.default.fileExists(atPath: folder.path),
-            RawSessionReader.revision(of: folder) == analyzedRevision
+            RawSessionReader.revision(of: folder) == source.entry.revision,
+            track.sport != .sailing || source.windFromDegreesTrue == savedWind(sessionId: track.sessionId)
         else { return }
         do {
             let data = try TrackCodec.encode(track)

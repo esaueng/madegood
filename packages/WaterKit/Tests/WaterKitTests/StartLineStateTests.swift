@@ -63,7 +63,8 @@ import Testing
 
     @Test func projectsTheLastFixToTheGun() throws {
         // 8 m behind, 2 s before the gun, at 5 m/s towards the line: 2 m over at the gun.
-        let check = StartLineState.check(line: Self.line, at: 102, fixes: [Self.fix(t: 100, north: -8, speed: 5)])
+        let check = StartLineState.check(
+            line: Self.line, at: 102, fixes: [Self.fix(t: 100, north: -8, speed: 5, hacc: 1)])
         guard case .over(let distance) = check else {
             Issue.record("expected over, got \(check)")
             return
@@ -90,15 +91,16 @@ import Testing
         )
     }
 
-    @Test func withinAccuracyAndClosingIsPossiblyOver() {
-        let line = Self.line
-        // 3 m behind at the gun with 5 m accuracy, heading for the line.
-        #expect(
-            Self.isPossiblyOver(
-                StartLineState.check(line: line, at: 100, fixes: [Self.fix(t: 100, north: -3, speed: 1, hacc: 5)])))
-        // Well behind: clear.
-        #expect(
-            Self.isClear(StartLineState.check(line: line, at: 100, fixes: [Self.fix(t: 100, north: -30, speed: 2)])))
+    @Test(arguments: [-1.0, 1.0], [0.0, 180.0])
+    func withinAccuracyOnEitherSideIsPossiblyOver(north: Double, course: Double) {
+        var fix = Self.fix(t: 100, north: north, speed: 2, hacc: 5)
+        fix.course = course
+        let check = StartLineState.check(line: Self.line, at: 100, fixes: [fix])
+        guard case .possiblyOver(let distance) = check else {
+            Issue.record("expected possibly over, got \(check)")
+            return
+        }
+        #expect(abs(distance + north) < 0.05)
     }
 
     @Test func slowBoatIsNotProjectedNorCalledWithinAccuracy() {

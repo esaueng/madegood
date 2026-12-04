@@ -381,7 +381,7 @@ struct SessionDetailView: View {
     private func moreMenu(_ analysis: Analysis) -> some View {
         Menu {
             Button(
-                current.details.isEmpty ? "Add Name & Notes" : "Edit Name & Notes", systemImage: "pencil"
+                current.details.hasNameOrNotes ? "Edit Name & Notes" : "Add Name & Notes", systemImage: "pencil"
             ) {
                 isPlaying = false
                 editingDetails = true
@@ -610,6 +610,12 @@ struct SessionDetailView: View {
             SessionMomentsSection(
                 presentation: analysis.current, source: analysis.source, display: display,
                 highlightedTitle: replayHighlight?.title, strokeIntervals: strokeIntervals,
+                windEditable: !current.detailsUnreadable,
+                saveWind: { value in
+                    try library.updateWind(value, sessionId: analysis.session.meta.sessionId, folder: item.entry.folder)
+                    self.analysis?.source.windFromDegreesTrue = value
+                    if replayHighlight?.eventTime != nil { replayHighlight = nil }
+                },
                 windChanged: {
                     if replayHighlight?.eventTime != nil { replayHighlight = nil }
                 },

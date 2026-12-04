@@ -210,16 +210,10 @@ public struct StartLineState: Sendable {
         guard let fix = candidates.max(by: { $0.t < $1.t }),
             let moved = StartLinePingAverager.project(fix, to: time)
         else { return .unknown }
-        let place = line.position(
-            latitude: moved.latitude, longitude: moved.longitude, speed: fix.speed, course: fix.course)
+        let place = line.position(latitude: moved.latitude, longitude: moved.longitude)
         let accuracy = fix.horizontalAccuracy ?? assumedAccuracy
-        let moving = (fix.speed ?? 0) >= StartLine.minimumSpeed && fix.course != nil
-        // Too slow to trust course: never a definite call within GPS error of the line.
-        if !moving, abs(place.distance) < accuracy { return .possiblyOver(distance: place.distance) }
+        if abs(place.distance) < accuracy { return .possiblyOver(distance: place.distance) }
         if place.isOver { return .over(distance: -place.distance) }
-        if place.distance < accuracy, (place.closingSpeed ?? 0) > 0 {
-            return .possiblyOver(distance: place.distance)
-        }
         return .clear(distance: place.distance)
     }
 

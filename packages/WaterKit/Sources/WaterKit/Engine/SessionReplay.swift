@@ -185,7 +185,7 @@ public struct SessionReplay: Sendable {
     /// Version of the analysis that produced `summary` and the generated events. Bump it
     /// when a metric definition in docs/metrics.md changes, so stored tracks can be
     /// re-analyzed.
-    public static let analyzerVersion = "1.8.0"
+    public static let analyzerVersion = "1.10.0"
 
     /// The session summary stored in track v1 (`summary`, docs/metrics.md "Session
     /// summary"). Values are SI; absent values are left out.
@@ -224,6 +224,52 @@ public struct SessionReplay: Sendable {
         analyzed.analyzerVersion = Self.analyzerVersion
         analyzed.analysisSettings = analysisSettings
         analyzed.replayGPS = replayGPS
+        return analyzed
+    }
+}
+
+extension SessionSelection {
+    /// Builds the saved track from the same selection used to compute sailing metrics.
+    /// A forecast comparison is local to the detail screen; only the recorded courses
+    /// and the user's saved direction contribute to the stored analysis.
+    public func analyzedTrack(windFromDegreesTrue: Double? = nil) -> Track {
+        var analyzed = replay.analyzedTrack(from: track)
+        guard track.sport == .sailing,
+            case .object(var fields) = analyzed.summary
+        else { return analyzed }
+        let sailing = sailingAnalysis(windFromDegreesTrue: windFromDegreesTrue)
+        guard let wind = sailing.windFrom else { return analyzed }
+
+        fields["windFrom"] = .number(wind)
+        fields["windSource"] = .string(sailing.windSource == .user ? "user" : "estimate")
+        fields["windResolved"] = .bool(sailing.windResolved)
+        fields["maneuverCount"] = .number(Double(sailing.maneuvers.count))
+        let optional: [(String, Double?)]
+        if sailing.windResolved {
+            fields["tackCount"] = .number(Double(sailing.tackCount))
+            fields["gybeCount"] = .number(Double(sailing.gybeCount))
+            optional = [
+                ("upwindVMG", sailing.upwindVMG), ("downwindVMG", sailing.downwindVMG),
+                ("pointing", sailing.pointingAngle), ("starboardTime", sailing.starboard.time),
+                ("portTime", sailing.port.time),
+            ]
+        } else {
+            optional = [("axisVMG", sailing.axisVMG), ("axisAngle", sailing.axisAngle)]
+        }
+        for (key, value) in optional + [("axisConfidence", sailing.estimate?.axisConfidence)] {
+            if let value, value.isFinite { fields[key] = .number(value) }
+        }
+        analyzed.summary = .object(fields)
+
+        let maneuvers = sailing.maneuvers.map { maneuver in
+            var event = maneuver.event
+            var data = event.data ?? [:]
+            data["resolved"] = .bool(sailing.windResolved)
+            data["auto"] = .bool(true)
+            event.data = data
+            return event
+        }
+        analyzed.events = (analyzed.events + maneuvers).sorted { $0.t < $1.t }
         return analyzed
     }
 }

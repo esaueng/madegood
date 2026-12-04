@@ -11,7 +11,7 @@ import { enqueuePostprocess, ensureUserRequeued, publicIsCurrent } from "../lib/
 import { limitSessionUpload, rateLimitedResponse } from "../lib/rate-limit";
 import { type ReadableSession, selectReadableSessions } from "../lib/readable-sessions";
 import { createRouter } from "../lib/router";
-import { SHARED_TRACK_MAX_FIXES, shareTrack } from "../lib/session-privacy";
+import { SHARED_TRACK_MAX_FIXES, sharedSailingSummary, shareTrack } from "../lib/session-privacy";
 import {
   AfterCommit,
   accountActive,
@@ -279,7 +279,7 @@ const SessionList = z
 const iso = (ms: number) => new Date(ms).toISOString();
 
 // Summary keys anyone may see on a public or unlisted session (docs/metrics.md). The
-// summary is whatever the device sent, so other viewers get only these numbers, never the
+// summary is whatever the device sent, so other viewers get only the allowed fields, never the
 // whole object: a key holding a position would otherwise bypass privacy zones and the
 // track's restrictions (review of #37). Heart rate stays with the owner.
 const SHARED_SUMMARY_NUMBERS = [
@@ -303,7 +303,7 @@ const MAX_SHARED_LAPS = 1000;
 const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-/** The owner's summary as stored; for anyone else, only the shared numbers. */
+/** The owner's summary as stored; for anyone else, only the allowed fields. */
 export function viewSummary(
   session: Pick<Session, "summaryJson" | "userId">,
   viewerId: string | null,
@@ -314,7 +314,7 @@ export function viewSummary(
   if (typeof summary !== "object" || summary === null || Array.isArray(summary)) return null;
   const source = summary as Record<string, unknown>;
 
-  const shared: Record<string, unknown> = {};
+  const shared = sharedSailingSummary(source);
   for (const key of SHARED_SUMMARY_NUMBERS) {
     if (isNumber(source[key])) shared[key] = source[key];
   }

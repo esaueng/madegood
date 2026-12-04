@@ -24,7 +24,7 @@ analysis from the raw recording.
 | Strokes, stroke rate, distance per stroke, sides | yes | yes, from the raw recording | no |
 | Paddling 1 km splits | no | yes (replay) | no |
 | Paddling 100-stroke intervals | no | yes (replay, from the raw recording) | no |
-| Sailing wind axis, VMG, tacks and gybes | yes | yes | no |
+| Sailing wind axis, VMG, tacks and gybes | yes | yes | yes |
 | Motorboat trip log, engine time, fuel estimate | yes | yes | no (the website shows the distance) |
 
 The website shows what the summary stores, plus the track (map, speed and heart-rate
@@ -360,8 +360,8 @@ them from the detector and writes a local page to review them.
 Session detail's Moments section lists tacks and gybes. It starts from a
 wind-from direction (degrees clockwise from true north): the one the user enters, or
 else the track's own estimate (below), moved by persistent shifts the turns show
-(below, "Wind shifts"). Without either, it asks for a direction. The user's direction
-is used only in the open detail view.
+(below, "Wind shifts"). Without either, it asks for a direction. An entered direction is
+saved with the session and used for its saved and uploaded track.
 
 With a direction, replay looks for a sustained course change across the wind axis with
 a Doppler speed dip. An upwind crossing is a tack and a downwind crossing is a gybe;
@@ -439,7 +439,9 @@ decides nothing. Without a side (no prior, or an inconclusive one) the estimate 
 reported as an axis, and the analysis uses the pair's bisector (as if the two legs
 were upwind) only to find axis crossings: the apps then never say upwind or downwind,
 tack or gybe, or starboard or port, and show one maneuver count, |VMG| along the axis
-and the angle to the axis. A direction the user enters is taken as resolved.
+and the angle to the axis. A direction the user enters is saved with the session and
+taken as resolved. Saved and uploaded tracks use the entered direction or the estimated
+axis. Apple Weather can resolve the side for the iPhone's local comparison.
 
 **Light-air estimate.** When the courses at 1.0 m/s or faster give no estimate, the
 same rules run on the courses at 0.6 m/s (about 1.2 kn) or faster. Such an estimate is
@@ -592,6 +594,9 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
   middle, and which end is upwind (favoured); within 2° it is square. The countdown's
   estimate comes from its own sailing (the course histogram of "Sailing wind and VMG"),
   which knows only the axis; the wind is then taken from the course side of the line.
+  Bias stays blank until the countdown collects a 70–110° leg pair with at least 20 s
+  on each leg and 60 s combined. Short countdowns and reciprocal reaches along the line
+  often provide too little evidence.
 - **Countdown clock.** Times during the countdown are unix seconds derived from the
   monotonic clock through one anchor taken at the countdown's start. A fix's time is its
   age on arrival subtracted from its arrival on that clock, so a device clock change
@@ -599,8 +604,9 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
 - **OCS.** The gun is the countdown's deadline (moved by a sync) on that clock, however
   late the app handles it. The newest fix stamped at or before the gun (0.25 s
   tolerance) and at most 2 s older is moved to the gun along its Doppler speed and
-  course (from 0.3 m/s). Over the line: "OCS: return". Within the fix's accuracy and
-  heading for the line, or within it and too slow to trust the course: "Possibly OCS".
+  course (from 0.3 m/s). A projected fix within its GPS accuracy of either side of the
+  line is "Possibly OCS", regardless of the heading. Farther over the line is
+  "OCS: return". The position is measured at the GPS receiver.
   No such fix: "OCS unknown", never a silent all-clear. A ping still being averaged at
   the gun is finished first with the fixes it has; one that fails then, or failed in
   the 15 s before the gun, is reported on the session screens. An over warning clears
@@ -767,13 +773,14 @@ just started ringing.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.8.0`,
+Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.10.0`,
 bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
 left vehicle legs out of paddle sessions, 1.4.0 replayed with the recorded settings and
 split credited intervals at lap marks, 1.5.0 measured raw v4 elapsed time on the
 recording device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS
 gaps only when under way, ignored untrusted Doppler and pre-start fixes, and stopped speed
-windows at GPS gaps, re-anchors and manual pauses):
+windows at GPS gaps, re-anchors and manual pauses, and 1.10.0 added sailing results;
+versions are compared only for equality, so they need not be consecutive):
 
 | Key | Meaning |
 |---|---|
@@ -783,13 +790,16 @@ windows at GPS gaps, re-anchors and manual pauses):
 | `heartRateAverage`, `heartRateMax` | bpm; left out without heart rate |
 | `best5x10s`, `best100m`, `best500m`, `bestNauticalMile`, `best1h`, `alpha500` | Windsurfing only, m/s; left out until the session has a span that qualifies (see "Windsurf speed categories") |
 | `laps` | Each lap's `start`, `end`, `distance`, `movingTime` and `auto`; empty with no laps |
+| `windFrom`, `windSource`, `windResolved` | Sailing with known wind or axis: direction in degrees true, source (`user` or `estimate`), and whether the wind side is known |
+| `axisConfidence` | Sailing, when an estimate exists: 0–1 |
+| `maneuverCount` | Sailing with known wind or axis: total turns |
+| `tackCount`, `gybeCount` | Sailing with a known wind side: counts by turn type |
+| `upwindVMG`, `downwindVMG`, `pointing` | Sailing with a known wind side and sufficient observations: VMG in m/s and pointing in degrees |
+| `starboardTime`, `portTime` | Sailing with a known wind side: seconds on each tack |
+| `axisVMG`, `axisAngle` | Sailing with an estimated axis and unknown wind side: VMG in m/s and angle in degrees, where available |
 
-The track's events are the user's events plus the regenerated auto-pause, auto-resume
-and auto-lap events.
+The track's events are the user's events plus regenerated auto-pause, auto-resume,
+auto-lap and sailing maneuver events.
 
-## Not computed yet
-
-PLAN §5 lists these; they have no definition here until they ship:
-Race start line (pinging the ends, distance and time to the line). Apple Health's
-workout builder supplies calories.
+Apple Health's workout builder supplies calories.
 
