@@ -51,6 +51,9 @@ describe("page titles", () => {
     expect(isNotFound("/u/%40skipper~abc", "/u/@skipper~abc")).toBe(false);
     expect(isNotFound("/u/%E0%A4%A", "/u/%E0%A4%A")).toBe(false);
     expect(isNotFound("/u/@skipper~abc/nope", "/u/%40skipper~abc")).toBe(true);
+    // An encoded slash is part of a segment, not a separator to trim.
+    expect(isNotFound("/settings/%2F", "/settings")).toBe(true);
+    expect(isNotFound("/settings/%2f/", "/settings")).toBe(true);
   });
 
   it("leaves session and profile pages to set their own title", () => {

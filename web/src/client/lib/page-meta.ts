@@ -45,15 +45,21 @@ export function pageMeta(pathname: string, notFound: boolean): PageMeta | null {
  * (`@` becomes `%40`), so both sides are decoded before comparing.
  */
 const normalize = (pathname: string) =>
-  (pathname.length > 1 ? decode(pathname).replace(/\/+$/, "") : pathname).toLowerCase() || "/";
+  (pathname.length > 1 ? decodeSegments(pathname.replace(/\/+$/, "")) : pathname).toLowerCase() ||
+  "/";
 
-const decode = (pathname: string) => {
-  try {
-    return decodeURIComponent(pathname);
-  } catch {
-    return pathname;
-  }
-};
+/** Decodes each segment on its own, so an encoded slash (`%2F`) never becomes a separator. */
+const decodeSegments = (pathname: string) =>
+  pathname
+    .split("/")
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment).replaceAll("/", "%2F");
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
 
 /**
  * Whether the router is showing its not-found page: the deepest match covers less than the
