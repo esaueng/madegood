@@ -87,7 +87,7 @@ final class PhoneSessionDetailsUITests: XCTestCase {
         app.tabBars.buttons["History"].tap()
         openSessionMenu("session.more", in: app)
         app.buttons["session.delete"].tap()
-        let confirm = app.buttons["Delete"]
+        let confirm = app.buttons["session.confirmDelete"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         XCTAssertTrue(app.buttons["history.statistics"].waitForExistence(timeout: 10))

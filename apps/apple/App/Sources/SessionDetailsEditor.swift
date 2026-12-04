@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WaterKit
 
 /// Names a session and keeps notes on it. Both stay on this iPhone.
@@ -84,9 +85,40 @@ struct SessionDetailsEditor: View {
             } message: {
                 Text(error ?? "")
             }
-            .onAppear { if original.isEmpty { focus = .name } }
+        }
+        .background {
+            if original.isEmpty {
+                FocusAfterPresentation {
+                    if focus == nil { focus = .name }
+                }
+                .accessibilityHidden(true)
+            }
         }
         // Typing then swiping the sheet away shouldn't lose the edit silently.
         .interactiveDismissDisabled(edited != original)
+    }
+
+    /// Wait for UIKit to finish presenting the sheet before requesting keyboard focus.
+    private struct FocusAfterPresentation: UIViewControllerRepresentable {
+        let focus: () -> Void
+
+        func makeUIViewController(context: Context) -> Controller {
+            let controller = Controller()
+            controller.focus = focus
+            return controller
+        }
+
+        func updateUIViewController(_ controller: Controller, context: Context) {}
+
+        final class Controller: UIViewController {
+            var focus: (() -> Void)?
+
+            override func viewDidAppear(_ animated: Bool) {
+                super.viewDidAppear(animated)
+                let focus = self.focus
+                self.focus = nil
+                focus?()
+            }
+        }
     }
 }
