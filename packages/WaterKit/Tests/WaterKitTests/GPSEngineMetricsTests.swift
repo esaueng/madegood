@@ -388,8 +388,10 @@ import Testing
     /// An hour at a berth (±3 m, Doppler 0) with speed accuracy 0.5 m/s on every third fix
     /// and 3 m/s on the others logged 7.2 km: steps between untrusted readings were unbounded.
     @Test func untrustedReadingsStillBoundJitter() {
-        let berth = (0...3600).map { i in
-            Self.fix(Double(i), metres: i % 2 == 0 ? 3 : -3, speed: 0, speedAccuracy: i % 3 == 0 ? 0.5 : 3)
+        let berth: [GPSFix] = (0...3600).map { (i: Int) -> GPSFix in
+            let metres: Double = i % 2 == 0 ? 3 : -3
+            let speedAccuracy: Double = i % 3 == 0 ? 0.5 : 3
+            return Self.fix(Double(i), metres: metres, speed: 0, speedAccuracy: speedAccuracy)
         }
         let m = Self.run(.motorboating, berth).snapshot
         #expect(m.distance == 0)
