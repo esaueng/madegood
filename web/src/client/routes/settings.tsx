@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Download, Globe, LocateFixed, Trash2, TriangleAlert } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
+import { AppleSignInButton } from "@/components/apple-sign-in-button";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { VISIBILITY } from "@/components/visibility";
 import type { Draft } from "@/components/zone-map";
@@ -14,7 +15,6 @@ import {
   fetchZones,
   type Me,
   type Session,
-  signInUrl,
   startExport,
   type Units,
   updateMe,
@@ -94,9 +94,7 @@ function Settings() {
       <section className="mx-auto max-w-sm py-16 text-center">
         <h1 className="text-2xl font-semibold">Settings</h1>
         <p className="mt-2 text-muted-foreground">Sign in to change your settings.</p>
-        <a href={signInUrl("/settings")} className={buttonVariants({ className: "mt-6" })}>
-          Sign in with Apple
-        </a>
+        <AppleSignInButton next="/settings" className="mt-6" />
       </section>
     );
   }
@@ -113,7 +111,7 @@ function Settings() {
           Heart Rate Zones. These settings apply to all sports and sync to your Apple Watch.
         </p>
       </section>
-      <Zones />
+      <Zones sharing={sharing} />
       <ExportData />
       <DeleteAccount me={me} onDeleted={() => setDeleted(true)} />
     </div>
@@ -421,7 +419,7 @@ function Preferences({ me, save, sharing }: { me: Me; save: SettingsSave; sharin
 
 const RADII = [100, 200, 500, 1000, 2000, 5000];
 
-function Zones() {
+function Zones({ sharing }: { sharing: boolean }) {
   const queryClient = useQueryClient();
   const zones = useQuery({ queryKey: ["me", "zones"], queryFn: fetchZones });
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -443,9 +441,10 @@ function Zones() {
       <div>
         <h2 className="text-lg font-semibold">Privacy zones</h2>
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-          Hide the parts of your tracks near home or your usual launch spots. Anyone else who opens
-          a shared or public session sees the track with these areas cut out. You always see your
-          whole track. Click the map to place a zone.
+          {sharing
+            ? "Hide the parts of your tracks near home or your usual launch spots. Anyone else who opens a shared or public session sees the track with these areas cut out. You always see your whole track."
+            : "Mark places you want kept private, such as home or your usual launch spots. Your sessions are private: only you can see them, and you always see the whole track. Zones are saved with your account and included in your data export."}{" "}
+          Click or tap the map, or use your location, to place a zone.
         </p>
       </div>
       <Suspense
@@ -496,7 +495,7 @@ function Zones() {
             </Button>
           </>
         )}
-        {add.isError && <span className="text-sm text-red-600">{add.error.message}</span>}
+        {add.isError && <span className="text-sm text-destructive">{add.error.message}</span>}
       </div>
       {zones.data && zones.data.length > 0 ? (
         <ul className="grid gap-2">
@@ -585,7 +584,7 @@ function ExportData() {
         </div>
       )}
       {job?.status === "failed" && (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="text-sm text-destructive" role="alert">
           The last export could not be finished{job.error ? `: ${job.error}` : "."}
         </p>
       )}
@@ -593,7 +592,7 @@ function ExportData() {
         <p className="text-sm text-muted-foreground">The last export's files have expired.</p>
       )}
       {start.isError && (
-        <p className="text-sm text-red-600" role="alert">
+        <p className="text-sm text-destructive" role="alert">
           {limited
             ? "You have started several exports today. Try again tomorrow."
             : "Could not start the export. Try again."}
@@ -655,13 +654,13 @@ function DeleteAccount({ me, onDeleted }: { me: Me; onDeleted: () => void }) {
       </h2>
       {confirming ? (
         <div
-          className="grid max-w-prose gap-3 rounded-xl border border-red-600/40 bg-red-600/5 p-4 text-sm"
+          className="grid max-w-prose gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm"
           role="alertdialog"
           aria-labelledby="delete-account-confirm"
           aria-describedby="delete-account-details"
         >
           <p id="delete-account-confirm" className="flex items-center gap-2 font-medium">
-            <TriangleAlert className="size-4 text-red-600" aria-hidden /> Delete the MadeGood
+            <TriangleAlert className="size-4 text-destructive" aria-hidden /> Delete the MadeGood
             account @{(confirmed ?? me).handle}?
           </p>
           <p id="delete-account-details" className="text-muted-foreground">
@@ -691,7 +690,7 @@ function DeleteAccount({ me, onDeleted }: { me: Me; onDeleted: () => void }) {
             </Button>
           </div>
           {remove.isError && (
-            <p className="text-red-600" role="alert">
+            <p className="text-destructive" role="alert">
               {mismatch
                 ? "You are now signed in to a different account. Reload the page and check which account to delete."
                 : "Could not delete the account. Try again."}
@@ -707,7 +706,7 @@ function DeleteAccount({ me, onDeleted }: { me: Me; onDeleted: () => void }) {
           <div>
             <Button
               variant="outline"
-              className="text-red-600"
+              className="text-destructive"
               onClick={() => {
                 setConfirmed(me);
                 setConfirming(true);

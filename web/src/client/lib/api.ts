@@ -4,12 +4,6 @@ import { sessionHint } from "./session-cookie";
 // set by /api/auth/web/*, which page scripts never see; on a 401 it rotates them once
 // through /api/auth/web/refresh and retries.
 
-export type Health = {
-  status: "ok" | "degraded";
-  version: string;
-  db: "ok" | "error";
-};
-
 export type Units = "metric" | "imperial" | "nautical";
 export type Visibility = "private" | "unlisted" | "public";
 export type Sport = "sailing" | "windsurfing" | "motorboating" | "kayak" | "canoe" | "sup";
@@ -178,14 +172,9 @@ const jsonInit = (method: string, body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-export async function fetchHealth(): Promise<Health> {
-  const response = await fetch("/api/health");
-  if (!response.ok && response.status !== 503)
-    throw new Error(`Health check failed: ${response.status}`);
-  return response.json();
-}
+import type { DownloadLink } from "./download-link";
 
-export type DownloadLink = { url: string; store: "testflight" | "app-store" };
+export type { DownloadLink };
 
 export type SiteConfig = {
   download: DownloadLink | null;

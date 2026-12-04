@@ -5,6 +5,8 @@
     "rootDir": "..",
     // test/support.test.ts renders a client component.
     "jsx": "react-jsx",
+    // The client's "@/..." imports (tsconfig.client.json), for tests that render components.
+    "paths": { "@/*": ["../src/client/*"] },
     "types": ["@cloudflare/vitest-plugin/types"]
   },
   "include": ["./**/*.ts", "../src/server"]

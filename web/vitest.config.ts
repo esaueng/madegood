@@ -46,6 +46,8 @@ export default defineConfig(async () => {
         },
       }),
     ],
+    // The client's "@/..." imports, as in vite.config.ts, for tests that render components.
+    resolve: { alias: { "@": path.join(import.meta.dirname, "src/client") } },
     test: {
       include: ["test/**/*.test.ts"],
       setupFiles: ["./test/apply-migrations.ts"],

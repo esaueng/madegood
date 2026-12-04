@@ -1,7 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { buttonVariants } from "@/components/ui/button";
-import { signInUrl } from "@/lib/api";
-import { cn } from "@/lib/utils";
+import { AppleSignInButton } from "@/components/apple-sign-in-button";
 
 type Search = { error?: string; next?: string };
 
@@ -30,19 +28,11 @@ function SignIn() {
         Use the Apple ID you use in the MadeGood app to see your synced sessions.
       </p>
       {error && (
-        <p role="alert" className="mt-4 rounded-md border border-red-500/40 p-3 text-sm">
+        <p role="alert" className="mt-4 rounded-md border border-destructive/40 p-3 text-sm">
           {MESSAGES[error] ?? "Sign-in failed. Try again."}
         </p>
       )}
-      <a
-        href={signInUrl(next ?? "/sessions")}
-        className={cn(
-          buttonVariants({ size: "lg" }),
-          "mt-6 bg-black text-white hover:bg-black/85 dark:bg-white dark:text-black dark:hover:bg-white/85",
-        )}
-      >
-        Sign in with Apple
-      </a>
+      <AppleSignInButton next={next ?? "/sessions"} className="mt-6" />
     </section>
   );
 }
