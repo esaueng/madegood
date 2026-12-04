@@ -297,9 +297,12 @@ is side 0. A cycle nearer an orientation of the other side, or more than 40° fr
 remembered orientation, is a candidate; three candidates in a row, each within 30° of
 their mean, confirm a switch, and those cycles move to the new side. If their mean is
 within 40° of a remembered orientation, they take its side; otherwise it is a new
-orientation, on the other side from the current one, and the orientation used longest
-ago is forgotten beyond four. A cycle on an orientation moves it toward the cycle by 0.2
-of the way at 0°, falling linearly to nothing at 40°. Side 0 is the side paddled first:
+orientation, on the other side from the orientation paddled for the most cycles, and the
+orientation used longest ago is forgotten beyond four. An orientation on the other side
+from the current one that was paddled for fewer than 10 cycles is forgotten once 10 cycles
+have passed without it. A cycle without a gravity direction breaks a run of candidates. A
+cycle on an orientation moves it toward the cycle by 0.2 of the way at 0°, falling
+linearly to nothing at 40°. Side 0 is the side paddled first:
 the watch cannot tell left from right. Side balance is the share of strokes on side 0.
 
 Before 1.3.0 the side toggled at every confirmed switch, against one direction for the
@@ -307,7 +310,9 @@ current side that followed every cycle within 40° by 0.2 of the way. Labels are
 so one marginal decision (a stretch 40.0° from that direction at one sample rate and
 39.9° at another) taken at one rate and not the other swapped every label after it. Now
 such a decision changes the labels of the stretch it concerns, and paddling in an
-orientation seen before gets that orientation's side again. Because a cycle's gravity is
+orientation seen before gets that orientation's side again. A new orientation's side does
+not depend on the side of the stretch before it, and a brief marginal orientation does not
+outlive its stretch, so neither can carry a marginal decision further. Because a cycle's gravity is
 averaged from the end of the cycle before, the first stroke after a real switch mixes both
 orientations and may stay on the old side. On synthetic switches the switch is counted
 live by the fourth stroke on the new side, and after the session every stroke from the

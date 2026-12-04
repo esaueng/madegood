@@ -77,7 +77,8 @@ public struct StrokeDetector: LiveAnalyzer {
         public var restartAfterGap = 0.2
         /// Sides (canoe, SUP; see `SideTracker`): each cycle takes the side of the nearest
         /// remembered paddling orientation (mean gravity direction in the device frame). One
-        /// further than this from every remembered orientation is new, degrees...
+        /// further than this from every remembered orientation is new, on the other side from
+        /// the orientation paddled most, degrees...
         public var sideSwitchAngle = 40.0
         /// ...and this many cycles in a row that are new or nearer an orientation of the other
         /// side, within `sideAgreementAngle` of their mean, confirm a switch.
@@ -88,6 +89,9 @@ public struct StrokeDetector: LiveAnalyzer {
         /// A cycle on an orientation moves it this share of the way toward the cycle, scaled
         /// down linearly to nothing at `sideSwitchAngle`.
         public var sideTrackingWeight = 0.2
+        /// An orientation on the other side paddled for fewer than this many cycles is
+        /// forgotten once this many cycles have passed without it.
+        public var sideBriefOrientationCycles = 10
 
         public init() {}
     }

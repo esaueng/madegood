@@ -137,25 +137,13 @@ import Testing
     /// the marginal cycles were swapped for the rest of the sequence; now only those four may
     /// differ.
     @Test func aMarginalCycleChangesOnlyItsOwnStretch() {
-        func direction(_ degrees: Double) -> Vector3 {
-            let a = degrees * .pi / 180
-            return Vector3(x: sin(a), y: 0, z: -cos(a))
-        }
+        let direction = Self.direction
         func sequence(marginal: Double) -> [Vector3] {
             Array(repeating: direction(0), count: 30) + Array(repeating: direction(marginal), count: 4)
                 + Array(repeating: direction(15), count: 30) + Array(repeating: direction(110), count: 20)
                 + Array(repeating: direction(0), count: 20) + Array(repeating: direction(110), count: 20)
         }
-        let config = StrokeDetector.Config()
-        func sides(_ gravity: [Vector3]) -> [Int] {
-            var tracker = SideTracker(config: config)
-            var sides: [Int] = []
-            for (index, g) in gravity.enumerated() {
-                sides.append(tracker.side)
-                for moved in tracker.add(g, tag: index) { sides[moved] = tracker.side }
-            }
-            return sides
-        }
+        let sides = { Self.sides($0).sides }
         let over = sides(sequence(marginal: 40.05))
         let under = sides(sequence(marginal: 39.95))
         // The marginal cycles are a switch on one side of the threshold only.
@@ -174,6 +162,88 @@ import Testing
         let toggledUnder = Self.toggledSides(sequence(marginal: 39.95))
         let differ = zip(toggledOver, toggledUnder).dropFirst(34).filter { $0 != $1 }.count
         #expect(differ == toggledOver.count - 34)
+    }
+
+    /// A gravity direction `degrees` from side 0's, in one plane.
+    static func direction(_ degrees: Double) -> Vector3 {
+        let a = degrees * .pi / 180
+        return Vector3(x: sin(a), y: 0, z: -cos(a))
+    }
+
+    /// Each cycle's side as session detail records it, and the live switch count.
+    static func sides(_ gravity: [Vector3?]) -> (sides: [Int], switches: Int) {
+        var tracker = SideTracker(config: StrokeDetector.Config())
+        var sides: [Int] = []
+        for (index, g) in gravity.enumerated() {
+            sides.append(tracker.side)
+            for moved in tracker.add(g, tag: index) { sides[moved] = tracker.side }
+        }
+        return (sides, tracker.switches)
+    }
+
+    static func repeated(_ degrees: Double, _ count: Int) -> [Vector3?] {
+        Array(repeating: direction(degrees), count: count)
+    }
+
+    /// Review of this change (blocking): a new orientation took the side opposite the one
+    /// paddled just before it. Four marginal cycles taken as a switch put the paddler on side
+    /// 1, so the real other side (110° away) became side 0, the same as the first orientation,
+    /// and every later switch was lost; at 39.95° it was side 1. A new orientation now takes
+    /// the side opposite the orientation paddled most. Marginal cycles on either side of the
+    /// first orientation (+40° is 70° from the other side, −40° is 150° from it).
+    @Test(arguments: [1.0, -1.0])
+    func aMarginalSwitchDoesNotDecideTheNextNewOrientation(sign: Double) {
+        func sequence(marginal: Double) -> [Vector3?] {
+            Self.repeated(0, 30) + Self.repeated(sign * marginal, 4) + Self.repeated(110, 20) + Self.repeated(0, 20)
+                + Self.repeated(110, 20) + Self.repeated(0, 20)
+        }
+        let over = Self.sides(sequence(marginal: 40.05))
+        let under = Self.sides(sequence(marginal: 39.95))
+        let truth =
+            Array(repeating: 0, count: 34) + Array(repeating: 1, count: 20) + Array(repeating: 0, count: 20)
+            + Array(repeating: 1, count: 20) + Array(repeating: 0, count: 20)
+        for index in truth.indices where !(30..<34).contains(index) {
+            #expect(over.sides[index] == truth[index], "over: cycle \(index)")
+            #expect(under.sides[index] == truth[index], "under: cycle \(index)")
+        }
+        // Live counts match the recorded changes (the 110° stretch after the marginal one is
+        // no switch where the marginal cycles already were).
+        for run in [over, under] {
+            #expect(zip(run.sides, run.sides.dropFirst()).filter { $0 != $1 }.count == run.switches)
+        }
+        #expect(under.switches == 4)
+    }
+
+    /// Review of this change (blocking): the marginal orientation, remembered as side 1, pulled
+    /// later paddling near it to side 1. Back on side 0 for 20 cycles, the watch then sits 27°
+    /// from side 0 toward the marginal cycles (13° from them): at 40.05° that whole stretch
+    /// went to side 1, at 39.95° it stayed on side 0. An orientation paddled briefly is now
+    /// forgotten once left.
+    @Test func aForgottenMarginalOrientationDoesNotPullLaterPaddling() {
+        func sequence(marginal: Double) -> [Vector3?] {
+            Self.repeated(0, 30) + Self.repeated(marginal, 4) + Self.repeated(0, 20) + Self.repeated(27, 30)
+        }
+        let over = Self.sides(sequence(marginal: 40.05)).sides
+        let under = Self.sides(sequence(marginal: 39.95)).sides
+        for index in over.indices where !(30..<34).contains(index) {
+            #expect(over[index] == 0, "over: cycle \(index)")
+            #expect(under[index] == 0, "under: cycle \(index)")
+        }
+    }
+
+    /// Review of this change: a cycle with no gravity direction kept the candidates before it,
+    /// so candidates two cycles apart confirmed a switch. Live that was one switch, but the
+    /// recorded sides alternated (0, 1, 0, 1, 0, 1), which session detail counts as five. A
+    /// cycle without a direction now breaks the run.
+    @Test func aCycleWithoutGravityBreaksACandidateRun() {
+        let run = Self.sides([Self.direction(0), Self.direction(90), nil, Self.direction(90), nil, Self.direction(90)])
+        #expect(run.sides == [0, 0, 0, 0, 0, 0])
+        #expect(run.switches == 0)
+        // Three in a row still switch, and the recorded changes match the live count.
+        let row = Self.sides([Self.direction(0), nil] + Self.repeated(90, 3) + [nil] + Self.repeated(0, 3))
+        #expect(row.sides == [0, 0, 1, 1, 1, 1, 0, 0, 0])
+        #expect(row.switches == 2)
+        #expect(zip(row.sides, row.sides.dropFirst()).filter { $0 != $1 }.count == row.switches)
     }
 
     /// The side rule before this change, for the comparison above: a cycle more than 40° from
