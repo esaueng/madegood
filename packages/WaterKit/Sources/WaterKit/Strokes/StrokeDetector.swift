@@ -210,10 +210,12 @@ public struct StrokeDetector: LiveAnalyzer {
     /// `cadenceChange` away from the current one is taken only when two estimates in a row
     /// agree on it.
     private var lastCadenceEstimate: Double?
-    /// The last axis window was too quiet for an axis, and so was the lowest band over the
-    /// longest cycle (a rest). The autocorrelation starts afresh when a rest begins, and no
-    /// cadence is read during it: as the bout before it decays, a multiple of the cycle
-    /// outlives the cycle, and the next bout would start on it.
+    /// The axis window has been too quiet for an axis since the last axis. The
+    /// autocorrelation starts afresh when it goes quiet: as the bout before decays, a
+    /// multiple of the cycle outlives the cycle, and the next bout would start on it.
+    private var quiet = false
+    /// Quiet, and the lowest band quiet too over the longest cycle (a rest): no cadence is
+    /// read, so rocking at rest cannot set it.
     private var resting = false
     /// The lowest band's recent pairs of bins (the cadence's steps), and their running
     /// autocorrelation by lag (in steps).
@@ -480,6 +482,7 @@ public struct StrokeDetector: LiveAnalyzer {
         // The watch may sit differently after a gap: find the axis afresh from the new
         // window (and run detection over it once it exists).
         axis = nil
+        quiet = false
         resting = false
         signReference = nil
         resetMoments()
@@ -922,21 +925,19 @@ public struct StrokeDetector: LiveAnalyzer {
                 }
             }
             axis = nil
-            // A rest when the lowest band is quiet too, over the longest cycle looked for: a
-            // gentle slow stroke can stay below the threshold on a band picked for a faster
-            // cadence, and the cadence that moves the band down has to be found; rocking at
-            // rest is quieter still.
-            let lowest = principalComponent(in: lowCuts.count - 1, seconds: config.cadenceLongestPeriod)
-            if let lowest, lowest.variance.squareRoot() >= config.quietAxisRMS {
-                resting = false
-            } else if !resting {
-                // A rest begins: the autocorrelation starts afresh, as after a gap, and no
-                // cadence is read from it until the rest ends. Kept, the bout before it lasted
-                // longest at the longest lags, and the next bout started on one of them (8 s
-                // for a 2 s cycle); read, rocking at rest could set it.
-                resting = true
+            if !quiet {
+                // The window has gone quiet: the autocorrelation starts afresh, as after a
+                // gap. Kept, the bout before it lasted longest at the longest lags, and the
+                // next bout started on one of them (8 s for a 2 s cycle).
+                quiet = true
                 restartCadence()
             }
+            // A rest, with no cadence read, when the lowest band is quiet too over the longest
+            // cycle looked for: rocking at rest could set it. Not when only the current band
+            // is quiet: a gentle slow stroke can be quiet on a band picked for a faster
+            // cadence, and the cadence that moves the band down has to be found.
+            let lowest = principalComponent(in: lowCuts.count - 1, seconds: config.cadenceLongestPeriod)
+            resting = !(lowest.map { $0.variance.squareRoot() >= config.quietAxisRMS } ?? false)
             return
         }
         // The eigenvector's sign is arbitrary, and it decides which lobe of the wrist cycle
@@ -971,6 +972,7 @@ public struct StrokeDetector: LiveAnalyzer {
             signReference = vector
         }
         axis = vector
+        quiet = false
         resting = false
     }
 

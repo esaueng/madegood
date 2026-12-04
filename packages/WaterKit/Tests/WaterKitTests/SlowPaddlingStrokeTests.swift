@@ -267,6 +267,58 @@ import Testing
         #expect(found == truth, "\(found) cycles after the rest, of \(truth)")
     }
 
+    /// Re-check of the rest gate: the autocorrelation was cleared each time the lowest band
+    /// went quiet, so quiet slow paddling near the threshold (0.2 rad/s, after a sensor gap)
+    /// cleared it again and again: 10 and 9 of 17 strokes. It is cleared once, when the
+    /// axis window goes quiet.
+    @Test(arguments: [100.0, 50.0])
+    func quietSlowPaddlingKeepsItsCadence(sampleRate: Double) {
+        var simulator = PaddleMotionSimulator(
+            sport: .canoe, segments: [.init(duration: 30, strokeRate: 45), .init(duration: 90, strokeRate: 11)])
+        simulator.periodJitter = 0
+        simulator.rotationAmplitude = 0.2
+        simulator.accelerationAmplitude = 0.5
+        let output = simulator.generate()
+        let samples = output.samples.filter { $0.t < 29.2 || $0.t >= 30 }
+        let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(samples) : samples
+        let cycles = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles
+        let start = output.cycleTimes.first { $0 >= 30 } ?? 30
+        let truth = output.cycleTimes.filter { $0 >= start }.count
+        let found = cycles.filter { $0.t >= start - 1 }.count
+        // As before the gate (14 and 15 of 17); #178 at dee64ab found none.
+        #expect(found >= truth - 3 && found <= truth + 1, "\(found) slow cycles of \(truth)")
+    }
+
+    /// Re-check of the rest gate: a sway during a rest (0.24 rad/s, 3 s) kept the lowest
+    /// band above the threshold, so the autocorrelation was never cleared, the bout before
+    /// the rest set the cadence to three of its cycles, and the sway counted two strokes.
+    @Test(arguments: [100.0, 50.0])
+    func aSwayAtRestIsNotPaddling(sampleRate: Double) {
+        var simulator = PaddleMotionSimulator(
+            sport: .canoe,
+            segments: [
+                .init(duration: 60, strokeRate: 30), .init(duration: 10, strokeRate: 0),
+                .init(duration: 20, strokeRate: 30),
+            ])
+        simulator.periodJitter = 0
+        simulator.rotationAmplitude = 0.75
+        simulator.accelerationAmplitude = 1.875
+        let output = simulator.generate()
+        let swayed = output.samples.map { sample in
+            var sample = sample
+            if sample.t >= 60, sample.t < 70 { sample.rotationRate.x += 0.24 * sin(2 * .pi * (sample.t - 60) / 3) }
+            return sample
+        }
+        let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(swayed) : swayed
+        let cycles = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles
+        // Two seconds into the rest to one before its end: the lobes where the bout stops
+        // and starts again are not the sway's.
+        let atRest = cycles.filter { $0.t > 62 && $0.t < 69 }.count
+        let after = cycles.filter { $0.t >= 70 }.count
+        #expect(atRest == 0, "\(atRest) strokes during the rest")
+        #expect(after == output.cycleTimes.filter { $0 >= 70 }.count, "\(after) strokes after the rest")
+    }
+
     /// Each paddling segment of `segments` counts within ±3 % of its cycles (at least one).
     static func expectBouts(
         sport: Sport, segments: [PaddleMotionSimulator.Segment], sampleRate: Double,
