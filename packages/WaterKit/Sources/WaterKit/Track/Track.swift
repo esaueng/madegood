@@ -15,9 +15,20 @@ public struct Track: Sendable, Hashable {
     /// Version of the analyzer that produced `summary` and analysis events.
     public var analyzerVersion: String?
 
+    public var analysisSettings: SportProfile.RecordingSettings?
+    /// One entry per recorded fix, in stored order. A nil entry is a rejected fix;
+    /// an absent array indicates a track with no saved replay projection.
+    public internal(set) var replayGPS: [ReplayFix?]?
+
+    public struct ReplayFix: Sendable, Hashable {
+        public let segment: Int
+        public let speed: Double?
+    }
+
     public init(
         sessionId: UUID, sport: Sport, startedAt: Date, gps: [GPSFix] = [], hr: [HRSample] = [],
-        events: [SessionEvent] = [], summary: JSONValue? = nil, analyzerVersion: String? = nil
+        events: [SessionEvent] = [], summary: JSONValue? = nil, analyzerVersion: String? = nil,
+        analysisSettings: SportProfile.RecordingSettings? = nil
     ) {
         self.sessionId = sessionId
         self.sport = sport
@@ -27,6 +38,7 @@ public struct Track: Sendable, Hashable {
         self.events = events
         self.summary = summary
         self.analyzerVersion = analyzerVersion
+        self.analysisSettings = analysisSettings
     }
 
     /// Duration from the start to the last sample or event, s.

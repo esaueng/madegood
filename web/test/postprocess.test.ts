@@ -165,6 +165,22 @@ describe("derived track data", () => {
     expect(deriveTrack(track(id, line(5)), id, [zone]).publicBounds).toBeNull();
   });
 
+  it("derives owner and public locations from accepted replay fixes", () => {
+    const id = crypto.randomUUID();
+    const input = track(id, [
+      [0, 40, 30],
+      [1, 0, 0],
+      [2, 0, 0.001],
+    ]);
+    const projected = { ...input, gps: { ...input.gps, replaySegment: [null, 0, 0] } };
+    const derived = deriveTrack(projected, id, []);
+    expect(derived.bounds).toEqual({ south: 0, north: 0, west: 0, east: 0.001 });
+    expect(derived.publicBounds).toEqual(derived.bounds);
+    expect(derived.startGeohash).toBe("s0000");
+    expect(derived.startedAt).toBe(START_MS + 1000);
+    expect(derived.publicStartedAt).toBe(derived.startedAt);
+  });
+
   it("rejects other documents and tracks over the shared fix cap", () => {
     const id = crypto.randomUUID();
     expect(() => deriveTrack(track(crypto.randomUUID(), line(2)), id, [])).toThrow(InvalidTrack);

@@ -12,7 +12,10 @@ let usage = """
                        or a track v1 file (track.json or track.json.gz).
       --sport <sport>  Treat the session as this sport: \(Sport.allCases.map(\.rawValue).joined(separator: ", ")).
       --json           Print machine-readable JSON instead of text.
-      --gpx <out-path> Also write the session's track as GPX 1.1 to <out-path>.
+      --gpx <out-path> Also write the session's replay route as GPX 1.1 to <out-path>.
+
+    Diagnostic statistics reanalyze the input. Track files store rounded readings.
+    GPX uses the saved replay projection when the track provides one.
 
     """
 
@@ -65,7 +68,8 @@ do {
     }
     if let gpxPath {
         do {
-            try GPXWriter().data(for: track).write(to: URL(fileURLWithPath: gpxPath), options: .atomic)
+            let projected = track.replayGPS == nil ? SessionReplay(track: track).analyzedTrack(from: track) : track
+            try GPXWriter().data(for: projected).write(to: URL(fileURLWithPath: gpxPath), options: .atomic)
         } catch {
             fail("Could not write \(gpxPath): \(error)", .failed)
         }

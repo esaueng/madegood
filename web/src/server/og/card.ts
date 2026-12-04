@@ -152,13 +152,15 @@ export function routeRuns(
   lat: readonly number[],
   lon: readonly number[],
   gapIndexes: Iterable<number>,
+  replaySegments?: readonly number[],
 ): LatLon[][] {
   const breaks = new Set(gapIndexes);
   const runs: LatLon[][] = [];
   let run: LatLon[] = [];
   const n = Math.min(lat.length, lon.length);
   for (let i = 0; i < n; i++) {
-    if (breaks.has(i) && run.length > 0) {
+    const segmentChanged = replaySegments && replaySegments[i] !== replaySegments[i - 1];
+    if ((breaks.has(i) || segmentChanged) && run.length > 0) {
       runs.push(run);
       run = [];
     }

@@ -8,6 +8,7 @@ import {
   segmentsOf,
   speedLines,
   speedScaleMax,
+  speedSeries,
   thin,
   trackForViewer,
 } from "../src/client/lib/track";
@@ -43,7 +44,7 @@ describe("parseTrack", () => {
 });
 
 describe("segmentsOf", () => {
-  it("splits at gaps over 30 s and after a resume that follows a pause", () => {
+  it("splits at gaps over 5 s and after a resume that follows a pause", () => {
     const fixes = [0, 1, 2, 40, 41, 42, 43].map((t) => fix(t));
     expect(segmentsOf(fixes, [])).toEqual([
       [0, 3],
@@ -73,18 +74,67 @@ describe("segmentsOf", () => {
 describe("replay lookups", () => {
   const track = parseTrack({
     v: 1,
-    gps: { t: [0, 10, 100], lat: [0, 0.0001, 0.0002], lon: [0, 0, 0], spd: [1, 3, 2] },
+    gps: { t: [0, 4, 100], lat: [0, 0.0001, 0.0002], lon: [0, 0, 0], spd: [1, 3, 2] },
     events: [],
   });
 
   it("interpolates position and speed inside a segment, nothing in a gap", () => {
     expect(fixIndexAt(track.fixes, -1)).toBe(-1);
-    expect(fixIndexAt(track.fixes, 10)).toBe(1);
-    const mid = positionAt(track, 5);
+    expect(fixIndexAt(track.fixes, 4)).toBe(1);
+    const mid = positionAt(track, 2);
     expect(mid?.lat).toBeCloseTo(0.00005);
     expect(mid?.spd).toBeCloseTo(2);
     expect(positionAt(track, 50)).toBeNull();
     expect(positionAt(track, 100)?.lat).toBe(0.0002);
+  });
+});
+
+describe("analyzed replay", () => {
+  it("skips rejected fixes and leaves route gaps blank in the cursor and chart", () => {
+    const track = parseTrack({
+      v: 1,
+      gps: {
+        t: [0, 1, 2, 8, 90],
+        lat: [0, 0.0045, 0.00014, 0.00058, 0.001],
+        lon: [0, 0, 0, 0, 0],
+        spd: [8, 45, 8, 8, 8],
+        replaySegment: [0, null, 0, 1, 2],
+        replaySpd: [8, null, 8, null, 8],
+      },
+      events: [{ type: "stop", t: 100 }],
+    });
+    expect(track.fixes.map((point) => point.spd)).toEqual([8, 8, null, 8]);
+    expect(track.segments).toEqual([
+      [0, 2],
+      [2, 3],
+      [3, 4],
+    ]);
+    expect(positionAt(track, 1)?.spd).toBe(8);
+    expect(positionAt(track, 5)).toBeNull();
+    expect(positionAt(track, 20)).toBeNull();
+    expect(positionAt(track, 95)).toBeNull();
+    expect(track.endT).toBe(100);
+    expect(speedSeries(track, 2)).toEqual([
+      { t: 0, value: 8 },
+      { t: 2, value: 8 },
+      { t: 46, value: null },
+      { t: 90, value: 8 },
+    ]);
+  });
+
+  it("keeps heart rate and elapsed time when every GPS fix was rejected", () => {
+    const track = parseTrack({
+      v: 1,
+      gps: { t: [1], lat: [0], lon: [0], replaySegment: [null], replaySpd: [null] },
+      hr: { t: [5, 10], bpm: [90, 92] },
+      summary: { elapsed: 12 },
+    });
+    expect(track.fixes).toEqual([]);
+    expect(track.endT).toBe(12);
+    expect(track.hr).toEqual([
+      { t: 5, bpm: 90 },
+      { t: 10, bpm: 92 },
+    ]);
   });
 });
 

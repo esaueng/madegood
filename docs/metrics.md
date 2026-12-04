@@ -152,13 +152,31 @@ from rejected fixes) they start again, so an unobserved gap can neither pause no
 resume a session. An auto-pause is never dated back past the start of the current lap,
 so closed laps keep their totals.
 
+## Session replay
+
+The iPhone replay, new track uploads and GPX exports show the analyzer's accepted
+positions and usable Doppler speeds. GPS re-anchors, gaps over 5 seconds, resuming
+after a pause, and trim cuts break the route and speed chart. The ordinary replay
+cursor has no position or speed inside these gaps. Within a segment, speed
+interpolation requires valid Doppler readings on both sides. Older uploads without
+replay metadata use their recorded GPS until the phone reanalyzes and syncs them.
+
+New recordings capture the auto-pause setting and windsurfing planing threshold when
+recording starts. The phone and watch replay use those settings for saved sessions,
+including after a trim. Recordings made without that snapshot use the sport defaults.
+Updating the analysis software can still change the results of a replay.
+
 ## Laps
 
 A lap closes on the user's `lap` event or, if the sport profile sets an auto-lap
 distance, when distance reaches the next whole multiple of it counted from the last
 manual lap. Auto-laps are recorded as `lap` events with `{"auto": true}`. Each lap
 reports its start and end time, moving time, distance, and average speed (distance
-over moving time).
+over moving time). A manual mark splits each credited interval it falls within.
+Time and distance are allocated in proportion to the duration on each side of the
+mark. The next accepted fix can therefore update the just-closed lap. Rejected
+intervals contribute no distance or time. Auto-lap distance multiples start at the
+interpolated distance of the last manual mark.
 
 ## Paddling replay splits
 

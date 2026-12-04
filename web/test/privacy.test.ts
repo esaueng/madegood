@@ -209,6 +209,36 @@ describe("shareTrack", () => {
     expect(shareTrack(track, [], null)?.events).toEqual([]);
   });
 
+  it("checks privacy crossings between the accepted replay fixes", () => {
+    const shared = shareTrack(
+      {
+        v: 1,
+        gps: {
+          t: [0, 1, 2, 3],
+          lat: [-1000 * DEG_PER_M, 1000 * DEG_PER_M, 1000 * DEG_PER_M, 1010 * DEG_PER_M],
+          lon: [0, 0.03, 0, 0],
+          spd: [8, 45, 8, 8],
+          replaySegment: [0, null, 0, 0],
+          replaySpd: [8, null, 8, null],
+        },
+      },
+      [zone],
+      null,
+    );
+    const replay = parseTrack(shared);
+    expect(replay.fixes.map(({ t, spd }) => [t, spd])).toEqual([
+      [0, 8],
+      [2, 8],
+      [3, null],
+    ]);
+    expect(replay.segments).toEqual([
+      [0, 1],
+      [1, 3],
+    ]);
+    expect(positionAt(replay, 1)).toBeNull();
+    expect(positionAt(replay, 2.5)?.spd).toBeNull();
+  });
+
   it("drops heart rate, marks, MOB, free-form event data and optional columns", () => {
     const shared = shareTrack(lineTrack("x"), [], { distance: 990 }) ?? {};
     expect(shared.hr).toEqual({ t: [], bpm: [] });

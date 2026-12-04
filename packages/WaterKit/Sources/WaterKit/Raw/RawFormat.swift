@@ -54,10 +54,12 @@ public enum RawFormat {
         public var app: App
         /// Requested sampling rates, Hz, by stream name.
         public var requestedRates: [String: Double]?
+        public var analysisSettings: SportProfile.RecordingSettings?
 
         public init(
             sessionId: UUID, sport: Sport, startedAt: Double, endedAt: Double? = nil,
-            device: Device, app: App, requestedRates: [String: Double]? = nil, version: Int = RawFormat.version
+            device: Device, app: App, requestedRates: [String: Double]? = nil, version: Int = RawFormat.version,
+            analysisSettings: SportProfile.RecordingSettings? = nil
         ) {
             self.format = RawFormat.formatName
             self.version = version
@@ -68,6 +70,7 @@ public enum RawFormat {
             self.device = device
             self.app = app
             self.requestedRates = requestedRates
+            self.analysisSettings = analysisSettings
         }
     }
 

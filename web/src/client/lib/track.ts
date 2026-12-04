@@ -24,8 +24,8 @@ export type Track = {
   endT: number;
 };
 
-/** Consecutive fixes further apart than this are not joined (GPXWriter.defaultSegmentGap). */
-export const SEGMENT_GAP_S = 30;
+/** Fallback for tracks without replay metadata (SessionReplayTimeline.maxRouteGap). */
+export const SEGMENT_GAP_S = 5;
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
@@ -44,7 +44,8 @@ export function parseTrack(json: unknown): Track {
   const t = column(gps, "t");
   const lat = column(gps, "lat");
   const lon = column(gps, "lon");
-  const spd = column(gps, "spd");
+  const replaySegment = Array.isArray(gps?.replaySegment) ? column(gps, "replaySegment") : null;
+  const spd = column(gps, replaySegment ? "replaySpd" : "spd");
   // Privacy gaps name the stored index of the fix after them (docs/formats.md), so equal
   // timestamps on both sides of a zone cannot hide the break.
   const breakIndexes = new Set<number>();
@@ -54,18 +55,23 @@ export function parseTrack(json: unknown): Track {
       breakIndexes.add(index);
     }
   }
-  const fixes: Fix[] = [];
+  const indexed: { fix: Fix; segment: unknown }[] = [];
   for (let i = 0; i < t.length; i++) {
+    if (replaySegment && !Number.isSafeInteger(replaySegment[i])) continue;
     const [ti, la, lo, sp] = [t[i], lat[i], lon[i], spd[i]];
     if (!finite(ti) || !finite(la) || !finite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
       continue;
     }
     const fix: Fix = { t: ti, lat: la, lon: lo, spd: finite(sp) && sp >= 0 ? sp : null };
     if (breakIndexes.has(i)) fix.breakBefore = true;
-    fixes.push(fix);
+    indexed.push({ fix, segment: replaySegment?.[i] });
   }
   // Stable sort: equal times keep their stored order (docs/formats.md).
-  fixes.sort((a, b) => a.t - b.t);
+  indexed.sort((a, b) => a.fix.t - b.fix.t);
+  const fixes = indexed.map(({ fix, segment }, i) => {
+    if (i > 0 && segment !== indexed[i - 1]?.segment) fix.breakBefore = true;
+    return fix;
+  });
 
   const hrSource = doc.hr as Record<string, unknown> | undefined;
   const hrT = column(hrSource, "t");
@@ -84,11 +90,17 @@ export function parseTrack(json: unknown): Track {
     )
     .sort((a, b) => a.t - b.t);
 
-  const endT = Math.max(fixes.at(-1)?.t ?? 0, hr.at(-1)?.t ?? 0, 0);
+  const elapsed = (doc.summary as Record<string, unknown> | undefined)?.elapsed;
+  const endT = Math.max(
+    fixes.at(-1)?.t ?? 0,
+    hr.at(-1)?.t ?? 0,
+    events.at(-1)?.t ?? 0,
+    finite(elapsed) ? elapsed : 0,
+  );
   return {
     startedAt: typeof doc.startedAt === "string" ? doc.startedAt : "",
     fixes,
-    segments: segmentsOf(fixes, events),
+    segments: replaySegment ? segmentsOf(fixes, [], Infinity) : segmentsOf(fixes, events),
     hr,
     events,
     endT,
@@ -99,7 +111,11 @@ export function parseTrack(json: unknown): Track {
  * Splits at time gaps over SEGMENT_GAP_S, at the first fix after a resume that follows a
  * pause, and before every fix marked `breakBefore` (privacy gaps, matched by index).
  */
-export function segmentsOf(fixes: Fix[], events: TrackEvent[]): [number, number][] {
+export function segmentsOf(
+  fixes: Fix[],
+  events: TrackEvent[],
+  maxGap = SEGMENT_GAP_S,
+): [number, number][] {
   const breaks: number[] = [];
   let paused = false;
   for (const event of events) {
@@ -114,8 +130,7 @@ export function segmentsOf(fixes: Fix[], events: TrackEvent[]): [number, number]
   let nextBreak = 0;
   const t = (i: number) => (fixes[i] as Fix).t;
   for (let i = 1; i <= fixes.length; i++) {
-    let split =
-      i === fixes.length || t(i) - t(i - 1) > SEGMENT_GAP_S || fixes[i]?.breakBefore === true;
+    let split = i === fixes.length || t(i) - t(i - 1) > maxGap || fixes[i]?.breakBefore === true;
     while (i < fixes.length && nextBreak < breaks.length && (breaks[nextBreak] as number) <= t(i)) {
       if ((breaks[nextBreak] as number) > t(i - 1)) split = true;
       nextBreak++;
@@ -157,9 +172,10 @@ export function positionAt(track: Track, t: number): Fix | null {
   if (!segment) return null;
   const a = track.fixes[i] as Fix;
   const b = i + 1 < segment[1] ? (track.fixes[i + 1] as Fix) : null;
-  if (!b || b.t === a.t) return t - a.t <= SEGMENT_GAP_S ? a : null;
-  const k = Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
-  const spd = a.spd !== null && b.spd !== null ? a.spd + (b.spd - a.spd) * k : (a.spd ?? b.spd);
+  if (t === a.t) return a;
+  if (!b) return null;
+  const k = (t - a.t) / (b.t - a.t);
+  const spd = a.spd !== null && b.spd !== null ? a.spd + (b.spd - a.spd) * k : null;
   // The short way round, as the map draws it and the server checks it.
   const lon = wrapLon(a.lon + lonDelta(a.lon, b.lon) * k);
   return { t, lat: a.lat + (b.lat - a.lat) * k, lon, spd };
@@ -259,6 +275,30 @@ export function thin<T>(items: T[], max: number): T[] {
   const last = items.at(-1);
   if (last !== undefined && out.at(-1) !== last) out.push(last);
   return out;
+}
+
+/** Samples the speed chart without joining across a route break or a missing speed. */
+export function speedSeries(track: Track, max: number): { t: number; value: number | null }[] {
+  const samples: { t: number; value: number; run: number }[] = [];
+  let run = 0;
+  for (const [from, to] of track.segments) {
+    run++;
+    for (let i = from; i < to; i++) {
+      const fix = track.fixes[i] as Fix;
+      if (fix.spd === null) run++;
+      else samples.push({ t: fix.t, value: fix.spd, run });
+    }
+  }
+  const points: { t: number; value: number | null }[] = [];
+  let previous: (typeof samples)[number] | undefined;
+  for (const sample of thin(samples, max)) {
+    if (previous && previous.run !== sample.run) {
+      points.push({ t: (previous.t + sample.t) / 2, value: null });
+    }
+    points.push({ t: sample.t, value: sample.value });
+    previous = sample;
+  }
+  return points;
 }
 
 export const MANEUVER_TYPES = new Set(["tack", "gybe"]);

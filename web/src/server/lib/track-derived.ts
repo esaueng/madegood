@@ -139,6 +139,7 @@ export function deriveTrack(
   const gps = track.gps;
   const column = (key: string) => (Array.isArray(gps[key]) ? (gps[key] as unknown[]) : []);
   const [t, lat, lon] = [column("t"), column("lat"), column("lon")];
+  const replaySegment = Array.isArray(gps.replaySegment) ? column("replaySegment") : null;
   // Bounded before allocating anything per fix, like shareTrack.
   if (t.length > SHARED_TRACK_MAX_FIXES) throw new TrackTooLarge();
 
@@ -150,6 +151,7 @@ export function deriveTrack(
   let firstVisible = Infinity;
   let lastVisible = -Infinity;
   for (let i = 0; i < t.length; i++) {
+    if (replaySegment && !Number.isSafeInteger(replaySegment[i])) continue;
     const [ti, la, lo] = [t[i], lat[i], lon[i]];
     if (!finite(ti) || !finite(la) || !finite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
       continue;

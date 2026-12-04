@@ -33,45 +33,28 @@ public struct SessionReplayTimeline: Sendable {
     public let removedIntervals: [ClosedRange<Double>]
     private let speedProfiles: [SpeedProfile]
 
-    public init(replay: SessionReplay, recordedFixes: [GPSFix], endTime: Double? = nil) {
+    public init(replay: SessionReplay, recordedFixes _: [GPSFix], endTime: Double? = nil) {
+        self.init(replay: replay, endTime: endTime)
+    }
+
+    public init(replay: SessionReplay, endTime: Double? = nil) {
         start = min(0, replay.fixes.first?.t ?? 0)
         duration = max(replay.metrics.elapsed, endTime ?? 0)
         removedIntervals = replay.removedIntervals
         speedProfiles = replay.fixSpans.map { SpeedProfile($0.filter { ($0.speed ?? -1) >= 0 }) }
-        // SessionReplay retains the accepted fixes but drops the anchor flags. Recover
-        // those flags with the same filter, including recovery after consecutive rejects.
-        var filter = GPSFilter()
-        var anchors: Set<Double> = []
-        var nextSpan = 0
-        for fix in recordedFixes.filter({ $0.t.isFinite }).sorted(by: { $0.t < $1.t }) {
-            while nextSpan < removedIntervals.count, fix.t >= removedIntervals[nextSpan].upperBound {
-                filter = GPSFilter()
-                nextSpan += 1
-            }
-            if case .accepted(let accepted) = filter.ingest(fix), accepted.isAnchor {
-                anchors.insert(fix.t)
-            }
-        }
-
         var points: [Point] = []
-        for fix in replay.fixes {
+        for (fix, segment) in zip(replay.fixes, replay.routeSegments) {
             let position = Position(latitude: fix.latitude, longitude: fix.longitude)
-            var segment = points.last?.routeSegment ?? 0
             var distance = points.last?.routeDistance ?? 0
-            if let previous = points.last {
-                // A chart cursor should stop tracing the route over a recording
-                // outage even if the engine can still accept the next fix.
-                if anchors.contains(fix.t) || fix.t - previous.elapsed > Self.maxRouteGap {
-                    segment += 1
-                } else {
-                    distance += Geo.distance(
-                        lat1: previous.position.latitude, lon1: previous.position.longitude,
-                        lat2: position.latitude, lon2: position.longitude)
-                }
+            if let previous = points.last, previous.routeSegment == segment {
+                distance += Geo.distance(
+                    lat1: previous.position.latitude, lon1: previous.position.longitude,
+                    lat2: position.latitude, lon2: position.longitude)
             }
-            let speed = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             points.append(
-                Point(elapsed: fix.t, position: position, speed: speed, routeDistance: distance, routeSegment: segment))
+                Point(
+                    elapsed: fix.t, position: position, speed: fix.speed, routeDistance: distance,
+                    routeSegment: segment))
         }
         self.points = points
     }

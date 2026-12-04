@@ -123,6 +123,7 @@ strokes, with the user's pauses) runs on the monotonic clock instead.
 | `startedAt` | Unix time of the session start, s. |
 | `endedAt` | Unix time of a clean stop. Absent if recording stopped unexpectedly. |
 | `device` | `kind` is `watch` or `phone`; `model` is the hardware identifier. **Never** the user-assigned device name. |
+| `analysisSettings` | Optional recording-start preferences used by analysis: `autoPause` (boolean) and `planingSpeedThreshold` (m/s). Older recordings without this field use the sport defaults. |
 | `requestedRates` | Requested sampling rates, Hz. Actual rates come from the data: sensors may deliver less often, and gaps are visible in `ts`. |
 
 `meta.json` is written at the start and rewritten at a clean stop.
@@ -289,12 +290,17 @@ rewrites it when the analysis changes. Times are `t`, seconds since
 | `startedAt` | ISO 8601 UTC. Writers include milliseconds; readers accept either form. |
 | `gps` | Required columns `t lat lon spd crs hacc`; optional columns `alt spdacc crsacc` appear only when at least one value exists. Every column has the same length. `null` marks an invalid value. |
 | `hr` | Columns `t bpm`. |
+| `gps.replaySegment` | Optional column aligned by index to recorded GPS. `null` means the analyzer rejected or did not use the fix. Integers identify continuous route segments in time order. A change of segment breaks the route before that fix. |
+| `gps.replaySpd` | Optional column paired with `replaySegment`. Speed evidence used by replay, m/s, rounded as `spd` is. `null` leaves speed unavailable. |
+| `analysisSettings` | Optional recording-start analysis preferences, as in raw metadata. |
 | `events` | As in the raw format, with `t` in place of `ts`. |
 | `summary` | The sport's analysis summary (defined per sport in `docs/metrics.md`). Optional. |
 | `analyzerVersion` | Version of the analyzer that wrote `summary` and analysis events. Optional. |
 
-Writers round values to keep files small. Rounding never matters for analysis, because
-the raw recording keeps GPS exactly as reported (see [Resolution](#resolution)).
+Writers round values to keep files small. The raw recording keeps GPS at recording
+precision (see [Resolution](#resolution)). The saved summary and replay projection
+capture the results of that analysis. Diagnostic analysis of a track v1 file in
+`waterkit-replay` uses the rounded readings and can differ from those results.
 
 | Column | Step |
 |---|---|
@@ -321,8 +327,9 @@ track v1 whose `sessionId` matches the URL.
 session (public or unlisted) gets a shared copy built by the server, still a valid
 track v1:
 
-- GPS fixes inside the owner's privacy zones are removed, and only the columns
-  `t lat lon spd crs hacc` are kept.
+- GPS fixes inside the owner's privacy zones are removed. When a replay projection exists,
+  only accepted fixes participate in the shared route and its privacy crossing checks.
+  Shared copies keep `t lat lon spd crs hacc` and the corresponding replay columns when present.
 - A `privacyGap` event (`{"t": …, "type": "privacyGap", "data": {"index": …}}`) marks
   the first fix after removed fixes, and any kept fix whose line from the fix before it
   might pass through a zone. `index` is that fix's position in the shared GPS columns;
@@ -383,14 +390,13 @@ Rules:
   summary are not exported.
 - **Time order.** Fixes are written sorted by `t`; fixes with the same `t` keep their
   stored order. Tracks may be stored out of order, so writers must not assume they are.
-- **Invalid fixes are skipped:** a non-finite `t`, latitude or longitude, a latitude
-  outside ±90° or a longitude outside ±180°.
-- **Segments.** A new `<trkseg>` starts at the first fix at or after a `resume` event
-  that follows a `pause` (a `resume` with no `pause` before it, or a `pause` that is
-  never resumed, splits nothing). A new `<trkseg>` also starts when consecutive fixes
-  are more than **30 s** apart (`GPXWriter.defaultSegmentGap`; callers can change it),
-  so a signal loss is not drawn as a straight line. Fixes recorded while paused stay in
-  the segment before the resume.
+- **Replay GPS.** App and CLI session exports use the analyzer's accepted positions and
+  Doppler speeds. A new `<trkseg>` starts at each replay route break (GPS recovery
+  anchor, gap over **5 s**, resume following a pause, or a trim cut), or at a shared
+  track's privacy gap. Fixes recorded while paused stay in the segment before the resume.
+- **Tracks without a projection.** Direct calls to `GPXWriter` with an unprocessed
+  track skip invalid times and coordinates and use the original 30 s gap threshold and
+  pause/resume rule. The app and replay CLI can build a projection from the recording.
 - **Text** (names, the creator) is XML-escaped (`& < > " '`), and characters XML 1.0
   does not allow are dropped. Numbers use `.` as the decimal separator and never an
   exponent.
