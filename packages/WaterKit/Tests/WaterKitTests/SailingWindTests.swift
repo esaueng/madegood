@@ -399,8 +399,13 @@ import Testing
             }
             let axes: [Double] = trial % 3 == 0 ? [GPSFilter.normalize(anchor + 25)] : []
             let trace = SailingWindTrace(anchor: anchor, turns: turns, supportedAxes: axes)
-            let reference = referenceTracePoints(anchor: anchor, turns: turns, supportedAxes: axes)
-            #expect(trace.points == reference, "trial \(trial)")
+            let reference = referenceTrace(anchor: anchor, turns: turns, supportedAxes: axes)
+            #expect(trace.points == reference.points, "trial \(trial)")
+            // And the interpolation between them (it uses the stored offsets).
+            for step in 0...60 {
+                let t = Double(step) * 25 - 100
+                #expect(trace.fromDegrees(at: t) == reference.fromDegrees(t), "trial \(trial) at \(t)")
+            }
             if trace.points.isEmpty { shortcuts += 1 } else { shifts += 1 }
         }
         #expect(shortcuts > 100)
@@ -544,11 +549,11 @@ func threadCPUTime() -> Double {
     return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
 }
 
-/// `SailingWindTrace.init` without its deadband shortcut (as it was before it), for
-/// `windTraceShortcutMatchesTheFullConstruction`.
-func referenceTracePoints(
+/// `SailingWindTrace.init` and `fromDegrees(at:)` without the deadband shortcut (as they
+/// were before it), for `windTraceShortcutMatchesTheFullConstruction`.
+func referenceTrace(
     anchor: Double, turns: [SailingTurn], supportedAxes: [Double]
-) -> [SailingWindTrace.Point] {
+) -> (points: [SailingWindTrace.Point], fromDegrees: (Double) -> Double) {
     var samples: [(t: Double, offset: Double)] = []
     for turn in turns.sorted(by: { (a: SailingTurn, b: SailingTurn) -> Bool in a.t < b.t }) {
         var offset = GPSFilter.signedDifference(from: anchor, to: turn.through)
@@ -585,6 +590,24 @@ func referenceTracePoints(
             ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
         local.append((confirmed[i].t, abs(median) <= SailingWindTrace.deadband ? 0 : median))
     }
-    guard local.contains(where: { $0.offset != 0 }) else { return [] }
-    return local.map { SailingWindTrace.Point(t: $0.t, fromDegrees: GPSFilter.normalize(anchor + $0.offset)) }
+    guard local.contains(where: { $0.offset != 0 }) else {
+        return ([], { (_: Double) -> Double in anchor })
+    }
+    let points = local.map { (sample: (t: Double, offset: Double)) -> SailingWindTrace.Point in
+        SailingWindTrace.Point(t: sample.t, fromDegrees: GPSFilter.normalize(anchor + sample.offset))
+    }
+    let fromDegrees = { (t: Double) -> Double in
+        guard let first = points.first, let last = points.last else { return anchor }
+        if t <= first.t { return first.fromDegrees }
+        if t >= last.t { return last.fromDegrees }
+        var low = 0
+        var high = points.count - 1
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if points[middle].t <= t { low = middle } else { high = middle }
+        }
+        let fraction = (t - points[low].t) / (points[high].t - points[low].t)
+        return GPSFilter.normalize(anchor + local[low].offset + (local[high].offset - local[low].offset) * fraction)
+    }
+    return (points, fromDegrees)
 }
