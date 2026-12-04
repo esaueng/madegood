@@ -638,8 +638,8 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
   has a trusted under-way speed at both ends, so it is always engine time.
 - **Fuel (estimate):** `(burn under way × E + max(burn under way, idle burn) × U +
   idle burn × I) / 3600`, with times in seconds and rates in litres per hour, giving
-  litres. E is engine time (at least 0); U is time without speed, at most the moving
-  time left after E (and at least 0); I is idle time, `moving time − E − U`, at least 0.
+  litres, where `E = max(0, engine time)`, `U = max(0, min(time without speed, moving
+  time − E))` and `I = max(0, moving time − E − U)`.
   Time without speed is charged at the higher of the two rates (usually the under-way
   one) so that an estimate that cannot tell does not run short; the screens say how
   much time that was. Users enter rates in litres or US gallons per hour (1 US gal =
