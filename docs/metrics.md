@@ -802,11 +802,12 @@ re-alert when it can still be safely cancelled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
 AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
-The app reads both clocks before the alarm's state and tracks the time left on each
-separately: by the monotonic clock since that reading (every suspension counts), and by
-the wall clock read again at the guard and after the cancel (clock corrections count).
-It does not cancel unless both show more than 10 s left, and if the cancel finished
-within a second of the alarm's due time or later, by either clock (iOS
+The app estimates the time left three ways and the smallest counts: by the monotonic
+clock since a reading taken before the alarm's state, by the monotonic clock since a
+wall-clock reading just before the cancel, and by the wall clock again after it, so both
+suspensions and clock corrections count. It does not cancel unless all three show more
+than 10 s left, and if the cancel finished within a second of the alarm's due time or
+later by any of them (iOS
 suspended the app between the calls, or the wall clock was corrected forward, which
 moves a fixed alarm), the alarm may have started ringing, so the app sounds it again at
 once (the GPS backup due in 1 s, or the drift alarm) while the anchor watch is armed. Stop then works as above.
@@ -816,7 +817,9 @@ Known limits:
 - Delivery with the iPhone locked, suspended or force-quit for hours, and the battery
   cost, are not yet verified on a physical device
   ([#112](https://github.com/esaueng/madegood/issues/112)). Re-sounding after a late
-  cancel only happens when iOS runs the app again after the cancel.
+  cancel only happens when iOS runs the app again after the cancel. Repeated wall-clock
+  corrections in both directions within seconds of a cancel could still defeat the
+  estimates; no reading of the clocks can rule that out.
 - The anchor point is the selected map point or a single fix; its own error is not
   known to the alarm. A centre set from a fix 8 m off moves every distance by up to 8 m.
 - Three confidently outside fixes can be correlated GPS error (multipath near a quay),

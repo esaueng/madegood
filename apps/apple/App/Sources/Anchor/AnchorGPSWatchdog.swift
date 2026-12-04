@@ -383,23 +383,30 @@ func canCancelPendingAnchorAlarm(deadline: Date, now: Date) -> Bool {
 /// and reports a cancel that may have removed an alarm that had started ringing: one
 /// that finished within a second of when the alarm was due, or later.
 ///
-/// The time left is tracked on two clocks, each on its own: by the monotonic clock
-/// since `checkedAt` (read as a pair, monotonic first, before the alarm's state), which
-/// counts every suspension, and by the wall clock read now, which AlarmKit fires a fixed
-/// alarm by, so it sees clock corrections. Either one coming close is enough to skip the
-/// cancel or to report it late; neither subtracts time the other already counted.
+/// AlarmKit fires a fixed alarm by the wall clock, which can be corrected either way at
+/// any moment, so the time left is estimated three ways and the smallest counts: by the
+/// monotonic clock since `checkedAt` (read as a pair, monotonic first, before the
+/// alarm's state), by the monotonic clock since the guard's own wall-clock reading, and
+/// by the wall clock now. Each estimate only adds caution: the cancel needs all of them
+/// above 10 s, and any one below 1 s afterwards reports it late.
 func guardedAnchorCancel(
     deadline: Date, checkedAt: (monotonic: TimeInterval, wall: Date), monotonicNow: () -> TimeInterval,
     wallClock: () -> Date, cancel: () throws -> Void
 ) rethrows -> AnchorCancelResult {
     let leftAtCheck = deadline.timeIntervalSince(checkedAt.wall)
-    func leftByMonotonic() -> TimeInterval { leftAtCheck - (monotonicNow() - checkedAt.monotonic) }
-    func leftByWall() -> TimeInterval { deadline.timeIntervalSince(wallClock()) }
-    guard leftByMonotonic() > 10, canCancelPendingAnchorAlarm(deadline: deadline, now: wallClock()) else {
+    let guardedAt = (monotonic: monotonicNow(), wall: wallClock())
+    let leftAtGuard = deadline.timeIntervalSince(guardedAt.wall)
+    func left() -> TimeInterval {
+        let monotonic = monotonicNow()
+        return min(
+            leftAtCheck - (monotonic - checkedAt.monotonic), leftAtGuard - (monotonic - guardedAt.monotonic),
+            deadline.timeIntervalSince(wallClock()))
+    }
+    guard canCancelPendingAnchorAlarm(deadline: deadline, now: guardedAt.wall), left() > 10 else {
         return .notCancelled
     }
     try cancel()
-    return leftByMonotonic() < 1 || leftByWall() < 1 ? .cancelledLate : .cancelled
+    return left() < 1 ? .cancelledLate : .cancelled
 }
 
 @MainActor

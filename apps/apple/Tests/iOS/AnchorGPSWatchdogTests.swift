@@ -836,6 +836,23 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(result, .cancelledLate)
     }
 
+    /// Review re-check 4: the wall clock corrected forward 89 s during the state read
+    /// (the alarm 11 s from due at the guard), the app suspended 12 s in the cancel while
+    /// the alarm started ringing, then the wall clock corrected back 11 s. Measured from
+    /// the guard's own reading, the cancel landed 2 s after the alarm was due.
+    func testOpposingClockCorrectionsAroundTheCancelAreReportedLate() {
+        var wall = Date(timeIntervalSince1970: 10_089)
+        var monotonic = 501.0
+        let result = guardedAnchorCancel(
+            deadline: Date(timeIntervalSince1970: 10_100), checkedAt: (500, Date(timeIntervalSince1970: 10_000)),
+            monotonicNow: { monotonic }, wallClock: { wall },
+            cancel: {
+                monotonic = 514
+                wall = Date(timeIntervalSince1970: 10_090)
+            })
+        XCTAssertEqual(result, .cancelledLate)
+    }
+
     /// Review finding 3: when the old backup's cancel lands late (it may already have
     /// been ringing), the watchdog sounds the backup again at once instead of leaving it
     /// silenced; Stop then snoozes it as usual.
