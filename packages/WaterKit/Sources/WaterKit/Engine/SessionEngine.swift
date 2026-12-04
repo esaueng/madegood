@@ -464,7 +464,7 @@ public struct SessionEngine: LiveAnalyzer {
             if let speed {
                 categoryTracker?.ingest(
                     t: fix.t, speed: speed, latitude: fix.latitude, longitude: fix.longitude,
-                    isAnchor: accepted.isAnchor)
+                    isAnchor: accepted.isAnchor, course: fix.course, courseAccuracy: fix.courseAccuracy)
             } else if accepted.isAnchor {
                 // The position jump still breaks alpha's start-to-end check.
                 categoryTracker?.noteAnchor(t: fix.t, latitude: fix.latitude, longitude: fix.longitude)
@@ -641,7 +641,8 @@ public struct SessionEngine: LiveAnalyzer {
     /// trusted speed. A window covers one run of trusted readings: a re-anchor, a GPS gap
     /// (longer than `maxObservedGap`) or a manual pause ends the run, and no interval in a
     /// window is longer than the window either. A reading in between that is missing or
-    /// untrusted is interpolated across, as a missing fix is.
+    /// untrusted is interpolated across, as a missing fix is. Within the run, a window may
+    /// start and end between fixes.
     private mutating func updateSpeeds(_ fix: GPSFix, speed: Double?, isAnchor: Bool, userPaused: Bool) {
         if speed != nil { appendRecent(fix) }
         let gap = run.last.map { fix.t - $0.t > Self.maxObservedGap } ?? false
@@ -650,20 +651,23 @@ public struct SessionEngine: LiveAnalyzer {
         }
         guard speed != nil, !userPaused else { return }
         run.append(fix)
+        // Keep the fix at or before the cutoff too: a window can start between it and the next.
         let keep = fix.t - 2 * Self.maxSpeedWindows.long
-        if let firstKept = run.firstIndex(where: { $0.t >= keep }), firstKept > 0 {
+        if let firstKept = run.lastIndex(where: { $0.t <= keep }), firstKept > 0 {
             run.removeFirst(firstKept)
         }
         let profile = SpeedProfile(run)
+        // Windows that end since the previous fix in the run.
+        let segment = profile.t.count - 2
         for (window, keyPath) in [
             (Self.maxSpeedWindows.short, \SessionEngine.best2s), (Self.maxSpeedWindows.long, \.best10s),
         ] {
-            let start = fix.t - window
-            guard let area = profile.integral(from: start, to: fix.t, maxGap: min(window, Self.maxObservedGap))
+            guard
+                let candidate = profile.bestWindow(
+                    window, endingInSegment: segment, maxGap: min(window, Self.maxObservedGap))
             else { continue }
-            let mean = area / window
-            if let best = self[keyPath: keyPath], !(best.mean < mean) { continue }
-            self[keyPath: keyPath] = (mean, start...fix.t)
+            if let best = self[keyPath: keyPath], !(best.mean < candidate.speed) { continue }
+            self[keyPath: keyPath] = (candidate.speed, candidate.range)
         }
     }
 

@@ -295,7 +295,12 @@ struct SessionDetailView: View {
         } header: {
             Text("Speed bests")
         } footer: {
-            Text("From Doppler speed. Alpha 500 is the fastest 500 m that ends within 50 m of its start.")
+            Text(
+                """
+                Personal bests from Doppler speed, not certified records. 5 × 10 s averages the best \
+                10 s of five runs. Alpha 500 is the fastest 250–500 m out and back through one turn, \
+                ending within 50 m of its start.
+                """)
         }
         .id("session.speedBests")
     }

@@ -125,11 +125,13 @@ changes, which on a wrist are dominated by noise.
   re-anchor), a manual pause or a vehicle leg (see "Transport") ends the run, and no
   interval between readings in a window may be longer than the window itself either. A
   missing or untrusted reading inside a run is interpolated across, as a missing fix is.
-  Windows end at each fix, live and after the session, and only GPS-filtered fixes count;
-  `waterkit-replay` shows the same values. A single fix is never a max speed. Auto-pauses
-  do not stop the windows; manual pauses do, as they stop distance and time, so a leg
-  the user paused (a trailer, a tow) cannot set a max speed. A fix stamped inside a pause
-  but delivered after its resume is left out by GPS cleaning (above).
+  Within a run, either edge may fall between fixes: the best is exact for the linear
+  model, found as each fix arrives (live and after the session, the same search). Only
+  GPS-filtered fixes count; `waterkit-replay` shows the same values. A single fix is
+  never a max speed. Auto-pauses do not stop the windows; manual pauses do, as they stop
+  distance and time, so a leg the user paused (a trailer, a tow) cannot set a max speed.
+  A fix stamped inside a pause but delivered after its resume is left out by GPS
+  cleaning (above).
 
 ## Moving time and auto-pause
 
@@ -658,26 +660,71 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
 Windsurfing sessions track the speedsurfing categories from PLAN §5, live on the watch
 and phone and again in session detail. Both run the same streaming code over the
 engine's accepted fixes, so the results match. Every category uses Doppler speed,
-never position changes; position is used only for alpha's start-to-end check.
+never position changes; position is used only for alpha's start-to-end check. They
+are personal bests, not certified GPS-TC records: MadeGood follows the speedsurfing
+conventions but not their device, quality and review rules.
 
 Speed is linear between fixes, so Doppler distance over a span is the trapezoid
-integral of speed. Only trusted Doppler readings count (see "GPS cleaning"). Every span
-ends at a fix; its start is interpolated, between fixes if needed. A span never crosses
-a GPS gap (more than 5 s between fixes, or a re-anchor), a manual pause, a vehicle leg or
-a removed interval, nor an interval longer than its own window (the 2 s window: 2 s).
-Exact ties keep the earlier span.
+integral of speed. Only trusted Doppler readings count (see "GPS cleaning"). A span may
+start and end between fixes, and every best is exact for this model (alpha's end is at a
+fix, see below). A span never crosses a GPS gap (more than 5 s between fixes, or a
+re-anchor), a manual pause, a vehicle leg or a removed interval, nor an interval longer
+than its own window (the 2 s window: 2 s). Exact ties keep the earlier span.
+
+**Runs.** As in the speedsurfing rules, a run is sailing in one direction, and a new
+run begins after a turn or a stop:
+
+- **Heading.** A run's heading is the mean course over ground of its first steady
+  stretch: at least three fixes over 3–5 s within a 12° band, the same stable leg the
+  gybe detector uses. Courses count only when reliable (accuracy 20° or better, if
+  reported, and 0.5 m/s or faster). Until it settles, for instance while still turning
+  out of a gybe or getting going, a run has no heading.
+- **Turn.** A run with a heading ends at a fix whose course is more than 60° off it (the
+  gybe detector also needs more than 60° between its legs), unless the next fix is back
+  within 60° (a one-fix spike). A next fix without a reliable course confirms the turn.
+  The next run starts at that fix, so the turn is the start of the run after it.
+- **Stop.** A fix under 1 m/s (about 2 kn) ends the run there.
+- **GPS gaps** (more than 5 s between fixes), re-anchors, manual pauses, vehicle legs
+  and trim cuts stop every span, but not the run: after one, the run carries on while
+  the course stays within 60° of its heading. Nobody saw what happened in between, so
+  it never makes one run count twice.
+
+Without course data, only stops separate runs, and there is no Alpha.
 
 | Category | Definition |
 |---|---|
 | 2 s | Best 2 s mean speed: the session's max 2 s speed |
 | 10 s | Best 10 s mean speed: the session's max 10 s speed |
-| 5 × 10 s | Mean of the five 10 s windows that do not overlap (they may touch; 1 µs of rounding counts as touching) with the highest total. Blank until five fit |
+| 5 × 10 s | Mean of the best 10 s of each of the five fastest runs: one window per run, wholly inside it. Blank until five runs have a 10 s window |
 | 100 m, 500 m, nautical mile | Distance over the shortest time to cover 100 m, 500 m or 1852 m of Doppler distance |
 | 1 hour | Doppler distance in the best 3600 s window, over 3600 s, including slow stretches |
-| Alpha 500 | The fastest 500 m span whose start position is within 50 m of the fix where it ends. The start position is interpolated between fixes, the short way round across the antimeridian. It may start at a GPS re-anchor, where position jumped, but not before it; when the anchor fix has no speed, at the first reading after it |
+| Alpha 500 | The fastest out and back through one turn: 250–500 m of Doppler distance (the 250 m minimum is the one GPSResults and GP3S use), ending within 50 m of its start. Details below |
+
+The 2 s, 10 s, 100 m, 500 m, nautical mile and hour may include turns.
+
+**Alpha 500.** A span qualifies when:
+
+- it starts on the steady part of one run (at or after its first steady stretch) and
+  ends at a fix in the next run, which began with a turn from it (not a stop or a gap);
+- that next run settled on a heading at least 120° from the one before, within 20 s of
+  the turn (the gybe detector's longest turn). A full circle, or a turn that ends up
+  running the same way, never qualifies;
+- its Doppler distance is 250–500 m, and its start is within 50 m of the end fix.
+
+The score is the span's Doppler distance over its time. The end is at a fix, so the 50 m
+check is against a recorded position; the start may be anywhere, its position
+interpolated between fixes (the short way round across the antimeridian) and measured
+on a local flat projection (within millimetres of great-circle distance at 50 m). It may
+start at a GPS re-anchor, where position jumped, but not before it; when the anchor fix
+has no speed, at the first reading after it. GPS cannot tell a gybe from a tack without
+the wind; coming back within 50 m after a reversal on a reach is a gybe in practice. The
+50 m check ignores position uncertainty, so a borderline alpha can change with GPS noise.
 
 As for the max speeds, auto-pauses do not stop the categories; manual pauses and GPS
-gaps do. `waterkit-replay` reports the same values, computed over the engine's accepted fixes.
+gaps do. `waterkit-replay` reports the same values, computed over the engine's accepted
+fixes. Sessions analyzed before analyzer version 1.11.0 used fix-ended windows, five
+10 s windows that could come from one run, and an alpha of exactly 500 m without a
+turn; they update when re-analyzed.
 
 **Planing time** estimates time above the user's Windsurfing → Planing speed
 setting (default 5 m/s, about 9.7 kn). The setting syncs between iPhone and Watch and
@@ -860,14 +907,16 @@ approximate. A press still waiting for a fix stores no position.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.10.0`,
+Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.11.0`,
 bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
 left vehicle legs out of paddle sessions, 1.4.0 replayed with the recorded settings and
 split credited intervals at lap marks, 1.5.0 measured raw v4 elapsed time on the
 recording device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS
 gaps only when under way, ignored untrusted Doppler and pre-start fixes, and stopped speed
-windows at GPS gaps, re-anchors and manual pauses, and 1.10.0 added sailing results;
-versions are compared only for equality, so they need not be consecutive):
+windows at GPS gaps, re-anchors and manual pauses, 1.10.0 added sailing results, and
+1.11.0 let speed windows start and end between fixes and changed 5 × 10 s and Alpha 500
+to the run definitions; versions are compared only for equality, so they need not be
+consecutive):
 
 | Key | Meaning |
 |---|---|

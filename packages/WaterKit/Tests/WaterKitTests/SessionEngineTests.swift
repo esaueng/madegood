@@ -385,9 +385,10 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         let range = isShort ? replay.metrics.maxSpeed2sRange : replay.metrics.maxSpeed10sRange
 
         #expect(replay.fixes == fixes)
-        // The causal window ends at the last fix, with an interpolated start at 4 m/s.
-        #expect(mean == 3.5)
-        #expect(range == (0.5 * scale)...(2.5 * scale))
+        // The best window starts at the first fix and ends between fixes, where speed has
+        // fallen back to 2 m/s: 4 m/s. (Ending at the last fix gave 3.5.)
+        #expect(mean == 4)
+        #expect(range == 0...(2 * scale))
         // waterkit-replay shows the same value as live and session detail.
         #expect((isShort ? offline.maxSpeed2s : offline.maxSpeed10s) == mean)
     }
