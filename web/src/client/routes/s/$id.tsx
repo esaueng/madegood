@@ -102,7 +102,7 @@ function SessionPage() {
       <Stats session={s} units={units} />
       {s.hasTrack ? (
         track.isPending ? (
-          <div className="h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
+          <div className="h-[55vh] min-h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
         ) : track.data ? (
           <Replay source={track.data} isOwner={s.isOwner} units={units} />
         ) : (
@@ -194,7 +194,7 @@ function Header({ session, showProfile }: { session: Session; showProfile: boole
               Sharing is off
             </Link>
           )}
-          {change.isError && <span className="text-red-600">Not saved</span>}
+          {change.isError && <span className="text-destructive">Not saved</span>}
         </label>
       ) : (
         <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border px-3 py-1 text-sm text-muted-foreground sm:self-auto">
@@ -253,7 +253,7 @@ function SessionWind({ wind, units }: { wind: NonNullable<Session["wind"]>; unit
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <a
           href="https://developer.apple.com/weatherkit/data-source-attribution/"
-          className="inline-flex rounded-sm py-1 focus-visible:outline-2 focus-visible:outline-ring"
+          className="inline-flex rounded-sm py-1"
         >
           <picture>
             <source media="(prefers-color-scheme: dark)" srcSet="/apple-weather-dark.png" />
@@ -319,7 +319,7 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
         <>
           <Suspense
             fallback={
-              <div className="h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
+              <div className="h-[55vh] min-h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
             }
           >
             <TrackMap track={track} maxSpeed={maxSpeed} cursor={cursor} isOwner={isOwner} />

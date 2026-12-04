@@ -46,14 +46,21 @@ Xcode project with `tuist generate --no-open`. Update the Release expectations i
 
 ## Publish the landing page download link
 
+> [!IMPORTANT]
+> Release checklist: **set `DOWNLOAD_URL` to the App Store product URL as soon as App Review
+> approves a version** and it is live. Until then the landing page says "Coming soon to the
+> App Store" and has no download button. At launch, paste the `https://apps.apple.com` URL in
+> step 2 directly; the TestFlight invite is only for a public beta before launch.
+
 1. Open the Cloudflare dashboard and go to **Workers & Pages** → **madegood** →
    **Settings** → **Variables and Secrets**. For a self-hosted site, select its Worker.
 2. Add a **Text** variable named `DOWNLOAD_URL` and paste the public TestFlight invite
    URL from `https://testflight.apple.com`. Select **Deploy** to apply the binding.
-3. Reload the landing page and check that both buttons read **Join the TestFlight beta**
-   and open the invite. When the app is live in the App Store, replace the value with
-   its `https://apps.apple.com` product URL, select **Deploy**, and check that both
-   buttons read **Download on the App Store**.
+3. Reload the landing page and check that both buttons open the link: **Join the
+   TestFlight beta** for an invite, **Download on the App Store** for a product URL. If you
+   started with an invite, replace it with the `https://apps.apple.com` product URL when
+   the app is live in the App Store, select **Deploy**, and check that both buttons read
+   **Download on the App Store**.
 
 Cloudflare deploys a new Worker version with the updated binding using the existing build.
 Wrangler preserves this dashboard setting on later deployments. Remove the variable or

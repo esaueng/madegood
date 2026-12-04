@@ -27,6 +27,7 @@ function SeriesChart({
   onSeek,
   endT,
   speedChart = false,
+  yDomain = [0, "auto"],
 }: {
   title: string;
   data: Point[];
@@ -36,6 +37,8 @@ function SeriesChart({
   onSeek: (t: number) => void;
   endT: number;
   speedChart?: boolean;
+  /** The Y axis range; speed starts at 0, heart rate fits its data so the curve isn't flat. */
+  yDomain?: [number | string, number | string];
 }) {
   return (
     <figure className="rounded-xl border bg-card p-3">
@@ -66,7 +69,7 @@ function SeriesChart({
               tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
               stroke="var(--border)"
               width={48}
-              domain={[0, "auto"]}
+              domain={yDomain}
             />
             <Tooltip
               contentStyle={{
@@ -145,6 +148,7 @@ export default function SessionCharts({
       {hr.length > 1 && (
         <SeriesChart
           title="Heart rate"
+          yDomain={["dataMin - 10", "dataMax + 5"]}
           data={hr}
           unit="bpm"
           color="#d42a20"

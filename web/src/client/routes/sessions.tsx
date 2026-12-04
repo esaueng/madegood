@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { AppleSignInButton } from "@/components/apple-sign-in-button";
+import { Button } from "@/components/ui/button";
 import { VISIBILITY } from "@/components/visibility";
-import { fetchSessions, fetchStats, type Session, signInUrl, type Units } from "@/lib/api";
+import { fetchSessions, fetchStats, type Session, type Units } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 import {
   formatDate,
@@ -12,6 +13,7 @@ import {
   SPORT_NAMES,
   sessionTitle,
 } from "@/lib/format";
+import { useSharingAvailable } from "@/lib/site-config";
 
 export const Route = createFileRoute("/sessions")({
   component: Dashboard,
@@ -25,9 +27,7 @@ function Dashboard() {
       <section className="mx-auto max-w-sm py-16 text-center">
         <h1 className="text-2xl font-semibold">Your sessions</h1>
         <p className="mt-2 text-muted-foreground">Sign in to see the sessions you synced.</p>
-        <a href={signInUrl("/sessions")} className={buttonVariants({ className: "mt-6" })}>
-          Sign in with Apple
-        </a>
+        <AppleSignInButton next="/sessions" className="mt-6" />
       </section>
     );
   }
@@ -54,6 +54,8 @@ function Stat({ label, value }: { label: string; value: string }) {
 function Totals({ units }: { units: Units }) {
   const { data } = useQuery({ queryKey: ["me", "stats"], queryFn: fetchStats });
   if (!data) return <div className="mt-4 h-20" />;
+  // An empty account shows the "No sessions yet" message instead of four zeros.
+  if (data.sessions === 0) return null;
   return (
     <section className="mt-4" aria-label="Totals">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -75,7 +77,15 @@ function Totals({ units }: { units: Units }) {
   );
 }
 
-function SessionRow({ session, units }: { session: Session; units: Units }) {
+function SessionRow({
+  session,
+  units,
+  sharing,
+}: {
+  session: Session;
+  units: Units;
+  sharing: boolean;
+}) {
   const Icon = VISIBILITY[session.visibility].icon;
   return (
     <li>
@@ -87,10 +97,13 @@ function SessionRow({ session, units }: { session: Session; units: Units }) {
         <div className="min-w-0">
           <div className="flex items-center gap-2 font-medium">
             <span className="truncate">{sessionTitle(session)}</span>
-            <Icon
-              className="size-3.5 shrink-0 text-muted-foreground"
-              aria-label={VISIBILITY[session.visibility].label}
-            />
+            {/* Every session is private while sharing is unavailable, so the icon would say nothing. */}
+            {sharing && (
+              <Icon
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-label={VISIBILITY[session.visibility].label}
+              />
+            )}
           </div>
           <div className="text-sm text-muted-foreground">
             {SPORT_NAMES[session.sport]} · {formatDate(session.startedAt)}
@@ -113,8 +126,18 @@ function SessionList({ units }: { units: Units }) {
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
   });
+  const sharing = useSharingAvailable();
   if (query.isPending) return <p className="mt-8 text-muted-foreground">Loading sessions…</p>;
-  if (query.isError) return <p className="mt-8">Could not load sessions.</p>;
+  if (query.isError) {
+    return (
+      <div role="alert" className="mt-8 flex flex-wrap items-center gap-3">
+        <p>Could not load sessions.</p>
+        <Button variant="outline" onClick={() => query.refetch()} disabled={query.isRefetching}>
+          {query.isRefetching ? "Trying again…" : "Try again"}
+        </Button>
+      </div>
+    );
+  }
   const sessions = query.data.pages.flatMap((page) => page.sessions);
   if (sessions.length === 0) {
     return (
@@ -127,7 +150,7 @@ function SessionList({ units }: { units: Units }) {
     <section className="mt-8" aria-label="Sessions">
       <ul className="grid gap-2">
         {sessions.map((session) => (
-          <SessionRow key={session.id} session={session} units={units} />
+          <SessionRow key={session.id} session={session} units={units} sharing={sharing} />
         ))}
       </ul>
       {query.hasNextPage && (

@@ -18,7 +18,10 @@
   --accent-foreground: oklch(0.25 0.03 250);
   --border: oklch(0.91 0.01 240);
   --input: oklch(0.91 0.01 240);
-  --ring: oklch(0.6 0.1 245);
+  /* Focus ring: at least 3:1 against the background and cards (WCAG 1.4.11). */
+  --ring: oklch(0.45 0.13 245);
+  /* Error text and destructive actions: at least 4.5:1 on the background and cards. */
+  --destructive: oklch(0.505 0.213 27.5);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -37,7 +40,8 @@
     --accent-foreground: oklch(0.96 0.01 240);
     --border: oklch(1 0 0 / 12%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.6 0.08 230);
+    --ring: oklch(0.8 0.1 230);
+    --destructive: oklch(0.704 0.191 22.2);
   }
 }
 
@@ -61,11 +65,22 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
+  }
+  /* One visible focus indicator for every link, button and control, outside the element so it
+     keeps its contrast on filled buttons too. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  /* Map canvases fill containers that clip their overflow, so their ring goes inside the edge. */
+  .maplibregl-canvas:focus-visible {
+    outline-offset: -4px;
   }
   body {
     @apply bg-background text-foreground antialiased;

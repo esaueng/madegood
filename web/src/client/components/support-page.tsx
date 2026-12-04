@@ -21,8 +21,6 @@ const ISSUES_URL = `${GITHUB_URL}/issues`;
 
 const link = "underline underline-offset-2";
 const bullets = "list-disc pl-5 [&_li]:mt-1.5";
-const focusRing =
-  "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
 
 /** A path through the apps' screens, such as Settings → Account. */
 function Path({ children }: { children: ReactNode }) {
@@ -32,9 +30,7 @@ function Path({ children }: { children: ReactNode }) {
 function Question({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <details id={id} className="group scroll-mt-6">
-      <summary
-        className={`flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-medium [&::-webkit-details-marker]:hidden ${focusRing}`}
-      >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-medium [&::-webkit-details-marker]:hidden">
         {title}
         <ChevronDown
           className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
@@ -67,7 +63,7 @@ export function SupportPage() {
             <h3 className="font-semibold">Email</h3>
             <a
               href={`mailto:${SUPPORT_EMAIL}`}
-              className={`w-fit break-all font-medium text-primary ${link} ${focusRing}`}
+              className={`w-fit break-all font-medium text-primary ${link}`}
             >
               {SUPPORT_EMAIL}
             </a>
@@ -78,7 +74,7 @@ export function SupportPage() {
           <li className="grid content-start gap-2 rounded-xl border bg-card p-5">
             <Bug className="size-5 text-primary" aria-hidden />
             <h3 className="font-semibold">GitHub issues</h3>
-            <a href={ISSUES_URL} className={`w-fit font-medium text-primary ${link} ${focusRing}`}>
+            <a href={ISSUES_URL} className={`w-fit font-medium text-primary ${link}`}>
               Report a bug or request a feature
             </a>
             <p className="text-sm text-muted-foreground">
@@ -89,7 +85,7 @@ export function SupportPage() {
         <p className="text-sm text-muted-foreground">
           It helps to mention the app version (in the iPhone app under <Path>Settings → About</Path>
           ) and the iOS and watchOS versions you use. Found a security problem? Follow the{" "}
-          <a href={`${GITHUB_URL}/security/policy`} className={`${link} ${focusRing}`}>
+          <a href={`${GITHUB_URL}/security/policy`} className={link}>
             security policy
           </a>{" "}
           instead of opening an issue.
@@ -144,7 +140,7 @@ export function SupportPage() {
               </li>
               <li>
                 On this website: sign in, open{" "}
-                <Link to="/settings" className={`${link} ${focusRing}`}>
+                <Link to="/settings" className={link}>
                   Settings
                 </Link>{" "}
                 and choose <Path>Delete account</Path> at the bottom.
@@ -237,10 +233,10 @@ export function SupportPage() {
       </section>
 
       <nav aria-label="More" className="flex flex-wrap gap-x-6 gap-y-2 border-t pt-6 text-sm">
-        <Link to="/privacy" className={`${link} ${focusRing}`}>
+        <Link to="/privacy" className={link}>
           Privacy policy
         </Link>
-        <a href={GITHUB_URL} className={`${link} ${focusRing}`}>
+        <a href={GITHUB_URL} className={link}>
           Source code on GitHub
         </a>
       </nav>

@@ -1,8 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import {
   Code,
-  Download,
   ExternalLink,
   HeartPulse,
   Lock,
@@ -10,8 +8,8 @@ import {
   Smartphone,
   Watch,
 } from "lucide-react";
+import { DownloadButton } from "@/components/download-button";
 import { buttonVariants } from "@/components/ui/button";
-import { type DownloadLink, fetchHealth } from "@/lib/api";
 import { useSiteConfig } from "@/lib/site-config";
 import { cn } from "@/lib/utils";
 
@@ -25,15 +23,8 @@ const releaseText = {
   "app-store": "MadeGood is available on the App Store.",
 };
 
-// The shared button focus ring (ring/50) is too faint on this page's surfaces; the
-// landing page's calls to action use a foreground-colored ring with an offset instead
-// (well over 3:1 against the background in both themes).
-const ctaFocus =
-  "focus-visible:ring-2 focus-visible:ring-foreground focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 const cta = ({ variant }: { variant?: "default" | "outline" } = {}) =>
-  cn(buttonVariants({ variant, size: "lg" }), ctaFocus);
-const linkFocus =
-  "rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground";
+  buttonVariants({ variant, size: "lg" });
 
 const sports = [
   { name: "Sailing", metrics: "Tacks and gybes, wind estimate, VMG, start countdown" },
@@ -214,7 +205,7 @@ function Home() {
             ? `${releaseText[download.store]} It needs iOS 26 and, for the watch app, watchOS 26.`
             : isPending
               ? "MadeGood needs iOS 26 and, for the watch app, watchOS 26."
-              : "MadeGood is coming soon to TestFlight and the App Store. It will need iOS 26 and, for the watch app, watchOS 26. Until then you can build it yourself from the source."}
+              : "MadeGood is coming soon to the App Store. It will need iOS 26 and, for the watch app, watchOS 26. Until then you can build it yourself from the source."}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <DownloadButton download={download} />
@@ -228,30 +219,7 @@ function Home() {
           measurements.
         </p>
       </section>
-
-      <Footer />
     </>
-  );
-}
-
-function DownloadButton({ download }: { download: DownloadLink | null | undefined }) {
-  if (download) {
-    return (
-      <a href={download.url} className={cta()}>
-        <Download aria-hidden />
-        {download.store === "testflight" ? "Join the TestFlight beta" : "Download on the App Store"}
-      </a>
-    );
-  }
-  // Plain status text, not a disabled control: nothing suggests a download exists yet, and
-  // the text keeps full contrast.
-  return (
-    <p className="inline-flex h-10 items-center gap-2 rounded-md border border-dashed px-4 text-sm font-medium text-foreground">
-      <Download className="size-4" aria-hidden />
-      {download === undefined
-        ? "Checking download availability…"
-        : "Coming soon to TestFlight and the App Store"}
-    </p>
   );
 }
 
@@ -288,43 +256,4 @@ function Screenshot({
       </figure>
     </li>
   );
-}
-
-function Footer() {
-  return (
-    <footer className="flex flex-col gap-2 border-t py-6 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-      <p>
-        Open source under the{" "}
-        <a
-          href={`${GITHUB_URL}/blob/main/LICENSE`}
-          className={cn("underline underline-offset-2", linkFocus)}
-        >
-          Apache License 2.0
-        </a>
-        .{" "}
-        <a href={GITHUB_URL} className={cn("underline underline-offset-2", linkFocus)}>
-          GitHub
-        </a>
-        .{" "}
-        <Link to="/privacy" className={cn("underline underline-offset-2", linkFocus)}>
-          Privacy
-        </Link>
-        .{" "}
-        <Link to="/support" className={cn("underline underline-offset-2", linkFocus)}>
-          Support
-        </Link>
-      </p>
-      <ApiStatus />
-    </footer>
-  );
-}
-
-function ApiStatus() {
-  const { data, isError, isPending } = useQuery({ queryKey: ["health"], queryFn: fetchHealth });
-  const label = isPending
-    ? "checking…"
-    : isError
-      ? "unreachable"
-      : `${data.status} · v${data.version}`;
-  return <p>API: {label}</p>;
 }
