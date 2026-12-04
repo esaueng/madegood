@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { parseTrack } from "../src/client/lib/track";
 import {
   decodePolyline,
   encodePolyline,
   type LatLon,
   PREVIEW_MAX_POINTS,
   PREVIEW_MIN_POINTS,
+  PREVIEW_SEGMENT_GAP_S,
+  quantizeLat,
   ROUTE_PREVIEW_VERSION,
   type RoutePreview,
   routePreview,
@@ -13,7 +16,13 @@ import {
   speedBin,
   speedRange,
 } from "../src/server/lib/route-preview";
-import { arcClearsZones, insideZone, type Zone } from "../src/server/lib/session-privacy";
+import {
+  arcClearsZones,
+  insideZone,
+  MERCATOR_MAX_LAT,
+  shareTrack,
+  type Zone,
+} from "../src/server/lib/session-privacy";
 import { TrackTooLarge } from "../src/server/lib/track";
 import { distanceM } from "../src/server/lib/voyage-sharing";
 
@@ -24,8 +33,12 @@ const M_PER_DEG = (6_371_008.8 * Math.PI) / 180;
 
 type Fix = { lat: number; lon: number; spd?: number | null };
 
-/** A track v1 document, one fix a second. */
-const track = (fixes: Fix[], extra: { replaySegment?: number[]; replaySpd?: number[] } = {}) => ({
+/** A track v1 document, one fix a second unless `extra.t` says otherwise. */
+const track = (
+  fixes: Fix[],
+  extra: Record<string, unknown[]> = {},
+  events: { t: number; type: string }[] = [],
+) => ({
   v: 1,
   sessionId: ID,
   sport: "kayak",
@@ -40,7 +53,7 @@ const track = (fixes: Fix[], extra: { replaySegment?: number[]; replaySpd?: numb
     ...extra,
   },
   hr: { t: [], bpm: [] },
-  events: [],
+  events,
 });
 
 /** Metres east and north of 0,0 as a fix. */
@@ -104,19 +117,27 @@ function expectClearOf(preview: RoutePreview, zones: Zone[]) {
 }
 
 describe("encoded polyline", () => {
-  it("matches the published example and round-trips", () => {
-    // The example from Google's encoded polyline algorithm description.
+  it("matches a hand-computed encoding of synthetic points", () => {
+    // Worked by hand from the algorithm: each delta (in 1e-5°) is doubled, inverted when
+    // negative, cut into 5-bit chunks from the low end (0x20 set on all but the last) and
+    // offset by 63. 0 -> "?"; 1 -> 2 -> "A"; -1 -> ~(-2) = 1 -> "@"; 101 -> 202 = 6·32 + 10
+    // -> "iE"; -99 -> ~(-198) = 197 = 6·32 + 5 -> "dE"; -2100 -> ~(-4200) = 4199 =
+    // (4·32 + 3)·32 + 7 -> "fbC".
     const points = [
-      { latE5: 3850000, lonE5: -12020000 },
-      { latE5: 4070000, lonE5: -12095000 },
-      { latE5: 4325200, lonE5: -12645300 },
+      { latE5: 0, lonE5: 0 },
+      { latE5: 1, lonE5: 0 },
+      { latE5: 0, lonE5: -1 },
+      { latE5: 101, lonE5: -100 },
+      { latE5: -1999, lonE5: 1 },
     ];
     const encoded = encodePolyline(points);
-    expect(encoded).toBe("_p~iF~ps|U_ulLnnqC_mqNvxq`@");
+    expect(encoded).toBe("??A?@@iEdEfbCiE");
     expect(decodePolyline(encoded)).toEqual([
-      { lat: 38.5, lon: -120.2 },
-      { lat: 40.7, lon: -120.95 },
-      { lat: 43.252, lon: -126.453 },
+      { lat: 0, lon: 0 },
+      { lat: 0.00001, lon: 0 },
+      { lat: 0, lon: -0.00001 },
+      { lat: 0.00101, lon: -0.001 },
+      { lat: -0.01999, lon: 0.00001 },
     ]);
   });
 
@@ -144,7 +165,7 @@ describe("encoded polyline", () => {
       { lat: 0.003, lon: 0.003 },
       { lat: 0.003, lon: 0.005 },
     ]);
-    expect(() => decodePolyline("_p~iF~ps|U_")).toThrow();
+    expect(() => decodePolyline("??iEdEf")).toThrow();
     expect(() => decodePolyline(" ")).toThrow();
   });
 });
@@ -377,6 +398,115 @@ describe("route previews", () => {
       if (!shared) continue;
       expectWellFormed(shared);
       expectClearOf(shared, zones);
+    }
+  });
+  it("never emits a latitude beyond Web Mercator's limit, and checks what maps draw", () => {
+    expect(quantizeLat(85.0511287)).toBe(8_505_112);
+    expect(quantizeLat(-85.0511287)).toBe(-8_505_112);
+    expect(quantizeLat(85.05112)).toBe(8_505_112);
+    expect(quantizeLat(1.000006)).toBe(100_001);
+    expect(quantizeLat(-1.000006)).toBe(-100_001);
+    // A 2-fix route along the limit, either hemisphere: rounding to 1e-5° would put it at
+    // 85.05113°, beyond the limit, where a map clamps it to a position nobody checked.
+    for (const sign of [1, -1]) {
+      const fixes = [
+        { lat: sign * 85.0511287, lon: 0 },
+        { lat: sign * 85.0511287, lon: 0.01 },
+      ];
+      const preview = routePreview(track(fixes), []);
+      if (!preview) throw new Error("expected a preview");
+      for (const point of decodePolyline(preview.polyline)) {
+        expect(Math.abs(point.lat)).toBeLessThanOrEqual(MERCATOR_MAX_LAT);
+        expect(point.lat).toBe(sign * 85.05112);
+      }
+    }
+    // Zones beside such routes: every point drawn, as drawn, is clear of them.
+    for (let seed = 1; seed <= 20; seed++) {
+      const rand = random(100 + seed);
+      const fixes = Array.from({ length: 300 }, (_, i) => ({
+        lat: MERCATOR_MAX_LAT - rand() * 0.00002,
+        lon: i * 0.0002,
+      }));
+      const zones: Zone[] = [
+        {
+          lat: MERCATOR_MAX_LAT - 0.0005 + rand() * 0.0001,
+          lon: 0.02 + rand() * 0.01,
+          radiusM: 50,
+        },
+      ];
+      const preview = routePreview(track(fixes), zones);
+      if (!preview) continue;
+      expectWellFormed(preview);
+      for (const point of decodePolyline(preview.polyline)) {
+        expect(Math.abs(point.lat)).toBeLessThanOrEqual(MERCATOR_MAX_LAT);
+      }
+      expectClearOf(preview, zones);
+    }
+  });
+
+  it("breaks across a pause and a time gap without a replay projection, as the map does", () => {
+    // Two legs a pause apart: fixes at 0, 1, 601 and 602 s.
+    const fixes = [at(0, 0), at(0, 10), at(5000, 0), at(5000, 10)];
+    const paused = track(fixes, { t: [0, 1, 601, 602] }, [
+      { t: 1.5, type: "pause" },
+      { t: 600, type: "resume" },
+    ]);
+    expect(routePreview(paused, [])?.breaks).toEqual([2]);
+    // A resume without a pause before it breaks nothing; a gap over 5 s still does.
+    const gap = PREVIEW_SEGMENT_GAP_S + 1;
+    const resumed = track(fixes, { t: [0, 1, 1 + gap, 2 + gap] }, [{ t: 1.5, type: "resume" }]);
+    expect(routePreview(resumed, [])?.breaks).toEqual([2]);
+    const close = track(fixes, { t: [0, 1, 2, 3] }, [{ t: 1.5, type: "resume" }]);
+    expect(routePreview(close, [])?.breaks).toEqual([]);
+
+    // The runs are the session map's segments (client/lib/track.ts), point for point.
+    const rand = random(7);
+    const many: Fix[] = [];
+    const t: number[] = [];
+    let clock = 0;
+    for (let i = 0; i < 400; i++) {
+      clock += rand() < 0.03 ? 6 + rand() * 30 : 1;
+      t.push(clock);
+      many.push(at(i * 10, Math.sin(i / 10) * 50));
+    }
+    const events = [
+      { t: t[100] as number, type: "pause" },
+      { t: (t[150] as number) - 0.5, type: "resume" },
+      { t: t[300] as number, type: "pause" },
+      { t: (t[320] as number) - 0.5, type: "resume" },
+    ];
+    const doc = track(many, { t }, events);
+    const preview = routePreview(doc, []);
+    if (!preview) throw new Error("expected a preview");
+    const map = parseTrack(shareTrack(doc, [], null));
+    const segments = map.segments.filter(([from, to]) => to - from >= 2);
+    const runs = runsOf(preview);
+    expect(runs).toHaveLength(segments.length);
+    const rounded = (f: { lat: number; lon: number }) => ({
+      lat: Math.round(f.lat * 1e5) / 1e5,
+      lon: Math.round(f.lon * 1e5) / 1e5,
+    });
+    runs.forEach((run, k) => {
+      const [from, to] = segments[k] as [number, number];
+      expect(run[0]).toEqual(rounded(map.fixes[from] as Fix));
+      expect(run.at(-1)).toEqual(rounded(map.fixes[to - 1] as Fix));
+    });
+  });
+
+  it("treats speeds that are not physical as unknown, keeping both ends of the scale", () => {
+    const fixes = [at(0, 0, 1), at(0, 10, 1e308), at(0, 20, 1e308), at(0, 30, 51)];
+    const preview = routePreview(track(fixes), []);
+    if (!preview) throw new Error("expected a preview");
+    expect(preview.speedLowMps).toBe(1);
+    expect(preview.speedHighMps).toBe(1);
+    expect(preview.bins).toBe("2---");
+    for (const speeds of [
+      [Number.MAX_VALUE, 1e308],
+      [-1, 60],
+    ]) {
+      const odd = routePreview(track(speeds.map((s, i) => at(0, i * 10, s))), []);
+      expect([odd?.speedLowMps, odd?.speedHighMps]).toEqual([null, null]);
+      expect(odd?.bins).toBe("--");
     }
   });
 });

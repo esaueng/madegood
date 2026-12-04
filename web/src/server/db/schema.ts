@@ -176,15 +176,20 @@ export const sessions = sqliteTable(
     /** users.zones_version the public_* columns were computed with; null when not computed. */
     publicZonesVersion: integer("public_zones_version"),
     /**
-     * Route previews (lib/route-preview.ts, docs/formats.md "Route preview v1") as JSON:
-     * `preview_json` of the whole track for the owner, `public_preview_json` of what the
-     * shared track shows (zones cut, at public_zones_version) for everyone else. Null when
-     * the track has no line to draw. `preview_version` is the ROUTE_PREVIEW_VERSION they
-     * were computed with, null before; reading a session list queues the ones behind.
+     * Route previews (lib/route-preview.ts, docs/formats.md "Route preview v1"): one JSON
+     * record holding the owner's preview, everyone else's (zones cut), and the track ETag,
+     * users.zones_version and ROUTE_PREVIEW_VERSION they were computed with (PreviewRecord
+     * in lib/postprocess.ts). Readers check those against the row, so a writer that does
+     * not know about previews can never make a stale one current again.
      */
     previewJson: text("preview_json"),
-    publicPreviewJson: text("public_preview_json"),
-    previewVersion: integer("preview_version"),
+    /** When a session list last queued this session for a preview, epoch ms (cooldown). */
+    previewRequestedAt: timestamp("preview_requested_at"),
+    /**
+     * When a post-processing delivery claimed this track, epoch ms. Another delivery of the
+     * same track waits (retries) while the claim is younger than POSTPROCESS_CLAIM_MS.
+     */
+    postprocessClaimedAt: timestamp("postprocess_claimed_at"),
     createdAt: timestamp("created_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     updatedAt: timestamp("updated_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     deletedAt: timestamp("deleted_at"),

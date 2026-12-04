@@ -1,5 +1,19 @@
 import { z } from "@hono/zod-openapi";
-import { and, asc, eq, gt, isNotNull, isNull, lt, ne, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { privacyZones, type Session, sessions, users } from "../db/schema";
 import { logFailure } from "./logging";
@@ -26,9 +40,15 @@ import { deriveTrack, InvalidTrack, type TrackDerived } from "./track-derived";
 // `too_large` and gets no derived data, as it gets no shared copy.
 //
 // Route previews (lib/route-preview.ts) are derived in the same pass: the owner's from the
-// whole track, everyone else's cut with the zones like the public box, and both stamped with
-// ROUTE_PREVIEW_VERSION. Sessions processed before previews existed, or at an older version,
-// are queued again when a session list shows them (queuePreviewBackfill).
+// whole track, everyone else's cut with the zones like the public box. Both go in one record
+// with the track ETag, zones version and ROUTE_PREVIEW_VERSION they were computed from;
+// readers serve a preview only while those still match the row and the owner's zones, so no
+// other writer (an older Worker after a rollback, say) can make a stale one current. Sessions
+// whose preview is behind are queued again when a session list shows them, at most once per
+// PREVIEW_REQUEST_COOLDOWN_MS (queuePreviewBackfill).
+//
+// One delivery works on a track at a time: it claims the row (postprocess_claimed_at) before
+// reading R2, and a concurrent duplicate retries later instead of repeating the work.
 
 export const SessionMessage = z.object({
   v: z.literal(1),
@@ -62,7 +82,6 @@ const PUBLIC_FIELDS = {
   publicMaxLon: null,
   publicTrackStartedAt: null,
   publicTrackEndedAt: null,
-  publicPreviewJson: null,
   publicZonesVersion: null,
 } as const;
 
@@ -78,7 +97,8 @@ export const CLEARED_DERIVED = {
   maxLon: null,
   startGeohash: null,
   previewJson: null,
-  previewVersion: null,
+  previewRequestedAt: null,
+  postprocessClaimedAt: null,
   ...PUBLIC_FIELDS,
 } as const;
 
@@ -99,6 +119,84 @@ export type Outcome =
   | "user_requeued";
 
 export class RetryLater extends Error {}
+/** Another delivery holds the track's claim; this one retries after it. */
+export class Claimed extends RetryLater {}
+
+/** How long a delivery's claim on a track holds before another delivery may take over. */
+export const POSTPROCESS_CLAIM_MS = 60_000;
+
+/** The stored route previews (sessions.preview_json) and what they were computed from. */
+export type PreviewRecord = {
+  v: number;
+  /** The track object's ETag. */
+  etag: string;
+  /** users.zones_version the shared preview was cut at. */
+  zonesVersion: number;
+  owner: RoutePreview | null;
+  shared: RoutePreview | null;
+};
+
+export function parsePreviewRecord(json: string | null): PreviewRecord | null {
+  if (json === null) return null;
+  try {
+    const record = JSON.parse(json) as Partial<PreviewRecord> | null;
+    if (
+      typeof record !== "object" ||
+      record === null ||
+      typeof record.v !== "number" ||
+      typeof record.etag !== "string" ||
+      typeof record.zonesVersion !== "number"
+    ) {
+      return null;
+    }
+    return {
+      v: record.v,
+      etag: record.etag,
+      zonesVersion: record.zonesVersion,
+      owner: record.owner ?? null,
+      shared: record.shared ?? null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `record` holds this version's previews of track `etag` at `zonesVersion`. */
+export const previewIsCurrent = (
+  record: PreviewRecord | null,
+  etag: string | null,
+  zonesVersion: number | null | undefined,
+): record is PreviewRecord =>
+  record !== null &&
+  record.v === ROUTE_PREVIEW_VERSION &&
+  etag !== null &&
+  record.etag === etag &&
+  zonesVersion != null &&
+  record.zonesVersion === zonesVersion;
+
+/**
+ * The preview for one viewer of a session, or null: the owner's while the record belongs to
+ * the processed track; everyone else's only while it was also cut at `zonesVersion`, the
+ * owner's current zones version.
+ */
+export function viewPreview(
+  session: Pick<Session, "previewJson" | "trackEtag" | "processedEtag">,
+  owner: boolean,
+  zonesVersion: number | null | undefined,
+): RoutePreview | null {
+  const record = parsePreviewRecord(session.previewJson);
+  if (
+    record === null ||
+    record.v !== ROUTE_PREVIEW_VERSION ||
+    session.trackEtag === null ||
+    record.etag !== session.trackEtag ||
+    session.processedEtag !== session.trackEtag
+  ) {
+    return null;
+  }
+  if (owner) return record.owner;
+  return previewIsCurrent(record, session.trackEtag, zonesVersion) ? record.shared : null;
+}
 
 /** The owner's zones and zones version, read in one batch (one snapshot). */
 async function loadZones(
@@ -179,82 +277,128 @@ export async function processSession(
     eq(sessions.trackEtag, msg.etag),
   );
   const [attached] = await db.select({ key: sessions.trackKey }).from(sessions).where(holding);
-  const key = attached?.key;
-  if (!key) return "skipped_stale";
+  const attachedKey = attached?.key;
+  if (!attachedKey) return "skipped_stale";
+  const key: string = attachedKey;
   const current = and(holding, eq(sessions.trackKey, key));
+  // This delivery's claim (its time), and whether the final write released it.
+  let claim: number | null = null;
+  let released = false;
+  try {
+    return await processClaimed();
+  } finally {
+    if (claim !== null && !released) {
+      // Best effort: let the next delivery in at once rather than after the claim expires.
+      await db
+        .update(sessions)
+        .set({ postprocessClaimedAt: null })
+        .where(and(eq(sessions.id, msg.sessionId), eq(sessions.postprocessClaimedAt, claim)))
+        .catch((error: unknown) => logFailure("postprocess_retry", error));
+    }
+  }
 
-  for (let attempt = 0; ; attempt++) {
-    const [row] = await db
-      .select({
-        processedEtag: sessions.processedEtag,
-        publicZonesVersion: sessions.publicZonesVersion,
-        previewVersion: sessions.previewVersion,
-      })
-      .from(sessions)
-      .where(current);
-    if (!row) return "skipped_stale";
-    const owner = await loadZones(db, msg.userId);
-    if (!owner) return "skipped_stale";
-    // Done only when processed from this track, public data is at the current zones, and
-    // the previews are at the current format.
-    if (
-      row.processedEtag === msg.etag &&
-      publicIsCurrent(row, owner.version) &&
-      row.previewVersion === ROUTE_PREVIEW_VERSION
-    ) {
-      return "skipped_done";
-    }
-    if (attempt >= ZONE_RACE_ATTEMPTS) throw new RetryLater("privacy zones keep changing");
+  async function processClaimed(): Promise<Outcome> {
+    for (let attempt = 0; ; attempt++) {
+      const [row] = await db
+        .select({
+          processedEtag: sessions.processedEtag,
+          publicZonesVersion: sessions.publicZonesVersion,
+          previewJson: sessions.previewJson,
+        })
+        .from(sessions)
+        .where(current);
+      if (!row) return "skipped_stale";
+      const owner = await loadZones(db, msg.userId);
+      if (!owner) return "skipped_stale";
+      // Done only when processed from this track, public data is at the current zones, and
+      // the previews are this version's, of this track, at these zones.
+      if (
+        row.processedEtag === msg.etag &&
+        publicIsCurrent(row, owner.version) &&
+        previewIsCurrent(parsePreviewRecord(row.previewJson), msg.etag, owner.version)
+      ) {
+        return "skipped_done";
+      }
+      if (attempt >= ZONE_RACE_ATTEMPTS) throw new RetryLater("privacy zones keep changing");
 
-    const object = await env.TRACKS.get(key);
-    // Replaced or deleted since; the newer upload has its own message.
-    if (!object || object.etag !== msg.etag) {
-      await object?.body.cancel();
-      return "skipped_stale";
+      // Claim the track before reading it, so a duplicate delivery does not repeat the work.
+      if (claim === null) {
+        const now = Date.now();
+        const [claimed] = await db
+          .update(sessions)
+          .set({ postprocessClaimedAt: now })
+          .where(
+            and(
+              current,
+              or(
+                isNull(sessions.postprocessClaimedAt),
+                lte(sessions.postprocessClaimedAt, now - POSTPROCESS_CLAIM_MS),
+              ),
+            ),
+          )
+          .returning({ id: sessions.id });
+        if (!claimed) throw new Claimed("another delivery is processing this track");
+        claim = now;
+      }
+
+      const object = await env.TRACKS.get(key);
+      // Replaced or deleted since; the newer upload has its own message.
+      if (!object || object.etag !== msg.etag) {
+        await object?.body.cancel();
+        return "skipped_stale";
+      }
+      let derived: TrackDerived | null = null;
+      let previews: { owner: RoutePreview | null; shared: RoutePreview | null } | null = null;
+      let status: "done" | "too_large" | "invalid" = "done";
+      try {
+        const parsed = await parseGzippedJson(object.body, SHARED_TRACK_MAX_INFLATED_BYTES);
+        derived = deriveTrack(parsed, msg.sessionId, owner.zones);
+        previews = previewsOf(parsed, owner.zones);
+      } catch (error) {
+        if (error instanceof TrackTooLarge) status = "too_large";
+        else if (error instanceof InvalidTrack || error instanceof SyntaxError) status = "invalid";
+        else if (error instanceof TypeError) {
+          status = "invalid"; // corrupt gzip data
+        } else throw error;
+      }
+      await deps.hooks?.afterDerive?.();
+      // Written only while the owner's zones are still the ones read above.
+      const [written] = await db
+        .update(sessions)
+        .set({
+          processedEtag: msg.etag,
+          postprocessStatus: status,
+          trackStartedAt: derived?.startedAt ?? null,
+          trackEndedAt: derived?.endedAt ?? null,
+          minLat: derived?.bounds?.south ?? null,
+          minLon: derived?.bounds?.west ?? null,
+          maxLat: derived?.bounds?.north ?? null,
+          maxLon: derived?.bounds?.east ?? null,
+          startGeohash: derived?.startGeohash ?? null,
+          publicMinLat: derived?.publicBounds?.south ?? null,
+          publicMinLon: derived?.publicBounds?.west ?? null,
+          publicMaxLat: derived?.publicBounds?.north ?? null,
+          publicMaxLon: derived?.publicBounds?.east ?? null,
+          publicTrackStartedAt: derived?.publicStartedAt ?? null,
+          publicTrackEndedAt: derived?.publicEndedAt ?? null,
+          previewJson: JSON.stringify({
+            v: ROUTE_PREVIEW_VERSION,
+            etag: msg.etag,
+            zonesVersion: owner.version,
+            owner: previews?.owner ?? null,
+            shared: previews?.shared ?? null,
+          } satisfies PreviewRecord),
+          publicZonesVersion: owner.version,
+          postprocessClaimedAt: null,
+        })
+        .where(and(current, zonesStillAt(msg.userId, owner.version)))
+        .returning({ id: sessions.id });
+      if (written) {
+        released = true;
+        return status === "done" ? "processed" : status;
+      }
+      // Either the track changed (the next read returns stale) or the zones did: go again.
     }
-    let derived: TrackDerived | null = null;
-    let previews: { owner: RoutePreview | null; shared: RoutePreview | null } | null = null;
-    let status: "done" | "too_large" | "invalid" = "done";
-    try {
-      const parsed = await parseGzippedJson(object.body, SHARED_TRACK_MAX_INFLATED_BYTES);
-      derived = deriveTrack(parsed, msg.sessionId, owner.zones);
-      previews = previewsOf(parsed, owner.zones);
-    } catch (error) {
-      if (error instanceof TrackTooLarge) status = "too_large";
-      else if (error instanceof InvalidTrack || error instanceof SyntaxError) status = "invalid";
-      else if (error instanceof TypeError) {
-        status = "invalid"; // corrupt gzip data
-      } else throw error;
-    }
-    await deps.hooks?.afterDerive?.();
-    // Written only while the owner's zones are still the ones read above.
-    const [written] = await db
-      .update(sessions)
-      .set({
-        processedEtag: msg.etag,
-        postprocessStatus: status,
-        trackStartedAt: derived?.startedAt ?? null,
-        trackEndedAt: derived?.endedAt ?? null,
-        minLat: derived?.bounds?.south ?? null,
-        minLon: derived?.bounds?.west ?? null,
-        maxLat: derived?.bounds?.north ?? null,
-        maxLon: derived?.bounds?.east ?? null,
-        startGeohash: derived?.startGeohash ?? null,
-        publicMinLat: derived?.publicBounds?.south ?? null,
-        publicMinLon: derived?.publicBounds?.west ?? null,
-        publicMaxLat: derived?.publicBounds?.north ?? null,
-        publicMaxLon: derived?.publicBounds?.east ?? null,
-        publicTrackStartedAt: derived?.publicStartedAt ?? null,
-        publicTrackEndedAt: derived?.publicEndedAt ?? null,
-        previewJson: previews?.owner ? JSON.stringify(previews.owner) : null,
-        publicPreviewJson: previews?.shared ? JSON.stringify(previews.shared) : null,
-        previewVersion: ROUTE_PREVIEW_VERSION,
-        publicZonesVersion: owner.version,
-      })
-      .where(and(current, zonesStillAt(msg.userId, owner.version)))
-      .returning({ id: sessions.id });
-    if (written) return status === "done" ? "processed" : status;
-    // Either the track changed (the next read returns stale) or the zones did: go again.
   }
 }
 
@@ -274,17 +418,13 @@ function previewsOf(track: unknown, zones: readonly Zone[]) {
 /** Sessions one list request queues for a preview at most: with a queue, and inline. */
 export const PREVIEW_BACKFILL_QUEUED = 100;
 export const PREVIEW_BACKFILL_INLINE = 3;
+/** A session listed again within this time of being queued for a preview is not requeued. */
+export const PREVIEW_REQUEST_COOLDOWN_MS = 10 * 60_000;
+/** D1 binds at most 100 parameters a statement. */
+const BACKFILL_CHUNK = 50;
 
-/**
- * Lazy backfill: queues the listed sessions whose track was processed before route previews
- * existed (or at an older ROUTE_PREVIEW_VERSION). Safe to repeat: each message reprocesses
- * the session only while its track and preview are still behind, and is otherwise dropped
- * before reading the track. Runs after the response; failures are logged, never surfaced.
- */
-export function queuePreviewBackfill(
-  env: ProcessEnv,
-  ctx: Pick<ExecutionContext, "waitUntil">,
-  rows: readonly Pick<
+type BackfillRow = {
+  session: Pick<
     Session,
     | "id"
     | "userId"
@@ -293,29 +433,73 @@ export function queuePreviewBackfill(
     | "trackEtag"
     | "processedEtag"
     | "postprocessStatus"
-    | "previewVersion"
-  >[],
-): number {
+    | "previewJson"
+    | "previewRequestedAt"
+  >;
+  zonesVersion: number | null | undefined;
+};
+
+/**
+ * Lazy backfill: queues the listed sessions whose previews are behind (processed before
+ * previews existed, at an older ROUTE_PREVIEW_VERSION, or at older zones). Each session is
+ * marked (preview_requested_at) with a conditional update first and queued only if this
+ * request set the mark, so repeated or concurrent list requests queue it at most once per
+ * PREVIEW_REQUEST_COOLDOWN_MS. Without a queue, it processes at most PREVIEW_BACKFILL_INLINE
+ * sessions itself. Call it after the response (waitUntil). Returns how many it queued.
+ */
+export async function queuePreviewBackfill(
+  env: ProcessEnv,
+  rows: readonly BackfillRow[],
+  now = Date.now(),
+): Promise<number> {
   const limit = env.POSTPROCESS ? PREVIEW_BACKFILL_QUEUED : PREVIEW_BACKFILL_INLINE;
-  const messages = rows
+  const behind = rows
     .filter(
-      (s) =>
+      ({ session: s, zonesVersion }) =>
         s.trackKey !== null &&
         s.trackEtag !== null &&
         s.processedEtag === s.trackEtag &&
         s.postprocessStatus === "done" &&
-        s.previewVersion !== ROUTE_PREVIEW_VERSION,
+        !previewIsCurrent(parsePreviewRecord(s.previewJson), s.trackEtag, zonesVersion) &&
+        (s.previewRequestedAt === null ||
+          s.previewRequestedAt <= now - PREVIEW_REQUEST_COOLDOWN_MS),
     )
-    .slice(0, limit)
+    .map(({ session }) => session)
+    .slice(0, limit);
+  if (behind.length === 0) return 0;
+
+  const db = drizzle(env.DB);
+  const marked = new Set<string>();
+  for (let i = 0; i < behind.length; i += BACKFILL_CHUNK) {
+    const chunk = behind.slice(i, i + BACKFILL_CHUNK);
+    const rowsMarked = await db
+      .update(sessions)
+      .set({ previewRequestedAt: now })
+      .where(
+        and(
+          inArray(
+            sessions.id,
+            chunk.map((s) => s.id),
+          ),
+          or(
+            isNull(sessions.previewRequestedAt),
+            lte(sessions.previewRequestedAt, now - PREVIEW_REQUEST_COOLDOWN_MS),
+          ),
+        ),
+      )
+      .returning({ id: sessions.id });
+    for (const { id } of rowsMarked) marked.add(id);
+  }
+  const messages = behind
+    .filter((s) => marked.has(s.id))
     .map((s) =>
       sessionMessage(s.userId, { id: s.id, revision: s.uploadRevision, etag: s.trackEtag }),
     );
-  if (messages.length > 0) {
-    ctx.waitUntil(
-      enqueuePostprocess(env, ctx, messages).catch((error: unknown) =>
-        logFailure("postprocess_preview_backfill_failed", error),
-      ),
-    );
+  if (messages.length === 0) return 0;
+  if (env.POSTPROCESS) {
+    await env.POSTPROCESS.sendBatch(messages.map((body) => ({ body })));
+  } else {
+    await processInline(env, messages);
   }
   return messages.length;
 }
@@ -434,7 +618,8 @@ export async function processInline(env: ProcessEnv, messages: PostprocessMessag
         await processSession(env, message);
       }
     } catch (error) {
-      logFailure("postprocess_inline_failed", error);
+      // A concurrent delivery holds the claim and does the work.
+      if (!(error instanceof Claimed)) logFailure("postprocess_inline_failed", error);
     }
   }
 }

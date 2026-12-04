@@ -12,6 +12,7 @@ import {
   ensureUserRequeued,
   publicIsCurrent,
   queuePreviewBackfill,
+  viewPreview,
 } from "../lib/postprocess";
 import { limitSessionUpload, rateLimitedResponse } from "../lib/rate-limit";
 import { type ReadableSession, selectReadableSessions } from "../lib/readable-sessions";
@@ -19,7 +20,6 @@ import {
   PREVIEW_MAX_POINTS,
   PREVIEW_SPEED_BINS,
   ROUTE_PREVIEW_VERSION,
-  type RoutePreview,
 } from "../lib/route-preview";
 import { createRouter } from "../lib/router";
 import { SHARED_TRACK_MAX_FIXES, sharedSailingSummary, shareTrack } from "../lib/session-privacy";
@@ -209,8 +209,9 @@ const RoutePreviewBody = z
     polyline: z.string().openapi({
       description:
         "Google encoded polyline (precision 5: 1e-5 degrees, latitude then longitude) of " +
-        `every point, run after run; at most ${PREVIEW_MAX_POINTS} points. Draw longitude ` +
-        "differences the short way round across ±180°.",
+        `every point, run after run; at most ${PREVIEW_MAX_POINTS} points. Latitudes stay ` +
+        "within Web Mercator's ±85.0511°. Draw longitude differences the short way round " +
+        "across ±180°.",
     }),
     bins: z.string().openapi({
       description:
@@ -221,7 +222,9 @@ const RoutePreviewBody = z
     breaks: z.array(z.number().int()).openapi({
       description:
         "Ascending indices of points that start a new run (never 0): draw no line from the " +
-        "point before. Privacy zones and replay segment changes break runs.",
+        "point before. Runs break where the session map's segments do: privacy gaps, replay " +
+        "segment changes, or without a replay projection time gaps over 5 s and resumes after " +
+        "a pause.",
     }),
     speedLowMps: z.number().nullable().openapi({
       description:
@@ -406,19 +409,6 @@ function boundsOf(session: Session, owner: boolean): z.infer<typeof BoundsBody> 
   return { south, west, north, east };
 }
 
-/** The stored preview for this viewer, if it is current; never one cut with older zones. */
-function previewOf(session: Session, owner: boolean): RoutePreview | undefined {
-  if (session.previewVersion !== ROUTE_PREVIEW_VERSION) return undefined;
-  const json = owner ? session.previewJson : session.publicPreviewJson;
-  if (json === null) return undefined;
-  try {
-    const preview = JSON.parse(json) as RoutePreview;
-    return preview.v === ROUTE_PREVIEW_VERSION ? preview : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function windBody(wind: SessionWind): z.infer<typeof WindBody> {
   return {
     source: wind.source,
@@ -439,7 +429,8 @@ function toSessionBody(
   const profileKey = session.visibility === "public" ? publicProfileKey(owner) : null;
   const processed = processingState(session) === "done";
   const shown = processed && (isOwner || publicIsCurrent(session, zonesVersion));
-  const preview = shown ? previewOf(session, isOwner) : undefined;
+  // Never a shared preview cut at other zones than the owner's current ones (viewPreview).
+  const preview = shown ? viewPreview(session, isOwner, zonesVersion) : null;
   // The owner's times cover the whole track; others get the first and last visible fix.
   const [startedAt, endedAt] = isOwner
     ? [session.trackStartedAt, session.trackEndedAt]
@@ -790,11 +781,11 @@ sessionRoutes.openapi(listRoute, async (c) => {
 
   const items = rows.slice(0, limit);
   const last = items.at(-1);
-  // Sessions processed before route previews existed get one in the background.
-  queuePreviewBackfill(
-    c.env,
-    c.executionCtx,
-    items.map((row) => row.session),
+  // Sessions whose route preview is behind get one in the background.
+  c.executionCtx.waitUntil(
+    queuePreviewBackfill(c.env, items).catch((error: unknown) =>
+      logFailure("postprocess_preview_backfill_failed", error),
+    ),
   );
   return c.json(
     {

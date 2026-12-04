@@ -2,6 +2,7 @@ import {
   arcClearsZones,
   insideZone,
   lonDelta,
+  MERCATOR_MAX_LAT,
   PRIVACY_GAP_EVENT,
   SHARED_TRACK_MAX_FIXES,
   shareTrack,
@@ -33,6 +34,16 @@ export const PREVIEW_HIGH_PERCENTILE = 0.97;
 export const PREVIEW_UNKNOWN_BIN = "-";
 /** Encoded polyline precision: 1e-5 degrees (about 1.1 m). */
 const POLYLINE_FACTOR = 1e5;
+/**
+ * Without a replay projection, runs also break where fixes are more than this far apart in
+ * time, as on the session map (client/lib/track.ts SEGMENT_GAP_S).
+ */
+export const PREVIEW_SEGMENT_GAP_S = 5;
+/**
+ * Speeds above this are not physical (WaterKit's GPS filter rejects Doppler speeds above
+ * 50 m/s, and the API rejects such session speeds) and count as unknown.
+ */
+export const PREVIEW_MAX_SPEED_MPS = 50;
 /** Douglas–Peucker stops below this share of the route's extent (and below 1 m). */
 const TOLERANCE_SHARE = 0.001;
 const METRES_PER_DEGREE = (6_371_008.8 * Math.PI) / 180;
@@ -104,8 +115,20 @@ export function decodePolyline(encoded: string): LatLon[] {
   return points;
 }
 
-/** A coordinate as the polyline carries it: rounded to 1e-5 degrees. */
+/** A longitude as the polyline carries it: rounded to 1e-5 degrees. */
 const quantize = (degrees: number) => Math.round(degrees * POLYLINE_FACTOR);
+
+/**
+ * A latitude as the polyline carries it: rounded to 1e-5 degrees, but never beyond Web
+ * Mercator's limit (±85.0511°), where maps would clamp it to a position nobody checked.
+ * A value that would round past the limit is rounded toward the equator instead.
+ */
+export function quantizeLat(degrees: number): number {
+  const rounded = Math.round(degrees * POLYLINE_FACTOR);
+  return Math.abs(rounded / POLYLINE_FACTOR) <= MERCATOR_MAX_LAT
+    ? rounded
+    : Math.trunc(degrees * POLYLINE_FACTOR);
+}
 
 // ---- Speed bins --------------------------------------------------------------------------
 
@@ -275,29 +298,13 @@ export function routePreview(
   const rawSpeed = (replaySegment ? gps.replaySpd : gps.spd) ?? [];
   const speed = Array.from({ length: n }, (_, i) => {
     const s = rawSpeed[i];
-    return finite(s) && s >= 0 ? s : null;
+    return finite(s) && s >= 0 && s <= PREVIEW_MAX_SPEED_MPS ? s : null;
   });
-
-  // Runs break at privacy gaps (by index) and where the replay segment changes.
-  const breakBefore = new Set<number>();
-  for (const event of shared.events as { type: string; data?: { index?: unknown } }[]) {
-    const index = event.data?.index;
-    if (event.type === PRIVACY_GAP_EVENT && Number.isSafeInteger(index)) {
-      breakBefore.add(index as number);
-    }
-  }
-  const runs: [number, number][] = [];
-  let from = 0;
-  for (let i = 1; i <= n; i++) {
-    if (
-      i === n ||
-      breakBefore.has(i) ||
-      (replaySegment && replaySegment[i] !== replaySegment[i - 1])
-    ) {
-      runs.push([from, i]);
-      from = i;
-    }
-  }
+  const runs = previewRuns(
+    gps.t as number[],
+    replaySegment,
+    shared.events as { t: number; type: string; data?: { index?: unknown } }[],
+  );
 
   // A local metre frame around the first fix, taking longitude the short way round.
   const [lat0, lon0] = [lat[0] as number, lon[0] as number];
@@ -325,7 +332,7 @@ export function routePreview(
         }
       }
       candidates.push({
-        latE5: quantize(lat[i] as number),
+        latE5: quantizeLat(lat[i] as number),
         lonE5: quantize(lon[i] as number),
         bin: speedBin(count > 0 ? sum / count : null, range),
         startsRun: previous < 0,
@@ -377,6 +384,56 @@ export function routePreview(
     speedLowMps: range ? round(range.low) : null,
     speedHighMps: range ? round(range.high) : null,
   };
+}
+
+/**
+ * Index ranges [from, to) of the runs the session map draws (client/lib/track.ts
+ * parseTrack and segmentsOf), over a shared track's sorted columns: a run breaks at every
+ * privacy gap (by index); with a replay projection, where the replay segment changes;
+ * without one, at time gaps over PREVIEW_SEGMENT_GAP_S and at the first fix after a resume
+ * that follows a pause.
+ */
+export function previewRuns(
+  t: readonly number[],
+  replaySegment: readonly unknown[] | null,
+  events: readonly { t: number; type: string; data?: { index?: unknown } }[],
+): [number, number][] {
+  const breakBefore = new Set<number>();
+  const resumes: number[] = [];
+  let paused = false;
+  for (const event of events) {
+    const index = event.data?.index;
+    if (event.type === PRIVACY_GAP_EVENT && Number.isSafeInteger(index)) {
+      breakBefore.add(index as number);
+    } else if (event.type === "pause") paused = true;
+    else if (event.type === "resume" && paused) {
+      paused = false;
+      resumes.push(event.t);
+    }
+  }
+  const runs: [number, number][] = [];
+  let from = 0;
+  let nextResume = 0;
+  for (let i = 1; i <= t.length; i++) {
+    let split = i === t.length || breakBefore.has(i);
+    if (i < t.length) {
+      const [before, now] = [t[i - 1] as number, t[i] as number];
+      if (replaySegment) {
+        if (replaySegment[i] !== replaySegment[i - 1]) split = true;
+      } else {
+        if (now - before > PREVIEW_SEGMENT_GAP_S) split = true;
+        while (nextResume < resumes.length && (resumes[nextResume] as number) <= now) {
+          if ((resumes[nextResume] as number) > before) split = true;
+          nextResume++;
+        }
+      }
+    }
+    if (split) {
+      runs.push([from, i]);
+      from = i;
+    }
+  }
+  return runs;
 }
 
 /** Both previews of a track: the owner's (no zones) and everyone else's (zones cut). */

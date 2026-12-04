@@ -120,7 +120,7 @@ const deleteZoneRoute = createRoute({
 /**
  * Statements for the batch of a zone change, run only while `zoneId` exists (before a
  * delete, after an insert): bump the owner's zones version, so public derived data cut
- * with other zones stops being served, and clear that data, wind and route preview included.
+ * with other zones stops being served, and clear that data, wind included.
  */
 function zonesChanged(db: D1Database, userId: string, zoneId: string) {
   const exists = "EXISTS (SELECT 1 FROM privacy_zones WHERE id = ? AND user_id = ?)";
@@ -135,8 +135,7 @@ function zonesChanged(db: D1Database, userId: string, zoneId: string) {
       .prepare(
         `UPDATE sessions SET public_min_lat = NULL, public_min_lon = NULL,
            public_max_lat = NULL, public_max_lon = NULL, public_track_started_at = NULL,
-           public_track_ended_at = NULL, public_preview_json = NULL,
-           public_zones_version = NULL
+           public_track_ended_at = NULL, public_zones_version = NULL
          WHERE user_id = ? AND ${exists}`,
       )
       .bind(userId, zoneId, userId),

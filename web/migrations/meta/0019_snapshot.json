@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f53fb5e7-07d9-4b21-ad15-0daf5bf44f0e",
+  "id": "f2813978-0106-4236-8a25-0b6324b8e383",
   "prevId": "fe24b161-ef7a-4173-a369-93f724c1a9ca",
   "tables": {
     "export_jobs": {
@@ -769,15 +769,15 @@
           "notNull": false,
           "autoincrement": false
         },
-        "public_preview_json": {
-          "name": "public_preview_json",
-          "type": "text",
+        "preview_requested_at": {
+          "name": "preview_requested_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
         },
-        "preview_version": {
-          "name": "preview_version",
+        "postprocess_claimed_at": {
+          "name": "postprocess_claimed_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

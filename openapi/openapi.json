@@ -790,7 +790,7 @@
           },
           "polyline": {
             "type": "string",
-            "description": "Google encoded polyline (precision 5: 1e-5 degrees, latitude then longitude) of every point, run after run; at most 128 points. Draw longitude differences the short way round across \u00b1180\u00b0."
+            "description": "Google encoded polyline (precision 5: 1e-5 degrees, latitude then longitude) of every point, run after run; at most 128 points. Latitudes stay within Web Mercator's \u00b185.0511\u00b0. Draw longitude differences the short way round across \u00b1180\u00b0."
           },
           "bins": {
             "type": "string",
@@ -801,7 +801,7 @@
             "items": {
               "type": "integer"
             },
-            "description": "Ascending indices of points that start a new run (never 0): draw no line from the point before. Privacy zones and replay segment changes break runs."
+            "description": "Ascending indices of points that start a new run (never 0): draw no line from the point before. Runs break where the session map's segments do: privacy gaps, replay segment changes, or without a replay projection time gaps over 5 s and resumes after a pause."
           },
           "speedLowMps": {
             "type": [

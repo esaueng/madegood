@@ -1,14 +1,18 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/server/app";
 import { sessions, users } from "../src/server/db/schema";
 import {
+  Claimed,
   enqueuePostprocess,
   handlePostprocessBatch,
+  POSTPROCESS_CLAIM_MS,
   PREVIEW_BACKFILL_INLINE,
+  PREVIEW_REQUEST_COOLDOWN_MS,
+  parsePreviewRecord,
   processInline,
   processMessage,
   processSession,
@@ -18,6 +22,7 @@ import {
   sweepPendingZoneChanges,
   USER_PAGE,
 } from "../src/server/lib/postprocess";
+import { selectReadableSessions } from "../src/server/lib/readable-sessions";
 import {
   decodePolyline,
   ROUTE_PREVIEW_VERSION,
@@ -696,10 +701,17 @@ describe("scoped re-check of #72", { timeout: 30_000 }, () => {
 
 describe("route previews", { timeout: 30_000 }, () => {
   const zone = { lat: 0, lon: 0, radiusM: 300 };
+  /**
+   * A northbound line from 0,0 at 1 Hz, 10 m apart: `line` has a fix every 10 s, which the
+   * session map (and so the preview) splits into runs of one fix with nothing to draw.
+   */
+  const route = (count: number): Fix[] =>
+    Array.from({ length: count }, (_, i) => [i, Number((i * 10 * DEG_PER_M).toFixed(7)), 0]);
   const addZone = (token: string) => api("/me/privacy-zones", json("POST", zone, token));
   const points = (s: Record<string, unknown>) =>
     decodePolyline((s.preview as RoutePreview | undefined)?.polyline ?? "");
   const hasPreview = (s: Record<string, unknown>) => s.processing === "done" && "preview" in s;
+  const record = async (id: string) => parsePreviewRecord((await row(id)).previewJson);
 
   async function listed(token: string, id: string) {
     const response = await api("/sessions?limit=100", { headers: bearer(token) });
@@ -710,21 +722,52 @@ describe("route previews", { timeout: 30_000 }, () => {
     return item;
   }
 
+  /** As if processed before previews existed. */
   const clearPreviews = (id: string) =>
     drizzle(env.DB)
       .update(sessions)
-      .set({ previewJson: null, publicPreviewJson: null, previewVersion: null })
+      .set({ previewJson: null, previewRequestedAt: null })
       .where(eq(sessions.id, id));
+
+  /** A processed session the owner can list, with its preview cleared. */
+  async function behindSession(owner: SignIn) {
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, route(10)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    await clearPreviews(id);
+    return id;
+  }
+
+  /** The rows GET /sessions reads, as the backfill gets them. */
+  const readable = async (ids: string[]) =>
+    selectReadableSessions(drizzle(env.DB)).where(inArray(sessions.id, ids));
+
+  /** A TRACKS binding that counts reads. */
+  const countingTracks = () => {
+    const gets = { count: 0 };
+    const tracks = {
+      get: (key: string) => {
+        gets.count += 1;
+        return env.TRACKS.get(key);
+      },
+    } as unknown as R2Bucket;
+    return { gets, tracks };
+  };
 
   it("lists the owner's whole route, and shows others none of what a zone hides", async () => {
     const owner = await signIn();
     const other = await signIn();
     expect((await addZone(owner.accessToken)).status).toBe(201);
     const id = crypto.randomUUID();
-    await upload(owner, id, track(id, line(100)));
+    await upload(owner, id, track(id, route(100)));
     await api(`/sessions/${id}`, json("PATCH", { visibility: "public" }, owner.accessToken));
     await waitUntilProcessed(owner.accessToken, id, hasPreview);
-    expect((await row(id)).previewVersion).toBe(ROUTE_PREVIEW_VERSION);
+    const r = await row(id);
+    expect(await record(id)).toMatchObject({
+      v: ROUTE_PREVIEW_VERSION,
+      etag: r.trackEtag,
+      zonesVersion: r.publicZonesVersion,
+    });
 
     const mine = await listed(owner.accessToken, id);
     expect(mine.preview).toMatchObject({ v: ROUTE_PREVIEW_VERSION, breaks: [] });
@@ -744,7 +787,7 @@ describe("route previews", { timeout: 30_000 }, () => {
   it("stops serving a public preview the moment a zone is added, then cuts the new one", async () => {
     const owner = await signIn();
     const id = crypto.randomUUID();
-    await upload(owner, id, track(id, line(100)));
+    await upload(owner, id, track(id, route(100)));
     await api(`/sessions/${id}`, json("PATCH", { visibility: "unlisted" }, owner.accessToken));
     await waitUntilProcessed(owner.accessToken, id, hasPreview);
     expect(points(await getSession(null, id))[0]).toEqual({ lat: 0, lon: 0 });
@@ -764,7 +807,7 @@ describe("route previews", { timeout: 30_000 }, () => {
   it("serves no public preview cut at an older zones version", async () => {
     const owner = await signIn();
     const id = crypto.randomUUID();
-    await upload(owner, id, track(id, line(100)));
+    await upload(owner, id, track(id, route(100)));
     await api(`/sessions/${id}`, json("PATCH", { visibility: "public" }, owner.accessToken));
     await waitUntilProcessed(owner.accessToken, id, hasPreview);
     const before = await row(id);
@@ -776,18 +819,62 @@ describe("route previews", { timeout: 30_000 }, () => {
     expect("preview" in (await getSession(owner.accessToken, id))).toBe(true);
   });
 
-  it("backfills a session processed before previews existed when the list shows it", async () => {
+  it("never serves a preview an older Worker left behind after a rollback", async () => {
     const owner = await signIn();
     const id = crypto.randomUUID();
-    await upload(owner, id, track(id, line(100)));
+    await upload(owner, id, track(id, route(100)));
+    await api(`/sessions/${id}`, json("PATCH", { visibility: "public" }, owner.accessToken));
     await waitUntilProcessed(owner.accessToken, id, hasPreview);
-    // As if processed before previews: the message is no longer done.
-    await clearPreviews(id);
-    expect("preview" in (await getSession(owner.accessToken, id))).toBe(false);
-    expect(await processSession(env, await messageFor(id))).toBe("processed");
-    expect(await processSession(env, await messageFor(id))).toBe("skipped_done");
+    const before = await row(id);
+    const stale = before.previewJson;
+    expect(points(await getSession(null, id))[0]).toEqual({ lat: 0, lon: 0 });
 
-    await clearPreviews(id);
+    // A Worker without previews adds a zone (bumping the version, clearing the public_*
+    // columns it knows) and reprocesses: it writes current public data at the new version
+    // and leaves preview_json, cut without the zone, as it was.
+    const version = (before.publicZonesVersion ?? 0) + 1;
+    const db = drizzle(env.DB);
+    await db.update(users).set({ zonesVersion: version }).where(eq(users.id, owner.user.id));
+    await db
+      .update(sessions)
+      .set({ publicZonesVersion: version, publicMinLat: 300 * DEG_PER_M })
+      .where(eq(sessions.id, id));
+    expect((await row(id)).previewJson).toBe(stale);
+    const theirs = await getSession(null, id);
+    expect(theirs.bounds).not.toBeNull();
+    expect("preview" in theirs).toBe(false);
+    // The owner's preview does not depend on zones.
+    expect(points(await getSession(owner.accessToken, id))[0]).toEqual({ lat: 0, lon: 0 });
+
+    // It then replaces the track (clearing only the columns it knows) and processes it.
+    await db
+      .update(sessions)
+      .set({ trackEtag: "older-worker-etag", processedEtag: "older-worker-etag" })
+      .where(eq(sessions.id, id));
+    expect("preview" in (await getSession(owner.accessToken, id))).toBe(false);
+    expect("preview" in (await getSession(null, id))).toBe(false);
+  });
+
+  it("recomputes a preview whose zones fell behind, and backfills it from the list", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, route(100)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    const before = await row(id);
+    const version = (before.publicZonesVersion ?? 0) + 1;
+    const db = drizzle(env.DB);
+    await db.update(users).set({ zonesVersion: version }).where(eq(users.id, owner.user.id));
+    // As an older Worker would leave it: public data current, the preview record not.
+    await db.update(sessions).set({ publicZonesVersion: version }).where(eq(sessions.id, id));
+    expect(await processSession(env, await messageFor(id))).toBe("processed");
+    expect(await record(id)).toMatchObject({ zonesVersion: version });
+    expect(await processSession(env, await messageFor(id))).toBe("skipped_done");
+  });
+
+  it("backfills a session processed before previews existed when the list shows it", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    expect("preview" in (await getSession(owner.accessToken, id))).toBe(false);
     const first = await listed(owner.accessToken, id);
     expect(first.processing).toBe("done");
     expect("preview" in first).toBe(false);
@@ -796,58 +883,142 @@ describe("route previews", { timeout: 30_000 }, () => {
       if (Date.now() > deadline) throw new Error("not backfilled");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    expect((await row(id)).previewVersion).toBe(ROUTE_PREVIEW_VERSION);
+    expect((await record(id))?.v).toBe(ROUTE_PREVIEW_VERSION);
+    expect((await row(id)).previewRequestedAt).not.toBeNull();
   });
 
-  it("queues only processed sessions whose preview is behind, bounded without a queue", async () => {
+  it("queues a listed session once per cooldown, however often or concurrently it is listed", async () => {
     const owner = await signIn();
-    const id = crypto.randomUUID();
-    await upload(owner, id, track(id, line(10)));
-    await waitUntilProcessed(owner.accessToken, id, hasPreview);
-    const done = await row(id);
-    const behind = { ...done, previewVersion: null };
-    const rows = [
-      done,
-      behind,
-      { ...behind, id: crypto.randomUUID(), postprocessStatus: "invalid" as const },
-      { ...behind, id: crypto.randomUUID(), processedEtag: null },
-      { ...behind, id: crypto.randomUUID(), trackKey: null, trackEtag: null },
-    ];
+    const id = await behindSession(owner);
     const sendBatch = vi.fn(async () => {});
-    const queue = { sendBatch, send: vi.fn() } as unknown as Queue;
-    const ctx = createExecutionContext();
-    expect(queuePreviewBackfill({ ...env, POSTPROCESS: queue }, ctx, rows)).toBe(1);
-    await waitOnExecutionContext(ctx);
+    const queued = { ...env, POSTPROCESS: { sendBatch, send: vi.fn() } as unknown as Queue };
+    const rows = await readable([id]);
+    const now = Date.now();
+    // Ten refreshes, five of them at once.
+    const counts = await Promise.all(
+      Array.from({ length: 5 }, () => queuePreviewBackfill(queued, rows, now)),
+    );
+    for (let i = 0; i < 5; i++) counts.push(await queuePreviewBackfill(queued, rows, now + i));
+    expect(counts.reduce((a, b) => a + b, 0)).toBe(1);
     expect(sendBatch).toHaveBeenCalledExactlyOnceWith([
       {
         body: {
           v: 1,
           sessionId: id,
           userId: owner.user.id,
-          revision: done.uploadRevision,
-          etag: done.trackEtag,
+          revision: 0,
+          etag: rows[0]?.session.trackEtag,
         },
       },
     ]);
-    const many = Array.from({ length: 10 }, () => ({ ...behind, id: crypto.randomUUID() }));
-    const inline = createExecutionContext();
-    expect(queuePreviewBackfill({ DB: env.DB, TRACKS: env.TRACKS }, inline, many)).toBe(
+    // Rows read before the mark still carry the old time; the database decides.
+    expect(await queuePreviewBackfill(queued, await readable([id]), now + 1000)).toBe(0);
+    // After the cooldown, once more.
+    const later = now + PREVIEW_REQUEST_COOLDOWN_MS;
+    expect(await queuePreviewBackfill(queued, await readable([id]), later)).toBe(1);
+  });
+
+  it("queues only processed sessions whose preview is behind", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, route(10)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    const [current] = await readable([id]);
+    if (!current) throw new Error("no row");
+    const behind = { ...current, session: { ...current.session, previewJson: null } };
+    const variants = [
+      current,
+      { ...behind, session: { ...behind.session, postprocessStatus: "invalid" as const } },
+      { ...behind, session: { ...behind.session, processedEtag: null } },
+      { ...behind, session: { ...behind.session, trackKey: null, trackEtag: null } },
+      { ...behind, session: { ...behind.session, previewRequestedAt: Date.now() } },
+    ];
+    const sendBatch = vi.fn(async () => {});
+    const queued = { ...env, POSTPROCESS: { sendBatch, send: vi.fn() } as unknown as Queue };
+    for (const variant of variants) expect(await queuePreviewBackfill(queued, [variant])).toBe(0);
+    // A record at other zones is behind too.
+    const atOtherZones = { ...current, zonesVersion: (current.zonesVersion ?? 0) + 1 };
+    expect(await queuePreviewBackfill(queued, [atOtherZones])).toBe(1);
+    expect(sendBatch).toHaveBeenCalledOnce();
+  });
+
+  it("processes at most a few sessions inline without a queue", async () => {
+    const owner = await signIn();
+    const ids: string[] = [];
+    for (let i = 0; i < PREVIEW_BACKFILL_INLINE + 1; i++) ids.push(await behindSession(owner));
+    const rows = await readable(ids);
+    expect(await queuePreviewBackfill({ DB: env.DB, TRACKS: env.TRACKS }, rows)).toBe(
       PREVIEW_BACKFILL_INLINE,
     );
-    await waitOnExecutionContext(inline);
+    const done = await Promise.all(ids.map(async (id) => (await record(id)) !== null));
+    expect(done.filter(Boolean)).toHaveLength(PREVIEW_BACKFILL_INLINE);
+    // The one left over was not marked, so the next list queues it.
+    expect(
+      await queuePreviewBackfill({ DB: env.DB, TRACKS: env.TRACKS }, await readable(ids)),
+    ).toBe(1);
+  });
+
+  it("lets one delivery at a time read a track; a duplicate retries without reading it", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const message = await messageFor(id);
+    const { gets, tracks } = countingTracks();
+    const results = await Promise.allSettled([
+      processSession({ ...env, TRACKS: tracks }, message),
+      processSession({ ...env, TRACKS: tracks }, message),
+    ]);
+    expect(gets.count).toBe(1);
+    const outcomes = results.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
+    expect(outcomes).toContain("processed");
+    expect(outcomes.some((o) => o instanceof Claimed || o === "skipped_done")).toBe(true);
+    // Released by the write.
+    expect((await row(id)).postprocessClaimedAt).toBeNull();
+
+    // A claim held by a delivery that never finished holds until it expires.
+    await clearPreviews(id);
+    await drizzle(env.DB)
+      .update(sessions)
+      .set({ postprocessClaimedAt: Date.now() })
+      .where(eq(sessions.id, id));
+    await expect(processSession({ ...env, TRACKS: tracks }, message)).rejects.toBeInstanceOf(
+      Claimed,
+    );
+    expect(gets.count).toBe(1);
+    await drizzle(env.DB)
+      .update(sessions)
+      .set({ postprocessClaimedAt: Date.now() - POSTPROCESS_CLAIM_MS - 1 })
+      .where(eq(sessions.id, id));
+    expect(await processSession({ ...env, TRACKS: tracks }, message)).toBe("processed");
+  });
+
+  it("releases its claim when processing fails, so the retry can go ahead", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const broken = {
+      get: async () => {
+        throw new Error("R2 is unavailable");
+      },
+    } as unknown as R2Bucket;
+    await expect(processSession({ ...env, TRACKS: broken }, await messageFor(id))).rejects.toThrow(
+      "R2 is unavailable",
+    );
+    expect((await row(id)).postprocessClaimedAt).toBeNull();
+    expect(await processSession(env, await messageFor(id))).toBe("processed");
   });
 
   it("marks tracks without a usable route as done, with no preview to backfill", async () => {
     const owner = await signIn();
     const id = crypto.randomUUID();
-    await upload(owner, id, track(crypto.randomUUID(), line(10)));
+    await upload(owner, id, track(crypto.randomUUID(), route(10)));
     await waitUntilProcessed(owner.accessToken, id, (s) => s.processing === "invalid");
     const r = await row(id);
-    expect([r.previewJson, r.publicPreviewJson, r.previewVersion]).toEqual([
-      null,
-      null,
-      ROUTE_PREVIEW_VERSION,
-    ]);
+    expect(await record(id)).toMatchObject({
+      v: ROUTE_PREVIEW_VERSION,
+      etag: r.trackEtag,
+      owner: null,
+      shared: null,
+    });
     expect("preview" in (await listed(owner.accessToken, id))).toBe(false);
+    expect(await queuePreviewBackfill(env, await readable([id]))).toBe(0);
   });
 });
