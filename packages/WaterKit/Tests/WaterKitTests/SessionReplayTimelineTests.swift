@@ -136,6 +136,23 @@ import Testing
         }
     }
 
+    /// Fourth re-check regression: replay keeps raw Doppler readings, and planing used them,
+    /// so 8 m/s readings at speed accuracy 10 m/s gave 3 s of planing.
+    @Test func planingLeavesOutUntrustedReadings() {
+        let fixes = (0...3).map { second in
+            let position = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: 8 * Double(second))
+            return GPSFix(
+                t: Double(second), latitude: position.lat, longitude: position.lon, horizontalAccuracy: 5, speed: 8,
+                speedAccuracy: 10)
+        }
+        let track = Track(
+            sessionId: UUID(), sport: .windsurfing, startedAt: Date(timeIntervalSince1970: 0), gps: fixes, hr: [],
+            events: [SessionEvent(t: 4, type: .stop)])
+        let replay = SessionReplay(track: track)
+        #expect(replay.fixes.count == 4)
+        #expect(replay.windsurfPlaning == nil)
+    }
+
     private func syntheticTrack(_ fixes: [GPSFix]) -> Track {
         Track(
             sessionId: UUID(), sport: .sailing, startedAt: Date(timeIntervalSince1970: 0), gps: fixes,

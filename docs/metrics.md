@@ -103,7 +103,8 @@ slower speed's distance in it is credited the whole gap; the 50 % share is a heu
 not yet calibrated on recordings.
 
 Paddling splits and planing time use only observed intervals (5 s or shorter), so they
-leave bridged gaps out.
+leave bridged gaps out. Lap totals include a bridged gap, split at a lap mark inside it
+in proportion to time, like any other credited interval.
 
 ## Speed
 
@@ -566,9 +567,9 @@ gaps do. `waterkit-replay` reports the same values, computed over the engine's a
 
 **Planing time** estimates time above the user's Windsurfing → Planing speed
 setting (default 5 m/s, about 9.7 kn). The setting syncs between iPhone and Watch and
-is stored in m/s. Speed is linearly interpolated between consecutive accepted
-Doppler readings. A run must stay above the threshold for at least 3 s, and the
-whole run counts once it qualifies. The 3 s minimum filters out brief spikes
+is stored in m/s. Speed is linearly interpolated between consecutive accepted,
+trusted Doppler readings (see "GPS cleaning"). A run must stay above the threshold for
+at least 3 s, and the whole run counts once it qualifies. The 3 s minimum filters out brief spikes
 without a second speed threshold. Manual and auto-pauses, cuts, GPS re-anchors,
 gaps over 5 s, and fixes without usable speed break a run. The percentage is
 of active time with usable Doppler intervals, including observed time below

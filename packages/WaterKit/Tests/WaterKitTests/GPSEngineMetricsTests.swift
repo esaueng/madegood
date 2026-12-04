@@ -340,6 +340,38 @@ import Testing
         #expect(m.maxSpeed2s == 2)
     }
 
+    /// Fourth re-check regression: late fixes older than the filter's last fix counted as
+    /// rejections, so the next on-time fix re-anchored and lost its step.
+    @Test func lateFixesOlderThanTheLastFixDoNotForceAReanchor() {
+        var engine = SessionEngine(sport: .motorboating)
+        engine.ingest(.gps(Self.fix(0, metres: 0, speed: 0.8)))
+        engine.ingest(.event(SessionEvent(t: 1, type: .pause)))
+        engine.ingest(.event(SessionEvent(t: 2, type: .resume)))
+        engine.ingest(.gps(Self.fix(3, metres: 2.4, speed: 0.8)))
+        for t in [1.1, 1.3, 1.5, 1.7, 1.9] { engine.ingest(.gps(Self.fix(t, metres: 0.8 * t, speed: 0.8))) }
+        engine.ingest(.gps(Self.fix(4, metres: 3.2, speed: 0.8)))
+        engine.ingest(.gps(Self.fix(5, metres: 4, speed: 0.8)))
+        let m = engine.snapshot
+        #expect(m.movingTime == 2)
+        #expect(abs(m.distance - 1.6) < 1e-6)
+        #expect(m.maxSpeed2s == 0.8)
+    }
+
+    /// Fourth re-check regression: a lap mark inside a bridged gap gave the closed lap none
+    /// of the gap, and the next lap all of it.
+    @Test func aBridgedGapSplitsAtALapMark() {
+        var engine = SessionEngine(sport: .motorboating)
+        engine.ingest(.gps(Self.fix(0, metres: 0, speed: 2)))
+        engine.ingest(.event(SessionEvent(t: 5, type: .lap)))
+        engine.ingest(.gps(Self.fix(10, metres: 20, speed: 2)))
+        let m = engine.snapshot
+        #expect(m.movingTime == 10)
+        let lap = m.laps.first
+        #expect(lap?.end == 5)
+        #expect(lap?.movingTime == 5)
+        #expect(abs((lap?.distance ?? 0) - 10) < 1e-6)
+    }
+
     /// Second re-check regression: a late fix stamped in a pause closed an auto-lap there.
     @Test func aLateFixCannotCloseAnAutoLap() {
         var profile = SportProfile.standard(for: .motorboating)

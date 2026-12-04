@@ -394,7 +394,9 @@ public struct SessionEngine: LiveAnalyzer {
         // time order and never meets this. The GPS filter still sees it, so it keeps
         // following the boat: fixes during a pause usually are where it moved to.
         guard fix.t >= latestPauseEvent else {
-            _ = filter.ingest(fix)
+            // Only a fix newer than the filter's last one: an older one would count as a
+            // rejection toward a false re-anchor.
+            if filter.last.map({ fix.t > $0.t }) ?? true { _ = filter.ingest(fix) }
             rejectedFixes += 1
             return
         }
@@ -543,11 +545,12 @@ public struct SessionEngine: LiveAnalyzer {
             movingTime += dt
             distance += step
             if underWay { underWayTime += dt }
-            // Bridged gaps are left out: paddling splits and planing need observed steps.
-            if dt > 0, interval.observed {
+            if dt > 0 {
+                // Every credited interval splits at lap marks, a bridged gap included.
                 let movement = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
                 allocateAcrossLaps(movement)
-                movementIntervals?.append(movement)
+                // Bridged gaps are left out here: paddling splits and planing need observed steps.
+                if interval.observed { movementIntervals?.append(movement) }
             }
             guard config.enabled else { return }
             // A fix without a trusted speed breaks the hold, as a gap does.

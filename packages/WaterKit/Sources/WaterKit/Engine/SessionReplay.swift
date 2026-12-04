@@ -119,7 +119,13 @@ public struct SessionReplay: Sendable {
         paddlingSplits = track.sport.isPaddling ? PaddlingSplit.makeSplits(from: movement) : []
         windsurfPlaning =
             track.sport == .windsurfing
-            ? WindsurfAnalysis.Planing(fixes: fixes, intervals: intervals, threshold: profile.planingSpeedThreshold)
+            ? WindsurfAnalysis.Planing(
+                fixes: fixes.map { fix in
+                    // Planing uses only trusted Doppler readings, as the engine's speeds do.
+                    var fix = fix
+                    fix.speed = engine.filter.config.trustedSpeed(of: fix)
+                    return fix
+                }, intervals: intervals, threshold: profile.planingSpeedThreshold)
             : nil
     }
 
