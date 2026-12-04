@@ -81,6 +81,9 @@ final class WatchLargeTextUITests: XCTestCase {
         for element in [title, lapLabel, hero] {
             XCTAssertTrue(screen.contains(element.frame), "\(element.identifier) \(element.frame) off screen")
         }
+        // Its own line: below the title (not beside the timer, where it was cut off), above
+        // the hero.
+        XCTAssertGreaterThanOrEqual(lapLabel.frame.minY, title.frame.maxY - 1, "lap \(lapLabel.frame) not below the title \(title.frame)")
         XCTAssertLessThan(lapLabel.frame.maxY, hero.frame.minY + 1, "lap below the hero")
         attachScreenshot("lap at AX5")
         endWatchSession(app)
@@ -106,7 +109,7 @@ final class WatchLargeTextUITests: XCTestCase {
         sleep(1)
         attachScreenshot("wide hero at AX5")
         let screen = app.windows.firstMatch.frame
-        XCTAssertLessThanOrEqual(hero.frame.maxX, screen.maxX, "hero \(hero.frame) runs off \(screen)")
+        XCTAssertTrue(screen.contains(hero.frame), "hero \(hero.frame) runs off \(screen)")
         // Two lines: a single line, even at the largest hero size, is under twice a row.
         XCTAssertGreaterThan(
             hero.frame.height, distance.frame.height * 2,
