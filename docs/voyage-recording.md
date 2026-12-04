@@ -1,0 +1,101 @@
+# Voyage recording: adaptive sampling, moored mode, departure and arrival
+
+Voyages are compiled only into Debug builds (`MADEGOOD_VOYAGES`) until Phase 5 ships.
+Release builds and Sessions recording are unaffected by everything here.
+
+The decisions live in WaterKit, which is pure Swift and tested on Linux:
+
+- `VoyageSamplingPolicy` decides which fixes a leg keeps and holds the low-power
+  location settings.
+- `VoyageDepartureDetector` is the departure and arrival state machine. It also says
+  which `VoyageLocationDemand` (navigation or low power) the phone should ask for.
+
+The iPhone recorder already uses the policy for the fixes a leg keeps. Mapping each
+demand to Core Location settings, and turning detector events into leg starts and ends,
+is tracked in #216. Until it lands, legs start and end by hand and location runs at full
+GPS for the whole leg. Every value is SI (m, s, m/s, degrees true). Speeds are Doppler speeds
+(`CLLocation.speed`), never speeds derived from position differences.
+
+## Sampling rates
+
+| Phase | Location demand | Incoming fixes | Fixes kept in the leg |
+|---|---|---|---|
+| Under way, steady course | navigation | about 1 Hz, for the display | one every 8 s, or sooner once the boat is clearly 100 m from the last kept fix at 0.8 m/s or more |
+| Under way, turning (≥ 20° since the last kept fix) or just after a stop | navigation | about 1 Hz | one every 5 s |
+| Stopped during a leg (below 0.4 m/s, moving again at 0.8 m/s) | navigation | about 1 Hz, or none while Core Location pauses for a stationary phone | one every 60 s |
+| Departing (checking a possible departure) | navigation | about 1 Hz, for at most 5 min per wake | the fixes since the wake start the new leg |
+| Moored or anchored between legs | low power: 100 m accuracy, 25 m distance filter | none while the boat lies still, a few an hour as it swings | none |
+
+A steady passage keeps about 450 fixes an hour, at most 720 an hour while turning. A boat
+at 12.5 m/s (about 24 kn) or faster keeps a fix every 100 m. Silence in the incoming
+stream longer than 30 s during a leg is recorded as a capture gap, unless Core Location
+reported that it paused because the phone is stationary.
+
+## Departure and arrival
+
+`VoyageDepartureDetector` uses hysteresis on speed, distance from the mooring, and time.
+
+| Parameter | Value | Meaning |
+|---|---|---|
+| `underwayAbove` | 1.0 m/s (about 1.9 kn) | making way |
+| `stoppedBelow` | 0.5 m/s (about 1 kn) | stopped. Speeds in between neither start nor cancel anything |
+| `wakeRadius` | 75 m | a moored fix this far from the mooring switches to full GPS |
+| `departureRadius` | 150 m | distance from the mooring a departure needs |
+| `departureHold` | 60 s | time at or above `underwayAbove` a departure needs |
+| `departureTimeout` | 300 s | full GPS goes back to low power if no departure is confirmed in this time |
+| `arrivalRadius` | 100 m | the boat must stay within this distance of where it stopped… |
+| `arrivalHold` | 600 s | …for this long to count as arrived |
+
+Distances are "clear" distances: the distance minus the fix's horizontal accuracy, so a
+coarse fix cannot trigger a departure or cancel an arrival on its own. Silence longer
+than 30 s between fixes (`maxSilence`) restarts the departure and arrival holds, because
+the boat may have moved unseen. When Core Location reported the phone stationary through
+the silence (the caller passes `stationaryBefore`), the pause can complete an arrival,
+but it still restarts the departure run.
+
+- **Moored.** The mooring is the running mean of the boat's fixes, weighted by accuracy.
+  A fix at or above 1.0 m/s, or clearly more than 75 m from the mooring, wakes the
+  detector into Departing.
+- **Departing.** A departure is confirmed when the speed has stayed at or above 1.0 m/s
+  for 60 s (a fix below 0.5 m/s restarts that run) and the boat is clearly 150 m from
+  the mooring. It is dated back to the waking fix, and the detector hands over every
+  fix since then so the new leg starts where the boat started moving. Without a
+  confirmation within 300 s of the wake, the detector goes back to Moored. If the boat
+  is making way (1.0 m/s or more), or is clearly more than 75 m from the mooring and
+  still moving (0.5 m/s or more), it wakes again from the current fix, measured from
+  the same mooring. If the boat has
+  stopped, or the fix has no Doppler speed, and it is now clearly more than 75 m from
+  the old mooring, as after a dragged anchor or a move to another berth, the mooring
+  restarts at its new position.
+- **Under way.** A fix below 0.5 m/s starts a stop where it was taken. A fix at or
+  above 1.0 m/s, or one clearly more than 100 m from where the stop started, cancels it.
+  A stop that lasts 600 s is an arrival, dated back to the stop's first fix. The mean
+  position during the stop becomes the mooring.
+
+A leg started by hand at the dock starts the detector in Moored, so loading the boat
+before casting off is not an arrival. Arrivals are only detected after a departure.
+
+### Known limits
+
+- A departure slower than 1.0 m/s, such as creeping out of a marina, is detected only
+  once the boat speeds up. The fixes before the wake are not part of the leg. Start the
+  leg by hand for a slow exit.
+- A boat drifting slower than about 0.17 m/s (0.3 kn) for 10 minutes stays within
+  100 m and looks like an arrival.
+- Low-power fixes without a Doppler speed wake the detector only by distance, so a
+  departure seen only through coarse fixes is noticed later than one with GPS speed.
+
+## Battery
+
+PLAN.md §8 sets the Phase 5 exit criterion: an overnight passage recorded at 25 % or
+less of the phone's battery per 24 hours, screen off. That is unverified. It needs a
+physical iPhone on a real passage, and the simulator cannot measure power. The design
+leans on three things. The phone writes few fixes, and the journal is append-only. It
+uses low-power location between legs, so the GPS can sleep at anchor. It spends at most
+5 minutes of full GPS per false alarm. Full GPS at 1 Hz while under way is the main cost
+and has not been measured.
+
+## Formats
+
+These changes do not alter any stored format. The voyage index and leg journals keep
+their current fields. The detector's state lives in memory.

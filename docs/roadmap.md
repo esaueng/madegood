@@ -141,7 +141,7 @@ WeatherKit wind (#140), redacted Worker diagnostics (#135).
 
 | Task | Status | Pull requests |
 |---|---|---|
-| 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. No adaptive sampling or auto departure/arrival yet. Voyages are hidden in Release builds until Phase 5 ships (#138) |
+| 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Low-power moored mode and automatic legs in the iPhone recorder: #216. Voyages are hidden in Release builds until Phase 5 ships (#138) |
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | ⬜ | |
 | 3. Voyages sync, D1 tables, web voyage page | 🟡 | private sync of completed legs, local opt-in only: #55 (docs/private-voyage-sync.md) |
 | 4. Routes and waypoints, navigation data, OpenSeaMap, offline regions | ⬜ | |
@@ -150,7 +150,9 @@ WeatherKit wind (#140), redacted Worker diagnostics (#135).
 
 **Left**
 
-- ⬜ Adaptive sampling and low-power moored mode; auto departure and arrival.
+- 🟡 Adaptive sampling and low-power moored mode; auto departure and arrival. The
+  WaterKit policy and state machine are done. Wiring them into the iPhone recorder,
+  with device checks, is #216.
 - ⬜ Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export.
 - ⬜ Turn on private voyage sync in production (now behind `VOYAGE_PRIVATE_LOCAL`),
   and the `/v/:slug` web voyage page.

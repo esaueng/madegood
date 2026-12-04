@@ -41,8 +41,7 @@ public struct VoyageTrackPoint: Codable, Equatable, Sendable {
 
 /// Thins writes while keeping the incoming stream available to detect capture gaps.
 struct VoyageSampling {
-    static let gapThreshold: TimeInterval = 30
-
+    let policy: VoyageSamplingPolicy
     let startedAt: TimeInterval
     let acceptsFrom: TimeInterval
     var interrupted: Bool
@@ -51,7 +50,11 @@ struct VoyageSampling {
     private var stationary = false
     var stationaryPause = false
 
-    init(startedAt: TimeInterval, acceptsFrom: TimeInterval, lastSaved: VoyagePosition?, interrupted: Bool) {
+    init(
+        startedAt: TimeInterval, acceptsFrom: TimeInterval, lastSaved: VoyagePosition?, interrupted: Bool,
+        policy: VoyageSamplingPolicy = .standard
+    ) {
+        self.policy = policy
         self.startedAt = startedAt
         self.acceptsFrom = acceptsFrom
         self.lastSaved = lastSaved
@@ -74,19 +77,10 @@ struct VoyageSampling {
         stationaryPause = false
         lastSeen = time
         // Doppler speed only. Missing speed calls for the underway cadence.
-        let threshold = stationary ? 0.8 : 0.4
-        stationary = position.speed.map { $0 < threshold } ?? false
+        stationary = policy.isStopped(speed: position.speed, wasStopped: stationary)
 
         if gap == nil, let lastSaved {
-            let interval: TimeInterval
-            if stationary {
-                interval = 60
-            } else if (lastSaved.speed ?? 1) < 0.4 || isTurning(from: lastSaved.course, to: position.course) {
-                interval = 5
-            } else {
-                interval = 8
-            }
-            guard time - lastSaved.timestamp >= interval else { return nil }
+            guard policy.keeps(position, after: lastSaved, stopped: stationary) else { return nil }
         }
 
         self.lastSaved = position
@@ -96,13 +90,7 @@ struct VoyageSampling {
 
     func gap(until time: TimeInterval) -> VoyageGap? {
         let elapsed = time - lastCoverage
-        guard elapsed > 0, interrupted || (!stationaryPause && elapsed > Self.gapThreshold) else { return nil }
+        guard elapsed > 0, interrupted || (!stationaryPause && elapsed > policy.gapThreshold) else { return nil }
         return VoyageGap(start: lastCoverage, end: time)
-    }
-
-    private func isTurning(from previous: Double?, to current: Double?) -> Bool {
-        guard let previous, let current else { return false }
-        let difference = abs(current - previous)
-        return min(difference, 360 - difference) >= 20
     }
 }
