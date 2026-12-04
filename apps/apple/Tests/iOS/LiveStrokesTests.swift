@@ -65,23 +65,14 @@ final class LiveStrokesTests: XCTestCase {
     }
 
     /// The live count kept strokes in auto-pauses and vehicle legs, which session detail
-    /// leaves out. Those intervals are on the engine's wall-time clock; strokes are placed on
-    /// it with the clock anchors, so a wall clock set 100 s ahead at 60 s leaves the earlier
-    /// pause where it was and moves only later strokes (review of PR #173).
-    func testCountLeavesOutAutoPausedIntervalsAcrossAClockChange() {
+    /// leaves out. Intervals use the same monotonic elapsed time as motion.
+    func testCountLeavesOutAutoPausedIntervalsOnTheSessionClock() {
         let clock = Uptime()
         let strokes = LiveStrokes(sport: .sup, startMono: startUptime, now: clock.read)
-        let samples = motion(seconds: 90)
-        feed(samples.filter { $0.t < 60 }, to: strokes, clock: clock)
-        // The wall clock jumps 100 s forward at 60 s; the recorder writes an anchor.
-        strokes.anchor(mono: startUptime + 60, wall: startUptime + 160)
-        feed(samples.filter { $0.t >= 60 }, to: strokes, clock: clock)
+        feed(motion(seconds: 90), to: strokes, clock: clock)
         let all = strokes.snapshot().strokeCount
         XCTAssertEqual(Double(all - strokes.snapshot(excluding: [20...40]).strokeCount), 20, accuracy: 2)
-        // 70–80 s on the motion clock is 170–180 s on the wall clock.
-        XCTAssertEqual(Double(all - strokes.snapshot(excluding: [170...180]).strokeCount), 10, accuracy: 2)
-        XCTAssertEqual(strokes.snapshot(excluding: [70...80]).strokeCount, all)
-        // An auto-pause still open leaves out everything after its start.
+        XCTAssertEqual(Double(all - strokes.snapshot(excluding: [70...80]).strokeCount), 10, accuracy: 2)
         XCTAssertEqual(Double(strokes.snapshot(excluding: [30...Double.infinity]).strokeCount), 30, accuracy: 2)
     }
 

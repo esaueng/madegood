@@ -95,20 +95,25 @@ the system clock changes. Readers convert a monotonic time with the latest ancho
 unix = anchor.unix + (mono - anchor.mono)
 ```
 
-Session time is `t = unix - meta.startedAt`. WaterKit's `RawSessionReader` does this
-conversion; files never store `t`. Analysis that must not see wall-clock jumps (paddle
-strokes, with the user's pauses) runs on the monotonic clock instead.
+Version 4 writes an additional `mono` value on GPS, heart rate, heading and event rows.
+For sensor rows it projects the original sensor time into the receiver's current clock
+segment and caps it at receipt. The original UTC `ts` remains available in the raw
+recording. Motion already uses monotonic `ts`. Session elapsed time is
+`t = mono - meta.startedAt`; the stop uses the monotonic time captured when Stop is
+pressed. Versions 1–3 keep their historical wall-time replay semantics since repeated
+UTC times in those recordings cannot always be resolved. Files never store `t`.
 
 ### meta.json
 
 ```json
 {
   "format": "madegood-raw",
-  "version": 3,
+  "version": 4,
   "sessionId": "6F1C2A3E-8A5B-4C1D-9E2F-0A1B2C3D4E5F",
   "sport": "kayak",
   "startedAt": 1809165600.0,
   "endedAt": 1809169200.0,
+  "endedMono": 1809169200.0,
   "device": { "kind": "watch", "model": "Watch7,5", "os": "watchOS 26.1" },
   "app": { "version": "0.1.0", "build": "1" },
   "requestedRates": { "motion": 100, "gps": 1, "heading": 1 }
@@ -117,11 +122,12 @@ strokes, with the user's pauses) runs on the monotonic clock instead.
 
 | Field | Notes |
 |---|---|
-| `format`, `version` | Always `madegood-raw` and `3` (`2` from a watch whose iPhone app does not read version 3 yet). |
+| `format`, `version` | `madegood-raw` and the recording version. |
 | `sessionId` | Device-generated UUID, also used as the track's session ID. |
 | `sport` | One of `sailing`, `windsurfing`, `motorboating`, `kayak`, `canoe`, `sup`. |
 | `startedAt` | Unix time of the session start, s. |
 | `endedAt` | Unix time of a clean stop. Absent if recording stopped unexpectedly. |
+| `endedMono` | Absolute monotonic time of a clean stop, s (v4). |
 | `device` | `kind` is `watch` or `phone`; `model` is the hardware identifier. **Never** the user-assigned device name. |
 | `analysisSettings` | Optional recording-start preferences used by analysis: `autoPause` (boolean) and `planingSpeedThreshold` (m/s). Older recordings without this field use the sport defaults. |
 | `requestedRates` | Requested sampling rates, Hz. Actual rates come from the data: sensors may deliver less often, and gaps are visible in `ts`. |
@@ -219,10 +225,10 @@ precision. Version 3 uses the same steps.
 
 ### Which version a device writes
 
-The iPhone writes version 3. A watch writes version 3 only once its iPhone app has said it
-reads version 3 (`rawVersions` in its WatchConnectivity application context, as received
-when the recording starts), and version 2 otherwise, which every iPhone build since version
-2 reads. So a watch updated before its iPhone records what the iPhone can take.
+The iPhone writes version 4. A watch writes the newest version its paired iPhone
+advertises in `rawVersions` at recording start. Before it receives an application
+context with a writable version, the watch writes version 2. Version 3 retains the
+same motion array representation as version 4 and omits the new monotonic fields.
 
 The watch sends a recording only when its `meta.json` names a version the iPhone app says it
 reads; one whose version it cannot read stays on the watch until the iPhone app is updated.
@@ -245,7 +251,7 @@ Shared and exported as it is: version 2 holds no device-uptime reading.
 
 Recordings made before version 2. Readers convert them on reading, and the iPhone converts
 one before sharing it (`RawFormatConversion`, streamed and cached per target version and
-revision), so a shared raw recording is always version 2 or 3 and holds only the
+revision), so a shared raw recording is always version 2 or later and holds only the
 recording's own files: a version 1 recording is converted to version 3, with every value as
 recorded. A conversion that hits anything but a truncated or damaged last gzip member (a
 read error, a stream that is not gzip, the inflate limit) fails and leaves nothing behind.

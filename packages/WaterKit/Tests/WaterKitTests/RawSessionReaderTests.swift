@@ -208,11 +208,11 @@ import Testing
         #expect(throws: RawSessionReader.Error.self) { try RawSessionReader.read(folder: empty.url) }
 
         let future = try TempFolder()
-        try future.write(RawFormat.metaFileName, Data(#"{"format":"madegood-raw","version":4}"#.utf8))
+        try future.write(RawFormat.metaFileName, Data(#"{"format":"madegood-raw","version":5}"#.utf8))
         #expect {
             try RawSessionReader.read(folder: future.url)
         } throws: { error in
-            if case RawSessionReader.Error.unsupportedVersion(4) = error { true } else { false }
+            if case RawSessionReader.Error.unsupportedVersion(5) = error { true } else { false }
         }
 
         let foreign = try TempFolder()

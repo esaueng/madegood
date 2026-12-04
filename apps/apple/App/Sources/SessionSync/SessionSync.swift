@@ -358,7 +358,7 @@ final class SessionSync {
             guard let meta = entry.meta, let endedAt = meta.endedAt else { continue }
             switch consent.eligibility(
                 sessionID: meta.sessionId, startedAt: Date(timeIntervalSince1970: meta.startedAt),
-                endedAt: Date(timeIntervalSince1970: endedAt), for: binding)
+                endedAt: Date(timeIntervalSince1970: max(endedAt, meta.startedAt + (meta.elapsed ?? 0))), for: binding)
             {
             case .automatic: allowed.insert(meta.sessionId)
             case .earlier: earlier.append(meta.sessionId)
@@ -455,7 +455,7 @@ final class SessionSync {
             loaded.trim == nil
             ? Date(timeIntervalSince1970: endedAt) : track.startedAt.addingTimeInterval(selection.duration)
         guard let gzip = try? TrackCodec.encode(track) else { return nil }
-        return Prepared(snapshot: SessionUploadSnapshot(track: track, endedAt: end), gzip: gzip)
+        return Prepared(snapshot: SessionUploadSnapshot(track: track, endedAt: end, elapsed: selection.duration), gzip: gzip)
     }
 }
 

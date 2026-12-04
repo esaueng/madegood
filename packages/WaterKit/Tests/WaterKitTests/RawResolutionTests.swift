@@ -177,9 +177,10 @@ import Testing
     @Test func motionJustAfterAClockAnchorStaysAfterIt() throws {
         let temp = try TempFolder()
         let anchorMono: Double = Self.start + 100
-        let meta = RawFormat.Meta(
+        var meta = RawFormat.Meta(
             sessionId: UUID(), sport: .kayak, startedAt: Self.start, endedAt: Self.start + 300,
             device: .init(kind: "watch", model: "Watch0,0", os: "watchOS 26.0"), app: .init(version: "0", build: "0"))
+        meta.version = 3
         try temp.write(RawFormat.metaFileName, RawFormat.encodeMeta(meta))
         // The wall clock was corrected 100 s forward at mono `anchorMono`.
         try temp.write("clock.ndjson", RawFormat.line(RawFormat.ClockAnchor(unix: anchorMono + 100, mono: anchorMono)))

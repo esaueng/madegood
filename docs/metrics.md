@@ -613,14 +613,14 @@ just started ringing.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.2.0`,
+Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.5.0`,
 bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
 left vehicle legs out of paddle sessions):
 
 | Key | Meaning |
 |---|---|
 | `distance` | Distance, m |
-| `movingTime`, `elapsed` | Moving time and total time, s |
+| `movingTime`, `elapsed` | Moving time and total time, s. Live and raw v4 replay measure elapsed time on the recording device's monotonic clock. |
 | `averageSpeed`, `maxSpeed2s`, `maxSpeed10s` | m/s; left out when unknown |
 | `heartRateAverage`, `heartRateMax` | bpm; left out without heart rate |
 | `best5x10s`, `best100m`, `best500m`, `bestNauticalMile`, `best1h`, `alpha500` | Windsurfing only, m/s; left out until the session has a span that qualifies (see "Windsurf speed categories") |

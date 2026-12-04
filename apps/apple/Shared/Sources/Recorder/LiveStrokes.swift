@@ -12,16 +12,12 @@ import WaterKit
 /// The count is of strokes in moving time, as session detail counts them: strokes in the
 /// engine's auto-pauses and vehicle legs are left out. Those are dated back when they are
 /// confirmed, so the count can step down (and back up after an auto-resume), as distance
-/// does. The engine runs on wall time, so stroke times are placed on it with the same
-/// clock anchors the recording stores, as session detail places them.
+/// does. The engine and stroke detector both use elapsed time on the monotonic clock.
 final class LiveStrokes: Sendable {
     private struct State {
         var detector: StrokeDetector
         /// The latest motion sample, to close its bin at the end.
         var lastSample: MotionSample?
-        /// Wall time and monotonic time read together, both in seconds since the start, in
-        /// recorded order. The first is the start itself.
-        var anchors: [(mono: Double, wall: Double)] = [(0, 0)]
     }
 
     private let state: Mutex<State>
@@ -62,16 +58,6 @@ final class LiveStrokes: Sendable {
         state.withLock { $0.detector.ingest(event) }
     }
 
-    /// A clock anchor as the recorder writes it: `mono` (absolute monotonic time) and
-    /// `wall` (Unix time) read together. Strokes after it are placed on wall time from it.
-    func anchor(mono: Double, wall: Double) {
-        let anchor = (mono: mono - startMono, wall: wall - startMono)
-        state.withLock { state in
-            guard let last = state.anchors.last, anchor.mono > last.mono else { return }
-            state.anchors.append(anchor)
-        }
-    }
-
     /// Closes the last motion bin at the end of the session, as session detail does, so a
     /// stroke confirmed in it counts.
     func finish() {
@@ -84,37 +70,17 @@ final class LiveStrokes: Sendable {
     }
 
     /// The metrics now, so the rate blanks when paddling stops. The count leaves out strokes
-    /// in `excluded`: the engine's auto-pauses and vehicle legs, in wall time since the start.
+    /// in `excluded`: the engine's auto-pauses and vehicle legs, in monotonic seconds since the start.
     func snapshot(excluding excluded: [ClosedRange<Double>] = []) -> StrokeDetector.Metrics {
         let current = now() - startMono
         return state.withLock { state in
             state.detector.advance(to: current)
             var metrics = state.detector.snapshot
-            let anchors = state.anchors
             let detector = state.detector
             metrics.strokeCount = StrokeAnalysis.strokeCount(
                 cycles: detector.cycles, strokesPerCycle: detector.strokesPerCycle, excluding: excluded,
-                isPaused: { detector.isPaused(at: $0) },
-                toSessionTime: { Self.wallTime(mono: $0, anchors: anchors) })
+                isPaused: { detector.isPaused(at: $0) })
             return metrics
         }
-    }
-
-    /// `mono` (seconds since the start) on wall time from the latest anchor before it, as
-    /// `SessionClock.fromMono` places samples after the session.
-    static func wallTime(mono: Double, anchors: [(mono: Double, wall: Double)]) -> Double {
-        var anchor = anchors[0]
-        var low = 0
-        var high = anchors.count - 1
-        while low <= high {
-            let mid = (low + high) / 2
-            if anchors[mid].mono < mono {
-                anchor = anchors[mid]
-                low = mid + 1
-            } else {
-                high = mid - 1
-            }
-        }
-        return anchor.wall + (mono - anchor.mono)
     }
 }

@@ -1,3 +1,6 @@
+import Foundation
+
+
 /// Post-session paddling stroke analysis (docs/metrics.md "Strokes"): the stroke list,
 /// stroke rate over time, average rate, distance per stroke and side switches.
 ///
@@ -59,28 +62,59 @@ public struct StrokeAnalysis: Sendable, Hashable {
         config: StrokeDetector.Config = StrokeDetector.Config(),
         toSessionTime: (Double) -> Double = { $0 }
     ) -> Detection {
+        detect(sport: sport, events: events, config: config, toSessionTime: toSessionTime) { consume in
+            for sample in motion { consume(sample) }
+        }.detection
+    }
+
+    private static func detect(
+        sport: Sport, events: [SessionEvent], config: StrokeDetector.Config,
+        toSessionTime: (Double) -> Double, read: ((MotionSample) -> Void) throws -> Void
+    ) rethrows -> (detection: Detection, hasMotion: Bool) {
         var detector = StrokeDetector(sport: sport, config: config, recordsCycles: true)
         let pauses = events.filter { $0.type == .pause || $0.type == .resume }
         var next = pauses.startIndex
-        for sample in motion {
+        var last: MotionSample?
+        try read { sample in
             while next < pauses.endIndex, pauses[next].t <= sample.t {
                 detector.ingest(pauses[next])
                 next += 1
             }
             detector.ingest(sample)
+            last = sample
         }
-        // Close the last bin, so a cycle that ended in it is not lost.
-        if let last = motion.last { detector.ingest(closingSample(after: last, binInterval: config.binInterval)) }
+        if let last { detector.ingest(closingSample(after: last, binInterval: config.binInterval)) }
         for event in pauses[next...] { detector.ingest(event) }
         let cycles = detector.cycles
         let strokes = expand(cycles, strokesPerCycle: detector.strokesPerCycle) { detector.isPaused(at: $0) }
-        return Detection(
+        let detection = Detection(
             cycles: cycles.map { cycle in
                 var cycle = cycle
                 cycle.t = toSessionTime(cycle.t)
                 return cycle
             },
             strokes: strokes.map { Stroke(t: toSessionTime($0.t), side: $0.side) })
+        return (detection, last != nil)
+    }
+
+    /// Streams recorded motion from disk, keeping a single detector across chunks.
+    /// Pass the same recording read with `includeMotion: false`.
+    public static func detect(
+        folder: URL, session: RawSession, config: StrokeDetector.Config = StrokeDetector.Config()
+    ) throws -> Detection? {
+        let origin = session.monotonicStart
+        let clock = SessionClock(startedAt: session.meta.startedAt, anchors: session.clockAnchors)
+        let result = try detect(
+            sport: session.meta.sport, events: session.pauseEventsOnMonotonicClock ?? session.events,
+            config: config, toSessionTime: { session.meta.version >= 4 ? $0 : clock.fromMono($0 + origin) }
+        ) { consume in
+            try RawSessionReader.forEachMotion(in: folder) { sample in
+                var sample = sample
+                sample.t -= origin
+                consume(sample)
+            }
+        }
+        return result.hasMotion ? result.detection : nil
     }
 
     /// Detects strokes in a recording. Motion read from files carries its monotonic time,
@@ -103,7 +137,7 @@ public struct StrokeAnalysis: Sendable, Hashable {
         let clock = SessionClock(
             startedAt: session.meta.startedAt, anchors: session.clockAnchors.sorted { $0.mono < $1.mono })
         return detect(motion: motion, sport: sport, events: pauseEvents, config: config) {
-            clock.fromMono($0 + origin)
+            session.meta.version >= 4 ? $0 : clock.fromMono($0 + origin)
         }
     }
 

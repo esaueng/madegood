@@ -1,6 +1,6 @@
 import Foundation
 
-/// Converts a recording folder to the current raw format version, file by file, for
+/// Converts a recording folder to raw format version 3, file by file, for
 /// exports of recordings made before version 2: no file then holds a device-uptime reading.
 /// Version 2 and later recordings are readable as they are and are copied unchanged.
 ///
@@ -34,7 +34,7 @@ public enum RawFormatConversion {
 
     /// The recording in `folder`, with only its own files, in `destination`: what sharing a
     /// raw recording sends. A version 2 or 3 recording is copied; a version 1 recording is
-    /// converted to the current version. `progress` goes from 0 to 1.
+    /// converted to version 3. `progress` goes from 0 to 1.
     public static func exportCopy(
         folder: URL, into destination: URL, progress: @escaping (Double) -> Void = { _ in }
     ) throws {
@@ -95,7 +95,7 @@ public enum RawFormatConversion {
                     throw RawSessionReader.Error.invalidMeta("not an object")
                 }
                 object["clock"] = nil
-                object["version"] = RawFormat.version
+                object["version"] = 3
                 try JSONSerialization.data(
                     withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
                 ).write(to: target)

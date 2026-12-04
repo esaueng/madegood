@@ -55,7 +55,7 @@ enum RecordingStore {
         var revision: [RawSessionReader.FileRevision]
 
         var startedAt: Date? { meta.map { Date(timeIntervalSince1970: $0.startedAt) } }
-        var duration: TimeInterval? { meta.flatMap { meta in meta.endedAt.map { $0 - meta.startedAt } } }
+        var duration: TimeInterval? { meta?.elapsed }
     }
 
     /// All recordings, newest first.
@@ -67,11 +67,48 @@ enum RecordingStore {
             guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return nil
             }
-            let revision = RawSessionReader.revision(of: folder)
-            let meta = try? RawSessionReader.readMeta(folder: folder)
-            return Entry(folder: folder, meta: meta, revision: revision)
+            return entry(in: folder)
         }
         .sorted { ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast) }
+    }
+
+    private static let transferManifestName = ".watch-transfer.json"
+
+    static func transferManifest(in folder: URL) -> [String: Int64]? {
+        let url = folder.appendingPathComponent(transferManifestName)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode([String: Int64].self, from: data)
+    }
+
+    static func saveTransferManifest(_ expected: [String: Int64]?, metaSize: Int64?, in folder: URL) throws {
+        // An older sender has no way to prove which optional streams exist. Keep its
+        // data staged until a watch update sends the complete list.
+        if expected == nil, transferManifest(in: folder) != nil { return }
+        let files = expected ?? [:]
+        if let expected {
+            guard let metaSize, expected[RawFormat.metaFileName] == metaSize,
+                expected.allSatisfy({ isRecordingFileName($0.key) && $0.value >= 0 })
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        let url = folder.appendingPathComponent(transferManifestName)
+        try JSONEncoder().encode(files).write(to: url, options: .atomic)
+    }
+
+    static func entry(in folder: URL) -> Entry {
+        let revision = RawSessionReader.revision(of: folder)
+        let meta = try? RawSessionReader.readMeta(folder: folder)
+        let marker = folder.appendingPathComponent(transferManifestName)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: marker.path) {
+            guard let manifest = transferManifest(in: folder),
+                let stored = RecordingTransfer.recordingFiles(in: folder),
+                RecordingTransfer.isDelivered(local: manifest, phone: stored)
+            else { return Entry(folder: folder, meta: nil, revision: revision) }
+        } else if meta?.device.kind == "watch", meta?.endedAt != nil, !TransferParts.held(in: folder).isEmpty {
+            // An older watch carries no manifest. Known partial files still block visibility.
+            return Entry(folder: folder, meta: nil, revision: revision)
+        }
+        return Entry(folder: folder, meta: meta, revision: revision)
     }
 
     /// Prefix of the staging copies `RecordingTransfer` writes before moving a file into place.

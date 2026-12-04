@@ -24,6 +24,20 @@ These never change:
 - Raw format files are never changed. Parts are copies.
 - The watch never calls the API.
 
+## When the recording is ready on the phone
+
+The watch sends a manifest of the final recording's file names and byte lengths with
+`meta.json` on both transfer paths. The phone stages the manifest before storing the
+metadata, then keeps the recording in the receiving state until every listed whole
+file is present at the listed size. Missing optional streams are legitimate when the
+watch omits them from the manifest. A pending recording cannot enter session analysis
+or sync. The watch's delete acknowledgement waits for the same complete set.
+
+An older watch can still send its files. A new phone stages a newly received recording
+without a manifest and keeps the watch copy until a watch update can resend the
+metadata with the manifest. Existing phone recordings have no transfer manifest.
+The manifest is local transfer bookkeeping and is excluded from raw exports.
+
 ## Keeping the transfer moving in the background
 
 Large files go in 1 MiB parts. The watch keeps a window of parts queued and tops it up as

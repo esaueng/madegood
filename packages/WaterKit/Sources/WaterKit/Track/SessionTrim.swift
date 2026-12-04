@@ -54,7 +54,7 @@ public struct SessionTrim: Sendable, Hashable {
         let stop = session.events.first {
             $0.type == .stop && $0.data?["auto"] != .bool(true) && $0.t.isFinite && $0.t >= 0
         }?.t
-        let end = session.meta.endedAt.map { $0 - session.meta.startedAt }
+        let end = session.meta.elapsed
         if let end, end.isFinite, end >= 0 { return min(end, stop ?? end) }
         if let stop { return stop }
         return max(

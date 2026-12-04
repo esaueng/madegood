@@ -42,7 +42,7 @@ public struct RawSession: Sendable {
 
     /// Duration from the start to `endedAt`, or to the last sample if the recording did not stop cleanly.
     public var duration: Double {
-        if let endedAt = meta.endedAt { return endedAt - meta.startedAt }
+        if let elapsed = meta.elapsed { return elapsed }
         let lastTimes = [gps.last?.t, motion.last?.t, hr.last?.t, heading.last?.t, events.last?.t]
         return lastTimes.compactMap { $0 }.max() ?? 0
     }

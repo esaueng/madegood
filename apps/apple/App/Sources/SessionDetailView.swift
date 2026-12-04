@@ -169,9 +169,9 @@ struct SessionDetailView: View {
             var detection: StrokeAnalysis.Detection?
             var hasMotion = false
             if sport.isPaddling {
-                let full = try? RawSessionReader.read(folder: folder)
-                hasMotion = !(full?.motion.isEmpty ?? true)
-                detection = full.map { StrokeAnalysis.detect(session: $0) } ?? .init(cycles: [], strokes: [])
+                detection = try? StrokeAnalysis.detect(folder: folder, session: loaded.session)
+                hasMotion = detection != nil
+                if detection == nil { detection = .init(cycles: [], strokes: []) }
             }
             return Analysis(
                 source: source, session: loaded.session, profile: loaded.profile, original: original,

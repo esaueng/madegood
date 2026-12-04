@@ -16,6 +16,44 @@ final class RecordingTransferTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
+    func testFinishedMetaWaitsForEveryManifestStream() throws {
+        var meta = RawFormat.Meta(
+            sessionId: UUID(), sport: .kayak, startedAt: 946_684_800, endedAt: 946_684_950,
+            device: .init(kind: "watch", model: "Watch0,0", os: "watchOS"),
+            app: .init(version: "0", build: "0"))
+        meta.endedMono = 946_684_950
+        let metaBytes = try RawFormat.encodeMeta(meta)
+        let files: [String: Int64] = [
+            "meta.json": Int64(metaBytes.count), "gps.ndjson": 1, "hr.ndjson": 2, "events.ndjson": 3,
+        ]
+        try RecordingStore.saveTransferManifest(files, metaSize: Int64(metaBytes.count), in: root)
+        try metaBytes.write(to: root.appendingPathComponent("meta.json"))
+        try Data([0]).write(to: root.appendingPathComponent("gps.ndjson"))
+        XCTAssertNil(RecordingStore.entry(in: root).meta)
+        try Data([0]).write(to: root.appendingPathComponent("hr.ndjson"))
+        try Data([0, 0, 0]).write(to: root.appendingPathComponent("events.ndjson"))
+        XCTAssertNil(RecordingStore.entry(in: root).meta, "an incomplete HR stream must not count")
+        try Data([0, 0]).write(to: root.appendingPathComponent("hr.ndjson"), options: .atomic)
+        XCTAssertEqual(RecordingStore.entry(in: root).meta?.sessionId, meta.sessionId)
+        XCTAssertEqual(RecordingStore.entry(in: root).duration, 150)
+    }
+
+    func testLegacyTransferWaitsUntilTheWatchProvidesTheManifest() throws {
+        let meta = RawFormat.Meta(
+            sessionId: UUID(), sport: .kayak, startedAt: 946_684_800, endedAt: 946_684_950,
+            device: .init(kind: "watch", model: "Watch0,0", os: "watchOS"),
+            app: .init(version: "0", build: "0"), version: 3)
+        let bytes = try RawFormat.encodeMeta(meta)
+        try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
+        try bytes.write(to: root.appendingPathComponent("meta.json"))
+        XCTAssertNil(RecordingStore.entry(in: root).meta)
+        let files = ["meta.json": Int64(bytes.count)]
+        try RecordingStore.saveTransferManifest(files, metaSize: Int64(bytes.count), in: root)
+        XCTAssertEqual(RecordingStore.entry(in: root).meta?.sessionId, meta.sessionId)
+        try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
+        XCTAssertEqual(RecordingStore.entry(in: root).meta?.sessionId, meta.sessionId)
+    }
+
     // MARK: Stuck transfers
 
     // WatchConnectivity can leave a watch-to-phone file transfer outstanding forever. The

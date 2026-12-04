@@ -162,7 +162,7 @@ final class RawShareTests: XCTestCase {
         XCTAssertFalse(RecordingTransfer.mayDeliver(version: nil, toPhoneReading: new))
         // This build advertises what it reads.
         XCTAssertEqual(Set(RecordingTransfer.readableRawVersions), RawFormat.readableVersions)
-        XCTAssertEqual(RecordingTransfer.readableRawVersions, [1, 2, 3])
+        XCTAssertEqual(RecordingTransfer.readableRawVersions, [1, 2, 3, 4])
     }
 
     /// A watch updated before its phone keeps writing version 2 until the phone says it reads 3.
@@ -175,10 +175,10 @@ final class RawShareTests: XCTestCase {
             RecordingTransfer.recordingVersion(phoneReads: RecordingTransfer.phoneRawVersions(fromContext: [:])), 2)
         // A phone that reads version 3, and a later one that reads more.
         XCTAssertEqual(RecordingTransfer.recordingVersion(phoneReads: [1, 2, 3]), 3)
-        XCTAssertEqual(RecordingTransfer.recordingVersion(phoneReads: [1, 2, 3, 4]), 3)
+        XCTAssertEqual(RecordingTransfer.recordingVersion(phoneReads: [1, 2, 3, 4]), 4)
         // The phone itself writes the latest version, which it reads.
         XCTAssertEqual(RecordingTransfer.recordingVersion(), RawFormat.version)
-        XCTAssertEqual(RawFormat.version, 3)
+        XCTAssertEqual(RawFormat.version, 4)
         // What a watch writes for a phone, that phone takes.
         for phone: Set<Int> in [[1], [1, 2], [1, 2, 3]] where phone.contains(2) {
             let version = RecordingTransfer.recordingVersion(phoneReads: phone)

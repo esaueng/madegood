@@ -1,6 +1,6 @@
 import Foundation
 
-/// The raw recording format, version 3 (docs/formats.md): a session folder holding
+/// The raw recording format, version 4 (docs/formats.md): a session folder holding
 /// `meta.json` and one NDJSON file per stream, each optionally gzipped.
 ///
 /// Every timestamp is an absolute time in Unix seconds; no file holds a reading of the
@@ -20,13 +20,11 @@ import Foundation
 public enum RawFormat {
     public static let formatName = "madegood-raw"
     /// The latest version, which writers write unless told otherwise.
-    public static let version = 3
+    public static let version = 4
     /// Versions `RawSessionReader` reads.
-    public static let readableVersions: Set<Int> = [1, 2, 3]
-    /// Versions writers can write. A watch writes 2 until its phone says it reads 3
-    /// (`RecordingTransfer`), so a watch updated before its phone records what the phone
-    /// can take.
-    public static let writableVersions: Set<Int> = [2, 3]
+    public static let readableVersions: Set<Int> = [1, 2, 3, 4]
+    /// The watch uses the newest writable version its paired phone can read.
+    public static let writableVersions: Set<Int> = [2, 3, 4]
     public static let metaFileName = "meta.json"
     /// Standard gravity, for converting accelerometer values from g to m/s².
     public static let standardGravity = 9.80665
@@ -50,6 +48,10 @@ public enum RawFormat {
         public var startedAt: Double
         /// Unix time of the session end; nil if the recording did not stop cleanly.
         public var endedAt: Double?
+        /// Absolute monotonic time at a clean stop (v4 recordings).
+        public var endedMono: Double?
+
+        public var elapsed: Double? { (endedMono ?? endedAt).map { max(0, $0 - startedAt) } }
         public var device: Device
         public var app: App
         /// Requested sampling rates, Hz, by stream name.
@@ -135,6 +137,12 @@ public enum RawFormat {
             startUnix + (uptime - startUptime)
         }
 
+        /// Projects a sensor's UTC sample time into the clock segment in which it was
+        /// received. Clamp future samples to receipt, including across a backward step.
+        public func sampleTime(unix: Double, receivedAt: ClockAnchor) -> Double {
+            receivedAt.mono + min(0, unix - receivedAt.unix)
+        }
+
         /// A clock anchor for a wall-clock and uptime reading taken together.
         public func anchor(unix: Double, uptime: Double) -> ClockAnchor {
             ClockAnchor(unix: unix, mono: absolute(uptime: uptime))
@@ -182,6 +190,7 @@ public enum RawFormat {
     /// `gps.ndjson`. Invalid values (CoreLocation reports -1) are written as absent.
     public struct GPSLine: Sendable, Hashable, Codable {
         public var ts: Double
+        public var mono: Double?
         public var lat: Double
         public var lon: Double
         public var alt: Double?
@@ -193,10 +202,11 @@ public enum RawFormat {
         public var crsacc: Double?
 
         public init(
-            ts: Double, lat: Double, lon: Double, alt: Double? = nil, hacc: Double? = nil, vacc: Double? = nil,
+            ts: Double, mono: Double? = nil, lat: Double, lon: Double, alt: Double? = nil, hacc: Double? = nil, vacc: Double? = nil,
             spd: Double? = nil, spdacc: Double? = nil, crs: Double? = nil, crsacc: Double? = nil
         ) {
             self.ts = ts
+            self.mono = mono
             self.lat = lat
             self.lon = lon
             self.alt = alt
@@ -209,7 +219,7 @@ public enum RawFormat {
         }
 
         enum CodingKeys: String, CodingKey {
-            case ts, lat, lon, alt, hacc, vacc, spd, spdacc, crs, crsacc
+            case ts, mono, lat, lon, alt, hacc, vacc, spd, spdacc, crs, crsacc
         }
 
         /// Writes every value as reported. GPS is small (about 1 Hz), and analysis compares
@@ -220,6 +230,7 @@ public enum RawFormat {
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(ts, forKey: .ts)
+            if RawFormat.lineVersion(encoder) >= 4 { try c.encodeIfPresent(mono, forKey: .mono) }
             try c.encode(lat, forKey: .lat)
             try c.encode(lon, forKey: .lon)
             try c.encodeIfPresent(alt, forKey: .alt)
@@ -343,28 +354,41 @@ public enum RawFormat {
     /// `hr.ndjson`. `ts` is the sample's start date.
     public struct HRLine: Sendable, Hashable, Codable {
         public var ts: Double
+        public var mono: Double?
         public var bpm: Double
 
-        public init(ts: Double, bpm: Double) {
+        public init(ts: Double, mono: Double? = nil, bpm: Double) {
             self.ts = ts
+            self.mono = mono
             self.bpm = bpm
+        }
+
+        enum CodingKeys: String, CodingKey { case ts, mono, bpm }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(ts, forKey: .ts)
+            if RawFormat.lineVersion(encoder) >= 4 { try c.encodeIfPresent(mono, forKey: .mono) }
+            try c.encode(bpm, forKey: .bpm)
         }
     }
 
     /// `heading.ndjson`. Degrees; `true` is absent when unavailable.
     public struct HeadingLine: Sendable, Hashable, Codable {
         public var ts: Double
+        public var mono: Double?
         public var mag: Double?
         public var trueHeading: Double?
         public var acc: Double?
 
         enum CodingKeys: String, CodingKey {
-            case ts, mag, acc
+            case ts, mono, mag, acc
             case trueHeading = "true"
         }
 
-        public init(ts: Double, mag: Double? = nil, trueHeading: Double? = nil, acc: Double? = nil) {
+        public init(ts: Double, mono: Double? = nil, mag: Double? = nil, trueHeading: Double? = nil, acc: Double? = nil) {
             self.ts = ts
+            self.mono = mono
             self.mag = mag
             self.trueHeading = trueHeading
             self.acc = acc
@@ -377,6 +401,7 @@ public enum RawFormat {
             typealias R = Resolution
             let rounding = LineRounding(encoder)
             try c.encode(ts, forKey: .ts)
+            if RawFormat.lineVersion(encoder) >= 4 { try c.encodeIfPresent(mono, forKey: .mono) }
             try c.encodeIfPresent(mag.map { rounding($0, R.heading) }, forKey: .mag)
             try c.encodeIfPresent(trueHeading.map { rounding($0, R.heading) }, forKey: .trueHeading)
             try c.encodeIfPresent(acc, forKey: .acc)
@@ -406,13 +431,25 @@ public enum RawFormat {
     /// `events.ndjson`: start, stop, pause, resume, mark, lap, mob, ...
     public struct EventLine: Sendable, Hashable, Codable {
         public var ts: Double
+        public var mono: Double?
         public var type: String
         public var data: [String: JSONValue]?
 
-        public init(ts: Double, type: EventType, data: [String: JSONValue]? = nil) {
+        public init(ts: Double, mono: Double? = nil, type: EventType, data: [String: JSONValue]? = nil) {
             self.ts = ts
+            self.mono = mono
             self.type = type.rawValue
             self.data = data
+        }
+
+        enum CodingKeys: String, CodingKey { case ts, mono, type, data }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(ts, forKey: .ts)
+            if RawFormat.lineVersion(encoder) >= 4 { try c.encodeIfPresent(mono, forKey: .mono) }
+            try c.encode(type, forKey: .type)
+            try c.encodeIfPresent(data, forKey: .data)
         }
     }
 

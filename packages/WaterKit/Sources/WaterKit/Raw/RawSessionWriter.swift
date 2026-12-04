@@ -15,6 +15,7 @@ public enum RawSessionWriter {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var meta = session.meta
         meta.version = version
+        if version < 4 { meta.endedMono = nil }
         let start = meta.startedAt
         // From version 2 on, the monotonic clock equals the wall clock at the start.
         let monoShift = start - session.monotonicStart
