@@ -75,10 +75,12 @@ describe("Sign in with Apple button", () => {
 // Review of #225: while /api/config is loading or failed, the copy must not claim sessions are
 // private, which is false on a server with sharing on.
 describe("privacy zones copy", () => {
-  it("mentions sharing only when sharing is on", () => {
+  it("says who sees the cut-out track only when sharing is on", () => {
     expect(privacyZonesIntro(true)).toMatch(/shared or public session/);
-    expect(privacyZonesIntro(false)).not.toMatch(/shar/i);
-    expect(privacyZonesIntro(false)).toMatch(/only you can see them/);
+    // Off: zones apply once sharing is available; nothing claims anyone else can see a session.
+    expect(privacyZonesIntro(false)).toMatch(/once sharing is available/);
+    expect(privacyZonesIntro(false)).not.toMatch(/anyone|public/i);
+    expect(privacyZonesIntro(false)).toMatch(/You always see your whole track/);
   });
 
   it("makes no claim about who can see sessions until the setting is known", () => {

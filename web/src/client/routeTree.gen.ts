@@ -18,6 +18,8 @@ import { Route as SupportRouteImport } from './routes/support'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as SIdRouteImport } from './routes/s/$id'
+import { Route as SessionsIndexRouteImport } from './routes/sessions.index'
+import { Route as SessionsStatisticsRouteImport } from './routes/sessions.statistics'
 import { Route as UProfileKeyRouteImport } from './routes/u/$profileKey'
 
 const IndexRoute = IndexRouteImport.update({
@@ -65,6 +67,16 @@ const SIdRoute = SIdRouteImport.update({
   path: '/s/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SessionsIndexRoute = SessionsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => SessionsRoute,
+} as any)
+const SessionsStatisticsRoute = SessionsStatisticsRouteImport.update({
+  id: '/statistics',
+  path: '/statistics',
+  getParentRoute: () => SessionsRoute,
+} as any)
 const UProfileKeyRoute = UProfileKeyRouteImport.update({
   id: '/u/$profileKey',
   path: '/u/$profileKey',
@@ -74,39 +86,44 @@ const UProfileKeyRoute = UProfileKeyRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/privacy': typeof PrivacyRoute
-  '/sessions': typeof SessionsRoute
+  '/sessions': typeof SessionsRouteWithChildren
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/support': typeof SupportRoute
   '/app/settings': typeof AppSettingsRoute
   '/s/$id': typeof SIdRoute
+  '/sessions/statistics': typeof SessionsStatisticsRoute
   '/u/$profileKey': typeof UProfileKeyRoute
   '/app/': typeof AppIndexRoute
+  '/sessions/': typeof SessionsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/privacy': typeof PrivacyRoute
-  '/sessions': typeof SessionsRoute
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/support': typeof SupportRoute
   '/app/settings': typeof AppSettingsRoute
   '/s/$id': typeof SIdRoute
+  '/sessions/statistics': typeof SessionsStatisticsRoute
   '/u/$profileKey': typeof UProfileKeyRoute
   '/app': typeof AppIndexRoute
+  '/sessions': typeof SessionsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/privacy': typeof PrivacyRoute
-  '/sessions': typeof SessionsRoute
+  '/sessions': typeof SessionsRouteWithChildren
   '/settings': typeof SettingsRoute
   '/signin': typeof SigninRoute
   '/support': typeof SupportRoute
   '/app/settings': typeof AppSettingsRoute
   '/s/$id': typeof SIdRoute
+  '/sessions/statistics': typeof SessionsStatisticsRoute
   '/u/$profileKey': typeof UProfileKeyRoute
   '/app/': typeof AppIndexRoute
+  '/sessions/': typeof SessionsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -119,20 +136,23 @@ export interface FileRouteTypes {
     | '/support'
     | '/app/settings'
     | '/s/$id'
+    | '/sessions/statistics'
     | '/u/$profileKey'
     | '/app/'
+    | '/sessions/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/privacy'
-    | '/sessions'
     | '/settings'
     | '/signin'
     | '/support'
     | '/app/settings'
     | '/s/$id'
+    | '/sessions/statistics'
     | '/u/$profileKey'
     | '/app'
+    | '/sessions'
   id:
     | '__root__'
     | '/'
@@ -143,14 +163,16 @@ export interface FileRouteTypes {
     | '/support'
     | '/app/settings'
     | '/s/$id'
+    | '/sessions/statistics'
     | '/u/$profileKey'
     | '/app/'
+    | '/sessions/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   PrivacyRoute: typeof PrivacyRoute
-  SessionsRoute: typeof SessionsRoute
+  SessionsRoute: typeof SessionsRouteWithChildren
   SettingsRoute: typeof SettingsRoute
   SigninRoute: typeof SigninRoute
   SupportRoute: typeof SupportRoute
@@ -225,6 +247,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/sessions/': {
+      id: '/sessions/'
+      path: '/'
+      fullPath: '/sessions/'
+      preLoaderRoute: typeof SessionsIndexRouteImport
+      parentRoute: typeof SessionsRoute
+    }
+    '/sessions/statistics': {
+      id: '/sessions/statistics'
+      path: '/statistics'
+      fullPath: '/sessions/statistics'
+      preLoaderRoute: typeof SessionsStatisticsRouteImport
+      parentRoute: typeof SessionsRoute
+    }
     '/u/$profileKey': {
       id: '/u/$profileKey'
       path: '/u/$profileKey'
@@ -235,10 +271,24 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface SessionsRouteChildren {
+  SessionsStatisticsRoute: typeof SessionsStatisticsRoute
+  SessionsIndexRoute: typeof SessionsIndexRoute
+}
+
+const SessionsRouteChildren: SessionsRouteChildren = {
+  SessionsStatisticsRoute: SessionsStatisticsRoute,
+  SessionsIndexRoute: SessionsIndexRoute,
+}
+
+const SessionsRouteWithChildren = SessionsRoute._addFileChildren(
+  SessionsRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   PrivacyRoute: PrivacyRoute,
-  SessionsRoute: SessionsRoute,
+  SessionsRoute: SessionsRouteWithChildren,
   SettingsRoute: SettingsRoute,
   SigninRoute: SigninRoute,
   SupportRoute: SupportRoute,

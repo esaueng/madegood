@@ -125,23 +125,39 @@ export function resolveTheme(preference: ThemePreference, systemDark: boolean): 
   return preference;
 }
 
-/** The system appearance query; matchMedia is missing outside a browser (tests). */
-type MediaQuery = {
+/** The system query, typed here so tests compiled without the DOM library build. */
+type SchemeQuery = {
   matches: boolean;
   addEventListener(type: "change", listener: () => void): void;
   removeEventListener(type: "change", listener: () => void): void;
 };
-const systemDarkQuery = (): MediaQuery | undefined =>
-  (globalThis as { matchMedia?: (query: string) => MediaQuery }).matchMedia?.(
-    "(prefers-color-scheme: dark)",
-  );
+
+function systemDarkQuery(): SchemeQuery | null {
+  const { matchMedia } = globalThis as { matchMedia?: (query: string) => SchemeQuery };
+  return matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+}
 
 /**
- * The theme showing now, following the switch and, for System, the system setting. For
- * choosing what to load (such as a screenshot's light or dark file); styles keep using `dark:`.
+ * The choice applied to the page now: `<html data-theme>`, which every switch sets even when
+ * storage refuses to save it. Storage alone would say System after a blocked save.
+ */
+export function appliedThemePreference(
+  root: ThemeRoot | undefined = (globalThis as { document?: { documentElement: ThemeRoot } })
+    .document?.documentElement,
+): ThemePreference {
+  const theme = root?.dataset.theme;
+  return theme === "light" || theme === "dark" ? theme : "system";
+}
+
+/**
+ * The theme showing now: Light or Dark as applied, or the system setting under System. For
+ * what CSS can't reach, such as map paint colors or which screenshot file to load; styles
+ * keep using `dark:`.
  */
 export function useResolvedTheme(): ResolvedTheme {
-  const [preference] = useThemePreference();
+  // Re-renders on every choice, in this tab or another; the page's attribute is the answer.
+  useThemePreference();
+  const preference = appliedThemePreference();
   const [systemDark, setSystemDark] = useState(() => systemDarkQuery()?.matches ?? false);
   useEffect(() => {
     const query = systemDarkQuery();
@@ -152,4 +168,9 @@ export function useResolvedTheme(): ResolvedTheme {
     return () => query.removeEventListener("change", update);
   }, []);
   return resolveTheme(preference, systemDark);
+}
+
+/** Whether the page is dark now (see useResolvedTheme). */
+export function useDarkTheme(): boolean {
+  return useResolvedTheme() === "dark";
 }
