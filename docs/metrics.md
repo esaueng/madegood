@@ -756,7 +756,7 @@ Each usable fix is placed against the swing radius using its horizontal accuracy
 | Placement | Rule | Effect |
 |---|---|---|
 | Inside | distance + accuracy < radius | Clears the outside count and confirmed drift; renews the GPS backup |
-| Edge, within | the accuracy circle crosses the radius, distance ≤ radius | Leaves the count unchanged; renews the GPS backup |
+| Edge, within | the accuracy circle crosses the radius, distance ≤ radius | Leaves the count unchanged; renews the GPS backup, unless a fix beyond the radius (edge or outside) came after the last inside fix |
 | Edge, beyond | the accuracy circle crosses the radius, distance > radius, not confidently outside | Leaves the count unchanged; does not renew the GPS backup |
 | Outside | distance − max(accuracy, 5 m) > radius | Counts toward drift; does not renew the GPS backup |
 
@@ -776,9 +776,10 @@ radius, near the edge for an edge fix within it or an inside fix whose accuracy 
 80 % of the radius, and "dragging" while drift is confirmed, including during a snooze.
 
 The iPhone schedules a GPS backup alarm for 120 s after arming. Only usable fixes
-that place the boat inside the swing circle or on its edge within the radius, before
-drift is confirmed, can renew it. So a boat whose fixes keep straddling the boundary
-beyond the radius (for example 50 m ±20 m from a 40 m circle, or 43 m ±1 m) gets the
+that place the boat inside the swing circle, or on its edge within the radius with no
+fix beyond the radius since the last inside one, before drift is confirmed, can renew
+it. So a boat whose fixes keep straddling the boundary (for example 50 m ±20 m from a
+40 m circle, 43 m ±1 m, or 39 m and 44 m ±10 m in turn) gets the
 GPS backup alarm within 150 s even though drift is never confirmed, and so does a boat
 whose fixes are all worse than 25 m (in a cabin). The backup alarm says "Check anchor and
 GPS", distinct from "Anchor dragging". After drift is confirmed, no fix renews the GPS
@@ -801,8 +802,10 @@ re-alert when it can still be safely cancelled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
 AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
-The app times the two calls on the monotonic clock: if the cancel finished within a
-second of the alarm's due time or later (iOS suspended the app between the calls), the
+The app times the calls on the monotonic clock, from before it reads the wall clock and
+the alarm's state: it does not cancel if more than 10 s of the margin has gone by, and if
+the cancel finished within a second of the alarm's due time or later (iOS suspended the
+app between the calls), the
 alarm may have started ringing, so the app sounds it again at once (the GPS backup due
 in 1 s, or the drift alarm) while the anchor watch is armed. Stop then works as above.
 
@@ -828,13 +831,16 @@ With no such position, the press waits for the first fix, and after 15 s falls b
 cached fix that recent and accurate.
 
 The pin is exact when its fix was measured within 10 s of the press, either side, with
-an accuracy of 25 m or better (or unknown, for a recording's filtered fixes). Otherwise
-it is **approximate**: the screens, the Live Activity and the watch say so, with how long
-before or after the press the fix was measured, and a cached fix never takes the
-guidance target from a mark made from a real fix. For 30 s after the press, a later fix
-can replace an approximate pin only when it was measured no more than 10 s after the
-press and either is an exact pin or was measured nearer the press than the current pin:
+an accuracy of 25 m or better (or unknown, for a recording's filtered fixes; a cached
+fix needs a known accuracy). Otherwise it is **approximate**: the screens, the Live
+Activity and the watch say so, with how long before or after the press the fix was
+measured, and an approximate pin from a cached fix never takes the guidance target from
+a mark made from a real fix. For 30 s after the press, a later fix can replace an approximate pin only when it
+was measured no more than 10 s after the press and nearer the press than the current
+pin, or is an exact pin replacing one that was approximate only for its poor accuracy:
 the pin moves toward the moment of the press, never to where the boat went afterwards.
+When the watch moves a pin the iPhone has taken from it, a later snapshot of the same
+recording moves the iPhone's copy too.
 
 Guidance needs a fix at most 10 s old. Distance is great-circle and the bearing initial
 true. The arrow turns with the course over ground only at 0.5 m/s or faster with a

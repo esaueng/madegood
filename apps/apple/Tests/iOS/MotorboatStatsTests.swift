@@ -60,7 +60,8 @@ final class MotorboatStatsTests: XCTestCase {
         var engine = SessionEngine(sport: .motorboating)
         for second in 0...4 {
             let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: Double(second) * 5)
-            engine.ingest(.gps(GPSFix(t: Double(second), latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5)))
+            let fix = GPSFix(t: Double(second), latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5)
+            engine.ingest(.gps(fix))
         }
         let readings = LiveReadings(engine.snapshot)
         XCTAssertEqual(readings.noSpeedTime, 4)

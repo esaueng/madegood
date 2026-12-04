@@ -135,6 +135,28 @@ struct AnchorAlarmTests {
         #expect(!alarm.isDrifting)
     }
 
+    /// Review re-check: a boat at 43 m from a 40 m circle reporting 39 m ±10 m and
+    /// 44 m ±10 m in turn. Neither confirms drift, so the within-radius fixes must not
+    /// keep renewing the backup either; only a confidently inside fix restores renewal.
+    @Test func alternatingEdgeFixesDoNotKeepTheBackupQuiet() throws {
+        var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
+        var loss = AnchorGPSLoss()
+        loss.arm(at: 0)
+        let original = try #require(loss.request)
+        #expect(alarm.assess(fix(1, 44, accuracy: 10)) == .uncertainBeyondRadius)
+        for second in stride(from: 2.0, through: 600, by: 1) {
+            let distance = second.truncatingRemainder(dividingBy: 2) == 0 ? 39.0 : 44.0
+            let assessment = alarm.assess(fix(second, distance, accuracy: 10))
+            #expect(assessment == .uncertainBeyondRadius)
+            loss.recordFix(at: second, assessment: assessment)
+        }
+        #expect(loss.request == original)
+        #expect(!alarm.isDrifting)
+
+        #expect(alarm.assess(fix(601, 25, accuracy: 5)) == .withinOrUncertain)
+        #expect(alarm.assess(fix(602, 39, accuracy: 10)) == .withinOrUncertain)
+    }
+
     @Test func crossingFixWithinTheRadiusRenewsTheBackup() throws {
         var alarm = try #require(AnchorAlarm(anchor: anchor, radius: 40))
         var loss = AnchorGPSLoss()

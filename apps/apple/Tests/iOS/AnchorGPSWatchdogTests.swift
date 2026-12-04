@@ -761,7 +761,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var monotonic = 500.0
         var cancelled = false
         let late = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), wallNow: wall, monotonicNow: { monotonic },
+            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
             cancel: {
                 monotonic += 12
                 cancelled = true
@@ -770,13 +770,27 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(late, .cancelledLate)
 
         let prompt = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), wallNow: wall, monotonicNow: { monotonic }, cancel: {})
+            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
+            cancel: {})
         XCTAssertEqual(prompt, .cancelled)
         var touched = false
         let tooClose = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(10), wallNow: wall, monotonicNow: { monotonic },
+            deadline: wall.addingTimeInterval(10), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
             cancel: { touched = true })
         XCTAssertEqual(tooClose, .notCancelled)
+        XCTAssertFalse(touched)
+    }
+
+    /// Review re-check: a suspension after the clocks were read but before the guard
+    /// (12 s, with the alarm 11 s from due) is measured too, so the alarm is left alone.
+    func testASuspensionBeforeTheGuardIsMeasured() {
+        let wall = Date(timeIntervalSince1970: 10_000)
+        let checkedAt = 500.0
+        var touched = false
+        let result = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: checkedAt,
+            monotonicNow: { checkedAt + 12 }, cancel: { touched = true })
+        XCTAssertEqual(result, .notCancelled)
         XCTAssertFalse(touched)
     }
 

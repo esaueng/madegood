@@ -350,9 +350,8 @@ final class AnchorWatch: NSObject {
         guard let assessment = watch?.assess(
             GPSFix(t: seconds, latitude: point.latitude, longitude: point.longitude, horizontalAccuracy: accuracy)
         ) else { return }
-        assessed =
-            assessment == .unusable
-            ? nil : watch?.placement(at: point, accuracy: accuracy).map { Assessed(placement: $0, measuredAt: measuredAt) }
+        let placement = assessment == .unusable ? nil : watch?.placement(at: point, accuracy: accuracy)
+        assessed = placement.map { Assessed(placement: $0, measuredAt: measuredAt) }
         let confirmedOutside = watch?.isDrifting == true
         if wasDrifting != confirmedOutside {
             let cancelSnooze = !confirmedOutside && saved?.snooze != nil

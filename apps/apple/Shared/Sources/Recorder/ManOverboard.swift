@@ -214,9 +214,12 @@ final class ManOverboard {
     /// What the phone does with the watch's marks in one mirrored snapshot.
     struct MirrorUpdate: Equatable {
         var adopt: [Mark] = []
+        /// Adopted watch marks whose pin the watch has since moved (an approximate pin
+        /// refined toward the press), from a later snapshot of the same recording.
+        var refresh: [Mark] = []
         /// IDs of adopted watch marks the watch has explicitly cleared.
         var clear: [UUID] = []
-        var isEmpty: Bool { adopt.isEmpty && clear.isEmpty }
+        var isEmpty: Bool { adopt.isEmpty && refresh.isEmpty && clear.isEmpty }
     }
 
     /// The outcome of a MOB press.
@@ -360,7 +363,8 @@ final class ManOverboard {
 
     /// Moves an approximate pin to a fix measured nearer the press, and no later than
     /// `freshFor` after it: toward the moment of the press, never to where the boat is
-    /// later. A fix good enough to mark the press exactly always replaces it.
+    /// later. A fix good enough to mark the press exactly replaces a pin that is only
+    /// approximate because of its accuracy.
     private func refine(with position: Position) {
         let now = ProcessInfo.processInfo.systemUptime
         refining = refining.filter { now - $0.value.pressUptime < Self.refineWindow }
@@ -373,13 +377,17 @@ final class ManOverboard {
             }
             let offset = position.measuredUptime - refinement.pressUptime
             guard offset <= Self.freshFor else { continue }
-            let exact = Self.isExactPin(position, offset: offset)
-            guard exact || abs(offset) < abs(refinement.pinOffset) else { continue }
+            // Nearer the press in time; or an exact fix over a pin that is only
+            // approximate because its accuracy was poor.
+            let pinInaccurate = updated[index].positionAccuracy.map { $0 > Self.maxPinAccuracy } ?? false
+            let nearer = abs(offset) < abs(refinement.pinOffset)
+            guard nearer || (pinInaccurate && Self.isExactPin(position, offset: offset)) else { continue }
             var refined = Self.makeMark(
                 from: position, markedAt: updated[index].markedAt, uptime: refinement.pressUptime)
             refined.id = id
             updated[index] = refined
-            refining[id] = refined.isApproximatePin ? Refinement(pressUptime: refinement.pressUptime, pinOffset: offset) : nil
+            refining[id] =
+                refined.isApproximatePin ? Refinement(pressUptime: refinement.pressUptime, pinOffset: offset) : nil
         }
         if updated != marks { setMarks(updated) }
         stopOwnUpdatesIfIdle()
@@ -481,15 +489,17 @@ final class ManOverboard {
 
     /// The mark for a press at `markedAt` (`uptime` on the monotonic clock) from a fix.
     /// The fix's time is kept as its offset from the press on the monotonic clock, so a
-    /// change to the wall clock cannot move it to the other side of the press.
+    /// change to the wall clock cannot move it to the other side of the press. A cached
+    /// fix is approximate unless it would be an exact pin anyway (fresh and accurate).
     nonisolated static func makeMark(
         from position: Position, markedAt: Date, uptime: TimeInterval, cached: Bool = false
     ) -> Mark {
         let offset = position.measuredUptime - uptime
+        let approximate = cached && !(position.accuracy != nil && isExactPin(position, offset: offset))
         return Mark(
             latitude: position.latitude, longitude: position.longitude, markedAt: markedAt,
             positionAt: markedAt.addingTimeInterval(offset), positionAge: max(0, -offset),
-            isApproximate: cached ? true : nil, positionAccuracy: position.accuracy)
+            isApproximate: approximate ? true : nil, positionAccuracy: position.accuracy)
     }
 
     /// Clears the guidance target, or with no mark, cancels a waiting press. The next
@@ -655,6 +665,16 @@ final class ManOverboard {
             held: marks, adopted: adopted, cleared: cleared)
         guard !update.isEmpty else { return false }
         for id in update.clear { remove(id) }
+        for mark in update.refresh {
+            guard let index = marks.firstIndex(where: { $0.identity == mark.identity }) else { continue }
+            var refreshed = mark
+            refreshed.origin = .watch
+            refreshed.recordingID = sessionID
+            var updated = marks
+            updated[index] = refreshed
+            setMarks(updated)
+            rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
+        }
         var adoptedAny = false
         for mark in update.adopt {
             var taken = mark
@@ -697,12 +717,30 @@ final class ManOverboard {
             let id = mark.identity
             // A legacy ID (derived from values) only counts within its own recording.
             let takenBefore = adopted.contains { $0.markID == id && (mark.id != nil || $0.sessionID == sessionID) }
+            // A held mark adopted from this recording follows a later snapshot that moved
+            // its pin. Only marks with a real ID: a legacy ID changes with the position.
+            if mark.id != nil, clearedIDs.contains(id) == false,
+                let record = adopted.first(where: { $0.markID == id && $0.sessionID == sessionID }),
+                sequence > record.sequence,
+                let current = held.first(where: { $0.identity == id }), current.origin == .watch,
+                !Self.samePin(current, mark)
+            {
+                update.refresh.append(mark)
+                continue
+            }
             if heldIDs.contains(id) || takenBefore { continue }
             if cleared.contains(where: { $0.matches(mark, recording: sessionID) }) { continue }
             if clearedIDs.contains(id) { continue }
             update.adopt.append(mark)
         }
         return update
+    }
+
+    /// Whether two copies of a mark pin the same fix (origin and recording aside).
+    nonisolated static func samePin(_ a: Mark, _ b: Mark) -> Bool {
+        a.latitude == b.latitude && a.longitude == b.longitude && a.positionAt == b.positionAt
+            && a.positionAge == b.positionAge && a.isApproximate == b.isApproximate
+            && a.positionAccuracy == b.positionAccuracy
     }
 
     // MARK: Own location updates

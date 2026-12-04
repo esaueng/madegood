@@ -206,7 +206,8 @@ final class ManOverboardTests: XCTestCase {
         guard case .marked(let pinned) = manOverboard.press(at: start.date) else { return XCTFail("did not mark") }
         XCTAssertEqual(pinned.latitude, 10.002)
         XCTAssertTrue(pinned.isApproximatePin)
-        XCTAssertEqual(ManOverboardNotes.markQuality(pinned), "Approximate mark — position from 2 s before MOB was pressed")
+        XCTAssertEqual(
+            ManOverboardNotes.markQuality(pinned), "Approximate mark — position from 2 s before MOB was pressed")
 
         manOverboard.update(fix(4, from: start, lat: 10.0, accuracy: 4))
         let refined = try XCTUnwrap(manOverboard.mark)
@@ -214,6 +215,69 @@ final class ManOverboardTests: XCTestCase {
         XCTAssertFalse(refined.isApproximatePin)
         XCTAssertNil(refined.isApproximate)
         manOverboard.stopOwnUpdates()
+    }
+
+    /// Review re-check: a cached fix 1 s before the press, accurate to 4 m, is an exact
+    /// pin; a fix from 9 s after the press (90 m on at 10 m/s) must not replace it.
+    func testAFreshAccurateCachedFixIsExactAndNotReplacedByALaterOne() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        manOverboard.lastKnownPosition = { self.fix(-1, from: start, lat: 10.0, accuracy: 4) }
+        guard case .marked(let pinned) = manOverboard.press(at: start.date) else { return XCTFail("did not mark") }
+        XCTAssertFalse(pinned.isApproximatePin)
+        XCTAssertNil(pinned.isApproximate)
+        manOverboard.update(fix(9, from: start, lat: 10.001, accuracy: 4))
+        XCTAssertEqual(manOverboard.mark?.latitude, 10.0)
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// Review re-check: an approximate pin may not jump to an exact fix that is farther
+    /// from the press in time.
+    func testAnApproximatePinOnlyMovesNearerThePress() throws {
+        let manOverboard = makeManOverboard()
+        let start = now()
+        manOverboard.lastKnownPosition = { self.fix(-1, from: start, lat: 9.999, accuracy: 30) }
+        manOverboard.update(fix(-100, from: start, lat: 9.99))
+        guard case .marked(let pinned) = manOverboard.press(at: start.date) else { return XCTFail("did not mark") }
+        XCTAssertEqual(pinned.latitude, 9.999)
+        XCTAssertTrue(pinned.isApproximatePin, "30 m is too coarse for an exact pin")
+        // Too coarse a pin gives way to an exact fix within 10 s of the press.
+        manOverboard.update(fix(8, from: start, lat: 10.0, accuracy: 5))
+        XCTAssertEqual(manOverboard.mark?.latitude, 10.0)
+        XCTAssertFalse(try XCTUnwrap(manOverboard.mark).isApproximatePin)
+        manOverboard.stopOwnUpdates()
+    }
+
+    /// Review re-check: the watch refines its approximate pin after the phone adopted
+    /// it; a later snapshot of the same recording moves the phone's copy too, and an
+    /// older or another recording's snapshot does not.
+    func testAnAdoptedWatchMarkFollowsTheWatchsRefinement() throws {
+        let manOverboard = makeManOverboard()
+        var stale = mark(at: (0, 900), markedAt: 1_000)
+        stale.positionAge = 90
+        stale.positionAt = stale.markedAt.addingTimeInterval(-90)
+        XCTAssertTrue(manOverboard.applyMirrored([stale], sessionID: session, sequence: 3))
+        var refined = mark(at: (0, 10), markedAt: 1_000, id: stale.id)
+        refined.positionAt = refined.markedAt.addingTimeInterval(3)
+
+        XCTAssertFalse(manOverboard.applyMirrored([refined], sessionID: session, sequence: 2))
+        XCTAssertEqual(manOverboard.mark?.latitude, stale.latitude, "an older snapshot never moves it")
+        manOverboard.applyMirrored([refined], sessionID: UUID(), sequence: 9)
+        XCTAssertEqual(manOverboard.marks.count, 1)
+        XCTAssertEqual(manOverboard.mark?.latitude, stale.latitude, "another recording never moves it")
+
+        manOverboard.applyMirrored([refined], sessionID: session, sequence: 4)
+        let held = try XCTUnwrap(manOverboard.mark)
+        XCTAssertEqual(held.latitude, refined.latitude)
+        XCTAssertEqual(held.origin, .watch)
+        XCTAssertEqual(held.recordingID, session)
+        XCTAssertFalse(held.isApproximatePin)
+        XCTAssertEqual(manOverboard.marks.count, 1)
+        let unchanged = ManOverboard.mirrorUpdate(
+            incoming: [refined], sessionID: session, sequence: 5, held: manOverboard.marks,
+            adopted: [ManOverboard.Adopted(markID: try XCTUnwrap(refined.id), sessionID: session, sequence: 4)],
+            cleared: [])
+        XCTAssertTrue(unchanged.isEmpty, "an unchanged pin is no update")
     }
 
     /// A position older than `fallbackMaxAge` does not pin the press: it waits for a fix.

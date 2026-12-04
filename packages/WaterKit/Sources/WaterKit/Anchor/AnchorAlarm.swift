@@ -46,11 +46,12 @@ public struct AnchorAlarm: Sendable {
 
     public enum FixAssessment: Equatable, Sendable {
         case unusable
-        /// Inside, or crossing the boundary with the fix within the radius. Renews the
-        /// GPS backup.
+        /// Inside, or crossing the boundary with the fix within the radius while no fix
+        /// since the last confidently inside one was beyond it. Renews the GPS backup.
         case withinOrUncertain
-        /// Crossing the boundary with the fix beyond the radius. Keeps the drift evidence
-        /// but does not renew the GPS backup, so sustained ambiguity sounds it.
+        /// Crossing the boundary with the fix beyond the radius, or within it after one
+        /// that was beyond it with no confidently inside fix since. Keeps the drift
+        /// evidence but does not renew the GPS backup, so sustained ambiguity sounds it.
         case uncertainBeyondRadius
         case outside
         case driftConfirmed
@@ -63,6 +64,8 @@ public struct AnchorAlarm: Sendable {
     private var lastFixTime: Double?
     private var outsideCount = 0
     private var lastOutsideTime: Double?
+    /// A fix beyond the radius (edge or outside) since the last confidently inside one.
+    private var beyondSinceInside = false
 
     public init?(anchor: Point, radius: Double, confirmedOutside: Bool = false) {
         guard Self.radiusRange.contains(radius),
@@ -121,12 +124,17 @@ public struct AnchorAlarm: Sendable {
             isDrifting = false
             outsideCount = 0
             lastOutsideTime = nil
+            beyondSinceInside = false
             return .withinOrUncertain
         case .edgeInside:
-            return .withinOrUncertain
+            // Fixes alternating either side of the radius (39 m and 44 m ±10 m at 40 m)
+            // must not keep the backup quiet while none can confirm drift.
+            return beyondSinceInside ? .uncertainBeyondRadius : .withinOrUncertain
         case .edgeOutside:
+            beyondSinceInside = true
             return .uncertainBeyondRadius
         case .outside:
+            beyondSinceInside = true
             guard !isDrifting else { return .outside }
             if let last = lastOutsideTime, fix.t - last > Self.evidenceGap { outsideCount = 0 }
             lastOutsideTime = fix.t
