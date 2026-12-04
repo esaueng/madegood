@@ -228,14 +228,15 @@ final class SessionRecorder {
         // A watch writes a version its phone reads (docs/formats.md, "Which version a device
         // writes"); every file of the recording uses the same one.
         let version = RecordingTransfer.recordingVersion()
+        let profile = UserSettings.profile(for: sport)
         let meta = RawFormat.Meta(
             sessionId: sessionId, sport: sport, startedAt: clock.startUnix,
             device: DeviceInfo.current, app: DeviceInfo.app,
             requestedRates: ["gps": 1, "motion": Self.motionRate, "heading": 1 / RawFormat.Resolution.headingInterval],
-            version: version)
+            version: version, analysisSettings: .init(profile: profile))
         self.meta = meta
         writeMeta()
-        engine = SessionEngine(profile: UserSettings.profile(for: sport))
+        engine = SessionEngine(profile: profile)
         liveSession = sessionId
         startUnix = clock.startUnix
         writtenGeneratedEvents = 0

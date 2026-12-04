@@ -56,26 +56,31 @@ public enum TrackCodec {
         var events: [EventWire]
         var summary: JSONValue?
         var analyzerVersion: String?
+        var analysisSettings: SportProfile.RecordingSettings?
 
         init(_ track: Track) throws {
             v = TrackCodec.version
             sessionId = track.sessionId.uuidString.lowercased()
             sport = track.sport.rawValue
             startedAt = Timestamp.format(track.startedAt)
-            gps = try GPSColumns(track.gps)
+            gps = try GPSColumns(track.gps, replay: track.replayGPS)
             hr = try HRColumns(track.hr)
             events = try track.events.map(EventWire.init)
             summary = track.summary
             analyzerVersion = track.analyzerVersion
+            analysisSettings = track.analysisSettings
         }
 
         func track() throws -> Track {
             guard let id = UUID(uuidString: sessionId) else { throw Error.invalidSessionId(sessionId) }
             guard let sport = Sport(rawValue: sport) else { throw Error.unknownSport(sport) }
             guard let started = Timestamp.parse(startedAt) else { throw Error.invalidDate(startedAt) }
-            return Track(
+            var track = Track(
                 sessionId: id, sport: sport, startedAt: started, gps: try gps.fixes(), hr: try hr.samples(),
-                events: events.map(\.event), summary: summary, analyzerVersion: analyzerVersion)
+                events: events.map(\.event), summary: summary, analyzerVersion: analyzerVersion,
+                analysisSettings: analysisSettings)
+            track.replayGPS = try gps.replayFixes()
+            return track
         }
     }
 
@@ -89,8 +94,15 @@ public enum TrackCodec {
         var alt: [Double?]?
         var spdacc: [Double?]?
         var crsacc: [Double?]?
+        var replaySegment: [Int?]?
+        var replaySpd: [Double?]?
 
-        init(_ fixes: [GPSFix]) throws {
+        init(_ fixes: [GPSFix], replay: [Track.ReplayFix?]?) throws {
+            if let replay {
+                try checkLength("gps", "replaySegment", fixes.count, replay.count)
+                replaySegment = replay.map { $0?.segment }
+                replaySpd = try replay.map { try finiteOrNil($0?.speed, "gps", "replaySpd")?.rounded(to: 1e-2) }
+            }
             t = try fixes.map { try finite($0.t, "gps", "t").rounded(to: 1e-3) }
             lat = try fixes.map { try finite($0.latitude, "gps", "lat").rounded(to: 1e-7) }
             lon = try fixes.map { try finite($0.longitude, "gps", "lon").rounded(to: 1e-7) }
@@ -117,6 +129,15 @@ public enum TrackCodec {
                     t: t[i], latitude: lat[i], longitude: lon[i], altitude: alt?[i],
                     horizontalAccuracy: hacc[i], speed: spd[i], speedAccuracy: spdacc?[i],
                     course: crs[i], courseAccuracy: crsacc?[i])
+            }
+        }
+
+        func replayFixes() throws -> [Track.ReplayFix?]? {
+            guard let replaySegment else { return nil }
+            try checkLength("gps", "replaySegment", t.count, replaySegment.count)
+            if let replaySpd { try checkLength("gps", "replaySpd", t.count, replaySpd.count) }
+            return replaySegment.enumerated().map { i, segment in
+                segment.map { Track.ReplayFix(segment: $0, speed: replaySpd?[i]) }
             }
         }
 

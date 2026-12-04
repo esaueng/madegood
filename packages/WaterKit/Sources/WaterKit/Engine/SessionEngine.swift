@@ -112,6 +112,8 @@ public struct SessionEngine: LiveAnalyzer {
 
     public let profile: SportProfile
     public private(set) var filter: GPSFilter
+    /// The GPS decision and Doppler evidence used by the engine, for replay projection.
+    private(set) var latestAcceptedGPS: (fix: GPSFix, isAnchor: Bool)?
     /// Events the engine created (auto-pause, auto-resume, auto-laps), for the recorder to
     /// store alongside the user's own events. User events are not repeated here.
     public private(set) var generatedEvents: [SessionEvent] = []
@@ -135,8 +137,20 @@ public struct SessionEngine: LiveAnalyzer {
     struct MovementInterval: Sendable {
         let elapsedRange: ClosedRange<Double>
         let distance: Double
+        let underWay: Bool
+        /// Time between the originating fixes, even if this interval is clipped at a lap.
+        let sourceDuration: Double
+
+        init(elapsedRange: ClosedRange<Double>, distance: Double, underWay: Bool, sourceDuration: Double? = nil) {
+            self.elapsedRange = elapsedRange
+            self.distance = distance
+            self.underWay = underWay
+            self.sourceDuration = sourceDuration ?? (elapsedRange.upperBound - elapsedRange.lowerBound)
+        }
 
         var duration: Double { elapsedRange.upperBound - elapsedRange.lowerBound }
+
+        func distance(over duration: Double) -> Double { distance * (duration / self.duration) }
     }
 
     /// The state to roll back to when a vehicle leg is confirmed (docs/metrics.md
@@ -279,6 +293,7 @@ public struct SessionEngine: LiveAnalyzer {
     }
 
     public mutating func ingest(_ sample: Sample) {
+        latestAcceptedGPS = nil
         guard !finished, sample.t.isFinite else { return }
         latestTime = max(latestTime, sample.t)
         switch sample {
@@ -350,6 +365,10 @@ public struct SessionEngine: LiveAnalyzer {
             return
         }
         acceptedFixes += 1
+        let speed = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        var replayFix = accepted.fix
+        replayFix.speed = speed
+        latestAcceptedGPS = (replayFix, accepted.isAnchor)
         course = accepted.course
         let previous = lastAccepted
         lastAccepted = fix
@@ -376,7 +395,6 @@ public struct SessionEngine: LiveAnalyzer {
             step = Geo.distance(
                 lat1: previous.latitude, lon1: previous.longitude, lat2: fix.latitude, lon2: fix.longitude)
         }
-        let speed = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         // The interval's speed is the mean of its two Doppler readings (or the one known).
         let previousSpeed = startsInterval ? nil : previous?.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         let intervalSpeed: Double? =
@@ -426,11 +444,14 @@ public struct SessionEngine: LiveAnalyzer {
             distance += step
             if underWay { underWayTime += dt }
             if dt > 0 {
-                movementIntervals?.append(MovementInterval(elapsedRange: intervalStart...t, distance: step))
+                let interval = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
+                allocateAcrossLaps(interval)
+                movementIntervals?.append(interval)
             }
             guard config.enabled, let speed else { return }
             if speed < config.pauseBelow {
-                let mark = slow ?? Mark(since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime)
+                let mark =
+                    slow ?? Mark(since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime)
                 slow = mark
                 if t - mark.since >= config.pauseAfter {
                     // Date the pause back to when the boat slowed down, but not past the
@@ -444,11 +465,7 @@ public struct SessionEngine: LiveAnalyzer {
                     movingTime = mark.movingTime
                     distance = mark.distance
                     underWayTime = mark.underWayTime
-                    // The checkpoint keeps the intervals that had been booked by this
-                    // time, including when a manual lap closed between fixes.
-                    while let last = movementIntervals?.last, last.elapsedRange.upperBound > mark.since {
-                        movementIntervals?.removeLast()
-                    }
+                    rollBackMovement(to: mark.since)
                     mode = .autoPaused
                     slow = nil
                     generatedEvents.append(SessionEvent(t: mark.since, type: .pause, data: ["auto": true]))
@@ -466,14 +483,16 @@ public struct SessionEngine: LiveAnalyzer {
             mark.distance += step
             if underWay { mark.underWayTime += dt }
             fast = mark
-            if dt > 0, movementIntervals != nil {
-                pendingResumeIntervals.append(MovementInterval(elapsedRange: intervalStart...t, distance: step))
+            if dt > 0 {
+                pendingResumeIntervals.append(
+                    MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay))
             }
             if t - mark.since >= config.resumeAfter {
                 // Date the resume back to when the boat started moving again.
                 movingTime += mark.movingTime
                 distance += mark.distance
                 underWayTime += mark.underWayTime
+                for interval in pendingResumeIntervals { allocateAcrossLaps(interval) }
                 movementIntervals?.append(contentsOf: pendingResumeIntervals)
                 mode = .moving
                 fast = nil
@@ -571,9 +590,7 @@ public struct SessionEngine: LiveAnalyzer {
         movingTime = target.0
         distance = target.1
         underWayTime = target.2
-        while let last = movementIntervals?.last, last.elapsedRange.upperBound > since {
-            movementIntervals?.removeLast()
-        }
+        rollBackMovement(to: since)
         if countedSince || mode == .moving {
             // An auto-resume at or after the checkpoint was the vehicle setting off: the
             // earlier pause simply continues. Otherwise the session pauses there.
@@ -684,6 +701,44 @@ public struct SessionEngine: LiveAnalyzer {
             finished = true
         default:
             break
+        }
+    }
+
+    /// A lap closes immediately, before its final GPS interval may be known. When
+    /// the analyzer credits that interval, assign its time and distance by overlap.
+    private mutating func allocateAcrossLaps(_ interval: MovementInterval) {
+        let start = interval.elapsedRange.lowerBound
+        let end = interval.elapsedRange.upperBound
+        guard start < lapStart.since else { return }
+        for index in laps.indices.reversed() {
+            let lap = laps[index]
+            guard lap.end > start else { break }
+            let overlap = min(lap.end, end) - max(lap.start, start)
+            if overlap > 0 {
+                laps[index].movingTime += overlap
+                laps[index].distance += interval.distance(over: overlap)
+            }
+        }
+        let beforeCurrent = min(lapStart.since, end) - start
+        lapStart.movingTime += beforeCurrent
+        lapStart.distance += interval.distance(over: beforeCurrent)
+        lapStart.autoLapOrigin += interval.distance(over: beforeCurrent)
+        if interval.underWay { lapStart.underWayTime += beforeCurrent }
+    }
+
+    /// A rollback clamped to a lap boundary keeps the portion already credited to
+    /// the closed lap, even when the boundary falls inside an accepted step.
+    private mutating func rollBackMovement(to time: Double) {
+        while let last = movementIntervals?.last, last.elapsedRange.upperBound > time {
+            movementIntervals?.removeLast()
+            let start = last.elapsedRange.lowerBound
+            if start < time {
+                movementIntervals?.append(
+                    MovementInterval(
+                        elapsedRange: start...time, distance: last.distance(over: time - start),
+                        underWay: last.underWay, sourceDuration: last.sourceDuration))
+                break
+            }
         }
     }
 

@@ -126,7 +126,8 @@ public struct SessionTrim: Sendable, Hashable {
         events.append(SessionEvent(t: replayRanges[replayRanges.count - 1].upperBound, type: .stop))
         let track = Track(
             sessionId: session.meta.sessionId, sport: session.meta.sport,
-            startedAt: session.startedAt.addingTimeInterval(start), gps: gps, hr: hr, events: events)
+            startedAt: session.startedAt.addingTimeInterval(start), gps: gps, hr: hr, events: events,
+            analysisSettings: session.meta.analysisSettings)
         return (track, gpsTimes)
     }
 }

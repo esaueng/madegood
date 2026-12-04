@@ -306,7 +306,7 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
     };
   }, [playing, rate, track.endT]);
 
-  if (track.fixes.length === 0) {
+  if (track.fixes.length === 0 && track.hr.length === 0) {
     return (
       <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
         This track has no positions to show.
@@ -315,12 +315,18 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
   }
   return (
     <section className="grid gap-4" aria-label="Map and replay">
-      <Suspense
-        fallback={<div className="h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />}
-      >
-        <TrackMap track={track} maxSpeed={maxSpeed} cursor={cursor} isOwner={isOwner} />
-      </Suspense>
-      <SpeedLegend maxSpeed={maxSpeed} units={units} />
+      {track.fixes.length > 0 && (
+        <>
+          <Suspense
+            fallback={
+              <div className="h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
+            }
+          >
+            <TrackMap track={track} maxSpeed={maxSpeed} cursor={cursor} isOwner={isOwner} />
+          </Suspense>
+          <SpeedLegend maxSpeed={maxSpeed} units={units} />
+        </>
+      )}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3">
         <Button
           size="icon"
@@ -357,7 +363,9 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
         </select>
         <div className="flex w-full gap-4 text-sm tabular-nums sm:w-auto">
           <span>{formatDuration(cursorT)}</span>
-          <span>{cursor?.spd != null ? formatSpeed(cursor.spd, units) : "–"}</span>
+          {track.fixes.length > 0 && (
+            <span>{cursor?.spd != null ? formatSpeed(cursor.spd, units) : "–"}</span>
+          )}
           {hr !== null && <span>{Math.round(hr)} bpm</span>}
         </div>
       </div>

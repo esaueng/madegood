@@ -14,7 +14,7 @@ import Testing
         let splits = replay.paddlingSplits
         let timeline = SessionReplayTimeline(replay: replay, recordedFixes: track.gps)
 
-        #expect(replay.metrics.laps.map(\.end) == [101.5, 318, 535])
+        #expect(replay.metrics.laps.map(\.end) == [101.5, 319, 535])
         #expect(replay.metrics.laps.map(\.isAuto) == [false, true, true])
         #expect(splits.map(\.index) == [1, 2, 3])
         #expect(splits.map(\.isComplete) == [true, true, false])
@@ -73,9 +73,9 @@ import Testing
         #expect(replay.metrics.laps.first?.end == 6.5)
         #expect(replay.events.filter { $0.type == .pause || $0.type == .resume }.map(\.t) == [6.5, 12])
         #expect(split.elapsedRange == 0...22)
-        #expect(split.movingRanges == [0...6, 12...22])
-        #expect(split.movingTime == 16)
-        #expect(abs(split.distance - 32) < 1e-6)
+        #expect(split.movingRanges == [0...6.5, 12...22])
+        #expect(split.movingTime == 16.5)
+        #expect(abs(split.distance - 33) < 1e-6)
         #expect(split.movingTime == replay.metrics.movingTime)
         #expect(abs(split.distance - replay.metrics.distance) < 1e-6)
     }

@@ -107,6 +107,10 @@ export function shareTrack(
     unknown[],
   ];
 
+  const projection = Array.isArray(gps.replaySegment)
+    ? { segment: column("replaySegment"), speed: column("replaySpd") }
+    : null;
+
   // Bounded before allocating anything per fix (re-check of #64).
   if (t.length > maxFixes) throw new TrackTooLarge();
 
@@ -119,6 +123,8 @@ export function shareTrack(
   let count = 0;
   const beyondMap = new Set<number>();
   for (let i = 0; i < t.length; i++) {
+    // The privacy crossing check must use the same consecutive fixes as the replay.
+    if (projection && !Number.isSafeInteger(projection.segment[i])) continue;
     const [ti, la, lo] = [t[i], lat[i], lon[i]];
     if (!finite(ti) || !finite(la) || !finite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
       continue;
@@ -139,6 +145,8 @@ export function shareTrack(
     crs: [] as unknown[],
     hacc: [] as unknown[],
   };
+  const replaySegment: unknown[] = [];
+  const replaySpd: (number | null)[] = [];
   // Gaps are marked by the index of the first fix after them in the shared columns, never
   // by time alone: fixes on both sides of a zone can share a timestamp.
   const gaps: { t: number; index: number }[] = [];
@@ -161,6 +169,11 @@ export function shareTrack(
     out.spd.push(finite(spd[i]) ? spd[i] : null);
     out.crs.push(finite(crs[i]) ? crs[i] : null);
     out.hacc.push(finite(hacc[i]) ? hacc[i] : null);
+    if (projection) {
+      const speed = projection.speed[i];
+      replaySegment.push(projection.segment[i]);
+      replaySpd.push(finite(speed) ? speed : null);
+    }
     previous = i;
     hiddenSincePrevious = false;
   }
@@ -191,7 +204,7 @@ export function shareTrack(
     sessionId: track.sessionId,
     sport: track.sport,
     startedAt: track.startedAt,
-    gps: out,
+    gps: projection ? { ...out, replaySegment, replaySpd } : out,
     hr: { t: [], bpm: [] },
     events,
   };

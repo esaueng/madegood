@@ -3,7 +3,10 @@
 public struct SessionReplay: Sendable {
     public var metrics: LiveMetrics
     /// The fixes the engine accepted, in time order (for maps and speed charts).
-    public var fixes: [GPSFix]
+    public private(set) var fixes: [GPSFix]
+    let routeSegments: [Int]
+    private let replayGPS: [Track.ReplayFix?]
+    private let analysisSettings: SportProfile.RecordingSettings
     /// The user's events plus the engine's regenerated auto-pause, auto-resume and
     /// auto-lap events, in time order.
     public var events: [SessionEvent]
@@ -44,7 +47,8 @@ public struct SessionReplay: Sendable {
 
     init(track: Track, profile: SportProfile?, removedIntervals: [ClosedRange<Double>]) {
         self.removedIntervals = removedIntervals
-        var profile = profile ?? .standard(for: track.sport)
+        var profile = profile ?? .recorded(for: track.sport, settings: track.analysisSettings)
+        analysisSettings = .init(profile: profile)
         // After the session, `SessionSelection.sailingAnalysis` analyzes sailing in one
         // pass; the live tracker's periodic refreshes are not needed here.
         profile.tracksSailing = false
@@ -55,37 +59,88 @@ public struct SessionReplay: Sendable {
         let userEvents = track.events.filter { $0.data?["auto"] != .bool(true) }
         // At equal times: fixes, then heart rate, then events, so a stop at the time of
         // the last fix still counts that fix.
-        var samples: [(t: Double, order: Int, sample: Sample)] = []
-        samples += track.gps.map { ($0.t, 0, .gps($0)) }
-        samples += track.hr.map { ($0.t, 1, .hr($0)) }
-        samples += userEvents.map { ($0.t, 2, .event($0)) }
-        samples.sort { $0.t != $1.t ? $0.t < $1.t : $0.order < $1.order }
+        var samples: [(t: Double, gpsIndex: Int?, sample: Sample)] = []
+        samples += track.gps.enumerated().map { ($0.element.t, $0.offset, .gps($0.element)) }
+        samples += track.hr.map { ($0.t, nil, .hr($0)) }
+        samples += userEvents.map { ($0.t, nil, .event($0)) }
+        // Swift's stable sort preserves stream order, including duplicate GPS timestamps.
+        samples.removeAll { !$0.t.isFinite }
+        samples.sort { $0.t < $1.t }
 
         var fixes: [GPSFix] = []
+        var segments: [Int] = []
+        var offsets: [Int] = []
         var nextSpan = 0
-        for (time, _, sample) in samples {
+        for (time, gpsIndex, sample) in samples {
             while nextSpan < removedIntervals.count, time >= removedIntervals[nextSpan].upperBound {
                 engine.skipRemovedInterval(removedIntervals[nextSpan])
                 nextSpan += 1
             }
-            let accepted = engine.snapshot.acceptedFixes
             engine.ingest(sample)
-            if case .gps(let fix) = sample, engine.snapshot.acceptedFixes > accepted { fixes.append(fix) }
+            if let gpsIndex, let accepted = engine.latestAcceptedGPS {
+                var segment = segments.last ?? 0
+                if let previous = fixes.last,
+                    accepted.isAnchor || time - previous.t > SessionReplayTimeline.maxRouteGap
+                {
+                    segment += 1
+                }
+                fixes.append(accepted.fix)
+                segments.append(segment)
+                offsets.append(gpsIndex)
+            }
         }
         metrics = engine.snapshot
         self.fixes = fixes
         events = (userEvents + engine.generatedEvents).sorted { $0.t < $1.t }
+        let resumes = Self.resumeTimes(events, editBreaks: removedIntervals.map(\.upperBound))
+        var nextResume = 0
+        var resumeBreaks = 0
+        var previousSegment: Int?
+        var replayGPS = Array<Track.ReplayFix?>(repeating: nil, count: track.gps.count)
+        for i in fixes.indices {
+            if i > 0 {
+                while nextResume < resumes.count, resumes[nextResume] <= fixes[i - 1].t { nextResume += 1 }
+                if nextResume < resumes.count, resumes[nextResume] <= fixes[i].t, segments[i] == previousSegment {
+                    resumeBreaks += 1
+                }
+            }
+            previousSegment = segments[i]
+            segments[i] += resumeBreaks
+            replayGPS[offsets[i]] = Track.ReplayFix(segment: segments[i], speed: fixes[i].speed)
+        }
+        routeSegments = segments
+        self.replayGPS = replayGPS
         transportIntervals = engine.transportIntervals
         autoPausedIntervals = Self.autoPausedIntervals(
             events: events, transport: engine.transportIntervals, removed: removedIntervals, end: .infinity)
         let intervals = engine.movementIntervals ?? []
-        let movement = intervals.filter { $0.duration <= SessionReplayTimeline.maxRouteGap }
+        let movement = intervals.filter { $0.sourceDuration <= SessionReplayTimeline.maxRouteGap }
         paddlingMovement = track.sport.isPaddling ? movement : []
         paddlingSplits = track.sport.isPaddling ? PaddlingSplit.makeSplits(from: movement) : []
         windsurfPlaning =
             track.sport == .windsurfing
             ? WindsurfAnalysis.Planing(fixes: fixes, intervals: intervals, threshold: profile.planingSpeedThreshold)
             : nil
+    }
+
+    /// A resume only opens a new route segment when preceded by a pause in the same retained span.
+    static func resumeTimes(_ events: [SessionEvent], editBreaks: [Double] = []) -> [Double] {
+        var paused = false
+        var nextSpan = 0
+        var times: [Double] = []
+        for event in events {
+            while nextSpan < editBreaks.count, event.t >= editBreaks[nextSpan] {
+                paused = false
+                nextSpan += 1
+            }
+            if event.type == .pause {
+                paused = true
+            } else if event.type == .resume && paused {
+                paused = false
+                times.append(event.t)
+            }
+        }
+        return times
     }
 
     static func autoPausedIntervals(
@@ -124,7 +179,7 @@ public struct SessionReplay: Sendable {
     /// Version of the analysis that produced `summary` and the generated events. Bump it
     /// when a metric definition in docs/metrics.md changes, so stored tracks can be
     /// re-analyzed.
-    public static let analyzerVersion = "1.2.0"
+    public static let analyzerVersion = "1.4.0"
 
     /// The session summary stored in track v1 (`summary`, docs/metrics.md "Session
     /// summary"). Values are SI; absent values are left out.
@@ -161,6 +216,8 @@ public struct SessionReplay: Sendable {
         analyzed.events = events
         analyzed.summary = summary
         analyzed.analyzerVersion = Self.analyzerVersion
+        analyzed.analysisSettings = analysisSettings
+        analyzed.replayGPS = replayGPS
         return analyzed
     }
 }

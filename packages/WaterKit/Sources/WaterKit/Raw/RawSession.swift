@@ -49,7 +49,9 @@ public struct RawSession: Sendable {
 
     /// The track (GPS, heart rate, events) this recording would produce, without analysis.
     public func track() -> Track {
-        Track(sessionId: meta.sessionId, sport: meta.sport, startedAt: startedAt, gps: gps, hr: hr, events: events)
+        Track(
+            sessionId: meta.sessionId, sport: meta.sport, startedAt: startedAt, gps: gps, hr: hr, events: events,
+            analysisSettings: meta.analysisSettings)
     }
 
     /// All samples from every stream, merged in time order.

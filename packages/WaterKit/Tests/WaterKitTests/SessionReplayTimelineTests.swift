@@ -62,14 +62,16 @@ import Testing
         #expect(abs(replay.metrics.distance - 14) < 0.001)
     }
 
-    @Test func pauseOnlyChangesTheSummaryDistance() {
+    @Test func pauseRetainsRoutePositionsAndResumeBreaksTheLine() {
         var track = syntheticTrack((0...6).map { fix(Double($0), metres: Double($0) * 2) })
         track.events += [SessionEvent(t: 1, type: .pause), SessionEvent(t: 4, type: .resume)]
         let replay = SessionReplay(track: track)
         let timeline = SessionReplayTimeline(replay: replay, recordedFixes: track.gps)
 
         #expect(abs(replay.metrics.distance - 4) < 0.001)
-        #expect(abs(timeline.selection(at: 6).routeDistance - 12) < 0.001)
+        #expect(timeline.selection(at: 2).position != nil)
+        #expect(timeline.selection(at: 3.5).position == nil)
+        #expect(abs(timeline.selection(at: 6).routeDistance - 10) < 0.001)
     }
 
     @Test func winningSpeedWindowKeepsItsDopplerCurveAcrossARouteGap() throws {

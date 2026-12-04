@@ -9,8 +9,8 @@ import Foundation
 /// - Fixes in time order. Fixes with a non-finite time or invalid coordinates are skipped.
 /// - `<ele>` when the fix has an altitude; `<time>` is `startedAt + t` in ISO 8601 UTC.
 /// - Doppler speed (m/s) and course (degrees true) in a Garmin TrackPointExtension v2 block.
-/// - A new `<trkseg>` after each pause→resume pair and after any gap between fixes longer
-///   than `segmentGap`. Exporting a selection also starts a new segment after each cut.
+/// - Analyzed tracks and selections use the replay's accepted GPS and route breaks.
+///   A track without a saved projection uses its fixes and the legacy gap/resume rules.
 public struct GPXWriter: Sendable {
     public static let gpxNamespace = "http://www.topografix.com/GPX/1/1"
     public static let gpxSchemaLocation = "http://www.topografix.com/GPX/1/1/gpx.xsd"
@@ -46,7 +46,7 @@ public struct GPXWriter: Sendable {
     public func data(for selection: SessionSelection) -> Data {
         Data(
             string(
-                for: selection.track, originalClock: selection.originalGPSClock,
+                for: exportTrack(for: selection), originalClock: selection.originalGPSClock,
                 removedIntervals: selection.replay.removedIntervals
             ).utf8)
     }
@@ -84,7 +84,7 @@ public struct GPXWriter: Sendable {
             }
             xml += "    </extensions>\n"
         }
-        for segment in indexedSegments(of: track, editBreaks: removedIntervals.map(\.upperBound)) {
+        for segment in indexedSegments(of: track) {
             xml += "    <trkseg>\n"
             for (offset, fix) in segment {
                 let date =
@@ -107,30 +107,60 @@ public struct GPXWriter: Sendable {
     }
 
     public func segments(of selection: SessionSelection) -> [[GPSFix]] {
-        indexedSegments(of: selection.track, editBreaks: selection.replay.removedIntervals.map(\.upperBound))
-            .map { $0.map(\.element) }
+        segments(of: exportTrack(for: selection))
     }
 
-    private func indexedSegments(of track: Track, editBreaks: [Double] = []) -> [[(offset: Int, element: GPSFix)]] {
+    private func exportTrack(for selection: SessionSelection) -> Track {
+        selection.track.replayGPS == nil ? selection.replay.analyzedTrack(from: selection.track) : selection.track
+    }
+
+    private func indexedSegments(of track: Track) -> [[(offset: Int, element: GPSFix)]] {
         let fixes = track.gps.enumerated()
-            .filter { Self.isExportable($0.element) }
+            .filter { $0.element.t.isFinite }
             .sorted { $0.element.t != $1.element.t ? $0.element.t < $1.element.t : $0.offset < $1.offset }
-        let breaks = (Self.resumeTimes(track.events, editBreaks: editBreaks) + editBreaks).sorted()
+        let breaks =
+            track.replayGPS == nil
+            ? SessionReplay.resumeTimes(track.events.filter { $0.t.isFinite }.sorted { $0.t < $1.t }) : []
+        let privacyBreaks = Set(
+            track.events.compactMap { event -> Int? in
+                guard event.type.rawValue == "privacyGap", case .number(let index) = event.data?["index"] else {
+                    return nil
+                }
+                return Int(exactly: index)
+            })
 
         var segments: [[(offset: Int, element: GPSFix)]] = []
         var current: [(offset: Int, element: GPSFix)] = []
         var nextBreak = 0
+        var previousSegment: Int?
+        var pendingPrivacyBreak = false
         for indexed in fixes {
-            let fix = indexed.element
+            if privacyBreaks.contains(indexed.offset) { pendingPrivacyBreak = true }
+            var fix = indexed.element
+            guard Self.isExportable(fix) else { continue }
+            let segment: Int?
+            if let replayGPS = track.replayGPS {
+                guard replayGPS.indices.contains(indexed.offset), let projected = replayGPS[indexed.offset] else {
+                    continue
+                }
+                segment = projected.segment
+                fix.speed = projected.speed
+            } else {
+                segment = nil
+            }
             if let last = current.last?.element {
                 while nextBreak < breaks.count && breaks[nextBreak] <= last.t { nextBreak += 1 }
                 let breaksBetween = nextBreak < breaks.count && breaks[nextBreak] <= fix.t
-                if breaksBetween || fix.t - last.t > segmentGap {
+                if breaksBetween || segment != previousSegment || pendingPrivacyBreak
+                    || fix.t - last.t > segmentGap
+                {
                     segments.append(current)
                     current = []
                 }
             }
-            current.append(indexed)
+            current.append((indexed.offset, fix))
+            previousSegment = segment
+            pendingPrivacyBreak = false
         }
         if !current.isEmpty { segments.append(current) }
         return segments
@@ -143,33 +173,6 @@ public struct GPXWriter: Sendable {
             && (-90...90).contains(fix.latitude) && (-180...180).contains(fix.longitude)
     }
 
-    /// Times of `resume` events that follow a `pause`, sorted. A resume without an
-    /// earlier pause, or a pause that is never resumed, splits nothing.
-    static func resumeTimes(_ events: [SessionEvent], editBreaks: [Double] = []) -> [Double] {
-        let ordered = events.enumerated()
-            .filter { $0.element.t.isFinite }
-            .sorted { $0.element.t != $1.element.t ? $0.element.t < $1.element.t : $0.offset < $1.offset }
-            .map(\.element)
-        var paused = false
-        var times: [Double] = []
-        var nextSpan = 0
-        for event in ordered {
-            while nextSpan < editBreaks.count, event.t >= editBreaks[nextSpan] {
-                paused = false
-                nextSpan += 1
-            }
-            if event.type == .pause {
-                paused = true
-            } else if event.type == .resume && paused {
-                paused = false
-                times.append(event.t)
-            }
-        }
-        return times
-    }
-
-    /// GPX 1.1 longitude is in [-180, 180): the antimeridian, including values that round
-    /// to it, is written as -180.
     static func longitudeText(_ longitude: Double) -> String {
         let text = DecimalText.fixed(longitude, digits: 7, trimZeros: true)
         return text == "180" ? "-180" : text

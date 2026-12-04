@@ -175,12 +175,12 @@ async function render(bucket: R2Bucket, state: OgState, zones: Zone[]): Promise<
       throw error;
     });
   if (!shared) return null;
-  const gps = shared.gps as { lat: number[]; lon: number[] };
+  const gps = shared.gps as { lat: number[]; lon: number[]; replaySegment?: number[] };
   const gaps = (shared.events as { type: string; data?: { index?: number } }[])
     .filter((e) => e.type === PRIVACY_GAP_EVENT && typeof e.data?.index === "number")
     .map((e) => e.data?.index as number);
   const route = projectRoute(
-    routeRuns(gps.lat, gps.lon, gaps),
+    routeRuns(gps.lat, gps.lon, gaps, gps.replaySegment),
     undefined,
     zones.length === 0 ? undefined : (a, b) => arcClearsZones(a, b, zones),
   );

@@ -31,6 +31,26 @@ public struct SportProfile: Sendable, Hashable {
         self.transport = transport
     }
 
+    /// User-configurable analysis inputs captured when a recording starts.
+    public struct RecordingSettings: Sendable, Hashable, Codable {
+        public let autoPause: Bool
+        public let planingSpeedThreshold: Double
+
+        public init(profile: SportProfile) {
+            autoPause = profile.autoPause.enabled
+            planingSpeedThreshold = profile.planingSpeedThreshold
+        }
+    }
+
+    public static func recorded(for sport: Sport, settings: RecordingSettings?) -> SportProfile {
+        var profile = standard(for: sport)
+        if let settings {
+            profile.autoPause.enabled = settings.autoPause
+            profile.planingSpeedThreshold = settings.planingSpeedThreshold
+        }
+        return profile
+    }
+
     /// Defaults from docs/PLAN.md §5: auto-pause is on for paddling and off for sailing,
     /// windsurfing and motorboating, where drifting or waiting for wind is part of the
     /// session. Motorboat trips are not Health workouts unless the user opts in. Paddle

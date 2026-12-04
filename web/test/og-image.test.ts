@@ -286,6 +286,11 @@ describe("route geometry", () => {
     expect(runs.map((run) => run.map((p) => p.lat))).toEqual([[0, 1], [2, 3], [4]]);
   });
 
+  it("keeps both replay and privacy breaks in the shared image", () => {
+    const runs = routeRuns([0, 1, 2, 3, 4], [0, 0, 0, 0, 0], [2], [0, 0, 0, 1, 1]);
+    expect(runs.map((run) => run.map((point) => point.lat))).toEqual([[0, 1], [2], [3, 4]]);
+  });
+
   it("fits the route north up inside the route box", () => {
     const route = projectRoute([lineFixes()]);
     const points = route.runs.flat();

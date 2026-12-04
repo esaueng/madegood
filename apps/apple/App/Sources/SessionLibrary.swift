@@ -70,17 +70,13 @@ final class SessionLibrary {
 
     struct Source: Hashable, Sendable {
         var entry: RecordingStore.Entry
-        var autoPause: Bool
         var savedTrim: SavedTrim
-        var planingSpeedThreshold = SportSettings.defaultPlaningSpeedThreshold
 
         func analyze() -> LoadedSession? {
             guard let session = try? RawSessionReader.read(folder: entry.folder, includeMotion: false),
                 session.meta == entry.meta
             else { return nil }
-            var profile = SportProfile.standard(for: session.meta.sport)
-            profile.autoPause.enabled = autoPause
-            profile.planingSpeedThreshold = planingSpeedThreshold
+            let profile = SportProfile.recorded(for: session.meta.sport, settings: session.meta.analysisSettings)
             guard let original = try? SessionSelection(session: session, profile: profile) else { return nil }
             let trimmed = savedTrim.trim.flatMap {
                 try? SessionSelection(session: session, trim: $0, profile: profile)
@@ -88,7 +84,7 @@ final class SessionLibrary {
             if session.meta.endedAt != nil {
                 SessionLibrary.writeTrackFile(
                     original.replay.analyzedTrack(from: original.track), folder: entry.folder,
-                    analyzedRevision: entry.revision, analyzedAutoPause: autoPause)
+                    analyzedRevision: entry.revision)
             }
             return LoadedSession(
                 session: session, profile: profile, original: original, selection: trimmed ?? original,
@@ -370,25 +366,21 @@ final class SessionLibrary {
         } catch {
             savedTrim = .unreadable
         }
-        let profile = UserSettings.profile(for: meta.sport)
-        return Source(
-            entry: entry, autoPause: profile.autoPause.enabled, savedTrim: savedTrim,
-            planingSpeedThreshold: profile.planingSpeedThreshold)
+        return Source(entry: entry, savedTrim: savedTrim)
     }
 
     /// Serializes track-file writes, so the freshness check and the write happen together.
     private nonisolated static let trackWrites = NSLock()
 
-    /// Only publish a track for the raw files and settings used by its analysis.
+    /// Only publish a track for the revision of the raw files used by its analysis.
     private nonisolated static func writeTrackFile(
-        _ track: Track, folder: URL, analyzedRevision: [RawSessionReader.FileRevision], analyzedAutoPause: Bool
+        _ track: Track, folder: URL, analyzedRevision: [RawSessionReader.FileRevision]
     ) {
         let url = folder.appendingPathComponent(RecordingStore.trackFileName)
         trackWrites.lock()
         defer { trackWrites.unlock() }
         guard FileManager.default.fileExists(atPath: folder.path),
-            RawSessionReader.revision(of: folder) == analyzedRevision,
-            analyzedAutoPause == UserSettings.profile(for: track.sport).autoPause.enabled
+            RawSessionReader.revision(of: folder) == analyzedRevision
         else { return }
         do {
             let data = try TrackCodec.encode(track)

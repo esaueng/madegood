@@ -440,7 +440,7 @@ final class SessionSync {
             trim = value.retainedRanges.map { "\($0.lowerBound)-\($0.upperBound)" }.joined(separator: ",")
         }
         let analysis = [
-            String(describing: source.entry.revision), "autoPause=\(source.autoPause)",
+            String(describing: source.entry.revision),
             "analyzer=\(SessionReplay.analyzerVersion)",
         ].joined(separator: "|")
         return SessionUploadRevision(trim: trim, analysis: analysis)

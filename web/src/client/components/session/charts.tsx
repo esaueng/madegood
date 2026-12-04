@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import {
   CartesianGrid,
+  Dot,
   Line,
   LineChart,
   ReferenceLine,
@@ -11,7 +12,7 @@ import {
 } from "recharts";
 import type { Units } from "@/lib/api";
 import { formatDuration, speedUnit, toSpeed } from "@/lib/format";
-import { type Track, thin } from "@/lib/track";
+import { speedSeries, type Track, thin } from "@/lib/track";
 
 const MAX_POINTS = 800;
 
@@ -25,6 +26,7 @@ function SeriesChart({
   cursorT,
   onSeek,
   endT,
+  speedChart = false,
 }: {
   title: string;
   data: Point[];
@@ -33,6 +35,7 @@ function SeriesChart({
   cursorT: number;
   onSeek: (t: number) => void;
   endT: number;
+  speedChart?: boolean;
 }) {
   return (
     <figure className="rounded-xl border bg-card p-3">
@@ -77,10 +80,19 @@ function SeriesChart({
               formatter={(value) => [`${Number(value).toFixed(1)} ${unit}`, title]}
             />
             <Line
-              type="monotone"
+              type={speedChart ? "linear" : "monotone"}
               dataKey="value"
               stroke={color}
-              dot={false}
+              dot={
+                speedChart
+                  ? ({ cx, cy, index }) =>
+                      data[index]?.value != null &&
+                      data[index - 1]?.value == null &&
+                      data[index + 1]?.value == null ? (
+                        <Dot cx={cx} cy={cy} r={2.5} fill={color} />
+                      ) : null
+                  : false
+              }
               strokeWidth={1.75}
               isAnimationActive={false}
               connectNulls={false}
@@ -106,9 +118,9 @@ export default function SessionCharts({
 }) {
   const speed = useMemo(
     () =>
-      thin(track.fixes, MAX_POINTS).map((f) => ({
-        t: f.t,
-        value: f.spd === null ? null : toSpeed(f.spd, units),
+      speedSeries(track, MAX_POINTS).map(({ t, value }) => ({
+        t,
+        value: value === null ? null : toSpeed(value, units),
       })),
     [track, units],
   );
@@ -118,9 +130,10 @@ export default function SessionCharts({
   );
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      {speed.length > 1 && (
+      {speed.length > 0 && (
         <SeriesChart
           title="Speed"
+          speedChart
           data={speed}
           unit={speedUnit(units)}
           color="var(--primary)"
