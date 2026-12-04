@@ -8,8 +8,8 @@ struct LiveReadings: Codable, Equatable, Sendable {
     var distance: Double
     /// Moving time under way (motorboat engine time), s. Nil from older watch builds.
     var underWayTime: Double?
-    /// Moving time with no Doppler speed, s (charged at the under-way fuel rate). Nil from
-    /// older watch builds.
+    /// Moving time with no trusted Doppler speed, s (charged at the higher of the two fuel
+    /// rates). Nil from older watch builds.
     var noSpeedTime: Double?
     var speed: Double?
     var averageSpeed: Double?

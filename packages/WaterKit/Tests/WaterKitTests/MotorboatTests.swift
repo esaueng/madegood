@@ -91,6 +91,8 @@ private func run(_ sport: Sport, _ samples: [Sample], autoPause: Bool? = nil) ->
         #expect(FuelModel(burnRate: 10, idleBurnRate: -1).estimate(m) == nil)
         // Engine time can never exceed moving time in the estimate.
         #expect(model.estimate(underWayTime: 100, movingTime: 50)?.idleTime == 0)
+        // Idle time is floored at 0 (docs/metrics.md "Fuel"), so it never subtracts fuel.
+        #expect(abs((model.estimate(underWayTime: 100, movingTime: 50)?.litres ?? 0) - 1) < 1e-9)
     }
 
     /// Review regression: a run whose fixes carry positions but no Doppler speed logged

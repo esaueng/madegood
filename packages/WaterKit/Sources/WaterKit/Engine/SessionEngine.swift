@@ -39,7 +39,7 @@ public struct LiveMetrics: Sendable, Hashable {
     /// Moving time spent under way: intervals whose Doppler speed is at least
     /// `SessionEngine.underWaySpeed`, s. Motorboating reports it as engine time.
     public var underWayTime: Double = 0
-    /// Moving time made of intervals with no Doppler speed at either end, s: neither
+    /// Moving time made of intervals with no trusted Doppler speed at either end, s: neither
     /// under way nor idle as far as the engine can tell. Part of `movingTime`, never of
     /// `underWayTime`.
     public var noSpeedTime: Double = 0
