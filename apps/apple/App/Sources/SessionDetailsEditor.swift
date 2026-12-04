@@ -84,7 +84,7 @@ struct SessionDetailsEditor: View {
             } message: {
                 Text(error ?? "")
             }
-            .onAppear { if original.isEmpty { focus = .name } }
+            .defaultFocus($focus, original.isEmpty ? .name : nil)
         }
         // Typing then swiping the sheet away shouldn't lose the edit silently.
         .interactiveDismissDisabled(edited != original)

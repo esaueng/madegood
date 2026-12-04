@@ -279,7 +279,8 @@ final class PhoneReplayUITests: XCTestCase {
         scrollTo(addCut, in: app, column: Self.trimMargin)
         addCut.tap()
         XCTAssertTrue(app.sliders["trim.cut.0.start"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.sliders["trim.cut.0.end"].exists)
+        // The second cut row can land below the visible part of the lazy list.
+        scrollTo(app.sliders["trim.cut.0.end"], in: app, column: Self.trimMargin)
 
         // The original → kept card sits at the top of the controls, under the map.
         let comparison = element("trim.preview", in: app)

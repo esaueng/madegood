@@ -163,7 +163,9 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
     /// Moves the anchor point well outside the 40 m circle (the map spans four radii),
     /// dragging at the side so the map itself doesn't pan.
     private func moveAnchorOutside(in app: XCUIApplication) {
-        let map = element("anchor.map", in: app)
+        // Match the map's identifier directly. XCTest's identifier subscript also
+        // reads candidate labels and values, which stalls on offscreen map elements.
+        let map = app.otherElements.matching(NSPredicate(format: "identifier == %@", "anchor.map")).firstMatch
         reach(map, in: app)
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.08)).tap()
     }

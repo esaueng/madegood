@@ -38,7 +38,9 @@ final class PhoneOffWaterTrimUITests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         XCTAssertFalse(app.sliders["trim.cut.0.start"].exists)
 
-        scrollTo(propose, in: app)
+        // Closing the preview removes the rows we scrolled down to. The preview
+        // button is above the list's current offset and may not be loaded.
+        scrollUpTo(propose, in: app)
         propose.tap()
         scrollTo(accept, in: app)
         accept.tap()
