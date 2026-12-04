@@ -50,8 +50,8 @@ export default function ZoneMap({
     return (
       <div className="flex h-80 items-center justify-center rounded-xl border p-6 text-center text-sm text-muted-foreground sm:h-96">
         <p role="status">
-          {MAP_UNAVAILABLE_MESSAGE} Privacy zones are placed on the map, so add them from a browser
-          that shows it. Your saved zones still apply.
+          {MAP_UNAVAILABLE_MESSAGE} Your saved zones still apply. To add one here, choose “Use my
+          location”, or open this page in a browser that shows maps.
         </p>
       </div>
     );

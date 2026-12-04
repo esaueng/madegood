@@ -8,4 +8,4 @@ export function isMapUnavailableError(error: unknown): boolean {
 }
 
 export const MAP_UNAVAILABLE_MESSAGE =
-  "This browser can't show the map. It needs WebGL 2, which is turned off or not supported here.";
+  "This browser couldn't draw the map. Maps need WebGL 2, which may be turned off, unsupported or unavailable right now.";
