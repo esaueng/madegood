@@ -170,6 +170,32 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 1e-6) -> Bool
         #expect(approx(resumed.snapshot.maxSpeed2s, 2))
     }
 
+    @Test func aVehicleStopDuringAManualPauseStartsNoWindow() {
+        // Re-check regression: the drive is confirmed at 78 s, the user pauses at 88.5 s,
+        // the car stops at 96 s and the user resumes at 96.5 s. The stopped fix is still
+        // paused, so no max-speed window may start before the resume: the best 2 s is
+        // 97–99 s (8 → 1 m/s, 4.5), not one reaching back into the pause.
+        let leg = TransportLeg { t in
+            switch t {
+            case ..<60: 2
+            case ..<90: min(12, 1 + (t - 60))
+            case ..<96: 12 - 2 * (t - 90)
+            case 96: 0.2
+            case 97: 8
+            case 98: 4.5
+            default: 1
+            }
+        }
+        let samples =
+            leg.fixes(0...99).filter { $0.t != 98 }.map(Sample.gps)
+            + [.event(SessionEvent(t: 88.5, type: .pause)), .event(SessionEvent(t: 96.5, type: .resume))]
+        let engine = run(samples, profile: .standard(for: .kayak))
+        let m = engine.snapshot
+        #expect(engine.transportIntervals.first?.upperBound == 96)
+        #expect(approx(m.maxSpeed2s, 4.5))
+        #expect(m.maxSpeed2sRange.map { $0.lowerBound >= 96.5 } == true)
+    }
+
     @Test func otherSportsHaveNoSpeedLimit() {
         let fixes = Self.landingAndDrive.fixes(0...399)
         for sport in [Sport.sailing, .windsurfing, .motorboating] {

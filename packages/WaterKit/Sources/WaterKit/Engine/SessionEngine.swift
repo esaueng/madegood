@@ -801,10 +801,11 @@ public struct SessionEngine: LiveAnalyzer {
         }
         closedTransportIntervals.append(since...fix.t)
         transportSince = nil
-        // Windows restart here, so none spans the vehicle leg.
+        // Windows restart here, so none spans the vehicle leg. While manually paused they
+        // restart at the first fix after the resume instead.
         recent = [fix]
         breakRun()
-        run = [fix]
+        if mode != .manuallyPaused { run = [fix] }
         if mode == .autoPaused, !profile.autoPause.enabled {
             mode = .moving
             generatedEvents.append(SessionEvent(t: fix.t, type: .resume, data: ["auto": true, "transport": true]))

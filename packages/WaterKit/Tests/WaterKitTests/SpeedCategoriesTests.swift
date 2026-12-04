@@ -432,6 +432,37 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
         #expect(close(replay.metrics.speedCategories?.alpha500?.speed, 488 / 50.0, 1e-9))
     }
 
+    @Test func alphaNeedsTheRunBeforeTheTurn() {
+        // Re-check regression: east at 10 m/s until 9 s, a GPS gap to 16 s, then 10 m/s
+        // north (courses at 16 and 17 s), round a 65 m square with no course, and west back
+        // to the 16 s position at 42 s. No span crosses the gap (docs/metrics.md "Speed"),
+        // so nothing before the turn at 16 s is left to start from: every metre would be on
+        // the run after it, and that is not an alpha.
+        let metresPerDegree = Geo.earthRadius * .pi / 180
+        func fix(_ t: Double, x: Double, y: Double, course: Double?) -> GPSFix {
+            GPSFix(
+                t: t, latitude: y / metresPerDegree, longitude: x / metresPerDegree, horizontalAccuracy: 5,
+                speed: 10, course: course)
+        }
+        let east: [GPSFix] = (0...9).map { fix(Double($0), x: 10 * Double($0) - 100, y: 0, course: 90) }
+        let square: [GPSFix] = (16...42).map { second in
+            let t = Double(second)
+            let along = 10 * (t - 16)
+            let (x, y): (Double, Double) =
+                switch along {
+                case ..<65: (0, along)
+                case ..<130: (along - 65, 65)
+                case ..<195: (65, 195 - along)
+                default: (260 - along, 0)
+                }
+            let course: Double? = t < 18 ? 0 : (t >= 36 ? 270 : nil)
+            return fix(t, x: x, y: y, course: course)
+        }
+        let replay = windsurfReplay(east + square)
+        #expect(replay.metrics.rejectedFixes == 0)
+        #expect(replay.metrics.speedCategories?.alpha500 == nil)
+    }
+
     @Test func alphaDoesNotSpanAPositionAnchor() {
         let route = fixes(0...60, speed: { _ in 10 }, position: { $0 <= 30 ? 10 * $0 : 600 - 10 * $0 })
         var tracker = SpeedCategoryTracker()

@@ -705,8 +705,10 @@ The 2 s, 10 s, 100 m, 500 m, nautical mile and hour may include turns.
 
 **Alpha 500.** A span qualifies when:
 
-- it starts on the steady part of one run (at or after its first steady stretch) and
-  ends at a fix in the next run, which began with a turn from it (not a stop or a gap);
+- it starts on the steady part of one run (at or after its first steady stretch, and
+  before the turn) and ends at a fix in the next run, which began with a turn from it
+  (not a stop or a gap). When no span reaches back past the turn, for instance after a
+  GPS gap there, there is no alpha;
 - that next run settled on a heading at least 120° from the one before, within 20 s of
   the turn (the gybe detector's longest turn). A full circle, or a turn that ends up
   running the same way, never qualifies;
