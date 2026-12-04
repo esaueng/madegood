@@ -116,7 +116,7 @@ import Testing
         // Every complete line of the readable part, on the monotonic clock; same as reading v1.
         let original = try RawSessionReader.read(folder: v1)
         let converted = try RawSessionReader.read(folder: v2)
-        #expect(converted.meta.version == RawFormat.version)
+        #expect(converted.meta.version == 3)
         #expect(converted.motion.count == original.motion.count)
         #expect(converted.motion.count >= 2000 && converted.motion.count < 3000)
         #expect(zip(converted.motion, original.motion).allSatisfy { abs($0.t - $1.t) < 1e-6 })
@@ -268,7 +268,9 @@ import Testing
     @Test func aSampleOnAnAnchorStaysInTheEarlierSegment() throws {
         let temp = try TempFolder()
         let folder = temp.url
-        try RawFormat.encodeMeta(Self.meta()).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        var meta = Self.meta()
+        meta.version = 3
+        try RawFormat.encodeMeta(meta).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
         // The wall clock was corrected +100 s at 10 s in; one sample rounds onto the anchor.
         try RawFormat.line(RawFormat.ClockAnchor(unix: Self.start + 110, mono: Self.start + 10))
             .write(to: folder.appendingPathComponent("clock.ndjson"))

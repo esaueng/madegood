@@ -155,6 +155,22 @@ async function sessionWithTrack(owner: SignIn, visibility?: string) {
 }
 
 describe("PUT /api/sessions/:id", () => {
+  it("keeps elapsed and moving stats for a session longer than a week", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    const durationS = 8 * 24 * 3600;
+    const movingS = durationS - 120;
+    const endedAt = new Date(Date.parse(START) + (durationS - 60) * 1000).toISOString();
+    const result = await putSession(
+      owner.accessToken,
+      id,
+      metadata({ durationS, movingS, endedAt }),
+    );
+    expect(result.ok).toBe(true);
+    const response = await getSession(owner.accessToken, id);
+    expect(await response.json()).toMatchObject({ durationS, movingS, endedAt });
+  });
+
   it("creates a session with the user's default visibility, then replaces it idempotently", async () => {
     const owner = await signIn();
     await api("/me", {
@@ -245,7 +261,6 @@ describe("PUT /api/sessions/:id", () => {
       metadata({ startedAt: "1990-01-01T00:00:00Z" }),
       metadata({ startedAt: new Date(Date.now() + 3 * 86400_000).toISOString() }),
       metadata({ endedAt: "2000-01-01T09:00:00Z" }),
-      metadata({ endedAt: "2000-01-09T10:00:00Z" }),
       metadata({ durationS: -1 }),
       metadata({ movingS: 4000 }),
       metadata({ distanceM: -5 }),

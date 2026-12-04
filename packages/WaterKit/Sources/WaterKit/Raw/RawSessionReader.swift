@@ -60,9 +60,9 @@ public enum RawSessionReader {
         }
     }
 
-    /// Reads a recording folder, version 1, 2 or 3. Pass `includeMotion: false` to skip the
+    /// Reads a recording folder, versions 1 through 4. Pass `includeMotion: false` to skip the
     /// 100 Hz motion stream (tens of MB per hour) when only GPS, heart rate and events are
-    /// needed. Every version comes out on the session's monotonic clock: version 1's device
+    /// needed. Version 4 keeps the session timeline monotonic. Version 1's device
     /// uptimes are converted with its start anchor, `mono = clock.unix + (uptime − clock.uptime)`.
     /// Version 3 differs from 2 only in the shape of motion lines, which `MotionLine` decodes.
     public static func read(folder: URL, includeMotion: Bool = true) throws -> RawSession {
@@ -70,58 +70,75 @@ public enum RawSessionReader {
         var issues: [RawReadIssue] = []
 
         // The monotonic clock of the recording, and its anchors (sorted, never empty).
-        let toMono: (Double) -> Double
         let anchors: [RawFormat.ClockAnchor]
         let monotonicStart: Double
         if let legacy = legacyClock {
-            toMono = { legacy.unix + ($0 - legacy.uptime) }
+            let toMono = { (uptime: Double) in legacy.unix + (uptime - legacy.uptime) }
             let lines: [RawFormat.V1.ClockAnchor] = try readStream(.clock, in: folder, issues: &issues)
             anchors = ([legacy] + lines).map { RawFormat.ClockAnchor(unix: $0.unix, mono: toMono($0.uptime)) }
                 .sorted { $0.mono < $1.mono }
             monotonicStart = legacy.unix
         } else {
-            toMono = { $0 }
             let lines: [RawFormat.ClockAnchor] = try readStream(.clock, in: folder, issues: &issues)
             anchors = ([RawFormat.ClockAnchor(unix: meta.startedAt, mono: meta.startedAt)] + lines)
                 .sorted { $0.mono < $1.mono }
             monotonicStart = meta.startedAt
         }
         let clock = SessionClock(startedAt: meta.startedAt, anchors: anchors)
+        func time(_ unix: Double, _ mono: Double?) -> Double {
+            guard meta.version >= 4, let mono else { return clock.fromUnix(unix) }
+            return mono - monotonicStart
+        }
 
         let gps = try (readStream(.gps, in: folder, issues: &issues) as [RawFormat.GPSLine]).map { line in
             GPSFix(
-                t: clock.fromUnix(line.ts), latitude: line.lat, longitude: line.lon, altitude: line.alt,
+                t: time(line.ts, line.mono), latitude: line.lat, longitude: line.lon, altitude: line.alt,
                 horizontalAccuracy: line.hacc, verticalAccuracy: line.vacc, speed: line.spd,
                 speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
         }
-        let motionLines: [RawFormat.MotionLine] =
-            includeMotion ? try readStream(.motion, in: folder, issues: &issues) : []
-        let motion = motionLines.map { l in
-            let mono = toMono(l.ts)
-            return MotionSample(
-                t: clock.fromMono(mono),
-                userAcceleration: Vector3(x: l.ax, y: l.ay, z: l.az),
-                gravity: Vector3(x: l.gx, y: l.gy, z: l.gz),
-                rotationRate: Vector3(x: l.rx, y: l.ry, z: l.rz),
-                attitude: Quaternion(x: l.qx, y: l.qy, z: l.qz, w: l.qw), monotonic: mono)
+        var motion: [MotionSample] = []
+        if includeMotion {
+            do {
+                issues += try forEachMotion(
+                    in: folder, legacyClock: legacyClock, inflateLimit: Gzip.defaultOutputLimit
+                ) { sample in
+                    motion.append(sample)
+                }
+            } catch let error as Error {
+                throw error
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                motion.removeAll()
+                let stream = RawFormat.Stream.motion
+                let gzipped = FileManager.default.fileExists(atPath: folder.appendingPathComponent(stream.gzippedFileName).path)
+                issues.append(.init(
+                    file: gzipped ? stream.gzippedFileName : stream.fileName, line: nil,
+                    kind: .unreadableFile(String(describing: error))))
+            }
+            for index in motion.indices {
+                let mono = motion[index].t
+                motion[index].t = meta.version >= 4 ? mono - monotonicStart : clock.fromMono(mono)
+            }
         }
         let hr = try (readStream(.hr, in: folder, issues: &issues) as [RawFormat.HRLine]).map {
-            HRSample(t: clock.fromUnix($0.ts), bpm: $0.bpm)
+            HRSample(t: time($0.ts, $0.mono), bpm: $0.bpm)
         }
         let heading = try (readStream(.heading, in: folder, issues: &issues) as [RawFormat.HeadingLine]).map {
-            HeadingSample(t: clock.fromUnix($0.ts), magnetic: $0.mag, trueHeading: $0.trueHeading, accuracy: $0.acc)
+            HeadingSample(t: time($0.ts, $0.mono), magnetic: $0.mag, trueHeading: $0.trueHeading, accuracy: $0.acc)
         }
         let eventLines: [RawFormat.EventLine] = try readStream(.events, in: folder, issues: &issues)
         let events = eventLines.map {
-            SessionEvent(t: clock.fromUnix($0.ts), type: EventType($0.type), data: $0.data)
+            SessionEvent(t: time($0.ts, $0.mono), type: EventType($0.type), data: $0.data)
         }
         let pauseLines = eventLines.filter { line in
             (line.type == EventType.pause.rawValue || line.type == EventType.resume.rawValue)
                 && line.data?["auto"] != .bool(true)
         }
         let pauseMonos = clock.monos(forUnixInRecordedOrder: pauseLines.map(\.ts))
-        let pauseEvents = zip(pauseLines, pauseMonos).map { line, mono in
-            SessionEvent(t: mono - monotonicStart, type: EventType(line.type), data: line.data)
+        let pauseEvents = zip(pauseLines, pauseMonos).map { line, inferred in
+            let mono = (meta.version >= 4 ? line.mono : nil) ?? inferred
+            return SessionEvent(t: mono - monotonicStart, type: EventType(line.type), data: line.data)
         }
 
         var session = RawSession(
@@ -134,7 +151,7 @@ public enum RawSessionReader {
             clockAnchors: anchors,
             issues: issues)
         session.monotonicStart = monotonicStart
-        session.pauseEventsOnMonotonicClock = pauseEvents
+        session.pauseEventsOnMonotonicClock = sortedByTime(pauseEvents, \.t)
         return session
     }
 
@@ -218,6 +235,103 @@ public enum RawSessionReader {
             return []
         }
         return NDJSON.decode(Line.self, from: data, file: fileName, issues: &issues)
+    }
+
+    static func forEachMotion(
+        in folder: URL, _ body: (MotionSample) throws -> Void
+    ) throws -> [RawReadIssue] {
+        let (_, legacyClock) = try readMetaAndLegacyClock(folder: folder)
+        return try forEachMotion(in: folder, legacyClock: legacyClock, inflateLimit: Int.max, body)
+    }
+
+    private static func forEachMotion(
+        in folder: URL, legacyClock: RawFormat.V1.ClockAnchor?, inflateLimit: Int,
+        _ body: (MotionSample) throws -> Void
+    ) throws -> [RawReadIssue] {
+        let stream = RawFormat.Stream.motion
+        let plain = folder.appendingPathComponent(stream.fileName)
+        let gzip = folder.appendingPathComponent(stream.gzippedFileName)
+        let fm = FileManager.default
+        let compressed = fm.fileExists(atPath: gzip.path)
+        let hasPlain = fm.fileExists(atPath: plain.path)
+        if compressed && hasPlain { throw Error.bothPlainAndGzipped(stream.rawValue) }
+        guard compressed || hasPlain else { return [] }
+
+        let url = compressed ? gzip : plain
+        let file = url.lastPathComponent
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let decoder = JSONDecoder()
+        // A motion row is 14 numbers. Cap the pending line and the diagnostic count
+        // so even a malformed input cannot make the streaming reader buffer the file.
+        let maximumLineBytes = 64 * 1024
+        var line = Data()
+        var overlong = false
+        var lineNumber = 0
+        var issues: [RawReadIssue] = []
+        func report(_ kind: RawReadIssue.Kind, line: Int?) {
+            if issues.count < 100 {
+                issues.append(.init(file: file, line: line, kind: kind))
+            }
+        }
+        func finishLine(atEOF: Bool) throws {
+            lineNumber += 1
+            defer {
+                line.removeAll(keepingCapacity: true)
+                overlong = false
+            }
+            if overlong {
+                report(.invalidLine("motion row exceeds the size limit"), line: lineNumber)
+                return
+            }
+            if line.last == 0x0D { line.removeLast() }
+            if line.allSatisfy({ $0 == 0x20 || $0 == 0x09 }) { return }
+            guard let sample = try? decoder.decode(RawFormat.MotionLine.self, from: line) else {
+                report(atEOF ? .truncatedLine : .invalidLine("invalid motion row"), line: lineNumber)
+                return
+            }
+            let mono = legacyClock.map { $0.unix + (sample.ts - $0.uptime) } ?? sample.ts
+            try body(MotionSample(
+                t: mono,
+                userAcceleration: Vector3(x: sample.ax, y: sample.ay, z: sample.az),
+                gravity: Vector3(x: sample.gx, y: sample.gy, z: sample.gz),
+                rotationRate: Vector3(x: sample.rx, y: sample.ry, z: sample.rz),
+                attitude: Quaternion(x: sample.qx, y: sample.qy, z: sample.qz, w: sample.qw),
+                monotonic: mono))
+        }
+        func consume(_ data: Data) throws {
+            var start = data.startIndex
+            while start < data.endIndex {
+                let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+                if end - start > maximumLineBytes - line.count { overlong = true }
+                if !overlong { line.append(data[start..<end]) }
+                guard end != data.endIndex else { break }
+                try finishLine(atEOF: false)
+                start = data.index(after: end)
+            }
+        }
+        func next() throws -> Data? {
+            try Task.checkCancellation()
+            return try handle.read(upToCount: 64 * 1024)
+        }
+
+        var first = try next()
+        guard let initial = first, !initial.isEmpty else { return [] }
+        if compressed {
+            let complete = try Gzip.inflateStream(reading: {
+                if let chunk = first {
+                    first = nil
+                    return chunk
+                }
+                return try next()
+            }, emit: consume, limit: inflateLimit)
+            if !complete { report(.truncatedFile, line: nil) }
+        } else {
+            try consume(initial)
+            while let chunk = try next(), !chunk.isEmpty { try consume(chunk) }
+        }
+        if !line.isEmpty || overlong { try finishLine(atEOF: true) }
+        return issues
     }
 
     private static func sortedByTime<T>(_ items: [T], _ time: (T) -> Double) -> [T] {

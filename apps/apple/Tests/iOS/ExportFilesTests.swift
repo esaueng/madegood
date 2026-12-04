@@ -92,9 +92,10 @@ final class ExportFilesTests: XCTestCase {
             try fm.contentsOfDirectory(atPath: staged.appendingPathComponent(current.lastPathComponent).path).sorted(),
             ["events.ndjson", "meta.json"])
         XCTAssertFalse(try allText(in: staged).contains("uptime"), "no device-uptime reading leaves the phone")
-        for name in [old.lastPathComponent, current.lastPathComponent] {
-            XCTAssertEqual(try RawSessionReader.readMeta(folder: staged.appendingPathComponent(name)).version, RawFormat.version)
-        }
+        let converted = staged.appendingPathComponent(old.lastPathComponent)
+        let copied = staged.appendingPathComponent(current.lastPathComponent)
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: converted).version, 3)
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: copied).version, RawFormat.version)
         let values = reported.values
         XCTAssertEqual(values.first, 0)
         XCTAssertEqual(values.last, 1)

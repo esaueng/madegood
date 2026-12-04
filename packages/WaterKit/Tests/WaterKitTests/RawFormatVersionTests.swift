@@ -75,7 +75,7 @@ import Testing
 
         #expect(try RawFormatConversion.convertToCurrent(folder: v1Folder, into: v2Folder))
         let v2 = try RawSessionReader.read(folder: v2Folder)
-        #expect(v2.meta.version == RawFormat.version)
+        #expect(v2.meta.version == 3)
         #expect(v2.issues.isEmpty)
 
         // Every stream lands at the same session times.
@@ -174,16 +174,16 @@ import Testing
 }
 
 extension RawFormatVersionTests {
-    /// The writer (used by the anonymizer) also produces version 2 with the same times.
-    @Test func writerOutputIsCurrentVersion() throws {
+    /// The writer keeps legacy timing when asked to write version 3.
+    @Test func writerCanKeepLegacyTiming() throws {
         let temp = try TempFolder()
         let v1Folder = temp.url.appendingPathComponent("v1")
         _ = try Self.writeV1(to: v1Folder)
         let v1 = try RawSessionReader.read(folder: v1Folder)
         let written = temp.url.appendingPathComponent("written")
-        try RawSessionWriter.write(v1, to: written, gzip: false)
+        try RawSessionWriter.write(v1, to: written, gzip: false, version: 3)
         let reread = try RawSessionReader.read(folder: written)
-        #expect(reread.meta.version == RawFormat.version)
+        #expect(reread.meta.version == 3)
         #expect(zip(reread.motion, v1.motion).allSatisfy { abs($0.t - $1.t) < 1e-6 })
         #expect(reread.clockAnchors == v1.clockAnchors)
     }

@@ -73,6 +73,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         static let messageTransfer = "messageTransfer"
         static let queuedAt = "queuedAt"
         static let files = "files"
+        static let expectedFiles = "expectedFiles"
         static let parts = "parts"
     }
 
@@ -847,6 +848,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 var metadata: [String: Any] = [
                     Key.sessionId: sessionId, Key.file: unit.file, Key.queuedAt: now.timeIntervalSince1970,
                 ]
+                if unit.file == RawFormat.metaFileName { metadata[Key.expectedFiles] = local }
                 if let part = unit.part {
                     do {
                         url = try TransferParts.slice(part, in: folder)
@@ -1110,7 +1112,8 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             let end = min(run.offset + Int64(size), run.unit.length)
             let chunk = MessageTransfer.Chunk(
                 sessionId: run.sessionId, file: run.unit.file, part: run.unit.part, length: run.unit.length,
-                crc: run.crc, offset: run.offset, data: run.data.subdata(in: Int(run.offset)..<Int(end)))
+                crc: run.crc, offset: run.offset, data: run.data.subdata(in: Int(run.offset)..<Int(end)),
+                expectedFiles: run.unit.file == RawFormat.metaFileName ? Self.recordingFiles(in: folder) : nil)
             fastPath.withLock { state in
                 state.run?.lastActivity = now
                 state.run?.messages += 1
@@ -1626,7 +1629,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             defer { Self.storageLock.unlock() }
             store(
                 file.fileURL, name: name, part: part, folder: folder, sessionId: sessionId, session: session,
-                time: time)
+                time: time, expectedFiles: file.metadata?[Key.expectedFiles] as? [String: Int64])
         }
 
         /// Stores a received file or part (`incoming`, which it moves away), then joins what is
@@ -1637,15 +1640,21 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         @discardableResult
         private func store(
             _ incoming: URL, name: String, part: TransferParts.Part?, folder: URL, sessionId: String,
-            session: WCSession, time: BackgroundTime, via: String? = nil, afterStoring: () -> Void = {}
+            session: WCSession, time: BackgroundTime, via: String? = nil, expectedFiles: [String: Int64]? = nil,
+            afterStoring: () -> Void = {}
         ) -> Bool {
             let fm = FileManager.default
             let destination = folder.appendingPathComponent(name)
+            let repeatedLegacyMeta = name == RawFormat.metaFileName && expectedFiles == nil
+                && RecordingStore.transferManifest(in: folder)?.isEmpty == true
             // Stage next to the destination (same volume) so replacing is atomic and an old
             // copy survives if anything fails.
             var staged: URL?
             do {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                if name == RawFormat.metaFileName {
+                    try RecordingStore.saveTransferManifest(expectedFiles, metaSize: Self.storedSize(at: incoming), in: folder)
+                }
                 if let part {
                     let label = "\(name) part \(part.index + 1)/\(part.count)"
                     // Stored parts show in the confirmation below; only the unusual is logged.
@@ -1677,8 +1686,12 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             afterStoring()
             // Joins every file whose parts are all here: the one just completed, or one whose
             // join was cut short (the app stopped) and that no further part would trigger.
-            joinCompleteFiles(in: folder, sessionId: sessionId) { time.hasTime }
-            acknowledge(folder: folder, sessionId: sessionId, file: name, session: session, via: via)
+            let joined = joinCompleteFiles(in: folder, sessionId: sessionId) { time.hasTime }
+            // A legacy sender retries when it receives an acknowledgement without meta.
+            // A duplicate that changes nothing needs no wake-up.
+            if !repeatedLegacyMeta || !joined.isEmpty {
+                acknowledge(folder: folder, sessionId: sessionId, file: name, session: session, via: via)
+            }
             return true
         }
 
@@ -1728,9 +1741,13 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             // Stored already (by a file, or a reply that was lost): nothing more to take. The
             // acknowledgement goes again: the watch asks again when the earlier one was lost
             // (the app quit before sending it), and only an acknowledgement lets it finish.
-            if Self.holds(chunk, in: folder) {
+            if Self.holds(chunk, in: folder),
+                chunk.file != RawFormat.metaFileName || RecordingStore.hasTransferManifest(chunk.expectedFiles, in: folder)
+            {
                 MessageTransfer.removeStaging(of: chunk, in: folder)
-                acknowledge(folder: folder, sessionId: sessionId, file: chunk.file, session: session, via: "again")
+                if chunk.file != RawFormat.metaFileName || RecordingStore.transferManifest(in: folder)?.isEmpty != true {
+                    acknowledge(folder: folder, sessionId: sessionId, file: chunk.file, session: session, via: "again")
+                }
                 reply(.init(have: chunk.length, done: true))
                 return
             }
@@ -1763,7 +1780,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             BackgroundTime.run("Storing a recording from Apple Watch") { time in
                 let stored = store(
                     unit, name: chunk.file, part: chunk.part, folder: folder, sessionId: sessionId, session: session,
-                    time: time, via: "by message"
+                    time: time, via: "by message", expectedFiles: chunk.expectedFiles
                 ) { reply(.init(have: chunk.length, done: true)) }
                 if !stored {
                     let have = TransferParts.size(of: unit) ?? 0
@@ -1831,11 +1848,17 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         private func acknowledge(
             folder: URL, sessionId: String, file: String, session: WCSession, via: String? = nil
         ) {
-            guard let stored = Self.recordingFiles(in: folder) else {
+            guard var stored = Self.recordingFiles(in: folder) else {
                 log.add("Could not list the recording after storing \(file); not confirmed", sessionId: sessionId)
                 return
             }
             let parts = TransferParts.held(in: folder)
+            if let manifest = RecordingStore.transferManifest(in: folder),
+                !Self.isDelivered(local: manifest, phone: stored)
+            {
+                // The watch may delete only after all the files in its manifest are on disk.
+                stored.removeValue(forKey: RawFormat.metaFileName)
+            }
             session.transferUserInfo([
                 Key.stored: true, Key.sessionId: sessionId, Key.file: file, Key.files: stored, Key.parts: parts,
                 // The watch deletes a recording only if this build reads its version.

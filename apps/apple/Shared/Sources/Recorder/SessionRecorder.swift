@@ -84,7 +84,7 @@ final class SessionRecorder {
     private var startupInterruption: (message: String, source: WorkoutSource, generation: Int)?
     private var clockObserver: (any NSObjectProtocol)?
     /// The recording's monotonic clock; its uptime reading stays in memory.
-    private var monotonicClock: RawFormat.MonotonicClock?
+    private var monotonicClock: RecorderClock?
     private var engine: SessionEngine?
     private var liveStrokes: LiveStrokes?
     private var liveSport: Sport?
@@ -206,6 +206,7 @@ final class SessionRecorder {
 
         let sessionId = UUID()
         let startedAt = Date()
+        let recorderClock = RecorderClock(startedAt: startedAt, uptime: ProcessInfo.processInfo.systemUptime)
         let folder = RecordingStore.folder(for: sessionId)
         // Before the folder exists, so the watch never sends or deletes it while recording.
         RecordingTransfer.shared.markActive(folder, true)
@@ -222,9 +223,8 @@ final class SessionRecorder {
 
         // The session's monotonic clock (raw format 2): boot-time readings become absolute
         // times from here on, and only those are written (docs/formats.md, "Clocks").
-        let clock = RawFormat.MonotonicClock(
-            startUnix: startedAt.timeIntervalSince1970, startUptime: ProcessInfo.processInfo.systemUptime)
-        monotonicClock = clock
+        let clock = recorderClock.base
+        monotonicClock = recorderClock
         // A watch writes a version its phone reads (docs/formats.md, "Which version a device
         // writes"); every file of the recording uses the same one.
         let version = RecordingTransfer.recordingVersion()
@@ -262,7 +262,7 @@ final class SessionRecorder {
         if WorkoutSource.isAvailable, !demo, let hrWriter = writers[.hr] {
             let workout = preparedWorkout ?? makeWorkout()
             do {
-                try await workout.start(sport: sport, at: startedAt, writer: hrWriter) { [weak self] line in
+                try await workout.start(sport: sport, at: startedAt, writer: hrWriter, clock: recorderClock) { [weak self] line in
                     Task { @MainActor in self?.ingestHeartRate(line, session: sessionId) }
                 }
                 if let interruption = startupInterruption,
@@ -300,7 +300,7 @@ final class SessionRecorder {
             startDemoFeed(session: sessionId, sport: sport, startMono: clock.startUnix)
         } else if let writer = writers[.gps] {
             let location = LocationSource(
-                writer: writer,
+                writer: writer, clock: recorderClock,
                 onFix: { [weak self] line in
                     Task { @MainActor in self?.ingestFix(line, session: sessionId) }
                 },
@@ -317,18 +317,18 @@ final class SessionRecorder {
             self.motion = motion
         }
         if !demo, let writer = writers[.heading] {
-            let heading = HeadingSource(writer: writer)
+            let heading = HeadingSource(writer: writer, clock: recorderClock)
             heading.start()
             self.heading = heading
         }
 
-        writers[.events]?.append(RawFormat.EventLine(ts: clock.startUnix, type: .start))
+        writers[.events]?.append(RawFormat.EventLine(ts: clock.startUnix, mono: clock.startUnix, type: .start))
         if sport == .sailing {
             // The start line in use, pinged during the countdown (docs/formats.md, events).
             for ping in StartLineController.shared.pingsToRecord {
                 writers[.events]?.append(
                     RawFormat.EventLine(
-                        ts: clock.startUnix, type: .linePing, data: ping.eventData(age: clock.startUnix - ping.time)))
+                        ts: clock.startUnix, mono: clock.startUnix, type: .linePing, data: ping.eventData(age: clock.startUnix - ping.time)))
             }
         }
         startLoops()
@@ -420,8 +420,8 @@ final class SessionRecorder {
     // MARK: During
 
     func mark() {
-        guard isRecording else { return }
-        writers[.events]?.append(RawFormat.EventLine(ts: Date().timeIntervalSince1970, type: .mark))
+        guard isRecording, let now = monotonicClock?.readNow() else { return }
+        writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .mark))
         counts.marks += 1
     }
 
@@ -431,8 +431,7 @@ final class SessionRecorder {
     /// `mob` event with the marked position and how old it was, or without a position
     /// when the press is still waiting for the first fix.
     func recordManOverboard(_ result: ManOverboard.MarkResult) {
-        guard isRecording else { return }
-        let now = Date()
+        guard isRecording, let now = monotonicClock?.readNow() else { return }
         var data: [String: JSONValue]?
         if case .marked(let mark) = result {
             data = [
@@ -440,8 +439,8 @@ final class SessionRecorder {
                 "positionAge": .number((mark.positionAge * 10).rounded() / 10),
             ]
         }
-        writers[.events]?.append(RawFormat.EventLine(ts: now.timeIntervalSince1970, type: .mob, data: data))
-        ingest(.event(SessionEvent(t: now.timeIntervalSince1970 - startUnix, type: .mob, data: data)))
+        writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .mob, data: data))
+        ingest(.event(SessionEvent(t: now.mono - startUnix, type: .mob, data: data)))
     }
 
     func pause() { userEvent(.pause) }
@@ -456,10 +455,9 @@ final class SessionRecorder {
     }
 
     private func userEvent(_ type: EventType) {
-        guard isRecording else { return }
-        let now = Date().timeIntervalSince1970
-        writers[.events]?.append(RawFormat.EventLine(ts: now, type: type))
-        ingest(.event(SessionEvent(t: now - startUnix, type: type)))
+        guard isRecording, let now = monotonicClock?.readNow() else { return }
+        writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: type))
+        ingest(.event(SessionEvent(t: now.mono - startUnix, type: type)))
         if type == .pause || type == .resume { liveStrokes?.userEvent(type) }
     }
 
@@ -471,7 +469,7 @@ final class SessionRecorder {
     private func ingestFix(_ line: RawFormat.GPSLine, session: UUID) {
         guard session == liveSession, let before = engine?.snapshot.acceptedFixes else { return }
         let fix = GPSFix(
-            t: line.ts - startUnix, latitude: line.lat, longitude: line.lon, altitude: line.alt,
+            t: (line.mono ?? line.ts) - startUnix, latitude: line.lat, longitude: line.lon, altitude: line.alt,
             horizontalAccuracy: line.hacc, verticalAccuracy: line.vacc, speed: line.spd,
             speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
         ingest(.gps(fix))
@@ -493,7 +491,7 @@ final class SessionRecorder {
 
     private func ingestHeartRate(_ line: RawFormat.HRLine, session: UUID) {
         guard session == liveSession else { return }
-        ingest(.hr(HRSample(t: line.ts - startUnix, bpm: line.bpm)))
+        ingest(.hr(HRSample(t: (line.mono ?? line.ts) - startUnix, bpm: line.bpm)))
     }
 
     /// Feeds the engine, stores any events it generated, and publishes the new metrics.
@@ -507,7 +505,9 @@ final class SessionRecorder {
         else { return }
         for event in generated.dropFirst(writtenGeneratedEvents) {
             writers[.events]?.append(
-                RawFormat.EventLine(ts: startUnix + event.t, type: event.type, data: event.data))
+                RawFormat.EventLine(
+                    ts: (monotonicClock?.readNow()).map { $0.unix + (startUnix + event.t - $0.mono) } ?? startUnix + event.t,
+                    mono: startUnix + event.t, type: event.type, data: event.data))
         }
         writtenGeneratedEvents = generated.count
         metrics = snapshot
@@ -527,8 +527,8 @@ final class SessionRecorder {
     /// Moves the engine's clock to now, so elapsed time and a stale speed update even when
     /// no sensor is reporting.
     private func tick() {
-        guard isRecording, engine != nil else { return }
-        let now = Date().timeIntervalSince1970 - startUnix
+        guard isRecording, engine != nil, let clock = monotonicClock else { return }
+        let now = clock.readNow().mono - startUnix
         metrics = engine.update { engine in
             engine.advance(to: now)
             return engine.snapshot
@@ -572,13 +572,17 @@ final class SessionRecorder {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard let self, self.isRecording else { return }
-                    let now = Date().timeIntervalSince1970
-                    let fix = DemoFeed.fix(at: now, startUnix: self.startUnix, sport: sport)
-                    let hr = DemoFeed.heartRate(at: now, startUnix: self.startUnix)
+                    guard let now = self.monotonicClock?.readNow() else { return }
+                    var fix = DemoFeed.fix(at: now.mono, startUnix: self.startUnix, sport: sport)
+                    var hr = DemoFeed.heartRate(at: now.mono, startUnix: self.startUnix)
+                    fix.ts = now.unix
+                    fix.mono = now.mono
+                    hr.ts = now.unix
+                    hr.mono = now.mono
                     self.writers[.gps]?.append(fix)
                     self.writers[.hr]?.append(hr)
                     if sport.isPaddling {
-                        let elapsed = now - self.startUnix
+                        let elapsed = now.mono - self.startUnix
                         for line in DemoFeed.motion(sport: sport, from: motionUntil, to: elapsed, startMono: startMono) {
                             self.writers[.motion]?.append(line)
                             self.liveStrokes?.ingest(line)
@@ -619,11 +623,7 @@ final class SessionRecorder {
 
     private func writeClockAnchor() {
         guard let monotonicClock else { return }
-        let unix = Date().timeIntervalSince1970
-        let uptime = ProcessInfo.processInfo.systemUptime
-        writers[.clock]?.append(monotonicClock.anchor(unix: unix, uptime: uptime))
-        // The same anchor places live strokes on the engine's wall-time clock.
-        liveStrokes?.anchor(mono: monotonicClock.absolute(uptime: uptime), wall: unix)
+        writers[.clock]?.append(monotonicClock.readNow())
     }
 
     private func flushAll() {
@@ -646,16 +646,16 @@ final class SessionRecorder {
     // MARK: Stop
 
     func stop() async {
-        guard isRecording else { return }
+        guard isRecording, let stopped = monotonicClock?.readNow() else { return }
         let stoppingSport: Sport? = if case .recording(_, _, let sport) = state { sport } else { nil }
         state = .stopping
-        let endedAt = Date()
+        let endedAt = Date(timeIntervalSince1970: stopped.unix)
 
         for loop in loops { loop.cancel() }
         loops = []
         if let clockObserver { NotificationCenter.default.removeObserver(clockObserver) }
         clockObserver = nil
-        location?.stop()
+        let stoppedLocation = location?.stop()
         ManOverboard.shared.setRecorderLocationIssue(nil)
         motion?.stop()
         heading?.stop()
@@ -668,18 +668,19 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        ingest(.event(SessionEvent(t: endedAt.timeIntervalSince1970 - startUnix, type: .stop)))
+        await stoppedLocation?.value
+        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         // Samples already in flight at `motion.stop()` reach the detector before its last bin
         // closes, as they reach the saved recording session detail reads.
         await motion?.drain()
         liveStrokes?.finish()
         updateStrokes()
-        writers[.events]?.append(RawFormat.EventLine(ts: endedAt.timeIntervalSince1970, type: .stop))
+        writers[.events]?.append(RawFormat.EventLine(ts: stopped.unix, mono: stopped.mono, type: .stop))
         #if os(iOS)
             if let liveSport { liveActivity.end(metrics, sport: liveSport) }
         #endif
         liveSport = nil
-        writeClockAnchor()
+        writers[.clock]?.append(stopped)
         refreshCounts()
         let writers = Array(writers.values)
         let savedEverything = await Task.detached(priority: .userInitiated) {
@@ -691,7 +692,8 @@ final class SessionRecorder {
         // endedAt marks a clean, complete recording. If data is missing, leave it out so
         // readers treat the recording as interrupted.
         if savedEverything {
-            meta?.endedAt = endedAt.timeIntervalSince1970
+            meta?.endedAt = stopped.unix
+            if let version = meta?.version, version >= 4 { meta?.endedMono = stopped.mono }
             writeMeta()
         } else {
             lastError = "Some data could not be saved or was dropped. The recording is marked as incomplete."
@@ -718,6 +720,7 @@ final class SessionRecorder {
         engine = nil
         liveStrokes = nil
         liveSession = nil
+        monotonicClock = nil
         distanceAlertTracker = nil
         distanceAlert = nil
         meta = nil

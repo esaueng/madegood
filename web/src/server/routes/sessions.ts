@@ -52,7 +52,6 @@ const optionalSecurity: Record<string, string[]>[] = [{ bearerAuth: [] }, {}];
 const VISIBILITIES = ["private", "unlisted", "public"] as const;
 
 /** Longest session the API accepts: 7 days. Multi-day passages are Voyages (Phase 5). */
-const MAX_DURATION_S = 7 * 24 * 3600;
 /** Fastest plausible speed: WaterKit's GPS filter rejects Doppler speeds above 50 m/s. */
 const MAX_SPEED_MPS = 50;
 const MAX_DISTANCE_M = 10_000_000;
@@ -107,7 +106,7 @@ const SessionParams = z.object({
 });
 
 const isoTime = z.iso.datetime({ offset: true }).openapi({ format: "date-time" });
-const seconds = z.number().min(0).max(MAX_DURATION_S);
+const seconds = z.number().nonnegative();
 const speed = z.number().min(0).max(MAX_SPEED_MPS);
 
 const PutSessionRequest = z
@@ -139,11 +138,11 @@ const PutSessionRequest = z
     }
     if (body.endedAt != null) {
       const ended = Date.parse(body.endedAt);
-      if (ended < started || ended - started > MAX_DURATION_S * 1000) {
+      if (ended < started) {
         ctx.addIssue({
           code: "custom",
           path: ["endedAt"],
-          message: "must be after startedAt, within 7 days",
+          message: "must be at or after startedAt",
         });
       }
     }

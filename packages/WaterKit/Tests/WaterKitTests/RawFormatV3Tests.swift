@@ -60,7 +60,7 @@ import Testing
         let v2Folder = temp.url.appendingPathComponent("v2")
         let v3Folder = temp.url.appendingPathComponent("v3")
         try RawSessionWriter.write(session, to: v2Folder, version: 2)
-        try RawSessionWriter.write(session, to: v3Folder)
+        try RawSessionWriter.write(session, to: v3Folder, version: 3)
 
         let v2 = try RawSessionReader.read(folder: v2Folder)
         let v3 = try RawSessionReader.read(folder: v3Folder)
@@ -166,20 +166,20 @@ import Testing
 
     /// Only the writable versions may be written: version 1 stored device uptime.
     @Test func writableVersions() {
-        #expect(RawFormat.writableVersions == [2, 3])
+        #expect(RawFormat.writableVersions == [2, 3, 4])
         #expect(RawFormat.writableVersions.isSubset(of: RawFormat.readableVersions))
         #expect(RawFormat.writableVersions.contains(RawFormat.version))
     }
 }
 
 extension FixtureCheckTests {
-    /// Anonymized fixtures are written as version 3; their motion lines must be arrays of
+    /// Anonymized fixtures are written as version 4; their motion lines must be arrays of
     /// exactly 14 numbers, so nothing can hide in an extra value.
     @Test func version3MotionMustBeArraysOfFourteenNumbers() throws {
         let temp = try TempFolder()
         defer { withExtendedLifetime(temp) {} }
         let folder = try Self.anonymizedFolder(in: temp)
-        #expect(try RawSessionReader.readMeta(folder: folder).version == 3)
+        #expect(try RawSessionReader.readMeta(folder: folder).version == 4)
         let motion = folder.appendingPathComponent("motion.ndjson")
         #expect(try String(contentsOf: motion, encoding: .utf8).hasPrefix("["))
         #expect(FixtureCheck.problems(inFolder: folder) == [])

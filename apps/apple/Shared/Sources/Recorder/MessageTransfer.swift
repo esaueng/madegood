@@ -154,6 +154,7 @@ enum MessageTransfer {
         var crc: UInt32
         var offset: Int64
         var data: Data
+        var expectedFiles: [String: Int64]? = nil
     }
 
     enum FrameError: Error, Equatable, CustomStringConvertible {
@@ -185,6 +186,7 @@ enum MessageTransfer {
         static let have = "have"
         static let done = "done"
         static let error = "error"
+        static let expectedFiles = "expectedFiles"
     }
 
     /// `MGT1`, the header's length (4 bytes, big-endian), the header (a binary property list
@@ -194,6 +196,7 @@ enum MessageTransfer {
             Key.sessionId: chunk.sessionId, Key.file: chunk.file, Key.length: chunk.length,
             Key.crc: Int64(chunk.crc), Key.offset: chunk.offset,
         ]
+        if let expectedFiles = chunk.expectedFiles { header[Key.expectedFiles] = expectedFiles }
         if let part = chunk.part { header.merge(TransferParts.metadata(for: part)) { $1 } }
         let encoded =
             (try? PropertyListSerialization.data(fromPropertyList: header, format: .binary, options: 0)) ?? Data()
@@ -240,7 +243,7 @@ enum MessageTransfer {
         if part == nil, length > TransferParts.partSize { throw FrameError.invalid("whole file of \(length) bytes") }
         return Chunk(
             sessionId: sessionId, file: file, part: part, length: length, crc: UInt32(crc), offset: offset,
-            data: payload)
+            data: payload, expectedFiles: header[Key.expectedFiles] as? [String: Int64])
     }
 
     /// The phone's reply to a chunk: how many bytes of the unit it holds, whether it has

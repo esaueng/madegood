@@ -47,8 +47,8 @@ final class LastSessionAfterDeleteTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         folderNames.insert(folder.lastPathComponent)
         try Data(count: 10).write(to: folder.appendingPathComponent("gps.ndjson.gz"))
-        return SessionLibrary.Item(
-            entry: RecordingStore.Entry(folder: folder, meta: meta, revision: RawSessionReader.revision(of: folder)))
+        try RawFormat.encodeMeta(meta).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        return SessionLibrary.Item(entry: RecordingStore.entry(in: folder))
     }
 
     /// Saved the way the recorder saves it: when the recording finishes.
@@ -80,6 +80,23 @@ final class LastSessionAfterDeleteTests: XCTestCase {
         try SessionLibrary().delete(watch)
 
         XCTAssertEqual(SettingsStore.shared.lastSessions[.sailing]?.distance, 20)
+    }
+
+    func testStaleReceivingRowCannotDeleteAfterManifestOnlyCompletion() throws {
+        let recorded = try recording(.kayak, startedAt: 0)
+        let folder = recorded.entry.folder
+        let files = try XCTUnwrap(RecordingTransfer.recordingFiles(in: folder))
+        try RecordingStore.saveTransferManifest(nil, metaSize: files[RawFormat.metaFileName], in: folder)
+        let receiving = SessionLibrary.Item(entry: RecordingStore.entry(in: folder))
+        XCTAssertNil(receiving.entry.meta)
+        try RecordingStore.saveTransferManifest(files, metaSize: files[RawFormat.metaFileName], in: folder)
+        XCTAssertEqual(receiving.entry.revision, RecordingStore.entry(in: folder).revision)
+        XCTAssertThrowsError(try SessionLibrary().delete(receiving)) { error in
+            guard case SessionLibrary.EditError.recordingChanged = error else {
+                return XCTFail("Unexpected error: \(error)")
+            }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
     }
 
     /// Re-check of this fix: a watch outing ends at 12:00 and the iPhone's next one is saved at

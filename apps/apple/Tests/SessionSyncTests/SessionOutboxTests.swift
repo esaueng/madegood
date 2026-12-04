@@ -868,6 +868,29 @@ struct SessionOutboxTests {
         #expect(rig.transport.uploaded.suffix(2) == [rebuiltBytes, thirdBytes])
     }
 
+    @Test func longSnapshotKeepsDurationsAndHeadlineStatsWhenLapsExceedTheMetadataLimit() {
+        let start = Date(timeIntervalSince1970: 946_684_800)
+        let elapsed = 8.0 * 24 * 3600
+        var track = Track(sessionId: UUID(), sport: .kayak, startedAt: start)
+        track.summary = .object([
+            "elapsed": .number(elapsed), "movingTime": .number(elapsed - 120),
+            "hrMean": .number(131), "maxSpeed10s": .number(2.2),
+            "laps": .array(Array(repeating: .object(["distanceM": .number(1000)]), count: 5_000)),
+        ])
+        let utcEnd = start.addingTimeInterval(elapsed - 60)
+        let snapshot = SessionUploadSnapshot(track: track, endedAt: utcEnd, elapsed: elapsed)
+        #expect(snapshot.endedAt == utcEnd)
+        #expect(snapshot.durationS == elapsed)
+        #expect(snapshot.movingS == elapsed - 120)
+        guard case .object(let summary) = snapshot.summary else {
+            Issue.record("missing headline summary")
+            return
+        }
+        #expect(summary["laps"] == nil)
+        #expect(summary["hrMean"] == .number(131))
+        #expect(summary["maxSpeed10s"] == .number(2.2))
+    }
+
     @Test func snapshotKeepsValuesWithinTheAPILimits() {
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         var track = Track(sessionId: UUID(), sport: .windsurfing, startedAt: start)

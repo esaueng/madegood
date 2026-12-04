@@ -220,7 +220,7 @@ final class SessionLibrary {
         // recording acknowledged as complete) between this check and the move.
         do {
             try RecordingTransfer.storageLock.withLock {
-                guard RawSessionReader.revision(of: item.entry.folder) == item.entry.revision else {
+                guard RecordingStore.entry(in: item.entry.folder) == item.entry else {
                     throw EditError.recordingChanged
                 }
                 try RecentlyDeleted.shared.moveIn(item.entry.folder)

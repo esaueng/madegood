@@ -44,7 +44,8 @@ public struct Anonymizer: Sendable {
         let reference = Self.reference(for: session.gps)
         var meta = session.meta
         meta.sessionId = sessionId
-        meta.endedAt = meta.endedAt.map { Self.fakeStart + ($0 - meta.startedAt) }
+        meta.endedAt = meta.elapsed.map { Self.fakeStart + $0 }
+        meta.endedMono = nil
         meta.startedAt = Self.fakeStart
         meta.version = RawFormat.version
 

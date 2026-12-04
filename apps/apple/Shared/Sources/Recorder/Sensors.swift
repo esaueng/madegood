@@ -12,6 +12,7 @@ import WaterKit
 /// 1 Hz location via `CLLocationUpdate.liveUpdates(.fitness)`.
 final class LocationSource: Sendable {
     private let writer: RawStreamWriter
+    private let clock: RecorderClock
     private let onFix: @Sendable (RawFormat.GPSLine) -> Void
     private let onIssue: @Sendable (ManOverboard.LocationIssue?) -> Void
     private let task = Mutex<Task<Void, Never>?>(nil)
@@ -20,16 +21,18 @@ final class LocationSource: Sendable {
     /// `onIssue` receives Core Location's diagnostics (denied, restricted, approximate,
     /// unavailable, or nil when fine) whenever they change.
     init(
-        writer: RawStreamWriter, onFix: @escaping @Sendable (RawFormat.GPSLine) -> Void = { _ in },
+        writer: RawStreamWriter, clock: RecorderClock, onFix: @escaping @Sendable (RawFormat.GPSLine) -> Void = { _ in },
         onIssue: @escaping @Sendable (ManOverboard.LocationIssue?) -> Void = { _ in }
     ) {
         self.writer = writer
+        self.clock = clock
         self.onFix = onFix
         self.onIssue = onIssue
     }
 
     func start() {
         let writer = writer
+        let clock = clock
         let onFix = onFix
         let onIssue = onIssue
         let newTask = Task.detached(priority: .userInitiated) {
@@ -42,7 +45,8 @@ final class LocationSource: Sendable {
                         lastIssue = issue
                         onIssue(issue)
                     }
-                    guard let location = update.location, let line = Self.line(for: location) else { continue }
+                    guard let location = update.location, var line = Self.line(for: location) else { continue }
+                    line.mono = clock.sampleTime(unix: line.ts)
                     writer.append(line)
                     onFix(line)
                 }
@@ -54,10 +58,13 @@ final class LocationSource: Sendable {
         task.withLock { $0 = newTask }
     }
 
-    func stop() {
+    @discardableResult
+    func stop() -> Task<Void, Never>? {
         task.withLock { task in
-            task?.cancel()
+            let stopped = task
+            stopped?.cancel()
             task = nil
+            return stopped
         }
     }
 
@@ -162,10 +169,12 @@ final class MotionSource {
 final class HeadingSource: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let writer: RawStreamWriter
+    nonisolated private let clock: RecorderClock
     private let throttle = Mutex(RawFormat.HeadingThrottle())
 
-    init(writer: RawStreamWriter) {
+    init(writer: RawStreamWriter, clock: RecorderClock) {
         self.writer = writer
+        self.clock = clock
         super.init()
         manager.delegate = self
         manager.headingFilter = kCLHeadingFilterNone
@@ -185,10 +194,11 @@ final class HeadingSource: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
         guard heading.headingAccuracy >= 0 else { return }
         let ts = heading.timestamp.timeIntervalSince1970
-        guard throttle.withLock({ $0.admit(ts) }) else { return }
+        let mono = clock.sampleTime(unix: ts)
+        guard throttle.withLock({ $0.admit(mono) }) else { return }
         writer.append(
             RawFormat.HeadingLine(
-                ts: ts,
+                ts: ts, mono: mono,
                 mag: heading.magneticHeading,
                 trueHeading: heading.trueHeading >= 0 ? heading.trueHeading : nil,
                 acc: heading.headingAccuracy))
@@ -196,5 +206,44 @@ final class HeadingSource: NSObject, CLLocationManagerDelegate {
 
     nonisolated func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
         false
+    }
+}
+
+/// The paired clock readings shared by sensor callbacks and recording events.
+final class RecorderClock: Sendable {
+    private struct State {
+        var last: RawFormat.ClockAnchor
+        var steps: [(before: RawFormat.ClockAnchor, after: RawFormat.ClockAnchor)] = []
+    }
+
+    let base: RawFormat.MonotonicClock
+    private let state: Mutex<State>
+
+    init(startedAt: Date, uptime: Double) {
+        let unix = startedAt.timeIntervalSince1970
+        base = .init(startUnix: unix, startUptime: uptime)
+        state = Mutex(State(last: .init(unix: unix, mono: unix)))
+    }
+
+    func readNow() -> RawFormat.ClockAnchor {
+        state.withLock { observe(&$0) }
+    }
+
+    func sampleTime(unix: Double) -> Double {
+        state.withLock { state in
+            let receipt = observe(&state)
+            return base.sampleTime(unix: unix, receivedAt: receipt, steps: state.steps)
+        }
+    }
+
+    private func observe(_ state: inout State) -> RawFormat.ClockAnchor {
+        let now = base.anchor(unix: Date().timeIntervalSince1970, uptime: ProcessInfo.processInfo.systemUptime)
+        // Offsets normally vary by only the time between reading Date and uptime.
+        // Remember the readings bracketing a step, including one first seen by a sensor.
+        if abs((now.unix - state.last.unix) - (now.mono - state.last.mono)) > 0.5 {
+            state.steps.append((before: state.last, after: now))
+        }
+        state.last = now
+        return now
     }
 }
