@@ -38,6 +38,30 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
     }
 
+    /// Regression check from the design review: the countdown's Cancel, Sync and Start are
+    /// tapped with wet fingers at the gun, so each is at least 44 pt tall, on screen, and
+    /// below the ring.
+    func testCountdownButtonsAreFullSizeTargets() {
+        let app = launchDemoApp(extraArguments: ["-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240"])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        let time = element("countdown.time", in: app)
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        attachScreenshot("countdown buttons")
+        let screen = app.windows.firstMatch.frame
+        for id in ["countdown.cancel", "countdown.sync", "countdown.startNow"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "\(id) missing")
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, "\(id) is \(button.frame)")
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44, "\(id) is \(button.frame)")
+            XCTAssertTrue(screen.contains(button.frame), "\(id) \(button.frame) off screen \(screen)")
+            XCTAssertGreaterThan(button.frame.minY, time.frame.maxY, "\(id) overlaps the time")
+        }
+        app.buttons["countdown.cancel"].tap()
+        XCTAssertTrue(sailing.waitForExistence(timeout: 10))
+    }
+
     /// The countdown runs out by itself and recording starts.
     func testCountdownStartsRecording() {
         let app = launchDemoApp(extraArguments: [
