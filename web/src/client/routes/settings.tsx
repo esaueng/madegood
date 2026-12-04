@@ -23,8 +23,9 @@ import {
 } from "@/lib/api";
 import { meQueryKey, useDeleteAccount, useMe } from "@/lib/auth";
 import { formatDate, sessionTitle } from "@/lib/format";
+import { privacyZonesIntro } from "@/lib/privacy-zones-copy";
 import { profileSettingsChanges } from "@/lib/profile-settings";
-import { useSharingAvailable } from "@/lib/site-config";
+import { useSharingAvailable, useSiteConfig } from "@/lib/site-config";
 
 const ZoneMap = lazy(() => import("@/components/zone-map"));
 
@@ -76,6 +77,7 @@ function Settings() {
   const { data: me, isPending, isFetching, isError } = useMe({ staleTime: 0 });
   const save = useSaveSettings(me?.id);
   const sharing = useSharingAvailable();
+  const siteConfig = useSiteConfig();
   const [deleted, setDeleted] = useState(false);
   if (deleted) {
     return (
@@ -111,7 +113,7 @@ function Settings() {
           Heart Rate Zones. These settings apply to all sports and sync to your Apple Watch.
         </p>
       </section>
-      <Zones sharing={sharing} />
+      <Zones sharingSetting={siteConfig.data?.sharing} />
       <ExportData />
       <DeleteAccount me={me} onDeleted={() => setDeleted(true)} />
     </div>
@@ -419,7 +421,7 @@ function Preferences({ me, save, sharing }: { me: Me; save: SettingsSave; sharin
 
 const RADII = [100, 200, 500, 1000, 2000, 5000];
 
-function Zones({ sharing }: { sharing: boolean }) {
+function Zones({ sharingSetting }: { sharingSetting: boolean | undefined }) {
   const queryClient = useQueryClient();
   const zones = useQuery({ queryKey: ["me", "zones"], queryFn: fetchZones });
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -441,10 +443,7 @@ function Zones({ sharing }: { sharing: boolean }) {
       <div>
         <h2 className="text-lg font-semibold">Privacy zones</h2>
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-          {sharing
-            ? "Hide the parts of your tracks near home or your usual launch spots. Anyone else who opens a shared or public session sees the track with these areas cut out. You always see your whole track."
-            : "Mark places you want kept private, such as home or your usual launch spots. Your sessions are private: only you can see them, and you always see the whole track. Zones are saved with your account and included in your data export."}{" "}
-          Click or tap the map, or use your location, to place a zone.
+          {privacyZonesIntro(sharingSetting)}
         </p>
       </div>
       <Suspense

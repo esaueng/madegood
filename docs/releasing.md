@@ -49,7 +49,8 @@ Xcode project with `tuist generate --no-open`. Update the Release expectations i
 > [!IMPORTANT]
 > Release checklist: **set `DOWNLOAD_URL` to the App Store product URL as soon as App Review
 > approves a version** and it is live. Until then the landing page says "Coming soon to the
-> App Store" and has no download button.
+> App Store" and has no download button. At launch, paste the `https://apps.apple.com` URL in
+> step 2 directly; the TestFlight invite is only for a public beta before launch.
 
 1. Open the Cloudflare dashboard and go to **Workers & Pages** → **madegood** →
    **Settings** → **Variables and Secrets**. For a self-hosted site, select its Worker.

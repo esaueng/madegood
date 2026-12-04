@@ -34,7 +34,21 @@ const NOT_FOUND: PageMeta = { title: "Page not found · MadeGood", description: 
  */
 export function pageMeta(pathname: string, notFound: boolean): PageMeta | null {
   if (notFound) return NOT_FOUND;
-  if (pathname.startsWith("/s/") || pathname.startsWith("/u/")) return null;
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  const path = normalize(pathname);
+  if (path.startsWith("/s/") || path.startsWith("/u/")) return null;
   return PAGE_META[path] ?? { title: SITE_TITLE, description: SITE_DESCRIPTION };
+}
+
+/** Route matching ignores case and trailing slashes, so the lookups do too. */
+const normalize = (pathname: string) =>
+  (pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname).toLowerCase() || "/";
+
+/**
+ * Whether the router is showing its not-found page: the deepest match covers less than the
+ * whole path (`/settings/nope` keeps `/settings` as a partial match), or there is none.
+ */
+export function isNotFound(pathname: string, deepestMatchPathname: string | undefined): boolean {
+  return (
+    deepestMatchPathname === undefined || normalize(deepestMatchPathname) !== normalize(pathname)
+  );
 }

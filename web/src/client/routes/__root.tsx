@@ -3,7 +3,6 @@ import {
   createRootRouteWithContext,
   Link,
   Outlet,
-  rootRouteId,
   useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
@@ -11,7 +10,7 @@ import { useEffect } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { signInUrl } from "@/lib/api";
 import { useMe, useSignOut } from "@/lib/auth";
-import { pageMeta } from "@/lib/page-meta";
+import { isNotFound, pageMeta } from "@/lib/page-meta";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: RootLayout,
@@ -72,9 +71,8 @@ const footerLink = "underline underline-offset-2";
 
 function RootLayout() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  // A path no route matches leaves only the root match (and shows NotFound).
   const notFound = useRouterState({
-    select: (s) => s.matches[s.matches.length - 1]?.routeId === rootRouteId,
+    select: (s) => isNotFound(s.location.pathname, s.matches[s.matches.length - 1]?.pathname),
   });
   // The Worker puts a session's or profile's title into /s/:id and /u/:profileKey (Open Graph);
   // those pages keep it current, and every other page sets its own or the site's.

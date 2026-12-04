@@ -3,7 +3,8 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AppleSignInButton } from "../src/client/components/apple-sign-in-button";
 import { DownloadButton } from "../src/client/components/download-button";
-import { pageMeta, SITE_DESCRIPTION } from "../src/client/lib/page-meta";
+import { isNotFound, pageMeta, SITE_DESCRIPTION } from "../src/client/lib/page-meta";
+import { privacyZonesIntro } from "../src/client/lib/privacy-zones-copy";
 
 describe("page titles", () => {
   it("gives every site page its own descriptive title (WCAG 2.4.2)", () => {
@@ -24,6 +25,23 @@ describe("page titles", () => {
       title: "Page not found · MadeGood",
       description: SITE_DESCRIPTION,
     });
+  });
+
+  it("matches paths the way the router does: any case, trailing slash", () => {
+    expect(pageMeta("/Settings", false)?.title).toBe("Settings · MadeGood");
+    expect(pageMeta("/PRIVACY/", false)?.title).toBe("Privacy policy · MadeGood");
+  });
+
+  // Review of #225: /settings/nope kept /settings as a partial match and was titled "MadeGood".
+  it("treats a partial match as not found", () => {
+    expect(isNotFound("/settings/nope", "/settings")).toBe(true);
+    expect(isNotFound("/s/abc/nope", "/s/abc")).toBe(true);
+    expect(isNotFound("/nope", "/")).toBe(true);
+    expect(isNotFound("/nope", undefined)).toBe(true);
+    expect(isNotFound("/settings", "/settings")).toBe(false);
+    expect(isNotFound("/Settings/", "/settings")).toBe(false);
+    expect(isNotFound("/s/abc", "/s/abc")).toBe(false);
+    expect(isNotFound("/", "/")).toBe(false);
   });
 
   it("leaves session and profile pages to set their own title", () => {
@@ -60,5 +78,21 @@ describe("Sign in with Apple button", () => {
     expect(html).toContain("bg-black text-white");
     expect(html).toContain("dark:bg-white dark:text-black");
     expect(html).not.toContain("bg-primary");
+  });
+});
+
+// Review of #225: while /api/config is loading or failed, the copy must not claim sessions are
+// private, which is false on a server with sharing on.
+describe("privacy zones copy", () => {
+  it("mentions sharing only when sharing is on", () => {
+    expect(privacyZonesIntro(true)).toMatch(/shared or public session/);
+    expect(privacyZonesIntro(false)).not.toMatch(/shar/i);
+    expect(privacyZonesIntro(false)).toMatch(/only you can see them/);
+  });
+
+  it("makes no claim about who can see sessions until the setting is known", () => {
+    const text = privacyZonesIntro(undefined);
+    expect(text).not.toMatch(/shar|only you|private:/i);
+    expect(text).toMatch(/Click or tap the map/);
   });
 });
