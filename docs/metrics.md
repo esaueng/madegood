@@ -802,9 +802,11 @@ re-alert when it can still be safely cancelled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
 AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
-After reading the alarm's state, the app reads the wall clock and the monotonic clock
-together: it does not cancel unless more than 10 s remain by that reading, and if the
-cancel finished within a second of the alarm's due time or later, by either clock (iOS
+The app reads both clocks before the alarm's state and tracks the time left on each
+separately: by the monotonic clock since that reading (every suspension counts), and by
+the wall clock read again at the guard and after the cancel (clock corrections count).
+It does not cancel unless both show more than 10 s left, and if the cancel finished
+within a second of the alarm's due time or later, by either clock (iOS
 suspended the app between the calls, or the wall clock was corrected forward, which
 moves a fixed alarm), the alarm may have started ringing, so the app sounds it again at
 once (the GPS backup due in 1 s, or the drift alarm) while the anchor watch is armed. Stop then works as above.

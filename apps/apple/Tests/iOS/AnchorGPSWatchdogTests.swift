@@ -761,7 +761,8 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var monotonic = 500.0
         var cancelled = false
         let late = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), monotonicNow: { monotonic }, wallClock: { wall },
+            deadline: wall.addingTimeInterval(11), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall },
             cancel: {
                 monotonic += 12
                 cancelled = true
@@ -770,44 +771,47 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(late, .cancelledLate)
 
         let prompt = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), monotonicNow: { monotonic }, wallClock: { wall },
-            cancel: {})
+            deadline: wall.addingTimeInterval(11), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: {})
         XCTAssertEqual(prompt, .cancelled)
         var touched = false
         let tooClose = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(10), monotonicNow: { monotonic }, wallClock: { wall },
-            cancel: { touched = true })
+            deadline: wall.addingTimeInterval(10), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: { touched = true })
         XCTAssertEqual(tooClose, .notCancelled)
         XCTAssertFalse(touched)
     }
 
-    /// Review re-check: a suspension while AlarmKit's state was read (the alarm 11 s
-    /// from due, then 12 s suspended) shows in the guard's own wall-clock reading, so the
-    /// alarm is left alone.
+    /// Review re-check: a 12 s suspension while AlarmKit's state was read, with the
+    /// alarm 11 s from due, leaves the alarm alone, whether the wall clock ran on or was
+    /// corrected back by the same 12 s (re-check 3) so only the monotonic clock shows it.
     func testASuspensionBeforeTheGuardIsMeasured() {
-        let stateReadAt = Date(timeIntervalSince1970: 10_000)
-        var touched = false
-        let result = guardedAnchorCancel(
-            deadline: stateReadAt.addingTimeInterval(11), monotonicNow: { 512 },
-            wallClock: { stateReadAt.addingTimeInterval(12) }, cancel: { touched = true })
-        XCTAssertEqual(result, .notCancelled)
-        XCTAssertFalse(touched)
+        let checked = Date(timeIntervalSince1970: 10_000)
+        for wallAtGuard in [checked.addingTimeInterval(12), checked] {
+            var touched = false
+            let result = guardedAnchorCancel(
+                deadline: checked.addingTimeInterval(11), checkedAt: (500, checked), monotonicNow: { 512 },
+                wallClock: { wallAtGuard }, cancel: { touched = true })
+            XCTAssertEqual(result, .notCancelled, "wall clock at the guard: \(wallAtGuard)")
+            XCTAssertFalse(touched)
+        }
     }
 
     /// Review re-check 2: time spent reading AlarmKit's state counts once. An alarm 25 s
     /// out with an 8 s state read still has 17 s, so the obsolete alarm is cancelled; one
     /// 30 s out with an 8 s read and a 13 s cancel finishes 9 s early, so it is not late.
     func testTimeBeforeTheGuardIsNotCountedTwice() {
-        let checkStarted = Date(timeIntervalSince1970: 10_000)
-        var wall = checkStarted.addingTimeInterval(8)
+        let checked = Date(timeIntervalSince1970: 10_000)
+        var wall = checked.addingTimeInterval(8)
         var monotonic = 508.0
         let cancelled = guardedAnchorCancel(
-            deadline: checkStarted.addingTimeInterval(25), monotonicNow: { monotonic }, wallClock: { wall },
-            cancel: {})
+            deadline: checked.addingTimeInterval(25), checkedAt: (500, checked), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: {})
         XCTAssertEqual(cancelled, .cancelled)
 
         let slow = guardedAnchorCancel(
-            deadline: checkStarted.addingTimeInterval(30), monotonicNow: { monotonic }, wallClock: { wall },
+            deadline: checked.addingTimeInterval(30), checkedAt: (500, checked), monotonicNow: { monotonic },
+            wallClock: { wall },
             cancel: {
                 wall = wall.addingTimeInterval(13)
                 monotonic += 13
@@ -823,7 +827,8 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var now = wall
         var monotonic = 500.0
         let result = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(100), monotonicNow: { monotonic }, wallClock: { now },
+            deadline: wall.addingTimeInterval(100), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { now },
             cancel: {
                 now = now.addingTimeInterval(98 + 3)
                 monotonic += 3
