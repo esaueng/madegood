@@ -1,7 +1,9 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { StyleSpecification } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useMemo, useState } from "react";
 import MapGL, { Layer, Marker, NavigationControl, Source } from "react-map-gl/maplibre";
+import { isMapUnavailableError, MAP_UNAVAILABLE_MESSAGE } from "@/lib/map-support";
 import { bounds, type Fix, SPEED_BINS, speedLines, type Track } from "@/lib/track";
 import { SPEED_COLORS, trackSourceOptions } from "./colors";
 
@@ -60,6 +62,7 @@ export default function TrackMap({
   isOwner: boolean;
 }) {
   const [seamarks, setSeamarks] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const style = useMemo(() => mapStyle(seamarks), [seamarks]);
   const lines = useMemo(() => speedLines(track, maxSpeed), [track, maxSpeed]);
   const box = useMemo(() => bounds(track.fixes), [track]);
@@ -67,9 +70,21 @@ export default function TrackMap({
   const end = track.fixes.at(-1);
 
   if (!box) return null;
+  if (unavailable) {
+    return (
+      <div className="flex h-[55vh] min-h-72 items-center justify-center rounded-xl border p-6 text-center text-sm text-muted-foreground sm:h-[28rem]">
+        <p role="status">{MAP_UNAVAILABLE_MESSAGE}</p>
+      </div>
+    );
+  }
   return (
     <div className="relative h-[55vh] min-h-72 overflow-hidden rounded-xl border sm:h-[28rem]">
       <MapGL
+        workerUrl={workerUrl}
+        onError={(event) => {
+          if (isMapUnavailableError(event.error)) setUnavailable(true);
+          else console.error(event.error);
+        }}
         initialViewState={{ bounds: box, fitBoundsOptions: { padding: 40, maxZoom: 16 } }}
         mapStyle={style}
         style={{ width: "100%", height: "100%" }}
