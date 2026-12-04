@@ -40,6 +40,30 @@ import Testing
         StrokeAnalysis.detect(motion: motion, sport: sport).cycles
     }
 
+    /// The detector's own cycles over the whole stream, before `StrokeGate` leaves out the
+    /// weak ones (session detail's `cycles` are after it).
+    static func detectorCycles(_ motion: [MotionSample], sport: Sport) -> [StrokeDetector.Cycle] {
+        var detector = StrokeDetector(sport: sport, recordsCycles: true)
+        for sample in motion { detector.ingest(sample) }
+        detector.finish()
+        return detector.cycles
+    }
+
+    /// The cycles the swell gate keeps, by its documented rule (docs/metrics.md "Strokes"), for
+    /// sessions shorter than its 5 minutes: a cycle counts when its lobe is at least 35 % of
+    /// the median lobe of the last 30 counted cycles, and every cycle counts until 6 have.
+    static func gateRule(_ cycles: [StrokeDetector.Cycle]) -> [StrokeDetector.Cycle] {
+        var counted: [Double] = []
+        var kept: [StrokeDetector.Cycle] = []
+        for cycle in cycles {
+            let recent = Array(counted.suffix(30))
+            guard recent.count < 6 || cycle.peak >= 0.35 * StrokeDetector.median(recent) else { continue }
+            counted.append(cycle.peak)
+            kept.append(cycle)
+        }
+        return kept
+    }
+
     /// Session detail's strokes over the whole stream: count, average rate and cycles.
     static func strokes(_ motion: [MotionSample], sport: Sport) -> (
         count: Int, rate: Double?, cycles: [StrokeDetector.Cycle]
@@ -477,6 +501,12 @@ import Testing
     /// the old axis for about 40 s after a grip change and missed half the strokes (29 of
     /// 61; main found them). Canoe at 60 spm; at 120 s the watch turns 90° and the peak
     /// rotation drops from 3 to 0.8 rad/s. Simulated natively at 100 and 50 Hz.
+    ///
+    /// This is about the detector following the axis, so it counts the detector's own cycles.
+    /// Session detail counts fewer: the strokes after the change are about 27 % of the
+    /// strokes before, below the swell gate's 35 % (#228), which leaves them out for up to 5
+    /// minutes as documented (docs/metrics.md "Strokes"). It keeps only the lobes of the
+    /// change itself (1 at 100 Hz, 2 at 50 Hz), as main does (1 of 60 at 100 Hz).
     @Test(arguments: [100.0, 50.0])
     func aGripChangeIsFollowedWithinAFewStrokes(rate: Double) {
         var before = PaddleMotionSimulator(sport: .canoe, segments: [.init(duration: 120, strokeRate: 60)])
@@ -493,7 +523,8 @@ import Testing
         after.startTime = (first.samples.last?.t ?? 0) + 1 / rate
         let second = after.generate()
         let motion = first.samples + Self.turned(second.samples, from: 0, by: .pi / 2)
-        let cycles = Self.cycles(motion, sport: .canoe).map(\.t)
+        let detected = Self.detectorCycles(motion, sport: .canoe)
+        let cycles = detected.map(\.t)
         let truth = second.cycleTimes
         let found = cycles.filter { $0 > 120 }
         #expect(found.count >= truth.count - 3, "\(found.count) of \(truth.count) strokes after the change")
@@ -504,6 +535,63 @@ import Testing
             let counted = cycles.filter { block.contains($0) }.count
             #expect(counted >= expected - 1, "\(counted) of \(expected) strokes in \(block)")
         }
+        // Session detail: the gate leaves out every stroke after the change below 35 % of the
+        // strokes before it, and only those.
+        let gated = Self.cycles(motion, sport: .canoe).map(\.t)
+        #expect(gated == Self.gateRule(detected).map(\.t))
+        // What it keeps after the change are the lobes of its first 1.5 s, before they drop.
+        let gatedAfter = gated.filter { $0 > 120 }
+        #expect(gatedAfter.count == (rate == 100 ? 1 : 2), "\(gatedAfter)")
+        #expect(gatedAfter.allSatisfy { $0 < 121.5 }, "\(gatedAfter)")
+    }
+
+    /// Merge with #228 (`StrokeGatingTests`): a single kayak cycle between rests (5 of them,
+    /// 4.5 s apart, at a stop) counted twice, about 1.8 s apart. The simulated cycle starts
+    /// and ends at rest in the phase of its sharper lobe, which the sign rule makes the peak,
+    /// so that lobe was cut in two, one part at each end, and the last part, followed only by
+    /// the filters' tail, counted too. A lobe now needs the cycle's other half after it.
+    @Test(arguments: [100.0, 50.0])
+    func aSingleCycleBetweenRestsCountsOnce(rate: Double) {
+        let (session, output) = StrokeGatingTests.session(sampleRate: rate)
+        let stop = 60.0..<99.0
+        let truth = output.cycleTimes.filter { stop.contains($0) }
+        let found = Self.detectorCycles(session.motion, sport: .kayak).map(\.t).filter { stop.contains($0) }
+        #expect(truth.count == 5)
+        #expect(found.count == truth.count, "\(found) for \(truth)")
+        for t in truth {
+            #expect(found.contains { abs($0 - t) < 0.5 }, "no cycle near \(t) in \(found)")
+        }
+    }
+
+    /// Merge with #228 (`PaddlingMovingTimeTests.aCarryFoundLateDoesNotRaiseTheStrokeGate`):
+    /// canoe paddling, a 60 s carry with a big arm swing, then gentle paddling (0.4 of the
+    /// first). The sign follows the skewness of moments averaged over 60 s, and third moments
+    /// grow with the cube of the amplitude, so the carry's swings held the sign the whole
+    /// 120 s after it: the gentle strokes were counted on their smaller lobe, 0.4 s from where
+    /// the same paddling on its own puts them, and the swell gate left 8 of them out (at
+    /// 50 Hz, the rate of #228's test; at 100 Hz this seed happened to keep the larger lobe).
+    /// Once the window has been 3 times weaker than the moments for a whole window, the
+    /// moments restart from it and the sign is decided again.
+    @Test(arguments: [100.0, 50.0])
+    func aCarryDoesNotHoldTheSignAfterIt(rate: Double) {
+        var scene = MotionScene(sport: .canoe)
+        scene.rate = rate
+        scene.paddle(60)
+        scene.walk(60, swing: 5, gaps: Array(repeating: [0.44, 0.68], count: 18).flatMap { $0 } + [0.68])
+        let launched = scene.end
+        scene.paddle(120, amplitude: 0.4)
+        let after = (launched + 10)..<scene.end
+        let cycles = Self.detectorCycles(scene.motion, sport: .canoe).filter { after.contains($0.t) }
+        let alone = Self.detectorCycles(scene.motion.filter { $0.t >= launched }, sport: .canoe)
+            .filter { after.contains($0.t) }
+        let same = cycles.filter { (cycle: StrokeDetector.Cycle) -> Bool in
+            alone.contains { abs($0.t - cycle.t) < 0.1 }
+        }
+        #expect(abs(cycles.count - alone.count) <= 1, "\(cycles.count) cycles, \(alone.count) on their own")
+        #expect(same.count >= alone.count - 2, "\(same.count) of \(alone.count) on the same lobe")
+        let before = Self.detectorCycles(scene.motion, sport: .canoe).filter { $0.t >= 30 && $0.t < 60 }.map(\.peak)
+        let ratio = StrokeDetector.median(cycles.map(\.peak)) / StrokeDetector.median(before)
+        #expect(ratio >= 0.38, "gentle lobes at \(ratio) of the first strokes'")
     }
 
     /// Re-check of #178: the minimum stretch for an axis was a count of bins (25), so one

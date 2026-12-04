@@ -83,6 +83,13 @@ public struct StrokeDetector: LiveAnalyzer {
         /// ...and the sign flips once that skewness is below minus this, so noise around zero
         /// does not flip it back and forth.
         public var polarityDeadBand = 0.05
+        /// Third moments grow with the cube of the amplitude, so much stronger motion before
+        /// (carrying the boat, or harder paddling) held the sign for minutes after it: gentle
+        /// strokes after a carry were counted on their smaller lobe. When the axis window's
+        /// movement (RMS over the six channels) has been weaker than the moments' by more than
+        /// this factor at every axis estimate for a whole axis window, the moments restart from
+        /// the window and the axis takes the sign of their skewness.
+        public var momentRestartRatio = 3.0
         /// An axis further than this from the one whose sign was last decided (|cosine| below
         /// it) takes the sign of its skewness without the dead band: that axis says nothing
         /// about it. Measured from the last decision, not the previous estimate, so a turn
@@ -102,8 +109,15 @@ public struct StrokeDetector: LiveAnalyzer {
         /// ...and this absolute floor, which keeps sensor noise at rest from counting.
         public var thresholdFloor = 0.25
         /// After a peak the signal must fall below -hysteresisFactor × threshold before
-        /// the next cycle can start.
+        /// the next cycle can start...
         public var hysteresisFactor = 0.3
+        /// ...and below minus this share of the lobe's height: the cycle's other half. A lobe
+        /// the motion stops after, before that swing (the window goes quiet first), is not a
+        /// cycle. Where a stretch of paddling starts and ends in the same phase of the cycle
+        /// (a single cycle between rests, as at a stop), that lobe is cut in two, one part at
+        /// each end, and its last part, followed only by the filters' tail, counted a second
+        /// time.
+        public var swingShare = 0.17
         /// Peaks closer than max(minCycleGap, minGapFraction × typical period) are one cycle, s.
         public var minCycleGap = 0.33
         public var minGapFraction = 0.45
@@ -255,6 +269,10 @@ public struct StrokeDetector: LiveAnalyzer {
     /// The filtered bin, every band side by side, reused.
     private var bands: [Double] = []
     private var momentBins = 0
+    /// Since when the axis window has been much weaker than the moments (`momentRestartRatio`).
+    private var weakerThanMomentsSince: Double?
+    /// Restarts of the moments after much stronger motion (for tests).
+    private(set) var momentRestarts = 0
     /// Times the sign was decided (a flip, a turned axis, a new axis after a quiet window)
     /// since the last peak: an interval between peaks either side of one may span a change of
     /// lobe, so it is not a period. All of them, not only the latest: a turn and a flip can
@@ -489,6 +507,7 @@ public struct StrokeDetector: LiveAnalyzer {
         resting = false
         signReference = nil
         resetMoments()
+        weakerThanMomentsSince = nil
         // A gap is a pause: the next cycle's period does not count.
         lastPeak = nil
         lastLobeStart = nil
@@ -784,9 +803,11 @@ public struct StrokeDetector: LiveAnalyzer {
         detect(x, at: t)
     }
 
+    /// The level a lobe must rise above to start a cycle.
+    private var threshold: Double { max(config.thresholdFloor, config.thresholdFactor * meanSquare.squareRoot()) }
+
     private mutating func detect(_ x: Double, at t: Double) {
         defer { previous = (previous?.old ?? x, x) }
-        let threshold = max(config.thresholdFloor, config.thresholdFactor * meanSquare.squareRoot())
         if inLobe {
             if x > lobePeak.value {
                 lobePeak = (t, x)
@@ -800,7 +821,7 @@ public struct StrokeDetector: LiveAnalyzer {
                     lobePeak.t += max(-0.5, min(0.5, offset)) * config.binInterval
                 }
             }
-            if x < -config.hysteresisFactor * threshold {
+            if x < -max(config.hysteresisFactor * threshold, config.swingShare * lobePeak.value) {
                 inLobe = false
                 cycleEnded(peak: lobePeak.t)
             }
@@ -872,7 +893,7 @@ public struct StrokeDetector: LiveAnalyzer {
     /// The window's principal axis in the band in use and the variance along it; nil when
     /// the window holds too little movement to define one.
     private func principalComponent(in band: Int? = nil, seconds: Double? = nil) -> (
-        vector: [Double], variance: Double
+        vector: [Double], variance: Double, trace: Double
     )? {
         let bins = seconds.map { Int(($0 / config.binInterval).rounded()) } ?? axisBins
         let rowCount = min(window.count, bins)
@@ -907,7 +928,7 @@ public struct StrokeDetector: LiveAnalyzer {
         guard trace > 1e-9, let vector = Self.principalAxis(of: covariance) else { return nil }
         var variance = 0.0
         for i in 0..<6 { for j in 0..<6 { variance += vector[i] * covariance[i][j] * vector[j] } }
-        return (vector, variance)
+        return (vector, variance, trace)
     }
 
     private mutating func updateAxis(at t: Double) {
@@ -923,13 +944,18 @@ public struct StrokeDetector: LiveAnalyzer {
                 quietWindows += 1
                 // The signal has come to rest: a lobe still waiting for its swing below the
                 // hysteresis level ends here, as noise would have ended it, so whether it
-                // counts does not depend on how noisy the rest is.
+                // counts does not depend on how noisy the rest is. A lobe still waiting for
+                // the cycle's other half (`swingShare` of its height, deeper than that level)
+                // does not count: the motion stopped after it. Neither depends on the noise.
                 if inLobe {
                     inLobe = false
-                    cycleEnded(peak: lobePeak.t)
+                    if config.swingShare * lobePeak.value <= config.hysteresisFactor * threshold {
+                        cycleEnded(peak: lobePeak.t)
+                    }
                 }
             }
             axis = nil
+            weakerThanMomentsSince = nil
             if !quiet {
                 // The window has gone quiet: the autocorrelation starts afresh, as after a
                 // gap. Kept, the bout before it lasted longest at the longest lags, and the
@@ -951,9 +977,18 @@ public struct StrokeDetector: LiveAnalyzer {
         // bin phase. The sign follows the signal instead: the projection's long-run skewness,
         // over the running moments (so it depends on the axis and the motion, not on the
         // steps the estimates took to get there), is positive.
+        let restartsMoments = isWeakerThanMoments(fit.trace, at: t)
+        if restartsMoments { restartMoments() }
         var skew = skewness(along: vector)
         let alignment = signReference.map { zip($0, vector).reduce(0) { $0 + $1.0 * $1.1 } } ?? 0
-        if abs(alignment) >= config.axisTurnCosine {
+        if restartsMoments {
+            // The moments now describe the movement in the window only: their skewness decides
+            // the sign, as for a first axis.
+            if skew < 0 { vector = vector.map { -$0 } }
+            momentRestarts += 1
+            decideSign(at: t)
+            signReference = vector
+        } else if abs(alignment) >= config.axisTurnCosine {
             // Near the axis whose sign was last decided: keep that sign while the skewness
             // does not clearly disagree.
             if alignment < 0 {
@@ -979,6 +1014,59 @@ public struct StrokeDetector: LiveAnalyzer {
         axis = vector
         quiet = false
         resting = false
+    }
+
+    /// Whether the window (`trace`: its total variance in the band in use) has been weaker
+    /// than the moments by more than `momentRestartRatio` for a whole axis window.
+    private mutating func isWeakerThanMoments(_ trace: Double, at t: Double) -> Bool {
+        var momentTrace = 0.0
+        for (entry, (i, j)) in Moments.pairs.enumerated() where i == j {
+            momentTrace += secondMoments[band * Moments.pairs.count + entry]
+        }
+        let ratio = config.momentRestartRatio
+        guard trace * ratio * ratio < momentTrace else {
+            weakerThanMomentsSince = nil
+            return false
+        }
+        guard let since = weakerThanMomentsSince else {
+            weakerThanMomentsSince = t
+            return false
+        }
+        guard t - since >= Double(axisBins) * config.binInterval - config.binInterval / 2 else { return false }
+        weakerThanMomentsSince = nil
+        return true
+    }
+
+    /// The moments of the axis window's bins only, evenly, as after a start.
+    private mutating func restartMoments() {
+        resetMoments()
+        let rowCount = min(window.count, axisBins)
+        guard rowCount > 0 else { return }
+        let pairs = Moments.pairs
+        let triples = Moments.triples
+        let window = window
+        let bandCount = lowCuts.count
+        window.withRows { rows in
+            for index in (window.count - rowCount)..<window.count {
+                let row = window.offset(ofRow: index)
+                momentBins += 1
+                let weight = 1 / Double(momentBins)
+                for band in 0..<bandCount {
+                    let base = row + band * 6
+                    var entry = band * pairs.count
+                    for (i, j) in pairs {
+                        secondMoments[entry] += weight * (rows[base + i] * rows[base + j] - secondMoments[entry])
+                        entry += 1
+                    }
+                    entry = band * triples.count
+                    for (i, j, k) in triples {
+                        thirdMoments[entry] +=
+                            weight * (rows[base + i] * rows[base + j] * rows[base + k] - thirdMoments[entry])
+                        entry += 1
+                    }
+                }
+            }
+        }
     }
 
     /// Clears the autocorrelation; the cadence stays until a new one is found.

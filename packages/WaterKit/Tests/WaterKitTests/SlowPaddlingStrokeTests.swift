@@ -292,6 +292,12 @@ import Testing
     /// Re-check of the rest gate: a sway during a rest (0.24 rad/s, 3 s) kept the lowest
     /// band above the threshold, so the autocorrelation was never cleared, the bout before
     /// the rest set the cadence to three of its cycles, and the sway counted two strokes.
+    ///
+    /// This is about the detector, so it counts the detector's own cycles. Session detail
+    /// counts one fewer after the rest: the first cycle there, starting from rest, has a lobe
+    /// of about 0.28 on the detector's axis against about 1.05 for the strokes before (main's
+    /// detector finds the same lobe), below the swell gate's 35 % (#228), which leaves it out
+    /// as documented (docs/metrics.md "Strokes"), as main does too.
     @Test(arguments: [100.0, 50.0])
     func aSwayAtRestIsNotPaddling(sampleRate: Double) {
         var simulator = PaddleMotionSimulator(
@@ -310,13 +316,19 @@ import Testing
             return sample
         }
         let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(swayed) : swayed
-        let cycles = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles
+        let cycles = StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe)
         // Two seconds into the rest to one before its end: the lobes where the bout stops
         // and starts again are not the sway's.
         let atRest = cycles.filter { $0.t > 62 && $0.t < 69 }.count
         let after = cycles.filter { $0.t >= 70 }.count
         #expect(atRest == 0, "\(atRest) strokes during the rest")
         #expect(after == output.cycleTimes.filter { $0 >= 70 }.count, "\(after) strokes after the rest")
+        // Session detail: the gate leaves out that first cycle, and only it.
+        let gated = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles
+        #expect(gated.map(\.t) == StrokeRateInvarianceTests.gateRule(cycles).map(\.t))
+        let gatedAfter = gated.filter { $0.t >= 70 }.map(\.t)
+        #expect(gatedAfter.count == output.cycleTimes.filter { $0 >= 70 }.count - 1)
+        #expect(gatedAfter == cycles.filter { $0.t >= 70 }.dropFirst().map(\.t))
     }
 
     /// Each paddling segment of `segments` counts within ±3 % of its cycles (at least one).
