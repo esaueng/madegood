@@ -78,6 +78,10 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  /* Map canvases fill containers that clip their overflow, so their ring goes inside the edge. */
+  .maplibregl-canvas:focus-visible {
+    outline-offset: -4px;
+  }
   body {
     @apply bg-background text-foreground antialiased;
   }
