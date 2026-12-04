@@ -552,9 +552,8 @@ private struct MetricsPage: View {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
                     // The big number's name, unless a pause or lap needs the space. At the
-                    // largest sizes the name takes a line of its own, as the time needs
-                    // this one, and a pause or lap stays here.
-                    statusOrTitle(metrics: metrics, showsTitle: !largeText)
+                    // largest sizes, where the time needs this line, each gets a line below.
+                    if !largeText { statusOrTitle(metrics: metrics, showsTitle: true) }
                     Spacer(minLength: 4)
                     if hero != .time {
                         Text(time).monospacedDigit().foregroundStyle(Theme.Metric.time).layoutPriority(1)
@@ -563,10 +562,13 @@ private struct MetricsPage: View {
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
                 if largeText {
-                    heroTitle
-                        .font(.footnote.weight(.medium))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    Group {
+                        heroTitle
+                        statusOrTitle(metrics: metrics, showsTitle: false)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(heroValue(display: display, metrics: metrics, time: time))
@@ -624,7 +626,7 @@ private struct MetricsPage: View {
 
     /// The big number's name in its color.
     private var heroTitle: some View {
-        Text(hero.title).foregroundStyle(heroColor).accessibilityHidden(true)
+        Text(hero.title).foregroundStyle(heroColor).accessibilityIdentifier("metric.title")
     }
 
     private var heroColor: Color {
@@ -653,7 +655,11 @@ private struct MetricsPage: View {
     }
 
     private func heroValue(display: LiveDisplay, metrics: LiveMetrics?, time: String) -> String {
-        switch hero {
+        #if DEBUG
+            // A fixed value for UI tests of a value too wide for one line (a long always-on time).
+            if let value = UserDefaults.standard.string(forKey: "uiTestHeroValue") { return value }
+        #endif
+        return switch hero {
         case .speed, .map: display.speed(metrics?.speed)
         case .distance: display.distance(metrics?.distance ?? 0)
         case .time: time

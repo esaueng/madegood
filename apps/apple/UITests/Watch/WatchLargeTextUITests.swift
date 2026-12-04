@@ -52,6 +52,68 @@ final class WatchLargeTextUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// A lap at the largest size: the lap gets its own line and the hero keeps its title.
+    func testLapKeepsHeroTitleAtLargestTextSize() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        let hero = app.staticTexts["metric.speed"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 15))
+        let title = app.staticTexts["metric.title"]
+        XCTAssertEqual(title.label, "Speed")
+
+        goToPage(1, app)
+        let lap = app.buttons["control.lap"]
+        XCTAssertTrue(lap.waitForExistence(timeout: 10))
+        lap.tap()
+        goToPage(2, app)
+        XCTAssertTrue(hero.waitForExistence(timeout: 10))
+        let lapLabel = app.staticTexts["metric.lap"]
+        XCTAssertTrue(lapLabel.waitForExistence(timeout: 10))
+        XCTAssertEqual(lapLabel.label, "Lap 2")
+        XCTAssertTrue(title.exists, "the hero lost its title to the lap")
+        XCTAssertEqual(title.label, "Speed")
+        let screen = app.windows.firstMatch.frame
+        for element in [title, lapLabel, hero] {
+            XCTAssertTrue(screen.contains(element.frame), "\(element.identifier) \(element.frame) off screen")
+        }
+        XCTAssertLessThan(lapLabel.frame.maxY, hero.frame.minY + 1, "lap below the hero")
+        attachScreenshot("lap at AX5")
+        endWatchSession(app)
+    }
+
+    /// A hero too wide for one line at its smallest size wraps onto a second line rather
+    /// than being cut off. On a 40 mm watch a long always-on time ("20 h 59 min") is that
+    /// wide; on the 46 mm test watch it fits, so a wider fixed debug value stands in.
+    func testWideHeroWrapsAtLargestTextSize() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+            "-uiTestHeroValue", "120 h 59 min 59 s",
+        ])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        let hero = app.staticTexts["metric.speed"]
+        XCTAssertTrue(hero.waitForExistence(timeout: 15))
+        XCTAssertEqual(hero.label, "120 h 59 min 59 s")
+        let distance = app.staticTexts["field.Distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 5))
+        sleep(1)
+        attachScreenshot("wide hero at AX5")
+        let screen = app.windows.firstMatch.frame
+        XCTAssertLessThanOrEqual(hero.frame.maxX, screen.maxX, "hero \(hero.frame) runs off \(screen)")
+        // Two lines: a single line, even at the largest hero size, is under twice a row.
+        XCTAssertGreaterThan(
+            hero.frame.height, distance.frame.height * 2,
+            "hero \(hero.frame) is one line (row \(distance.frame)), so it was cut off or shrunk")
+        endWatchSession(app)
+    }
+
     /// Text frames are their line height, so a taller frame is a larger font.
     private func assertLarger(
         _ hero: XCUIElement, than row: XCUIElement, file: StaticString = #filePath, line: UInt = #line
