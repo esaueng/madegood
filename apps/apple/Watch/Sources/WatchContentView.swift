@@ -552,8 +552,9 @@ private struct MetricsPage: View {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
                     // The big number's name, unless a pause or lap needs the space. At the
-                    // largest sizes it takes a line of its own, as the time needs this one.
-                    if !largeText { heroTitle(metrics: metrics) }
+                    // largest sizes the name takes a line of its own, as the time needs
+                    // this one, and a pause or lap stays here.
+                    statusOrTitle(metrics: metrics, showsTitle: !largeText)
                     Spacer(minLength: 4)
                     if hero != .time {
                         Text(time).monospacedDigit().foregroundStyle(Theme.Metric.time).layoutPriority(1)
@@ -562,7 +563,7 @@ private struct MetricsPage: View {
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
                 if largeText {
-                    heroTitle(metrics: metrics)
+                    heroTitle
                         .font(.footnote.weight(.medium))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -607,18 +608,23 @@ private struct MetricsPage: View {
         }
     }
 
-    /// The big number's name in its color, or a pause or lap that takes its place.
+    /// A pause or lap, else (when `showsTitle`) the big number's name.
     @ViewBuilder
-    private func heroTitle(metrics: LiveMetrics?) -> some View {
+    private func statusOrTitle(metrics: LiveMetrics?, showsTitle: Bool) -> some View {
         if let state = metrics?.pauseState, let label = LiveDisplay.pauseLabel(state) {
             Text(label).foregroundStyle(.yellow)
                 .accessibilityIdentifier("pauseBadge")
         } else if let lap = LiveDisplay.lapLabel(metrics) {
             Text(lap).foregroundStyle(Theme.brightPetrol)
                 .accessibilityIdentifier("metric.lap")
-        } else {
-            Text(hero.title).foregroundStyle(heroColor).accessibilityHidden(true)
+        } else if showsTitle {
+            heroTitle
         }
+    }
+
+    /// The big number's name in its color.
+    private var heroTitle: some View {
+        Text(hero.title).foregroundStyle(heroColor).accessibilityHidden(true)
     }
 
     private var heroColor: Color {
@@ -734,13 +740,28 @@ private enum HeroNumber {
 }
 
 extension Text {
-    /// The hero number's font: `size` points, shrinking to fit the line but never below a
-    /// fifth larger than `rowSize`.
+    /// The hero number: `size` points, or smaller steps down to a fifth larger than
+    /// `rowSize` to fit the line. A value still too wide there (a long time in always-on,
+    /// "20 h 59 min") wraps between words, and as a last resort shrinks, rather than lose
+    /// its end.
     fileprivate func heroNumber(size: CGFloat, rowSize: CGFloat) -> some View {
         let size = max(size, rowSize * 1.6)
-        return font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
-            .minimumScaleFactor(min(1, max(0.6, rowSize * 1.2 / size)))
-            .lineLimit(1)
+        let floor = rowSize * 1.2
+        return ViewThatFits(in: .horizontal) {
+            heroLine(size)
+            heroLine(max(floor, size * 0.85))
+            heroLine(max(floor, size * 0.72))
+            heroLine(floor)
+            heroFont(floor).lineLimit(2).minimumScaleFactor(0.5)
+        }
+    }
+
+    private func heroLine(_ size: CGFloat) -> some View {
+        heroFont(size).lineLimit(1)
+    }
+
+    private func heroFont(_ size: CGFloat) -> Text {
+        font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
     }
 }
 
