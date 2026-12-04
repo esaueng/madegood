@@ -550,21 +550,20 @@ import Testing
     /// simulated cycle starts and ends at rest in the phase of its sharper lobe, which the
     /// sign rule makes the peak, so that lobe is cut in two, one part at each end, and the
     /// last part, followed only by the filters' tail, counts too. Each rule that stopped it
-    /// lost strokes elsewhere, so it is a known limit (docs/metrics.md, Strokes); every true
-    /// cycle still has a cycle near it.
+    /// lost strokes elsewhere, so it is a known limit (docs/metrics.md, Strokes), checked
+    /// exactly: each cycle's peak and its echo 1.7–1.95 s later, and nothing else.
     @Test(arguments: [100.0, 50.0])
     func aSingleCycleBetweenRestsCountsOnce(rate: Double) {
         let (session, output) = StrokeGatingTests.session(sampleRate: rate)
         let stop = 60.0..<99.0
         let truth = output.cycleTimes.filter { stop.contains($0) }
-        let found = Self.detectorCycles(session.motion, sport: .kayak).map(\.t).filter { stop.contains($0) }
+        let detected = Self.detectorCycles(session.motion, sport: .kayak)
+        let found = detected.map(\.t).filter { stop.contains($0) }
         #expect(truth.count == 5)
-        withKnownIssue(Comment(rawValue: StrokeWaveformSweepTests.singleCycleCut)) {
-            #expect(found.count == truth.count, "\(found) for \(truth)")
-        }
-        for t in truth {
-            #expect(found.contains { abs($0 - t) < 0.5 }, "no cycle near \(t) in \(found)")
-        }
+        StrokeWaveformSweepTests.expectSingleCyclesWithEchoes(found, truth: truth, "\(rate) Hz")
+        // Session detail is the detector's cycles through the swell gate.
+        let detail = StrokeAnalysis.detect(motion: session.motion, sport: .kayak).cycles.map(\.t)
+        #expect(detail == Self.gateRule(detected).map(\.t))
     }
 
     /// A canoe stroke with a short, strong drive and a long, gentle recovery, as the detector
