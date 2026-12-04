@@ -18,7 +18,9 @@ export const segmentedItem = cva(
   {
     variants: {
       selected: {
-        true: "bg-card text-foreground shadow-[0_1px_3px_rgb(0_0_0/0.16)]",
+        // The raised fill alone is about 1.1:1 against the track, so an accent ring marks the
+        // selection (at least 3:1 in both themes, WCAG 1.4.11).
+        true: "bg-card text-foreground shadow-[0_1px_3px_rgb(0_0_0/0.16)] ring-[1.5px] ring-primary",
         false: "",
       },
       /** Grow segments to fill the group (Units in a narrow column). */

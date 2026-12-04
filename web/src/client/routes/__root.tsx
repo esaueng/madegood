@@ -13,7 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { ThemeSwitch } from "@/components/ui/theme-switch";
 import { signInUrl } from "@/lib/api";
 import { useMe, useSignOut } from "@/lib/auth";
-import { MAIN_LAYOUT, SITE_CONTAINER } from "@/lib/layout";
+import { MAIN_LAYOUT, SITE_CONTAINER, TOP_BAR_HEIGHT } from "@/lib/layout";
 import { isNotFound, pageMeta } from "@/lib/page-meta";
 import { cn } from "@/lib/utils";
 
@@ -96,7 +96,7 @@ function Account() {
 function TopBar() {
   return (
     <header className="sticky top-0 z-40 border-b bg-glass backdrop-blur-lg backdrop-saturate-150">
-      <div className={cn(SITE_CONTAINER, "flex h-[60px] items-center gap-1.5 sm:gap-3")}>
+      <div className={cn(SITE_CONTAINER, TOP_BAR_HEIGHT, "flex items-center gap-1.5 sm:gap-3")}>
         <Link
           to="/"
           className="flex min-h-11 items-center gap-2.5 rounded-lg text-[17px] font-bold"

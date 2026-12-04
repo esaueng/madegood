@@ -2,7 +2,9 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import indexHtml from "../index.html?raw";
+import { AppleWeatherMark } from "../src/client/components/apple-weather-mark";
 import { SPEED_SCALE } from "../src/client/components/session/colors";
+import { SpeedLegend } from "../src/client/components/session/speed-legend";
 import { buttonVariants } from "../src/client/components/ui/button";
 import {
   MetricNumber,
@@ -10,10 +12,11 @@ import {
   splitMetricValue,
 } from "../src/client/components/ui/metric-value";
 import { NotForNavigation } from "../src/client/components/ui/not-for-navigation";
-import { Segmented } from "../src/client/components/ui/segmented";
+import { Segmented, segmentedItem } from "../src/client/components/ui/segmented";
 import { SportBadge } from "../src/client/components/ui/sport-badge";
 import { ThemeSwitch } from "../src/client/components/ui/theme-switch";
 import { formatDistance, formatDuration, formatSpeed } from "../src/client/lib/format";
+import { TOP_BAR_HEIGHT } from "../src/client/lib/layout";
 import {
   applyThemePreference,
   readThemePreference,
@@ -21,9 +24,25 @@ import {
   THEME_BOOT_SCRIPT,
   THEME_STORAGE_KEY,
 } from "../src/client/lib/theme";
+import { cn } from "../src/client/lib/utils";
+import stylesCss from "../src/client/styles.css?raw";
 
 // The Night Water shell (tokens, theme, ui/ components). Components render to strings; the
 // theme helpers take their storage and root element, so no browser is needed.
+
+/** The text a page reads as, from the Workers runtime's HTML parser (comments aren't text). */
+async function textOf(html: string): Promise<string> {
+  let text = "";
+  await new HTMLRewriter()
+    .on("*", {
+      text(chunk) {
+        text += chunk.text;
+      },
+    })
+    .transform(new Response(html))
+    .text();
+  return text;
+}
 
 class MemoryStorage {
   values = new Map<string, string>();
@@ -163,14 +182,13 @@ describe("MetricValue", () => {
     expect(splitMetricValue(formatDuration(6360)).map((p) => p.kind)).toEqual(["number"]);
   });
 
-  it("renders a colored caption over the value, and reads as the original text", () => {
+  it("renders a colored caption over the value, and reads as the original text", async () => {
     const html = renderToString(
       createElement(MetricValue, { label: "Distance", value: "4.84 nm", metric: "distance" }),
     );
     expect(html).toMatch(/<dt class="[^"]*text-metric-distance[^"]*">Distance<\/dt>/);
     expect(html).toContain("font-rounded tabular-nums");
-    const text = html.replace(/<!--.*?-->/g, "").replace(/<[^>]+>/g, "");
-    expect(text).toBe("Distance4.84 nm");
+    expect(await textOf(html)).toBe("Distance4.84 nm");
   });
 
   it("mutes the caption of a count without a metric", () => {
@@ -206,6 +224,12 @@ describe("Segmented", () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>Metric/);
     expect(html.match(/type="button"/g)).toHaveLength(2);
   });
+
+  // Review of #234: the raised fill alone was about 1.1:1 against the track.
+  it("marks the selected segment with an accent ring, not only a fill", () => {
+    expect(segmentedItem({ selected: true })).toContain("ring-primary");
+    expect(segmentedItem({ selected: false })).not.toContain("ring-");
+  });
 });
 
 describe("ThemeSwitch", () => {
@@ -227,11 +251,19 @@ describe("ThemeSwitch", () => {
 });
 
 describe("buttons", () => {
-  it("are at least 44 px tall on phones in every size", () => {
-    for (const size of ["default", "sm", "lg"] as const) {
-      expect(buttonVariants({ size })).toMatch(/\bmin-h-(11|12)\b/);
+  const VARIANTS = ["default", "secondary", "outline", "destructive", "ghost", "link"] as const;
+  const SIZES = ["default", "sm", "lg", "icon"] as const;
+
+  // Review of #234: `link` dropped the 44 px minimum. Classes merge as <Button> merges them.
+  it("are at least 44 px tall on phones in every variant and size", () => {
+    for (const variant of VARIANTS) {
+      for (const size of SIZES) {
+        const classes = cn(buttonVariants({ variant, size })).split(/\s+/);
+        const phoneTarget = classes.some((c) => ["min-h-11", "min-h-12", "size-11"].includes(c));
+        expect(phoneTarget, `${variant} ${size}`).toBe(true);
+        expect(classes, `${variant} ${size}`).not.toContain("min-h-0");
+      }
     }
-    expect(buttonVariants({ size: "icon" })).toMatch(/\bsize-11\b/);
   });
 
   it("have the variants the pages use, and no per-variant focus ring", () => {
@@ -274,5 +306,73 @@ describe("SportBadge", () => {
 describe("track colors", () => {
   it("are the app's five-step speed scale", () => {
     expect(SPEED_SCALE).toEqual(["#2973B3", "#1A9E9E", "#8CBD4D", "#F5B833", "#EE7B57"]);
+  });
+});
+
+describe("speed legend", () => {
+  it("runs from the low to the high speed across all five colors", async () => {
+    const html = renderToString(
+      createElement(SpeedLegend, {
+        range: { low: 1852 / 3600, high: (5 * 1852) / 3600 },
+        units: "nautical",
+      }),
+    );
+    expect(await textOf(html)).toBe("1.05.0+ kn");
+    expect(html).toContain(SPEED_SCALE.join(", "));
+  });
+
+  // Review of #234: a steady session drew in the middle color only but showed all five.
+  it("shows one swatch and one speed for a session at a steady speed", async () => {
+    const html = renderToString(
+      createElement(SpeedLegend, {
+        range: { low: 3 * (1852 / 3600), high: 3 * (1852 / 3600) },
+        units: "nautical",
+      }),
+    );
+    expect(await textOf(html)).toBe("3.0 kn");
+    expect(html).not.toContain("linear-gradient");
+    expect(html).toContain(`background:${SPEED_SCALE[2]}`);
+  });
+});
+
+describe("following the chosen theme", () => {
+  // Review of #234: a <picture media="(prefers-color-scheme)"> followed the system, so the
+  // wordmark was black on near-black with the site set to Dark on a light system.
+  it("shows the Apple Weather wordmark for the site's theme, keeping the link and alt", () => {
+    const html = renderToString(createElement(AppleWeatherMark));
+    expect(html).not.toContain("<source");
+    expect(html).toContain(
+      'href="https://developer.apple.com/weatherkit/data-source-attribution/"',
+    );
+    expect(html).toMatch(/src="\/apple-weather-light.png"[^>]*class="dark:hidden"/);
+    expect(html).toMatch(/src="\/apple-weather-dark.png"[^>]*class="hidden dark:inline"/);
+    expect(html.match(/alt="Apple Weather attribution"/g)).toHaveLength(2);
+  });
+
+  it("leaves prefers-color-scheme to styles.css, which also honours data-theme", () => {
+    const sources = import.meta.glob("../src/client/**/*.{ts,tsx}", {
+      query: "?raw",
+      import: "default",
+      eager: true,
+    }) as Record<string, string>;
+    expect(Object.keys(sources).length).toBeGreaterThan(20);
+    const offenders = Object.entries(sources)
+      .filter(
+        ([path, text]) => !path.endsWith("/lib/theme.ts") && /prefers-color-scheme/.test(text),
+      )
+      .map(([path]) => path);
+    expect(offenders).toEqual([]);
+    // Every system-dark rule in the stylesheet is guarded by :not([data-theme="light"]).
+    const blocks = stylesCss.split("@media (prefers-color-scheme: dark)").slice(1);
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) expect(block.slice(0, 120)).toContain(':not([data-theme="light"])');
+  });
+});
+
+describe("sticky top bar", () => {
+  // Review of #234: the 60 px bar covered /support#delete-account's question.
+  it("keeps anchor and scrollIntoView targets below the bar at every width", () => {
+    expect(TOP_BAR_HEIGHT).toBe("h-[60px]");
+    expect(stylesCss).toMatch(/html\s*\{\s*scroll-padding-top:\s*calc\(60px \+ 1rem\);/);
   });
 });

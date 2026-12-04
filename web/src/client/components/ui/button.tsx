@@ -32,7 +32,8 @@ const buttonVariants = cva(
         icon: "size-11 sm:size-9",
       },
     },
-    compoundVariants: [{ variant: "link", class: "min-h-0 px-0 has-[>svg]:px-0" }],
+    // A link has no box, but keeps the 44 px target on phones.
+    compoundVariants: [{ variant: "link", class: "min-h-11 px-0 has-[>svg]:px-0 sm:min-h-0" }],
     defaultVariants: { variant: "default", size: "default" },
   },
 );

@@ -50,6 +50,8 @@ export default defineConfig(async () => {
     resolve: { alias: { "@": path.join(import.meta.dirname, "src/client") } },
     test: {
       include: ["test/**/*.test.ts"],
+      // test/web-shell.test.ts reads styles.css as text (`?raw`); without this Vitest stubs CSS.
+      css: { include: [/styles\.css/] },
       setupFiles: ["./test/apply-migrations.ts"],
     },
   };

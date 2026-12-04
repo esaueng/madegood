@@ -196,6 +196,11 @@
   .maplibregl-canvas:focus-visible {
     outline-offset: -4px;
   }
+  /* Anchors, the skip link and scrollIntoView stop below the sticky 60 px top bar
+     (TOP_BAR_HEIGHT in lib/layout.ts) with a 16 px gap, at every width. */
+  html {
+    scroll-padding-top: calc(60px + 1rem);
+  }
   body {
     @apply bg-background text-foreground antialiased;
   }

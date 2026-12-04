@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Pause, Play } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { SPEED_SCALE } from "@/components/session/colors";
+import { AppleWeatherMark } from "@/components/apple-weather-mark";
+import { SpeedLegend } from "@/components/session/speed-legend";
 import { Button } from "@/components/ui/button";
 import { VISIBILITY } from "@/components/visibility";
 import {
@@ -22,8 +23,6 @@ import {
   formatSpeed,
   SPORT_NAMES,
   sessionTitle,
-  speedUnit,
-  toSpeed,
 } from "@/lib/format";
 import { useSharingAvailable } from "@/lib/site-config";
 import {
@@ -31,7 +30,6 @@ import {
   heartRateAt,
   MANEUVER_TYPES,
   positionAt,
-  type SpeedRange,
   speedScaleRange,
   type Track,
   TrackTooLargeError,
@@ -256,20 +254,7 @@ function SessionWind({ wind, units }: { wind: NonNullable<Session["wind"]>; unit
         )}
       </dl>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <a
-          href="https://developer.apple.com/weatherkit/data-source-attribution/"
-          className="inline-flex rounded-sm py-1"
-        >
-          <picture>
-            <source media="(prefers-color-scheme: dark)" srcSet="/apple-weather-dark.png" />
-            <img
-              src="/apple-weather-light.png"
-              alt="Apple Weather attribution"
-              width={77}
-              height={14}
-            />
-          </picture>
-        </a>
+        <AppleWeatherMark />
         <span>Not for navigation.</span>
       </div>
     </section>
@@ -378,22 +363,6 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
         <SessionCharts track={track} units={units} cursorT={cursorT} onSeek={setCursorT} />
       </Suspense>
     </section>
-  );
-}
-
-/** The colors run from the 5th to the 97th percentile speed (lib/track's speedScaleRange). */
-function SpeedLegend({ range, units }: { range: SpeedRange; units: Units }) {
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span>{toSpeed(range.low, units).toFixed(1)}</span>
-      <span
-        className="h-2 flex-1 rounded-full sm:max-w-64"
-        style={{ background: `linear-gradient(to right, ${SPEED_SCALE.join(", ")})` }}
-      />
-      <span>
-        {toSpeed(range.high, units).toFixed(1)}+ {speedUnit(units)}
-      </span>
-    </div>
   );
 }
 
