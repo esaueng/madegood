@@ -162,7 +162,7 @@ rhythm (`PaddlingActivity`, built from the same detector as "Strokes"):
 |---|---|
 | Steady stroke rhythm | At least 3 counted wrist cycles in a row (see "Strokes"; cycles the swell gate leaves out do not count), the last two periods within 0.6–1.6× the median of the last six, and the last cycle no older than min(4 s, 2.5 periods) plus one period |
 | No pause while it lasts | A slow fix does not start or continue the 10 s pause hold. Once the rhythm stops, the hold runs from the first slow fix after its last cycle, and a pause is dated back there. A GPS gap or a fix without a trusted speed starts the hold again, as for any hold (see below) |
-| Resume on it | A rhythm while auto-paused resumes the session at once, whatever the speed, dated back to the start of the interval (between fixes) in which its first cycle fell, at most 30 s back and never before the pause, the current lap or an earlier run of fast fixes. It is never dated back into or across a GPS gap, whose time is unknown: a rhythm that began in one resumes at the first fix after it |
+| Resume on it | A rhythm while auto-paused resumes the session at once, whatever the speed, dated back to the start of the interval (between fixes) in which its first cycle fell, at most 30 s back and never before the pause, the current lap or an earlier run of fast fixes. It is never dated back into or across a GPS gap, whose time is unknown: with a gap since the rhythm began (in it or after it), it resumes at the first fix after the last gap |
 | Evidence delay | A cycle (or foot strike, see "Portage") is used at the first fix at least 1 s after the detector confirmed it |
 
 The delay makes live and session detail agree: live, the watch and iPhone hand the

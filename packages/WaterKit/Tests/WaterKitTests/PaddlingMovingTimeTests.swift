@@ -410,36 +410,41 @@ import Testing
         #expect(replay.metrics.movingTime == 31)
     }
 
-    /// Auto-paused while drifting, then GPS is lost from 41 to 49 s and the paddler starts
-    /// paddling at 44 s. The rhythm resumes the session at the first fix after the gap,
-    /// not inside it, so the pauses and the moving time agree.
-    @Test func aStrokeRhythmThatBeganInAGPSGapResumesAfterIt() throws {
+    /// Auto-paused while drifting, then GPS is lost from 41 to 49 s. The paddler starts
+    /// paddling at 44 s (in the gap) or at 39.25 s (just before it, confirmed only after
+    /// it). Either way the rhythm resumes the session at the first fix after the gap, not
+    /// in or before it, so the pauses, the moving time and heart rate agree.
+    @Test(arguments: [44, 39.25]) func aStrokeRhythmResumesAfterAGPSGap(rhythmStart: Double) throws {
         var session = RawSession.synthetic(
-            sport: .canoe, duration: 60, speed: { (t: Double) -> Double in t < 10 ? 1.5 : 0.3 }, motion: [])
+            sport: .canoe, duration: 60, speed: { (t: Double) -> Double in t < 10 ? 1.5 : 0.3 }, motion: [],
+            hr: [HRSample(t: 5, bpm: 100), HRSample(t: 45, bpm: 200), HRSample(t: 55, bpm: 120)])
         session.gps.removeAll { (fix: GPSFix) -> Bool in fix.t >= 41 && fix.t <= 49 }
         let replay = try SessionSelection(
-            session: session, activity: PaddlingActivity(cycles: Self.cycles(from: 44, through: 59))
+            session: session, activity: PaddlingActivity(cycles: Self.cycles(from: rhythmStart, through: 59))
         ).replay
         let auto = replay.events.filter { $0.data?["auto"] == .bool(true) }
-        // Before: resumed at 44 s, in the gap, with nothing counted until 50 s.
+        // Before: resumed at 44 s, in the gap, or at 39 s, before it.
         #expect(auto.map(\.type) == [.pause, .resume])
         #expect(auto.map(\.t) == [10, 50])
         #expect(replay.metrics.movingTime == 10 + 9)
+        // The reading at 45 s is in the pause.
+        #expect(replay.metrics.heartRateAverage == 110)
     }
 
     /// As above, but the boat sets off at 1.2 m/s at 40 s and the gap to 50 s is bridged
-    /// (both ends under way, a straight line). A rhythm that began in it still resumes at
-    /// its end: a resume is never dated back across a gap, as a speed resume is not.
-    @Test func aStrokeRhythmThatBeganInABridgedGapResumesAtItsEnd() throws {
+    /// (both ends under way, a straight line). A rhythm that began in it or just before it
+    /// still resumes at its end: a resume is never dated back across a gap, as a speed
+    /// resume is not.
+    @Test(arguments: [44, 39.25]) func aStrokeRhythmResumesAfterABridgedGap(rhythmStart: Double) throws {
         var session = RawSession.synthetic(
             sport: .canoe, duration: 60, speed: { (t: Double) -> Double in t < 10 ? 1.5 : t < 40 ? 0.3 : 1.2 },
             motion: [])
         session.gps.removeAll { (fix: GPSFix) -> Bool in fix.t >= 41 && fix.t <= 49 }
         let replay = try SessionSelection(
-            session: session, activity: PaddlingActivity(cycles: Self.cycles(from: 44, through: 59))
+            session: session, activity: PaddlingActivity(cycles: Self.cycles(from: rhythmStart, through: 59))
         ).replay
         let auto = replay.events.filter { $0.data?["auto"] == .bool(true) }
-        // Before: resumed at 40 s, crediting the whole gap.
+        // Before: resumed at 40 s or 39 s, crediting the whole gap.
         #expect(auto.map(\.t) == [10, 50])
         #expect(replay.metrics.movingTime == 10 + 9)
     }

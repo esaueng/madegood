@@ -783,26 +783,30 @@ public struct SessionEngine: LiveAnalyzer {
     /// Resumes on a steady stroke rhythm that began at `rhythmStart`: dated back to the start
     /// of the interval it began in (not before the pause, the current lap, or an earlier run
     /// of fast fixes), adding the time and distance since. A GPS gap's time is unknown
-    /// (docs/metrics.md "GPS cleaning"), so a rhythm that began in one, or before one with no
-    /// interval in between, resumes at the first fix after it, as a speed resume does.
+    /// (docs/metrics.md "GPS cleaning"), so a resume is never dated into or across one: with
+    /// a gap since the rhythm began, it resumes at the first fix after the last gap, as a
+    /// speed resume does.
     private mutating func resumeOnRhythm(from rhythmStart: Double, at t: Double) {
         let floor = max(autoPausedSince ?? -.infinity, lapStart.since)
         var since = max(rhythmStart, floor)
-        // An unbridged gap leaves no step: start at the first fix after it, this one when
-        // no step ends after `since`.
-        var observedSince = false
-        for step in recentSteps where step.end > since {
-            if step.start > since { since = step.start }
-            if step.observed {
-                if step.start >= floor { since = min(since, step.start) }
-                observedSince = true
-                break
-            }
-            // A bridged gap: start at its end.
-            since = step.end
+        // Back to the start of the observed interval the rhythm began in.
+        if let containing = recentSteps.first(where: { $0.end > since }), containing.observed,
+            containing.start <= since, containing.start >= floor
+        {
+            since = containing.start
         }
-        if !observedSince { since = max(since, t) }
         if let fast, fast.since < since, fast.since >= floor { since = fast.since }
+        // Never into or across a GPS gap: after the last one since then, start at the first
+        // fix after it. A bridged gap is an unobserved step; an unbridged one leaves no step,
+        // so the next step starts after the previous one ended (or none reaches this fix).
+        let from = since
+        var reached = from
+        for step in recentSteps where step.end > from {
+            if step.start > reached { since = step.start }
+            if !step.observed { since = step.end }
+            reached = step.end
+        }
+        if reached < t { since = t }
         var credited: [MovementInterval] = []
         for step in recentSteps where step.start >= since {
             movingTime += step.dt
