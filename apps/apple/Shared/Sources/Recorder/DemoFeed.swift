@@ -31,6 +31,8 @@ enum DemoFeed {
     // `endedAt` behind the fixes).
     /// Constant speed of the synthetic boat, m/s.
     static let speed = 2.5
+    /// Reported course accuracy of the synthetic GPS receiver, degrees.
+    private static let courseAccuracy = 5.0
     /// Windsurfing's demo board is faster, so its distance categories fill within a test.
     static func speed(for sport: Sport?) -> Double {
         sport == .windsurfing ? 8 : speed
@@ -46,7 +48,8 @@ enum DemoFeed {
         if sport == .sailing, tacksEnabled { return beatFix(at: ts, elapsed: elapsed) }
         let speed = speed(for: sport)
         let point = Geo.destination(lat: origin.lat, lon: origin.lon, bearing: 90, distance: speed * elapsed)
-        return RawFormat.GPSLine(ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: speed, crs: 90)
+        return RawFormat.GPSLine(
+            ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: speed, crs: 90, crsacc: courseAccuracy)
     }
 
     /// With `-demoTacks`, sailing beats upwind instead: wind from north, 25 s on each tack
@@ -102,7 +105,8 @@ enum DemoFeed {
         let distance = (offset.north * offset.north + offset.east * offset.east).squareRoot()
         let bearing = atan2(offset.east, offset.north) * 180 / .pi
         let point = Geo.destination(lat: origin.lat, lon: origin.lon, bearing: bearing, distance: distance)
-        return RawFormat.GPSLine(ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: v, crs: course)
+        return RawFormat.GPSLine(
+            ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: v, crs: course, crsacc: courseAccuracy)
     }
 
     // MARK: Start line
