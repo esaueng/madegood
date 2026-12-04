@@ -310,7 +310,7 @@ public struct SpeedCategoryTracker: Sendable {
         let usableCourse: Double? =
             if let course, course.isFinite, (0...360).contains(course),
                 SailingManeuverDetector.reliableCourseAccuracy(courseAccuracy),
-                speed >= SailingManeuverDetector.minimumCourseSpeed
+                speed >= SailingEvidenceBuilder.minimumCourseSpeed
             {
                 course
             } else {
