@@ -290,11 +290,28 @@ strokes in counted periods over their total time.
 **Distance per stroke.** Distance (moving, as above) over the strokes in moving time. Shown in metres
 with one decimal, or feet with statute-mile units.
 
-**Sides (canoe, SUP).** Each cycle's mean gravity direction in the device frame. A cycle
-more than 40° from the current side's direction is a candidate; three candidates in a
-row, each within 30° of their mean, confirm a switch, and those cycles move to the new
-side. Side 0 is the side paddled first: the watch cannot tell left from right. Side
-balance is the share of strokes on side 0.
+**Sides (canoe, SUP).** Each cycle's mean gravity direction in the device frame (from the
+end of the cycle before). The detector remembers up to four paddling orientations, each
+with its side, and a cycle takes the side of the nearest one. The first cycle's direction
+is side 0. A cycle nearer an orientation of the other side, or more than 40° from every
+remembered orientation, is a candidate; three candidates in a row, each within 30° of
+their mean, confirm a switch, and those cycles move to the new side. If their mean is
+within 40° of a remembered orientation, they take its side; otherwise it is a new
+orientation, on the other side from the current one, and the orientation used longest
+ago is forgotten beyond four. A cycle on an orientation moves it toward the cycle by 0.2
+of the way at 0°, falling linearly to nothing at 40°. Side 0 is the side paddled first:
+the watch cannot tell left from right. Side balance is the share of strokes on side 0.
+
+Before 1.3.0 the side toggled at every confirmed switch, against one direction for the
+current side that followed every cycle within 40° by 0.2 of the way. Labels are relative,
+so one marginal decision (a stretch 40.0° from that direction at one sample rate and
+39.9° at another) taken at one rate and not the other swapped every label after it. Now
+such a decision changes the labels of the stretch it concerns, and paddling in an
+orientation seen before gets that orientation's side again. Because a cycle's gravity is
+averaged from the end of the cycle before, the first stroke after a real switch mixes both
+orientations and may stay on the old side. On synthetic switches the switch is counted
+live by the fourth stroke on the new side, and after the session every stroke from the
+second on is on it.
 
 **Pauses.** A manual pause stops stroke counting, like all other accounting: a stroke
 whose time (a cycle's peak, or kayak's inferred second stroke) falls in [pause, resume)
@@ -365,7 +382,9 @@ side switches and heavy noise) and checks that the strokes agree, and the fixtur
 also run on every 100 Hz paddling fixture decimated to 50 Hz. When the watch turns on the
 wrist the two rates may pick different lobes of a nearly symmetric stroke (see "Axis
 sign"), so there the tests compare what the user sees: the count within 3 cycles or 1 %,
-the average rate within 1 spm, and the side of at least 98 % of the strokes. Before 1.12.0
+the average rate within 1 spm, and the side of at least 98 % of the strokes. A stretch
+whose orientation is on the edge of a side switch may be a switch at one rate and not the
+other; `StrokeSideTests` checks that only that stretch's sides differ. Before 1.12.0
 the axis kept the sign of the first axis, which was arbitrary: in a real kayak recording
 decimated to 50 Hz, only 17–40 % of the cycles stayed within 40 ms, the rest on the
 other lobe about 450 ms away, and strokes in moving time differed by up to 1.4 %. Now
@@ -936,8 +955,9 @@ device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS gaps on
 under way, ignored untrusted Doppler and pre-start fixes, and stopped speed windows at GPS
 gaps, re-anchors and manual pauses, 1.10.0 added sailing results, 1.11.0 let speed windows
 start and end between fixes and changed 5 × 10 s and Alpha 500 to the run definitions, and
-1.12.0 set the stroke axis's sign from the signal; versions are compared only for
-equality, so they need not be consecutive):
+1.12.0 set the stroke axis's sign from the signal and gave each canoe or SUP stroke the
+side of the nearest paddling orientation instead of toggling it; versions are compared
+only for equality, so they need not be consecutive):
 
 | Key | Meaning |
 |---|---|

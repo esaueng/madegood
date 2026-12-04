@@ -75,13 +75,19 @@ public struct StrokeDetector: LiveAnalyzer {
         /// rate, s. Shorter gaps are filled by interpolating between the bins either side,
         /// never by holding the last value, which can turn a single spike into a lobe.
         public var restartAfterGap = 0.2
-        /// Side switches (canoe, SUP): a cycle whose mean gravity direction is further than
-        /// this from the current side's is a candidate, degrees...
+        /// Sides (canoe, SUP; see `SideTracker`): each cycle takes the side of the nearest
+        /// remembered paddling orientation (mean gravity direction in the device frame). One
+        /// further than this from every remembered orientation is new, degrees...
         public var sideSwitchAngle = 40.0
-        /// ...and this many candidates in a row, within `sideAgreementAngle` of their
-        /// mean, confirm a switch.
+        /// ...and this many cycles in a row that are new or nearer an orientation of the other
+        /// side, within `sideAgreementAngle` of their mean, confirm a switch.
         public var sideSwitchCycles = 3
         public var sideAgreementAngle = 30.0
+        /// Orientations remembered; the one used longest ago is forgotten beyond this.
+        public var sideOrientations = 4
+        /// A cycle on an orientation moves it this share of the way toward the cycle, scaled
+        /// down linearly to nothing at `sideSwitchAngle`.
+        public var sideTrackingWeight = 0.2
 
         public init() {}
     }
@@ -189,16 +195,14 @@ public struct StrokeDetector: LiveAnalyzer {
     private var latestTime: Double?
     private var strokeCount = 0
     // Sides
-    private var side = 0
-    private var sideReference: Vector3?
-    private var sideCandidates: [(gravity: Vector3, cycle: Int?)] = []
-    private var sideSwitches = 0
+    private var sides: SideTracker
 
     public init(sport: Sport, config: Config = Config(), recordsCycles: Bool = false) {
         self.config = config
         strokesPerCycle = sport == .kayak ? 2 : 1
         tracksSide = sport == .canoe || sport == .sup
         self.recordsCycles = recordsCycles
+        sides = SideTracker(config: config)
         resetFilters()
     }
 
@@ -293,7 +297,7 @@ public struct StrokeDetector: LiveAnalyzer {
     }
 
     public var snapshot: Metrics {
-        Metrics(strokeCount: strokeCount, strokeRate: strokeRate, sideSwitches: sideSwitches, lastStrokeAt: lastPeak)
+        Metrics(strokeCount: strokeCount, strokeRate: strokeRate, sideSwitches: sides.switches, lastStrokeAt: lastPeak)
     }
 
     private var strokeRate: Double? {
@@ -553,42 +557,12 @@ public struct StrokeDetector: LiveAnalyzer {
         }
         gravitySum = .zero
         gravityCount = 0
-        if recordsCycles { cycles.append(Cycle(t: peak, period: period, side: tracksSide ? side : nil)) }
-        if tracksSide { updateSide(Self.normalized(cycleGravity), cycle: recordsCycles ? cycles.count - 1 : nil) }
-    }
-
-    private mutating func updateSide(_ gravity: Vector3?, cycle: Int?) {
-        guard let gravity else { return }
-        guard let reference = sideReference else {
-            sideReference = gravity
-            return
+        if recordsCycles { cycles.append(Cycle(t: peak, period: period, side: tracksSide ? sides.side : nil)) }
+        if tracksSide {
+            // A confirmed switch moves the cycles that started it to the new side.
+            let moved = sides.add(Self.normalized(cycleGravity), tag: recordsCycles ? cycles.count - 1 : nil)
+            for index in moved { cycles[index].side = sides.side }
         }
-        if Self.angle(gravity, reference) <= config.sideSwitchAngle {
-            sideCandidates.removeAll()
-            sideReference = Self.normalized(
-                Vector3(
-                    x: reference.x * 0.8 + gravity.x * 0.2, y: reference.y * 0.8 + gravity.y * 0.2,
-                    z: reference.z * 0.8 + gravity.z * 0.2)) ?? reference
-            return
-        }
-        sideCandidates.append((gravity, cycle))
-        guard sideCandidates.count >= config.sideSwitchCycles else { return }
-        let sum = sideCandidates.reduce(Vector3.zero) {
-            Vector3(x: $0.x + $1.gravity.x, y: $0.y + $1.gravity.y, z: $0.z + $1.gravity.z)
-        }
-        guard let mean = Self.normalized(sum),
-            sideCandidates.allSatisfy({ Self.angle($0.gravity, mean) <= config.sideAgreementAngle })
-        else {
-            sideCandidates.removeFirst()
-            return
-        }
-        side = 1 - side
-        sideSwitches += 1
-        sideReference = mean
-        for candidate in sideCandidates {
-            if let index = candidate.cycle { cycles[index].side = side }
-        }
-        sideCandidates.removeAll()
     }
 
     private mutating func updateAxis(at t: Double) {
