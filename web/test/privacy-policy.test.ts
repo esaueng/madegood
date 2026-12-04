@@ -1,6 +1,10 @@
 import { isValidElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { PrivacyPolicy } from "../src/client/components/privacy-policy";
+import {
+  POLICY_LAST_UPDATED,
+  POLICY_SECTIONS,
+  PrivacyPolicy,
+} from "../src/client/components/privacy-policy";
 
 /**
  * The policy's text, read from its React element tree rather than from rendered HTML, so
@@ -163,5 +167,49 @@ describe("/privacy", () => {
     expect(hrefs).toContain(
       "https://github.com/esaueng/madegood/commits/main/web/src/client/routes/privacy.tsx",
     );
+  });
+});
+
+type Props = { children?: ReactNode; id?: string; title?: string; href?: string };
+
+/** Every element in the policy's tree, without calling function components (so sections stay). */
+function elementsOf(node: ReactNode): { type: unknown; props: Props }[] {
+  if (Array.isArray(node)) return node.flatMap(elementsOf);
+  if (!isValidElement<Props>(node)) return [];
+  const { props } = node;
+  const own = [{ type: node.type, props }];
+  const { children, ...rest } = props;
+  const nested = [children, ...Object.values(rest).filter((v) => isValidElement(v))];
+  return [...own, ...nested.flatMap(elementsOf)];
+}
+
+describe("/privacy layout", () => {
+  const tree = PrivacyPolicy();
+  const all = elementsOf(tree);
+  const sections = all
+    .filter((e) => typeof e.type === "function" && e.type.name === "Section")
+    .map((e) => ({ id: e.props.id, title: e.props.title }));
+
+  it("lists every section, in page order, under On this page", () => {
+    expect(sections).toEqual([...POLICY_SECTIONS]);
+    const tocLinks = all.filter((e) => e.type === "a" && e.props.href?.startsWith("#"));
+    expect(tocLinks.map((e) => e.props.href)).toEqual(POLICY_SECTIONS.map((s) => `#${s.id}`));
+  });
+
+  it("says when it was last updated, or where its history is until the date is set", () => {
+    const text = textOf(tree).replace(/\s+/g, " ");
+    if (POLICY_LAST_UPDATED) expect(text).toContain(`Last updated: ${POLICY_LAST_UPDATED}`);
+    else expect(text).toContain("Last updated: see the history of this policy");
+  });
+
+  it("folds how sharing works into a details element while sharing is off", () => {
+    const details = all.filter((e) => e.type === "details");
+    expect(details).toHaveLength(1);
+    const folded = textOf(details[0]?.props.children).replace(/\s+/g, " ");
+    expect(folded).toContain("How sharing works when it is available");
+    expect(folded).toContain("Visibility of new sessions");
+    expect(folded).toContain("Turning sharing off.");
+    // The notice that sharing is off stays visible above it.
+    expect(folded).not.toContain("Sharing is unavailable for now.");
   });
 });

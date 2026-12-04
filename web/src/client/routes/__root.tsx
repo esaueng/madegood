@@ -13,7 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { ThemeSwitch } from "@/components/ui/theme-switch";
 import { signInUrl } from "@/lib/api";
 import { useMe, useSignOut } from "@/lib/auth";
-import { MAIN_LAYOUT, SITE_CONTAINER, TOP_BAR_HEIGHT } from "@/lib/layout";
+import { LOGO_LINK, MAIN_LAYOUT, NAV_LINK, SITE_CONTAINER, TOP_BAR_HEIGHT } from "@/lib/layout";
 import { isNotFound, pageMeta } from "@/lib/page-meta";
 import { cn } from "@/lib/utils";
 
@@ -24,9 +24,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 const GITHUB_URL = "https://github.com/esaueng/madegood";
 
-/** A pill in the main nav; its label hides on phones but stays its accessible name. */
-const navLink =
-  "inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:min-h-10 sm:px-3.5";
+const navLink = NAV_LINK;
 const navLinkActive = "bg-accent text-foreground hover:bg-accent";
 
 function NavLabel({ children }: { children: React.ReactNode }) {
@@ -97,10 +95,7 @@ function TopBar() {
   return (
     <header className="sticky top-0 z-40 border-b bg-glass backdrop-blur-lg backdrop-saturate-150">
       <div className={cn(SITE_CONTAINER, TOP_BAR_HEIGHT, "flex items-center gap-1.5 sm:gap-3")}>
-        <Link
-          to="/"
-          className="flex min-h-11 items-center gap-2.5 rounded-lg text-[17px] font-bold"
-        >
+        <Link to="/" className={LOGO_LINK}>
           <img src="/favicon.svg" alt="" className="size-8 rounded-[9px]" />
           {/* The nav needs the room on phones; the logo keeps its accessible name. */}
           <span className="max-sm:sr-only">MadeGood</span>

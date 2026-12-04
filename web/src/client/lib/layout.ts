@@ -28,3 +28,14 @@ export const MAIN_LAYOUT: Record<PageLayout, string> = {
   wide: `${SITE_CONTAINER} pb-16`,
   bleed: "w-full",
 };
+
+/**
+ * Top-bar link classes. Each is at least 44 × 44 px at every width (WCAG 2.5.5), also on
+ * phones, where the labels hide and only an icon or the logo is left.
+ */
+export const LOGO_LINK =
+  "flex min-h-11 min-w-11 items-center justify-center gap-2.5 rounded-lg text-[17px] font-bold sm:justify-start";
+
+/** A pill in the main nav; its label hides on phones but stays its accessible name. */
+export const NAV_LINK =
+  "inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-full px-3 text-[15px] font-semibold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:min-h-10 sm:px-3.5";

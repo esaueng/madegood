@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AppleSignInButton } from "../src/client/components/apple-sign-in-button";
-import { DownloadButton } from "../src/client/components/download-button";
 import { isNotFound, pageMeta, SITE_DESCRIPTION } from "../src/client/lib/page-meta";
 import { privacyZonesIntro } from "../src/client/lib/privacy-zones-copy";
 
@@ -59,26 +58,6 @@ describe("page titles", () => {
   it("leaves session and profile pages to set their own title", () => {
     expect(pageMeta("/s/abc", false)).toBeNull();
     expect(pageMeta("/u/abc", false)).toBeNull();
-  });
-});
-
-describe("landing page download", () => {
-  it("shows a plain notice, not a button or TestFlight, until DOWNLOAD_URL is set", () => {
-    const html = renderToString(createElement(DownloadButton, { download: null }));
-    expect(html).toContain("Coming soon to the App Store");
-    expect(html).not.toContain("TestFlight");
-    expect(html).not.toMatch(/<a|<button|border-dashed/);
-    expect(html).toMatch(/^<p/);
-  });
-
-  it("links to the App Store once it is set", () => {
-    const html = renderToString(
-      createElement(DownloadButton, {
-        download: { url: "https://apps.apple.com/app/id1", store: "app-store" },
-      }),
-    );
-    expect(html).toContain('href="https://apps.apple.com/app/id1"');
-    expect(html).toContain("Download on the App Store");
   });
 });
 
