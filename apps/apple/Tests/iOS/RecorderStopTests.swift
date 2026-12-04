@@ -13,7 +13,8 @@ final class RecorderStopTests: XCTestCase {
 
     /// Re-check: the engine read the stop before HealthKit's collection ended, so a heart-rate
     /// reading the workout delivered meanwhile went to the recording but not the engine, and
-    /// the finish summary's max differed from session detail's.
+    /// the finish summary's max differed from session detail's. Second re-check: so did one
+    /// whose main-actor hop ran after the stop's; here the hop never runs.
     func testHeartRateDeliveredWhileTheWorkoutEndsCounts() async {
         let fixes = Self.fixes(seconds: 100) { _ in 2 }
         let earlier = stride(from: 0.0, through: 90, by: 10).map { HRSample(t: $0, bpm: 120) }
@@ -25,14 +26,18 @@ final class RecorderStopTests: XCTestCase {
             engine.ingest(sample)
         }
 
+        let inbox = DeliveryInbox<HRSample>()
         _ = await RecorderStop.run(
             releaseHeld: {},
             automaticPauses: { engine.autoPausedIntervals },
             stopWorkout: { _ in
-                for reading in late where RecorderStop.acceptsHeartRate(at: reading.t, stoppedAt: stop.t) {
+                for reading in late { inbox.post(reading) }
+                return true
+            },
+            ingestDelivered: {
+                for reading in inbox.take() where RecorderStop.isUpToTheStop(reading.t, stoppedAt: stop.t) {
                     engine.ingest(.hr(reading))
                 }
-                return true
             },
             ingestStop: { engine.ingest(.event(stop)) })
 
@@ -63,6 +68,7 @@ final class RecorderStopTests: XCTestCase {
                     fixes, endingAt: 100, excluding: WorkoutPause().excludedIntervals(automatic: automaticPauses))
                 return true
             },
+            ingestDelivered: {},
             ingestStop: { engine.ingest(.event(SessionEvent(t: 100, type: .stop))) })
 
         // The auto-pause is dated back to the first slow fix.
@@ -105,6 +111,7 @@ final class RecorderStopTests: XCTestCase {
                 excluded = pause.excludedIntervals(automatic: automaticPauses)
                 return true
             },
+            ingestDelivered: {},
             ingestStop: { ingest(.event(SessionEvent(t: 100, type: .stop))) })
 
         XCTAssertEqual(commands, [.pause])
@@ -121,10 +128,68 @@ final class RecorderStopTests: XCTestCase {
         XCTAssertEqual(update(false, false, false), Update.none)
     }
 
-    func testHeartRateAfterTheStopIsLeftOut() {
-        XCTAssertTrue(RecorderStop.acceptsHeartRate(at: 500, stoppedAt: nil))
-        XCTAssertTrue(RecorderStop.acceptsHeartRate(at: 100, stoppedAt: 100))
-        XCTAssertFalse(RecorderStop.acceptsHeartRate(at: 100.1, stoppedAt: 100))
+    /// Second re-check: a fix stamped before the stop reached the main actor while the
+    /// workout was ending, after the forced release, and the hold kept it for motion. The
+    /// stop then queued behind it, and the engine never finished.
+    func testAFixHeldWhileTheWorkoutEndsReachesTheEngineBeforeTheStop() async {
+        let fixes = Self.fixes(seconds: 100) { _ in 2 }
+        let late = GPSFix(
+            t: 99.9, latitude: 10, longitude: fixes[99].longitude + 1.8 / 109_640, horizontalAccuracy: 5, speed: 2,
+            course: 90)
+        let stop = SessionEvent(t: 100, type: .stop)
+        var engine = SessionEngine(sport: .kayak)
+        for fix in fixes.prefix(100) { engine.ingest(.gps(fix)) }
+        enum Held {
+            case fix(GPSFix)
+            case event(SessionEvent)
+        }
+        var hold = FixHold<Held>()
+        func release(force: Bool) {
+            for item in hold.release(motionTime: 98, now: 100, force: force) {
+                switch item {
+                case .fix(let fix): engine.ingest(.gps(fix))
+                case .event(let event): engine.ingest(.event(event))
+                }
+            }
+        }
+
+        _ = await RecorderStop.run(
+            releaseHeld: { release(force: true) },
+            automaticPauses: { engine.autoPausedIntervals },
+            stopWorkout: { _ in
+                // Its hop runs now: motion is analyzed to 98 s, so the hold keeps it.
+                hold.hold(.fix(late), at: late.t)
+                release(force: false)
+                return true
+            },
+            ingestDelivered: {},
+            ingestStop: {
+                // As `SessionRecorder.ingest`: an event waits behind held fixes.
+                if hold.isEmpty { engine.ingest(.event(stop)) } else { hold.hold(.event(stop), at: stop.t) }
+            })
+
+        let detail = SessionReplay(
+            track: Track(
+                sessionId: UUID(), sport: .kayak, startedAt: Date(), gps: Array(fixes.prefix(100)) + [late],
+                events: [stop]))
+        XCTAssertTrue(hold.isEmpty)
+        XCTAssertTrue(engine.snapshot.isFinished)
+        XCTAssertEqual(engine.snapshot.acceptedFixes, detail.metrics.acceptedFixes)
+        XCTAssertEqual(engine.snapshot.distance, detail.metrics.distance, accuracy: 1e-9)
+    }
+
+    func testFixesAndHeartRateAfterTheStopAreLeftOut() {
+        XCTAssertTrue(RecorderStop.isUpToTheStop(500, stoppedAt: nil))
+        XCTAssertTrue(RecorderStop.isUpToTheStop(100, stoppedAt: 100))
+        XCTAssertFalse(RecorderStop.isUpToTheStop(100.1, stoppedAt: 100))
+    }
+
+    func testTheInboxGivesEachLineOnceInOrder() {
+        let inbox = DeliveryInbox<Int>()
+        inbox.post(1)
+        inbox.post(2)
+        XCTAssertEqual(inbox.take(), [1, 2])
+        XCTAssertEqual(inbox.take(), [])
     }
 
     /// One fix a second from 0 to `seconds`, east along a parallel at `speed(t)`.

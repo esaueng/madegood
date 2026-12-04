@@ -169,8 +169,9 @@ The delay makes live and session detail agree: live, the watch and iPhone hand t
 engine what the detector has found before each fix; session detail hands the replay the
 whole recording's evidence, and the engine uses each item at the same fix. Motion that
 runs up to 1 s behind GPS live still gives the same result, and the recorder holds a fix
-back until the motion has been analyzed to within 1 s of it (once held 3 s, it goes at the
-next fix or the next once-a-second check, so up to about 4 s), with any pause,
+back until the motion has been analyzed to within 1 s of it (once the fix is 3 s old, by
+its timestamp, it goes at the next fix or the next once-a-second check, so up to about
+4 s after it), with any pause,
 resume, lap or mark after it waiting behind it (the controls show a held pause or resume
 at once), so a late motion callback does too. Motion
 more than 3 s late, or a man-overboard press (which marks the latest fix at once), can

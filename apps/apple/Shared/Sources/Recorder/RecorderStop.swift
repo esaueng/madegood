@@ -1,3 +1,4 @@
+import Synchronization
 import WaterKit
 
 /// How `SessionRecorder` hands the end of a recording to the engine and to the HealthKit
@@ -23,31 +24,55 @@ enum RecorderStop {
         return isStopping ? .routeOnly : .none
     }
 
-    /// Whether a heart-rate reading at `t` reaches the engine, with the recording stopped at
-    /// `stoppedAt` (nil while recording; both on the engine's clock). Session detail counts
-    /// a reading at the stop time (it replays it before the stop), and none after.
-    static func acceptsHeartRate(at t: Double, stoppedAt: Double?) -> Bool {
+    /// Whether a fix or heart-rate reading at `t` reaches the engine, with the recording
+    /// stopped at `stoppedAt` (nil while recording; both on the engine's clock). Session
+    /// detail counts one at the stop time (it replays it before the stop), and none after.
+    static func isUpToTheStop(_ t: Double, stoppedAt: Double?) -> Bool {
         stoppedAt.map { t <= $0 } ?? true
     }
 
     /// The end of a recording, in order; returns `stopWorkout`'s result.
-    /// 1. `releaseHeld`: the fixes held for motion, and the taps behind them, reach the
-    ///    engine (and the route the workout saves).
+    /// 1. `releaseHeld`: the fixes delivered so far (`DeliveryInbox`) and those held for
+    ///    motion, with the taps behind them, reach the engine (and the route the workout
+    ///    saves).
     /// 2. `automaticPauses`: the engine's automatic pauses, for the route, read before the
     ///    stop: one still open stays open (no upper bound), so a fix at the stop time inside
     ///    it stays out of the route.
-    /// 3. `stopWorkout`: ends HealthKit's collection; heart-rate readings it delivers
-    ///    meanwhile still reach the engine, as they reach the recording.
-    /// 4. `ingestStop`: the engine reads the stop and finishes.
+    /// 3. `stopWorkout`: ends HealthKit's collection.
+    /// 4. `ingestDelivered`, then `releaseHeld` again: heart rate the workout delivered and
+    ///    any fix that came in meanwhile reach the engine, as they reach the recording.
+    /// 5. `ingestStop`: the engine reads the stop and finishes.
     @MainActor
     static func run(
         releaseHeld: () -> Void, automaticPauses: () -> [ClosedRange<Double>],
-        stopWorkout: ([ClosedRange<Double>]) async -> Bool, ingestStop: () -> Void
+        stopWorkout: ([ClosedRange<Double>]) async -> Bool, ingestDelivered: () -> Void, ingestStop: () -> Void
     ) async -> Bool {
         releaseHeld()
         let pauses = automaticPauses()
         let saved = await stopWorkout(pauses)
+        ingestDelivered()
+        releaseHeld()
         ingestStop()
         return saved
+    }
+}
+
+/// Lines a sensor callback has delivered, and written to the recording, that the engine
+/// has not read yet. Each delivery also hops to the main actor to read them, but a hop can
+/// run after `stop()`'s own (HealthKit can deliver heart rate while its collection ends):
+/// `stop()` reads what is left before the engine reads the stop.
+final class DeliveryInbox<Line: Sendable>: Sendable {
+    private let lines = Mutex<[Line]>([])
+
+    func post(_ line: Line) {
+        lines.withLock { $0.append(line) }
+    }
+
+    /// The lines posted since the last call, oldest first.
+    func take() -> [Line] {
+        lines.withLock { lines in
+            defer { lines = [] }
+            return lines
+        }
     }
 }
