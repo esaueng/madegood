@@ -3,9 +3,10 @@ import type { StyleSpecification } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useMemo, useState } from "react";
 import MapGL, { Layer, Marker, NavigationControl, Source } from "react-map-gl/maplibre";
+import { NotForNavigation } from "@/components/ui/not-for-navigation";
 import { isMapUnavailableError, MAP_UNAVAILABLE_MESSAGE } from "@/lib/map-support";
-import { bounds, type Fix, SPEED_BINS, speedLines, type Track } from "@/lib/track";
-import { SPEED_COLORS, trackSourceOptions } from "./colors";
+import { bounds, type Fix, type SpeedRange, speedLines, type Track } from "@/lib/track";
+import { SPEED_SCALE, SPEED_UNKNOWN_COLOR, trackSourceOptions } from "./colors";
 
 // OpenStreetMap raster tiles with the OpenSeaMap seamark overlay as an option (PLAN §2:
 // Protomaps in R2 replaces the base tiles later). Neither is an official chart, so the
@@ -46,25 +47,25 @@ export const mapStyle = (seamarks: boolean): StyleSpecification => ({
 const colorExpression = [
   "match",
   ["get", "bin"],
-  ...SPEED_COLORS.slice(0, SPEED_BINS).flatMap((color, bin) => [bin, color]),
-  "#8a8f98",
+  ...SPEED_SCALE.flatMap((color, bin) => [bin, color]),
+  SPEED_UNKNOWN_COLOR,
 ] as unknown as string;
 
 export default function TrackMap({
   track,
-  maxSpeed,
+  speedRange,
   cursor,
   isOwner,
 }: {
   track: Track;
-  maxSpeed: number;
+  speedRange: SpeedRange | null;
   cursor: Fix | null;
   isOwner: boolean;
 }) {
   const [seamarks, setSeamarks] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const style = useMemo(() => mapStyle(seamarks), [seamarks]);
-  const lines = useMemo(() => speedLines(track, maxSpeed), [track, maxSpeed]);
+  const lines = useMemo(() => speedLines(track, speedRange), [track, speedRange]);
   const box = useMemo(() => bounds(track.fixes), [track]);
   const start = track.fixes[0];
   const end = track.fixes.at(-1);
@@ -129,9 +130,7 @@ export default function TrackMap({
           </Marker>
         )}
       </MapGL>
-      <div className="pointer-events-none absolute top-2 left-2 rounded bg-white/90 px-2 py-0.5 text-xs font-semibold text-neutral-900 shadow">
-        Not for navigation
-      </div>
+      <NotForNavigation />
       <label className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded bg-white/90 px-2 py-1 text-xs text-neutral-900 shadow">
         <input
           type="checkbox"

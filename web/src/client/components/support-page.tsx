@@ -29,7 +29,7 @@ function Path({ children }: { children: ReactNode }) {
 
 function Question({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <details id={id} className="group scroll-mt-6">
+    <details id={id} className="group">
       <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-medium [&::-webkit-details-marker]:hidden">
         {title}
         <ChevronDown

@@ -1,47 +1,140 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* shadcn/ui theme tokens. Light by default; dark follows the system setting. */
+/*
+ * Night Water: the iPhone app's colors on the web (Theme.swift, Brand.swift). The names are
+ * shadcn's; `--metric-*` match Theme.Metric, and `--map-*` are for drawn maps and thumbnails.
+ *
+ * Theme: <html data-theme="light|dark"> when the person picked one (lib/theme.ts and the
+ * pre-paint script in index.html); without the attribute the system setting decides.
+ * Contrast (light / dark): body 16.0 / 17.7, muted on card 6.9 / 7.7, primary text 8.3 / 6.3,
+ * metric captions on cards at least 5.2 / 6.5, destructive 6.6 / 7.9. The ring keeps 3:1
+ * against the background and cards (WCAG 1.4.11).
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.18 0.03 250);
-  --card: oklch(0.985 0.005 240);
-  --card-foreground: oklch(0.18 0.03 250);
-  --primary: oklch(0.48 0.13 245);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.96 0.01 240);
-  --secondary-foreground: oklch(0.25 0.03 250);
-  --muted: oklch(0.96 0.01 240);
-  --muted-foreground: oklch(0.5 0.03 250);
-  --accent: oklch(0.95 0.02 220);
-  --accent-foreground: oklch(0.25 0.03 250);
-  --border: oklch(0.91 0.01 240);
-  --input: oklch(0.91 0.01 240);
-  /* Focus ring: at least 3:1 against the background and cards (WCAG 1.4.11). */
-  --ring: oklch(0.45 0.13 245);
-  /* Error text and destructive actions: at least 4.5:1 on the background and cards. */
-  --destructive: oklch(0.505 0.213 27.5);
+  color-scheme: light;
+  --radius: 0.75rem;
+  --background: #f2f5f7;
+  --foreground: #0d1b26;
+  --card: #ffffff;
+  --card-foreground: #0d1b26;
+  --popover: #ffffff;
+  --popover-foreground: #0d1b26;
+  --primary: #0b5470;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f5;
+  --secondary-foreground: #0d1b26;
+  --muted: #eef2f5;
+  --muted-foreground: #4c5c69;
+  /* A soft accent fill; text on it uses --accent-foreground, which is also the link color. */
+  --accent: #e0eef4;
+  --accent-foreground: #0b5470;
+  --border: #d5dee5;
+  --input: #d5dee5;
+  --ring: #0b5470;
+  --destructive: #b42318;
+  --destructive-soft: #fdecea;
+  --grid: #e3e9ee;
+  /* The sticky top bar and panels floating over a map. */
+  --glass: rgb(242 245 247 / 0.86);
+  --panel: rgb(255 255 255 / 0.94);
+  --shadow-card: 0 1px 2px rgb(13 27 38 / 0.06), 0 8px 24px rgb(13 27 38 / 0.06);
+  --metric-distance: #0b5470;
+  --metric-time: #0e7a70;
+  --metric-speed: #b5482a;
+  --metric-heart: #c4303a;
+  --map-water: #cfe2ec;
+  --map-land: #edefe7;
+  --map-shore: #c3cab8;
+  /* "Not for navigation" pills and strips over a map. */
+  --nfn-bg: rgb(255 255 255 / 0.92);
+  --nfn-fg: #0d1b26;
 }
 
+/* One block of dark values, used by both the system setting and an explicit choice. */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: oklch(0.16 0.02 250);
-    --foreground: oklch(0.96 0.01 240);
-    --card: oklch(0.2 0.025 250);
-    --card-foreground: oklch(0.96 0.01 240);
-    --primary: oklch(0.72 0.12 230);
-    --primary-foreground: oklch(0.16 0.02 250);
-    --secondary: oklch(0.26 0.025 250);
-    --secondary-foreground: oklch(0.96 0.01 240);
-    --muted: oklch(0.26 0.025 250);
-    --muted-foreground: oklch(0.72 0.02 240);
-    --accent: oklch(0.28 0.03 240);
-    --accent-foreground: oklch(0.96 0.01 240);
-    --border: oklch(1 0 0 / 12%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.8 0.1 230);
-    --destructive: oklch(0.704 0.191 22.2);
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --background: #05090d;
+    --foreground: #edf2f6;
+    --card: #10171f;
+    --card-foreground: #edf2f6;
+    --popover: #10171f;
+    --popover-foreground: #edf2f6;
+    --primary: #4aaed4;
+    --primary-foreground: #04243a;
+    --secondary: #18222c;
+    --secondary-foreground: #edf2f6;
+    --muted: #18222c;
+    --muted-foreground: #9bacba;
+    --accent: rgb(74 174 212 / 0.16);
+    --accent-foreground: #6cc3e4;
+    --border: #243241;
+    --input: #243241;
+    --ring: #8fd3f0;
+    --destructive: #ff8a80;
+    --destructive-soft: rgb(255 138 128 / 0.12);
+    --grid: rgb(255 255 255 / 0.08);
+    --glass: rgb(5 9 13 / 0.82);
+    --panel: rgb(16 23 31 / 0.95);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.35);
+    --metric-distance: #4aaed4;
+    --metric-time: #3cc2b1;
+    --metric-speed: #ee7b57;
+    --metric-heart: #ff6b70;
+    --map-water: #0a2130;
+    --map-land: #1b2830;
+    --map-shore: #2b3c48;
+    --nfn-bg: rgb(5 9 13 / 0.78);
+    --nfn-fg: #edf2f6;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #05090d;
+  --foreground: #edf2f6;
+  --card: #10171f;
+  --card-foreground: #edf2f6;
+  --popover: #10171f;
+  --popover-foreground: #edf2f6;
+  --primary: #4aaed4;
+  --primary-foreground: #04243a;
+  --secondary: #18222c;
+  --secondary-foreground: #edf2f6;
+  --muted: #18222c;
+  --muted-foreground: #9bacba;
+  --accent: rgb(74 174 212 / 0.16);
+  --accent-foreground: #6cc3e4;
+  --border: #243241;
+  --input: #243241;
+  --ring: #8fd3f0;
+  --destructive: #ff8a80;
+  --destructive-soft: rgb(255 138 128 / 0.12);
+  --grid: rgb(255 255 255 / 0.08);
+  --glass: rgb(5 9 13 / 0.82);
+  --panel: rgb(16 23 31 / 0.95);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.35);
+  --metric-distance: #4aaed4;
+  --metric-time: #3cc2b1;
+  --metric-speed: #ee7b57;
+  --metric-heart: #ff6b70;
+  --map-water: #0a2130;
+  --map-land: #1b2830;
+  --map-shore: #2b3c48;
+  --nfn-bg: rgb(5 9 13 / 0.78);
+  --nfn-fg: #edf2f6;
+}
+
+/* `dark:` follows the same rule as the tokens: an explicit choice, else the system setting. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+      @slot;
+    }
   }
 }
 
@@ -50,10 +143,15 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  /* Cards 20 px, the map panel and phone sheet 24 px (pills use rounded-full). */
+  --radius-card: 1.25rem;
+  --radius-panel: 1.5rem;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -66,6 +164,22 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-destructive: var(--destructive);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-grid: var(--grid);
+  --color-glass: var(--glass);
+  --color-panel: var(--panel);
+  --color-metric-distance: var(--metric-distance);
+  --color-metric-time: var(--metric-time);
+  --color-metric-speed: var(--metric-speed);
+  --color-metric-heart: var(--metric-heart);
+  --color-map-water: var(--map-water);
+  --color-map-land: var(--map-land);
+  --color-map-shore: var(--map-shore);
+  --color-nfn: var(--nfn-bg);
+  --color-nfn-foreground: var(--nfn-fg);
+  --shadow-card: var(--shadow-card);
+  /* Numbers: SF Pro Rounded in Safari, as in the app; other browsers fall back to system-ui. */
+  --font-rounded: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
 }
 
 @layer base {
@@ -73,7 +187,7 @@
     @apply border-border outline-ring;
   }
   /* One visible focus indicator for every link, button and control, outside the element so it
-     keeps its contrast on filled buttons too. */
+     keeps its contrast on filled buttons too. Components don't add their own. */
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
@@ -81,6 +195,11 @@
   /* Map canvases fill containers that clip their overflow, so their ring goes inside the edge. */
   .maplibregl-canvas:focus-visible {
     outline-offset: -4px;
+  }
+  /* Anchors, the skip link and scrollIntoView stop below the sticky 60 px top bar
+     (TOP_BAR_HEIGHT in lib/layout.ts) with a 16 px gap, at every width. */
+  html {
+    scroll-padding-top: calc(60px + 1rem);
   }
   body {
     @apply bg-background text-foreground antialiased;

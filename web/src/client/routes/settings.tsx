@@ -669,7 +669,7 @@ function DeleteAccount({ me, onDeleted }: { me: Me; onDeleted: () => void }) {
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
-              className="bg-red-600 text-white hover:bg-red-600/90"
+              variant="destructive"
               disabled={remove.isPending}
               onClick={() => remove.mutate()}
             >

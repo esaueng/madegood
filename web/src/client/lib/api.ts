@@ -1,12 +1,13 @@
+import type { Sport, Units } from "./domain";
 import { sessionHint } from "./session-cookie";
 
 // The website talks to the same API as the apps. It authenticates with HttpOnly cookies
 // set by /api/auth/web/*, which page scripts never see; on a 401 it rotates them once
 // through /api/auth/web/refresh and retries.
 
-export type Units = "metric" | "imperial" | "nautical";
+export type { Sport, Units } from "./domain";
+
 export type Visibility = "private" | "unlisted" | "public";
-export type Sport = "sailing" | "windsurfing" | "motorboating" | "kayak" | "canoe" | "sup";
 
 export type Me = {
   id: string;
