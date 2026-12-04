@@ -17,8 +17,12 @@ import Testing
 @Suite struct StrokeWaveformSweepTests {
     static let rates = [100.0, 50.0]
 
+    /// With `latency`, the truth is the waveform's own peak times (a shaped stroke,
+    /// `shapeLatency`): every cycle within `latency` of one, with no offset taken from the
+    /// detections.
     static func expectExactCycles(
-        _ motion: [MotionSample], sport: Sport, truth all: [Double], window: Range<Double>, _ label: String
+        _ motion: [MotionSample], sport: Sport, truth all: [Double], window: Range<Double>,
+        latency: Double? = nil, _ label: String
     ) {
         let cycles = StrokeRateInvarianceTests.detectorCycles(motion, sport: sport).map(\.t)
         let detail = StrokeAnalysis.detect(motion: motion, sport: sport).cycles.map(\.t)
@@ -30,8 +34,8 @@ import Testing
         let offsets = truth.compactMap { (t: Double) -> Double? in
             cycles.min { (a: Double, b: Double) -> Bool in abs(a - t) < abs(b - t) }.map { $0 - t }
         }.sorted()
-        let offset = offsets[offsets.count / 2]
-        let tolerance = 0.25 * (last - first) / Double(truth.count - 1)
+        let offset = latency == nil ? offsets[offsets.count / 2] : 0
+        let tolerance = latency ?? 0.25 * (last - first) / Double(truth.count - 1)
         let shifted = (window.lowerBound + offset)..<(window.upperBound + offset)
         let found = cycles.filter { (t: Double) -> Bool in shifted.contains(t) }
         #expect(found.count == truth.count, "\(label): \(found.count) cycles of \(truth.count)")
@@ -81,6 +85,127 @@ import Testing
         }
     }
 
+    /// The cycles after a sensor gap (`gap` missing from a canoe session at `strokeRate`):
+    /// `after`, every cycle found from the gap's end (no samples before it can make one);
+    /// `found`, those from the gap's end to 0.5 s before the end of the session, each true
+    /// cycle matched within a quarter period once the typical offset of the cycles after the
+    /// gap is taken out (as `expectExactCycles`); and session detail's.
+    struct AfterGap: Equatable {
+        var truth: Int
+        var after: Int
+        var found: Int
+        var missed: Int
+        var detail: Int
+        var detailMatches: Bool
+    }
+
+    static func afterGap(
+        strokeRate: Double, rate: Double, seed: UInt64, gap: Range<Double>, duration: Double
+    ) -> AfterGap {
+        var simulator = PaddleMotionSimulator(
+            sport: .canoe, segments: [.init(duration: duration, strokeRate: strokeRate)])
+        simulator.seed = seed
+        simulator.sampleRate = rate
+        let output = simulator.generate()
+        let motion = output.samples.filter { (sample: MotionSample) -> Bool in !gap.contains(sample.t) }
+        let cycles = StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe).map(\.t)
+            .filter { (t: Double) -> Bool in t >= gap.upperBound }
+        let detail = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles.map(\.t)
+            .filter { (t: Double) -> Bool in t >= gap.upperBound }
+        let window = gap.upperBound..<(duration - 0.5)
+        let truth = output.cycleTimes.filter { (t: Double) -> Bool in window.contains(t) }
+        let offsets = truth.compactMap { (t: Double) -> Double? in
+            cycles.min { (a: Double, b: Double) -> Bool in abs(a - t) < abs(b - t) }.map { $0 - t }
+        }.sorted()
+        let offset = offsets.isEmpty ? 0 : offsets[offsets.count / 2]
+        let tolerance = 0.25 * 60 / strokeRate
+        let shifted = (window.lowerBound + offset)..<(window.upperBound + offset)
+        let found = cycles.filter { (t: Double) -> Bool in shifted.contains(t) }
+        let detailFound = detail.filter { (t: Double) -> Bool in shifted.contains(t) }
+        return AfterGap(
+            truth: truth.count, after: cycles.count, found: found.count,
+            missed: truth.filter { (t: Double) -> Bool in !found.contains { abs($0 - offset - t) < tolerance } }.count,
+            detail: detailFound.count, detailMatches: detailFound == found)
+    }
+
+    /// Re-check of 31e91da: leaving the filters' start-up transient out of the moments after a
+    /// gap too (not only at the start) lost cycles after it. Canoe at 80 spm, 50 Hz, seed 1,
+    /// with 5.5–6.0 s missing: 4 of the 5 after the gap, live and in session detail; at
+    /// 50 spm, 100 Hz, seed 7, with 7.5–8.0 s missing: none of the one after it.
+    @Test func cyclesAfterAShortGapAllCount() {
+        let canoe80 = Self.afterGap(strokeRate: 80, rate: 50, seed: 1, gap: 5.5..<6.0, duration: 10)
+        #expect(canoe80 == AfterGap(truth: 5, after: 5, found: 5, missed: 0, detail: 5, detailMatches: true))
+        let canoe50 = Self.afterGap(strokeRate: 50, rate: 100, seed: 7, gap: 7.5..<8.0, duration: 10)
+        #expect(canoe50 == AfterGap(truth: 1, after: 1, found: 1, missed: 0, detail: 1, detailMatches: true))
+    }
+
+    /// After a gap the detector counts as c8a402a did (the start-up settling is for the start
+    /// only), measured on gaps of 0.3–2 s at 5.5 and 20 s into canoe paddling at 50, 80 and
+    /// 100 spm, seeds 1–3, both rates (the gap's end to 10 s after it). The cases c8a402a did
+    /// not count exactly (a lobe change after the gap, or a cycle at its edge), as
+    /// "spm gap start seed rate", with c8a402a's figures; every other case is exact.
+    static let afterGapAsBefore: [String: (found: Int, missed: Int, detail: Int)] = [
+        "50 0.5 5.5 1 50": (found: 8, missed: 1, detail: 8), "50 0.5 20 1 100": (found: 8, missed: 0, detail: 7),
+        "50 0.5 20 2 100": (found: 7, missed: 1, detail: 7), "50 2 5.5 1 100": (found: 7, missed: 1, detail: 7),
+        "50 2 5.5 1 50": (found: 7, missed: 1, detail: 7), "50 2 5.5 2 50": (found: 7, missed: 1, detail: 7),
+        "50 2 5.5 3 100": (found: 7, missed: 1, detail: 7), "50 2 5.5 3 50": (found: 7, missed: 1, detail: 7),
+        "50 2 20 1 50": (found: 7, missed: 1, detail: 7), "50 2 20 2 50": (found: 7, missed: 1, detail: 7),
+        "50 2 20 3 100": (found: 7, missed: 1, detail: 7), "50 2 20 3 50": (found: 7, missed: 1, detail: 7),
+        "80 0.3 20 1 100": (found: 12, missed: 5, detail: 12), "80 0.3 20 2 50": (found: 12, missed: 5, detail: 12),
+        "80 0.3 20 3 100": (found: 12, missed: 5, detail: 12), "80 0.3 20 3 50": (found: 12, missed: 2, detail: 12),
+        "80 0.5 5.5 1 100": (found: 13, missed: 7, detail: 13),
+        "80 0.5 5.5 2 100": (found: 11, missed: 7, detail: 11), "80 0.5 5.5 2 50": (found: 12, missed: 4, detail: 12),
+        "80 0.5 5.5 3 100": (found: 13, missed: 5, detail: 12), "80 0.5 5.5 3 50": (found: 12, missed: 4, detail: 12),
+        "80 0.5 20 1 100": (found: 12, missed: 1, detail: 12), "80 0.5 20 1 50": (found: 11, missed: 5, detail: 11),
+        "80 0.5 20 2 100": (found: 12, missed: 5, detail: 12), "80 0.5 20 2 50": (found: 12, missed: 1, detail: 12),
+        "80 0.5 20 3 100": (found: 12, missed: 1, detail: 12), "80 0.5 20 3 50": (found: 12, missed: 1, detail: 12),
+        "80 1 20 1 100": (found: 12, missed: 7, detail: 12), "80 1 20 2 50": (found: 12, missed: 5, detail: 12),
+        "80 2 5.5 1 100": (found: 12, missed: 4, detail: 12), "80 2 5.5 1 50": (found: 12, missed: 7, detail: 12),
+        "80 2 5.5 2 50": (found: 11, missed: 5, detail: 11), "80 2 5.5 3 50": (found: 11, missed: 2, detail: 11),
+        "80 2 20 1 100": (found: 12, missed: 1, detail: 12), "80 2 20 2 100": (found: 11, missed: 5, detail: 11),
+        "80 2 20 2 50": (found: 12, missed: 1, detail: 12), "80 2 20 3 100": (found: 12, missed: 1, detail: 12),
+        "80 2 20 3 50": (found: 12, missed: 1, detail: 12), "100 0.5 5.5 1 100": (found: 16, missed: 6, detail: 16),
+        "100 0.5 5.5 2 100": (found: 15, missed: 1, detail: 15),
+        "100 0.5 5.5 3 100": (found: 15, missed: 1, detail: 15),
+        "100 0.5 5.5 3 50": (found: 15, missed: 6, detail: 15),
+        "100 0.5 20 1 100": (found: 16, missed: 0, detail: 15), "100 0.5 20 1 50": (found: 15, missed: 6, detail: 15),
+        "100 0.5 20 2 100": (found: 16, missed: 7, detail: 16), "100 1 20 1 100": (found: 15, missed: 1, detail: 15),
+        "100 1 20 2 100": (found: 16, missed: 7, detail: 16), "100 2 5.5 1 50": (found: 15, missed: 1, detail: 15),
+        "100 2 20 1 50": (found: 15, missed: 1, detail: 15), "100 2 20 2 50": (found: 15, missed: 1, detail: 15),
+        "100 2 20 3 50": (found: 15, missed: 1, detail: 15),
+    ]
+
+    @Test(arguments: rates, [50.0, 80, 100])
+    func cyclesAfterAGapCountAsBefore(rate: Double, strokeRate: Double) {
+        for length in [0.3, 0.5, 1.0, 2.0] {
+            for start in [5.5, 20.0] {
+                for seed: UInt64 in 1...3 {
+                    let result = Self.afterGap(
+                        strokeRate: strokeRate, rate: rate, seed: seed, gap: start..<(start + length),
+                        duration: start + length + 10)
+                    let key = [strokeRate, length, start, Double(seed), rate].map { (value: Double) -> String in
+                        value == value.rounded() ? String(Int(value)) : String(value)
+                    }.joined(separator: " ")
+                    if let before = Self.afterGapAsBefore[key] {
+                        // No worse than c8a402a, figure by figure.
+                        #expect(
+                            abs(result.found - result.truth) <= abs(before.found - result.truth), "\(key): \(result)")
+                        #expect(result.missed <= before.missed, "\(key): \(result)")
+                        #expect(
+                            abs(result.detail - result.truth) <= abs(before.detail - result.truth), "\(key): \(result)")
+                    } else {
+                        #expect(
+                            result
+                                == AfterGap(
+                                    truth: result.truth, after: result.after, found: result.truth, missed: 0,
+                                    detail: result.truth, detailMatches: true),
+                            "\(key): \(result)")
+                    }
+                }
+            }
+        }
+    }
+
     /// Kayak from 60 to 120 spm (two strokes a cycle), and a change of pace up to twice as
     /// fast and back down (kayak 60, 120, 80 spm; canoe 30, 60, 40).
     @Test(arguments: rates)
@@ -117,52 +242,90 @@ import Testing
         let strokes = StrokeRateInvarianceTests.asymmetricStrokes(
             rate: rate, strokeRate: 25, duration: 60, jStroke: jStroke)
         Self.expectExactCycles(
-            strokes.motion, sport: .canoe, truth: strokes.cycleTimes, window: 10..<57,
+            strokes.motion, sport: .canoe, truth: strokes.cycleTimes, window: 10..<57, latency: Self.shapeLatency,
             "asymmetric\(jStroke ? " J" : "") at \(rate) Hz")
     }
 
     static let jStrokePry =
         "Known limit (docs/metrics.md, Strokes): a J-stroke's pry that swings the signal below the hysteresis level between it and the drive counts as a stroke of its own, and once one has counted, the short periods it made keep the next ones in"
 
+    /// A shaped stroke's detected peak is within this of the shape's own peak, s: the
+    /// filtered signal is the shape (`StrokeRateInvarianceTests.periodicShape`), and the 40 ms
+    /// bins with the parabola through the top three put the peak within a bin of it (measured
+    /// within 13 ms at 100 and 50 Hz). The same for every shaped case, and never inferred from
+    /// the detections.
+    static let shapeLatency = 0.05
+
+    /// Detections against a J-stroke's own drive times (`truth`) and pry times (each drive
+    /// plus `delay`), within `shapeLatency`.
+    struct DrivesAndPrys {
+        /// Drives in the window with no cycle within `shapeLatency`.
+        var missed: [Double]
+        var missedInDetail: [Double]
+        /// Cycles in the window that are not at a drive...
+        var extras: [Double]
+        /// ...and those of them that are not at a pry either.
+        var notPrys: [Double]
+        var drives: Int
+    }
+
+    static func drivesAndPrys(
+        cycles: [Double], detail: [Double], truth all: [Double], delay: Double, window: Range<Double>
+    ) -> DrivesAndPrys {
+        let truth = all.filter { (t: Double) -> Bool in window.contains(t) }
+        let region = (window.lowerBound - shapeLatency)..<(window.upperBound + shapeLatency)
+        let found = cycles.filter { (t: Double) -> Bool in region.contains(t) }
+        func near(_ t: Double, _ times: [Double]) -> Bool { times.contains { abs($0 - t) < shapeLatency } }
+        let extras = found.filter { (t: Double) -> Bool in !near(t, all) }
+        return DrivesAndPrys(
+            missed: truth.filter { (t: Double) -> Bool in !near(t, found) },
+            missedInDetail: truth.filter { (t: Double) -> Bool in !near(t, detail) },
+            extras: extras,
+            notPrys: extras.filter { (t: Double) -> Bool in !near(t, all.map { $0 + delay }) },
+            drives: truth.count)
+    }
+
     /// A J-stroke whose pry counts (`jStrokePry`): only the pry is the known issue. Every
-    /// drive still counts, in the detector and in session detail; every extra cycle is a pry,
-    /// within 30 ms of where it peaks (`delay` s after its drive), at most one per drive; and
+    /// drive still counts, in the detector and in session detail; every extra cycle is a pry
+    /// (within `shapeLatency` of the drive's time plus `delay`), at most one per drive; and
     /// session detail is exactly the detector's cycles through the swell gate's rule (it keeps
     /// prys of 55 % of the drive or more, and leaves out those of 40 %).
-    /// Returns how many cycles the detector found in the window.
-    @discardableResult
     static func expectDrivesWithPrys(
         _ motion: [MotionSample], truth all: [Double], delay: Double, window: Range<Double>, _ label: String
-    ) -> Int {
+    ) {
         let detected = StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe)
-        let cycles = detected.map(\.t)
         let detail = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles.map(\.t)
         #expect(detail == StrokeRateInvarianceTests.gateRule(detected).map(\.t), "\(label): session detail")
-        let truth = all.filter { (t: Double) -> Bool in window.contains(t) }
-        let offsets = truth.compactMap { (t: Double) -> Double? in
-            cycles.min { (a: Double, b: Double) -> Bool in abs(a - t) < abs(b - t) }.map { $0 - t }
-        }.sorted()
-        guard !offsets.isEmpty else {
-            Issue.record("\(label): no cycles")
-            return 0
-        }
-        // The drives' peaks are within 15 ms of the shape's; a pry is 0.45 s or more away.
-        let offset = offsets[offsets.count / 2]
-        let near = 0.05
-        let shifted = (window.lowerBound + offset)..<(window.upperBound + offset)
-        let found = cycles.filter { (t: Double) -> Bool in shifted.contains(t) }
-        let missed = truth.filter { (t: Double) -> Bool in !found.contains { abs($0 - offset - t) < near } }
-        #expect(missed.isEmpty, "\(label): no cycle at the drives \(missed)")
-        let missedInDetail = truth.filter { (t: Double) -> Bool in !detail.contains { abs($0 - offset - t) < near } }
-        #expect(missedInDetail.isEmpty, "\(label): session detail has no cycle at the drives \(missedInDetail)")
-        let extras = found.filter { (t: Double) -> Bool in !truth.contains { abs(t - offset - $0) < near } }
-        let notPrys = extras.filter { (t: Double) -> Bool in !all.contains { abs(t - offset - ($0 + delay)) < 0.03 } }
-        #expect(notPrys.isEmpty, "\(label): extra cycles away from the prys \(notPrys)")
-        #expect(extras.count <= truth.count, "\(label): \(extras.count) extra cycles for \(truth.count) drives")
+        let outcome = drivesAndPrys(cycles: detected.map(\.t), detail: detail, truth: all, delay: delay, window: window)
+        #expect(outcome.missed.isEmpty, "\(label): no cycle at the drives \(outcome.missed)")
+        #expect(
+            outcome.missedInDetail.isEmpty,
+            "\(label): session detail has no cycle at the drives \(outcome.missedInDetail)")
+        #expect(outcome.notPrys.isEmpty, "\(label): extra cycles away from the prys \(outcome.notPrys)")
+        #expect(outcome.extras.count <= outcome.drives, "\(label): \(outcome.extras.count) extra cycles")
         withKnownIssue(Comment(rawValue: jStrokePry)) {
-            #expect(extras.isEmpty, "\(label): \(extras.count) prys counted")
+            #expect(outcome.extras.isEmpty, "\(label): \(outcome.extras.count) prys counted")
         }
-        return found.count
+    }
+
+    /// Re-check of 31e91da: the drive check took its timing offset from the detections, so a
+    /// detector that found only the prys (each drive plus 0.45 s, and plus 0.90 s) passed with
+    /// no drive found. Against the waveform's own times every drive is missed, in the detector
+    /// and in session detail, outside the known issue.
+    @Test func onlyPrysFoundFailsTheDriveChecks() {
+        let drives = stride(from: 0.3, to: 60, by: 2.0).map { $0 }
+        let prysOnly = drives.flatMap { (t: Double) -> [Double] in [t + 0.45, t + 0.9] }
+        let outcome = Self.drivesAndPrys(
+            cycles: prysOnly, detail: prysOnly, truth: drives, delay: 0.45, window: 10..<57)
+        let inWindow = drives.filter { (t: Double) -> Bool in (10.0..<57).contains(t) }
+        #expect(outcome.missed == inWindow)
+        #expect(outcome.missedInDetail == inWindow)
+        #expect(!outcome.notPrys.isEmpty)
+        // A detector that finds the drives and the prys passes these checks.
+        let both = drives.flatMap { (t: Double) -> [Double] in [t, t + 0.45] }
+        let counted = Self.drivesAndPrys(cycles: both, detail: drives, truth: drives, delay: 0.45, window: 10..<57)
+        #expect(counted.missed.isEmpty && counted.missedInDetail.isEmpty && counted.notPrys.isEmpty)
+        #expect(counted.extras.count == inWindow.count)
     }
 
     /// The re-check's J-stroke: 30 spm, pulse σ 0.12 s, a pry of 0.65 of the drive 0.52 s
@@ -180,23 +343,21 @@ import Testing
 
     /// The J-strokes the pry splits (`jStrokePry`), as "spm size delay σ rate": at 30 and
     /// 40 spm with the pry 0.45 or 0.6 s after the drive. At 20 spm, or 0.3 s after the drive
-    /// (where it merges into the drive's lobe), every stroke counts once. "40 0.7 0.45 0.1"
-    /// joined with the start-up fix (no sign flip until the moments cover 6 s, owner
-    /// decision on #178): its first cycles keep the sign that counts the pry (62 for 31).
+    /// (where it merges into the drive's lobe), every stroke counts once.
     static let splitJStrokes: Set<String> = [
         "30 0.4 0.45 0.1 100", "30 0.4 0.45 0.1 50", "30 0.4 0.6 0.1 100", "30 0.4 0.6 0.1 50",
         "30 0.4 0.6 0.12 50", "30 0.55 0.45 0.1 100", "30 0.55 0.45 0.1 50", "30 0.55 0.6 0.1 100",
         "30 0.55 0.6 0.1 50", "30 0.55 0.6 0.12 100", "30 0.55 0.6 0.12 50", "30 0.7 0.45 0.1 100",
         "30 0.7 0.45 0.1 50", "30 0.7 0.6 0.1 100", "30 0.7 0.6 0.1 50", "30 0.7 0.6 0.12 100",
         "30 0.7 0.6 0.12 50", "40 0.55 0.45 0.12 100", "40 0.55 0.45 0.12 50", "40 0.55 0.6 0.1 100",
-        "40 0.55 0.6 0.1 50", "40 0.55 0.6 0.12 100", "40 0.55 0.6 0.12 50", "40 0.7 0.45 0.1 100",
-        "40 0.7 0.45 0.1 50", "40 0.7 0.45 0.12 50",
+        "40 0.55 0.6 0.1 50", "40 0.55 0.6 0.12 100", "40 0.55 0.6 0.12 50", "40 0.7 0.45 0.12 50",
         "40 0.7 0.6 0.1 100", "40 0.7 0.6 0.1 50", "40 0.7 0.6 0.12 100", "40 0.7 0.6 0.12 50",
     ]
 
     /// J-strokes: a pry of 40–70 % of the drive, 0.3–0.6 s after it, at 20–40 spm, with drive
-    /// pulses σ 0.1 and 0.12 s. Exact, except the cases in `splitJStrokes`, where only the
-    /// counted prys are the known limit (`expectDrivesWithPrys`).
+    /// pulses σ 0.1 and 0.12 s, each against the waveform's own drive times (`shapeLatency`).
+    /// Exact, except the cases in `splitJStrokes`, where only the counted prys are the known
+    /// limit (`expectDrivesWithPrys`).
     @Test(arguments: rates, [20.0, 30, 40])
     func jStrokes(rate: Double, strokeRate: Double) {
         for size in [0.4, 0.55, 0.7] {
@@ -210,14 +371,12 @@ import Testing
                         value == value.rounded() ? String(Int(value)) : String(value)
                     }.joined(separator: " ")
                     if Self.splitJStrokes.contains(key) {
-                        let found = Self.expectDrivesWithPrys(
+                        Self.expectDrivesWithPrys(
                             strokes.motion, truth: strokes.cycleTimes, delay: delay, window: 10..<57, label)
-                        if key.hasPrefix("40 0.7 0.45 0.1 ") {
-                            #expect(found == 62, "\(label): \(found) cycles")
-                        }
                     } else {
                         Self.expectExactCycles(
-                            strokes.motion, sport: .canoe, truth: strokes.cycleTimes, window: 10..<57, label)
+                            strokes.motion, sport: .canoe, truth: strokes.cycleTimes, window: 10..<57,
+                            latency: Self.shapeLatency, label)
                     }
                 }
             }
@@ -280,6 +439,10 @@ import Testing
             // 2.7 s after it, one in between.
             let documented = after < 0.05 ? 0 : after > 2.65 ? 2 : 1
             #expect(cycles.count == documented, "cut at \(end): \(cycles)")
+            // Session detail counts exactly the same cycles: the swell gate keeps them.
+            let detailAfter = detail.filter { (t: Double) -> Bool in t > 60 }
+            #expect(detailAfter.count == documented, "cut at \(end): session detail \(detailAfter)")
+            #expect(detailAfter == cycles, "cut at \(end): session detail \(detailAfter)")
             if let first = cycles.first {
                 #expect((reference - 0.35...reference - 0.2).contains(first), "cut at \(end): peak \(first)")
             }
@@ -333,6 +496,8 @@ import Testing
         #expect(drives.count == 40)
         #expect(StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe).count == 40)
         #expect(StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles.count == 40)
-        Self.expectExactCycles(motion, sport: .canoe, truth: drives, window: 0..<50, "strong and weak at \(rate) Hz")
+        Self.expectExactCycles(
+            motion, sport: .canoe, truth: drives, window: 0..<50, latency: Self.shapeLatency,
+            "strong and weak at \(rate) Hz")
     }
 }

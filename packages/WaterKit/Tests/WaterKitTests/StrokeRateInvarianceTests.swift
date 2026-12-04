@@ -561,9 +561,12 @@ import Testing
         let found = detected.map(\.t).filter { stop.contains($0) }
         #expect(truth.count == 5)
         StrokeWaveformSweepTests.expectSingleCyclesWithEchoes(found, truth: truth, "\(rate) Hz")
-        // Session detail is the detector's cycles through the swell gate.
+        // Session detail is the detector's cycles through the swell gate, which keeps all ten.
         let detail = StrokeAnalysis.detect(motion: session.motion, sport: .kayak).cycles.map(\.t)
         #expect(detail == Self.gateRule(detected).map(\.t))
+        let detailInStop = detail.filter { stop.contains($0) }
+        #expect(detailInStop.count == 2 * truth.count, "session detail \(detailInStop)")
+        #expect(detailInStop == found)
     }
 
     /// A canoe stroke with a short, strong drive and a long, gentle recovery, as the detector
