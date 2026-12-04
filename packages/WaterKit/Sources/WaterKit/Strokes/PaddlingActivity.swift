@@ -314,19 +314,21 @@ extension PaddlingActivity {
         /// Ends the motion after `last`: the stroke detector closes its last bin and settles
         /// an axis still waiting for a full window (`StrokeDetector.finish()`), and the
         /// foot-strike detector closes its last bin, so a strike that bin confirms counts.
-        /// What they find is known at the middle of the bin after `last`'s, where a closing
-        /// sample would land.
+        /// What each finds is known at the middle of its own bin after `last`'s, where a
+        /// closing sample would land.
         public mutating func finish(after last: MotionSample) {
-            let binInterval = detector.config.binInterval
-            let knownAt = ((last.t / binInterval).rounded(.down) + 1.5) * binInterval
+            func closing(_ binInterval: Double) -> Double {
+                ((last.t / binInterval).rounded(.down) + 1.5) * binInterval
+            }
             detector.finish()
+            let stepKnownAt = closing(footStrikes.config.binInterval)
             if let strike = footStrikes.finish() {
-                let step = Step(t: strike, knownAt: knownAt)
+                let step = Step(t: strike, knownAt: stepKnownAt)
                 activity.steps.append(step)
                 walking.add(step)
             }
-            forgetWalk(at: knownAt)
-            collectCycles(knownAt: knownAt)
+            forgetWalk(at: stepKnownAt)
+            collectCycles(knownAt: closing(detector.config.binInterval))
         }
 
         private mutating func collectCycles(knownAt: Double) {

@@ -471,9 +471,8 @@ import Testing
     /// strike counts (known at the middle of the next bin, 3.86 s) and the walk is a portage.
     /// Before: the bin stayed open, 7 strikes counted, and all 5.5 s were moving time.
     @Test func finishingCountsAFootStrikeInTheLastBin() throws {
-        let walk = ActivityMotion.walking(from: 0.04, duration: 3.78, cadence: 2.0, swing: 0.3, gaps: [0.5])
-        let motion = walk.samples.filter { (sample: MotionSample) -> Bool in sample.t <= 3.81 }
-        #expect(walk.strikes.count == 8)
+        let (motion, strikes) = Self.walkEndingInAStrike()
+        #expect(strikes.count == 8)
         let fixes = stride(from: 0.0, through: 5.5, by: 0.5).map { (t: Double) -> GPSFix in
             let point = Geo.destination(lat: 10, lon: -30, bearing: 90, distance: 1.3 * t)
             return GPSFix(
@@ -487,11 +486,32 @@ import Testing
         let steps = StrokeAnalysis.detect(session: session).activity.steps
         #expect(steps.count == 8)
         let last = try #require(steps.last)
-        #expect(abs(last.t - walk.strikes[7]) <= 0.1)
+        #expect(abs(last.t - strikes[7]) <= 0.1)
         #expect(abs(last.knownAt - 3.86) < 1e-9)
 
         let replay = try SessionSelection(session: session).replay
         #expect(replay.portageIntervals == [0...5.5])
         #expect(replay.metrics.movingTime == 0)
+    }
+
+    /// Re-check: the last foot strike's `knownAt` came from the stroke detector's bin width,
+    /// which is configurable, not the foot-strike detector's own 40 ms bins.
+    @Test func aLastFootStrikeIsKnownOnItsOwnBins() throws {
+        let (motion, _) = Self.walkEndingInAStrike()
+        var config = StrokeDetector.Config()
+        config.binInterval = 0.05
+        var builder = PaddlingActivity.Builder(sport: .canoe, config: config)
+        for sample in motion { builder.ingest(sample) }
+        builder.finish(after: try #require(motion.last))
+        #expect(builder.activity.steps.count == 8)
+        // Before: 3.875, the middle of the stroke detector's next 50 ms bin.
+        #expect(abs((builder.activity.steps.last?.knownAt ?? 0) - 3.86) < 1e-9)
+    }
+
+    /// Eight foot strikes 0.5 s apart, the eighth in the last 40 ms bin; the motion ends at
+    /// 3.80 s. Returns the motion and the strike times.
+    static func walkEndingInAStrike() -> (motion: [MotionSample], strikes: [Double]) {
+        let walk = ActivityMotion.walking(from: 0.04, duration: 3.78, cadence: 2.0, swing: 0.3, gaps: [0.5])
+        return (walk.samples.filter { (sample: MotionSample) -> Bool in sample.t <= 3.81 }, walk.strikes)
     }
 }

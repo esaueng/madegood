@@ -115,7 +115,7 @@ public struct StrokeDetector: LiveAnalyzer {
         /// below minus this share of the lobe's height (the cycle's other half) or the next
         /// lobe starts, whichever comes first, so steady strokes count however small their
         /// recovery swing; if the window goes quiet first, the motion stopped after it and it
-        /// is not a cycle (the end of the recording or a sensor gap still counts it). Where a
+        /// is not a cycle (where the samples end, see `stretchEndPeriods`). Where a
         /// stretch of paddling starts and ends in the same phase of the cycle (a single
         /// cycle between rests, as at a stop), that lobe is cut in two, one part at each end,
         /// and its last part, followed only by the filters' tail, counted a second time.
@@ -123,6 +123,14 @@ public struct StrokeDetector: LiveAnalyzer {
         /// Peaks closer than max(minCycleGap, minGapFraction × typical period) are one cycle, s.
         public var minCycleGap = 0.33
         public var minGapFraction = 0.45
+        /// A lobe smaller than this share of the last counted one, and closer to it than
+        /// minGapFraction × the cadence the autocorrelation shows now, is part of its cycle.
+        public var innerLobeShare = 0.75
+        /// Where the samples end (the end of the recording, a sensor gap), a lobe that swung
+        /// below the hysteresis level and is still waiting for the cycle's other half or the
+        /// next lobe counts when its peak is this many median periods after the last cycle's,
+        /// or when it is the first since the start, the last gap or the last quiet window.
+        public var stretchEndPeriods = 0.6...1.6
         /// A longer interval between cycles is a pause: it does not count toward the rate, s.
         /// Slower paddling raises it to `pauseCycles` times the cadence, up to
         /// `longestCyclePeriod`: a fixed 4 s left kayak below 30 spm (and canoe below 15)
@@ -311,6 +319,10 @@ public struct StrokeDetector: LiveAnalyzer {
     private var cycleGravity = Vector3.zero
     private var lastPeak: Double?
     private var periods: [Double] = []
+    /// Cycles counted since the start, the last sensor gap or the last quiet window.
+    private var stretchCycles = 0
+    /// The last counted cycle's lobe height.
+    private var lastCycleHeight = 0.0
     private var latestTime: Double?
     private var strokeCount = 0
     // Sides
@@ -426,9 +438,7 @@ public struct StrokeDetector: LiveAnalyzer {
     public mutating func finish() {
         if let index = binIndex, binCount > 0 { closeBin(index) }
         if let lastSampleTime { settlePendingAxis(stretchEnd: lastSampleTime) }
-        // The end of the recording, not of the motion: a lobe waiting for the cycle's other
-        // half counts.
-        confirmPendingLobe()
+        endStretch()
     }
 
     public var snapshot: Metrics {
@@ -496,9 +506,7 @@ public struct StrokeDetector: LiveAnalyzer {
     private mutating func restart(stretchEnd: Double) {
         // Strokes in a stretch shorter than the axis window still count.
         settlePendingAxis(stretchEnd: stretchEnd)
-        // A sensor gap, not a stop of the motion: a lobe waiting for the cycle's other half
-        // counts.
-        confirmPendingLobe()
+        endStretch()
         restarts += 1
         resetFilters()
         window.removeAll()
@@ -524,8 +532,34 @@ public struct StrokeDetector: LiveAnalyzer {
         lastLobeStart = nil
         signDecisions.removeAll()
         periods.removeAll()
+        stretchCycles = 0
         gravitySum = .zero
         gravityCount = 0
+    }
+
+    /// The samples end here (the end of the recording, or a sensor gap), not the motion. A
+    /// lobe that swung below the hysteresis level and is waiting for the cycle's other half
+    /// or the next lobe counts when it is the stretch's first, or when it comes where the
+    /// cycles before it put the next one (`stretchEndPeriods` of their median period after
+    /// the last); a lobe still above that level (its peak may be still to come) counts only
+    /// when it is the stretch's first. Otherwise, a second lobe without a rhythm (the other
+    /// end of a single cycle between rests, cut where the samples end) or a lobe inside a
+    /// cycle (a J-stroke's pry), it does not.
+    private mutating func endStretch() {
+        if inLobe {
+            inLobe = false
+            if stretchCycles == 0 { cycleEnded(endLobe()) }
+        }
+        guard let pending = pendingLobe else { return }
+        var continuesRhythm = false
+        if let lastPeak, !periods.isEmpty {
+            continuesRhythm = config.stretchEndPeriods.contains((pending.peak - lastPeak) / Self.median(periods))
+        }
+        if stretchCycles == 0 || continuesRhythm {
+            confirmPendingLobe()
+        } else {
+            dropPendingLobe()
+        }
     }
 
     private mutating func resetFilters() {
@@ -907,7 +941,18 @@ public struct StrokeDetector: LiveAnalyzer {
             typical = [median, cadence, lastCadenceEstimate].compactMap { $0 }.min()
         }
         let minimumGap = max(config.minCycleGap, config.minGapFraction * (typical ?? 0))
-        if let lastPeak, peak - lastPeak < minimumGap {
+        // A smaller lobe inside the cycle the cadence shows now (a J-stroke's pry, a wobble in
+        // the recovery). The autocorrelation does not depend on which lobes counted, so once
+        // one such lobe has counted, the short periods it made cannot keep the next one in.
+        // Only smaller lobes: after a change to faster paddling the estimate can read the
+        // old, slower cycle for a few seconds, and the faster strokes are not smaller.
+        var insideCycle = false
+        if let estimate = lastCadenceEstimate, let lastPeak {
+            insideCycle =
+                lobe.height < config.innerLobeShare * lastCycleHeight
+                && peak - lastPeak < config.minGapFraction * estimate
+        }
+        if let lastPeak, peak - lastPeak < minimumGap || insideCycle {
             // Part of the previous cycle: a harmonic, or a wobble at the catch. Its gravity
             // goes to the next cycle.
             gravitySum = Vector3(
@@ -933,6 +978,8 @@ public struct StrokeDetector: LiveAnalyzer {
             }
         }
         lastPeak = peak
+        lastCycleHeight = lobe.height
+        stretchCycles += 1
         lastLobeStart = lobe.start
         signDecisions.removeAll { $0 < min(peak, lobe.start) }
         strokeCount += strokesPerCycle
@@ -1019,6 +1066,7 @@ public struct StrokeDetector: LiveAnalyzer {
                     }
                 }
                 dropPendingLobe()
+                stretchCycles = 0
             }
             axis = nil
             weakerThanMomentsSince = nil

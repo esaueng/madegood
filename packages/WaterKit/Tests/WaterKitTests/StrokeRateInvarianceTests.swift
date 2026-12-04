@@ -573,10 +573,20 @@ import Testing
     static func asymmetricStrokes(rate: Double, strokeRate: Double, duration: Double, jStroke: Bool) -> (
         motion: [MotionSample], cycleTimes: [Double]
     ) {
+        shapedStrokes(
+            rate: rate, strokeRate: strokeRate, duration: duration, sigma: 0.1,
+            pry: jStroke ? (size: 0.3, delay: 0.35) : nil)
+    }
+
+    /// `asymmetricStrokes` with a drive pulse of width `sigma` and, for a J-stroke, a pry of
+    /// `pry.size` of the drive `pry.delay` s after it.
+    static func shapedStrokes(
+        rate: Double, strokeRate: Double, duration: Double, sigma: Double, pry: (size: Double, delay: Double)?
+    ) -> (motion: [MotionSample], cycleTimes: [Double]) {
         let period = 60 / strokeRate
-        let sigma = 0.1
         let center = 0.3
-        let pulses: [(offset: Double, size: Double)] = jStroke ? [(0, 1), (0.35, 0.3)] : [(0, 1)]
+        var pulses: [(offset: Double, size: Double)] = [(0, 1)]
+        if let pry { pulses.append((offset: pry.delay, size: pry.size)) }
         let mean = pulses.reduce(0) { $0 + $1.size } * sigma * (2 * Double.pi).squareRoot() / period
         let scale = 1.8 / (1 - mean) / (1 + 0.04).squareRoot()
         let highPass = Biquad.highPass(cutoff: 0.3, sampleRate: 25)
