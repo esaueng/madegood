@@ -8,15 +8,22 @@ import { sessions, users } from "../src/server/db/schema";
 import {
   enqueuePostprocess,
   handlePostprocessBatch,
+  PREVIEW_BACKFILL_INLINE,
   processInline,
   processMessage,
   processSession,
+  queuePreviewBackfill,
   retryDelaySeconds,
   type SessionMessage,
   sweepPendingZoneChanges,
   USER_PAGE,
 } from "../src/server/lib/postprocess";
-import { SHARED_TRACK_MAX_FIXES } from "../src/server/lib/session-privacy";
+import {
+  decodePolyline,
+  ROUTE_PREVIEW_VERSION,
+  type RoutePreview,
+} from "../src/server/lib/route-preview";
+import { insideZone, SHARED_TRACK_MAX_FIXES } from "../src/server/lib/session-privacy";
 import { storeTrack } from "../src/server/lib/session-upload";
 import { userPrefix } from "../src/server/lib/storage";
 import { TrackTooLarge, trackKey } from "../src/server/lib/track";
@@ -684,5 +691,163 @@ describe("scoped re-check of #72", { timeout: 30_000 }, () => {
     expect(first).not.toMatch(/public_zones_version|public_track_started_at|zones_version/);
     expect(second).toMatch(/public_zones_version/);
     expect(second).toMatch(/zones_queued_version/);
+  });
+});
+
+describe("route previews", { timeout: 30_000 }, () => {
+  const zone = { lat: 0, lon: 0, radiusM: 300 };
+  const addZone = (token: string) => api("/me/privacy-zones", json("POST", zone, token));
+  const points = (s: Record<string, unknown>) =>
+    decodePolyline((s.preview as RoutePreview | undefined)?.polyline ?? "");
+  const hasPreview = (s: Record<string, unknown>) => s.processing === "done" && "preview" in s;
+
+  async function listed(token: string, id: string) {
+    const response = await api("/sessions?limit=100", { headers: bearer(token) });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { sessions: Record<string, unknown>[] };
+    const item = body.sessions.find((s) => s.id === id);
+    if (!item) throw new Error("not listed");
+    return item;
+  }
+
+  const clearPreviews = (id: string) =>
+    drizzle(env.DB)
+      .update(sessions)
+      .set({ previewJson: null, publicPreviewJson: null, previewVersion: null })
+      .where(eq(sessions.id, id));
+
+  it("lists the owner's whole route, and shows others none of what a zone hides", async () => {
+    const owner = await signIn();
+    const other = await signIn();
+    expect((await addZone(owner.accessToken)).status).toBe(201);
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, line(100)));
+    await api(`/sessions/${id}`, json("PATCH", { visibility: "public" }, owner.accessToken));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    expect((await row(id)).previewVersion).toBe(ROUTE_PREVIEW_VERSION);
+
+    const mine = await listed(owner.accessToken, id);
+    expect(mine.preview).toMatchObject({ v: ROUTE_PREVIEW_VERSION, breaks: [] });
+    expect(points(mine)[0]).toEqual({ lat: 0, lon: 0 });
+    expect(points(mine).some((p) => insideZone(p, [zone]))).toBe(true);
+    expect((mine.preview as RoutePreview).bins).toMatch(/^[0-4]+$/);
+
+    for (const theirs of [await getSession(null, id), await getSession(other.accessToken, id)]) {
+      expect(theirs.isOwner).toBe(false);
+      const visible = points(theirs);
+      expect(visible.length).toBeGreaterThanOrEqual(2);
+      expect(visible.some((p) => insideZone(p, [zone]))).toBe(false);
+      expect(Math.min(...visible.map((p) => p.lat))).toBeGreaterThan(300 * DEG_PER_M);
+    }
+  });
+
+  it("stops serving a public preview the moment a zone is added, then cuts the new one", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, line(100)));
+    await api(`/sessions/${id}`, json("PATCH", { visibility: "unlisted" }, owner.accessToken));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    expect(points(await getSession(null, id))[0]).toEqual({ lat: 0, lon: 0 });
+
+    // The zone request queues the reprocessing; here it may already have run, so check only
+    // what a viewer could see.
+    expect((await addZone(owner.accessToken)).status).toBe(201);
+    const right = await getSession(null, id);
+    expect(points(right).some((p) => insideZone(p, [zone]))).toBe(false);
+    const cut = await waitUntilProcessed(null, id, hasPreview);
+    expect(points(cut).length).toBeGreaterThanOrEqual(2);
+    expect(points(cut).some((p) => insideZone(p, [zone]))).toBe(false);
+    // The owner's preview is untouched by zones.
+    expect(points(await getSession(owner.accessToken, id))[0]).toEqual({ lat: 0, lon: 0 });
+  });
+
+  it("serves no public preview cut at an older zones version", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, line(100)));
+    await api(`/sessions/${id}`, json("PATCH", { visibility: "public" }, owner.accessToken));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    const before = await row(id);
+    await drizzle(env.DB)
+      .update(users)
+      .set({ zonesVersion: (before.publicZonesVersion ?? 0) + 1 })
+      .where(eq(users.id, owner.user.id));
+    expect("preview" in (await getSession(null, id))).toBe(false);
+    expect("preview" in (await getSession(owner.accessToken, id))).toBe(true);
+  });
+
+  it("backfills a session processed before previews existed when the list shows it", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, line(100)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    // As if processed before previews: the message is no longer done.
+    await clearPreviews(id);
+    expect("preview" in (await getSession(owner.accessToken, id))).toBe(false);
+    expect(await processSession(env, await messageFor(id))).toBe("processed");
+    expect(await processSession(env, await messageFor(id))).toBe("skipped_done");
+
+    await clearPreviews(id);
+    const first = await listed(owner.accessToken, id);
+    expect(first.processing).toBe("done");
+    expect("preview" in first).toBe(false);
+    const deadline = Date.now() + 20_000;
+    while (!("preview" in (await listed(owner.accessToken, id)))) {
+      if (Date.now() > deadline) throw new Error("not backfilled");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect((await row(id)).previewVersion).toBe(ROUTE_PREVIEW_VERSION);
+  });
+
+  it("queues only processed sessions whose preview is behind, bounded without a queue", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, line(10)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    const done = await row(id);
+    const behind = { ...done, previewVersion: null };
+    const rows = [
+      done,
+      behind,
+      { ...behind, id: crypto.randomUUID(), postprocessStatus: "invalid" as const },
+      { ...behind, id: crypto.randomUUID(), processedEtag: null },
+      { ...behind, id: crypto.randomUUID(), trackKey: null, trackEtag: null },
+    ];
+    const sendBatch = vi.fn(async () => {});
+    const queue = { sendBatch, send: vi.fn() } as unknown as Queue;
+    const ctx = createExecutionContext();
+    expect(queuePreviewBackfill({ ...env, POSTPROCESS: queue }, ctx, rows)).toBe(1);
+    await waitOnExecutionContext(ctx);
+    expect(sendBatch).toHaveBeenCalledExactlyOnceWith([
+      {
+        body: {
+          v: 1,
+          sessionId: id,
+          userId: owner.user.id,
+          revision: done.uploadRevision,
+          etag: done.trackEtag,
+        },
+      },
+    ]);
+    const many = Array.from({ length: 10 }, () => ({ ...behind, id: crypto.randomUUID() }));
+    const inline = createExecutionContext();
+    expect(queuePreviewBackfill({ DB: env.DB, TRACKS: env.TRACKS }, inline, many)).toBe(
+      PREVIEW_BACKFILL_INLINE,
+    );
+    await waitOnExecutionContext(inline);
+  });
+
+  it("marks tracks without a usable route as done, with no preview to backfill", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(crypto.randomUUID(), line(10)));
+    await waitUntilProcessed(owner.accessToken, id, (s) => s.processing === "invalid");
+    const r = await row(id);
+    expect([r.previewJson, r.publicPreviewJson, r.previewVersion]).toEqual([
+      null,
+      null,
+      ROUTE_PREVIEW_VERSION,
+    ]);
+    expect("preview" in (await listed(owner.accessToken, id))).toBe(false);
   });
 });

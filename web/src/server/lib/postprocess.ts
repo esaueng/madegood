@@ -3,6 +3,7 @@ import { and, asc, eq, gt, isNotNull, isNull, lt, ne, or, type SQL, sql } from "
 import { drizzle } from "drizzle-orm/d1";
 import { privacyZones, type Session, sessions, users } from "../db/schema";
 import { logFailure } from "./logging";
+import { ROUTE_PREVIEW_VERSION, type RoutePreview, routePreviews } from "./route-preview";
 import type { Zone } from "./session-privacy";
 import { parseGzippedJson, SHARED_TRACK_MAX_INFLATED_BYTES, TrackTooLarge } from "./track";
 import { deriveTrack, InvalidTrack, type TrackDerived } from "./track-derived";
@@ -23,6 +24,11 @@ import { deriveTrack, InvalidTrack, type TrackDerived } from "./track-derived";
 // Memory: the track is inflated as a stream with the shared-track caps from #64
 // (SHARED_TRACK_MAX_INFLATED_BYTES, SHARED_TRACK_MAX_FIXES). A larger track is marked
 // `too_large` and gets no derived data, as it gets no shared copy.
+//
+// Route previews (lib/route-preview.ts) are derived in the same pass: the owner's from the
+// whole track, everyone else's cut with the zones like the public box, and both stamped with
+// ROUTE_PREVIEW_VERSION. Sessions processed before previews existed, or at an older version,
+// are queued again when a session list shows them (queuePreviewBackfill).
 
 export const SessionMessage = z.object({
   v: z.literal(1),
@@ -56,6 +62,7 @@ const PUBLIC_FIELDS = {
   publicMaxLon: null,
   publicTrackStartedAt: null,
   publicTrackEndedAt: null,
+  publicPreviewJson: null,
   publicZonesVersion: null,
 } as const;
 
@@ -70,6 +77,8 @@ export const CLEARED_DERIVED = {
   maxLat: null,
   maxLon: null,
   startGeohash: null,
+  previewJson: null,
+  previewVersion: null,
   ...PUBLIC_FIELDS,
 } as const;
 
@@ -179,14 +188,20 @@ export async function processSession(
       .select({
         processedEtag: sessions.processedEtag,
         publicZonesVersion: sessions.publicZonesVersion,
+        previewVersion: sessions.previewVersion,
       })
       .from(sessions)
       .where(current);
     if (!row) return "skipped_stale";
     const owner = await loadZones(db, msg.userId);
     if (!owner) return "skipped_stale";
-    // Done only when processed from this track *and* public data is at the current zones.
-    if (row.processedEtag === msg.etag && publicIsCurrent(row, owner.version)) {
+    // Done only when processed from this track, public data is at the current zones, and
+    // the previews are at the current format.
+    if (
+      row.processedEtag === msg.etag &&
+      publicIsCurrent(row, owner.version) &&
+      row.previewVersion === ROUTE_PREVIEW_VERSION
+    ) {
       return "skipped_done";
     }
     if (attempt >= ZONE_RACE_ATTEMPTS) throw new RetryLater("privacy zones keep changing");
@@ -198,13 +213,12 @@ export async function processSession(
       return "skipped_stale";
     }
     let derived: TrackDerived | null = null;
+    let previews: { owner: RoutePreview | null; shared: RoutePreview | null } | null = null;
     let status: "done" | "too_large" | "invalid" = "done";
     try {
-      derived = deriveTrack(
-        await parseGzippedJson(object.body, SHARED_TRACK_MAX_INFLATED_BYTES),
-        msg.sessionId,
-        owner.zones,
-      );
+      const parsed = await parseGzippedJson(object.body, SHARED_TRACK_MAX_INFLATED_BYTES);
+      derived = deriveTrack(parsed, msg.sessionId, owner.zones);
+      previews = previewsOf(parsed, owner.zones);
     } catch (error) {
       if (error instanceof TrackTooLarge) status = "too_large";
       else if (error instanceof InvalidTrack || error instanceof SyntaxError) status = "invalid";
@@ -232,6 +246,9 @@ export async function processSession(
         publicMaxLon: derived?.publicBounds?.east ?? null,
         publicTrackStartedAt: derived?.publicStartedAt ?? null,
         publicTrackEndedAt: derived?.publicEndedAt ?? null,
+        previewJson: previews?.owner ? JSON.stringify(previews.owner) : null,
+        publicPreviewJson: previews?.shared ? JSON.stringify(previews.shared) : null,
+        previewVersion: ROUTE_PREVIEW_VERSION,
         publicZonesVersion: owner.version,
       })
       .where(and(current, zonesStillAt(msg.userId, owner.version)))
@@ -239,6 +256,68 @@ export async function processSession(
     if (written) return status === "done" ? "processed" : status;
     // Either the track changed (the next read returns stale) or the zones did: go again.
   }
+}
+
+/**
+ * Both route previews, or none when computing them fails: a preview is optional, so a bug
+ * in it never holds up the bounds and times (nor retries the message forever).
+ */
+function previewsOf(track: unknown, zones: readonly Zone[]) {
+  try {
+    return routePreviews(track, zones);
+  } catch (error) {
+    logFailure("postprocess_preview_failed", error);
+    return null;
+  }
+}
+
+/** Sessions one list request queues for a preview at most: with a queue, and inline. */
+export const PREVIEW_BACKFILL_QUEUED = 100;
+export const PREVIEW_BACKFILL_INLINE = 3;
+
+/**
+ * Lazy backfill: queues the listed sessions whose track was processed before route previews
+ * existed (or at an older ROUTE_PREVIEW_VERSION). Safe to repeat: each message reprocesses
+ * the session only while its track and preview are still behind, and is otherwise dropped
+ * before reading the track. Runs after the response; failures are logged, never surfaced.
+ */
+export function queuePreviewBackfill(
+  env: ProcessEnv,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+  rows: readonly Pick<
+    Session,
+    | "id"
+    | "userId"
+    | "uploadRevision"
+    | "trackKey"
+    | "trackEtag"
+    | "processedEtag"
+    | "postprocessStatus"
+    | "previewVersion"
+  >[],
+): number {
+  const limit = env.POSTPROCESS ? PREVIEW_BACKFILL_QUEUED : PREVIEW_BACKFILL_INLINE;
+  const messages = rows
+    .filter(
+      (s) =>
+        s.trackKey !== null &&
+        s.trackEtag !== null &&
+        s.processedEtag === s.trackEtag &&
+        s.postprocessStatus === "done" &&
+        s.previewVersion !== ROUTE_PREVIEW_VERSION,
+    )
+    .slice(0, limit)
+    .map((s) =>
+      sessionMessage(s.userId, { id: s.id, revision: s.uploadRevision, etag: s.trackEtag }),
+    );
+  if (messages.length > 0) {
+    ctx.waitUntil(
+      enqueuePostprocess(env, ctx, messages).catch((error: unknown) =>
+        logFailure("postprocess_preview_backfill_failed", error),
+      ),
+    );
+  }
+  return messages.length;
 }
 
 /** The user's sessions with a track whose public data is behind their zones version. */

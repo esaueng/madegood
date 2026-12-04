@@ -175,6 +175,16 @@ export const sessions = sqliteTable(
     publicTrackEndedAt: timestamp("public_track_ended_at"),
     /** users.zones_version the public_* columns were computed with; null when not computed. */
     publicZonesVersion: integer("public_zones_version"),
+    /**
+     * Route previews (lib/route-preview.ts, docs/formats.md "Route preview v1") as JSON:
+     * `preview_json` of the whole track for the owner, `public_preview_json` of what the
+     * shared track shows (zones cut, at public_zones_version) for everyone else. Null when
+     * the track has no line to draw. `preview_version` is the ROUTE_PREVIEW_VERSION they
+     * were computed with, null before; reading a session list queues the ones behind.
+     */
+    previewJson: text("preview_json"),
+    publicPreviewJson: text("public_preview_json"),
+    previewVersion: integer("preview_version"),
     createdAt: timestamp("created_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     updatedAt: timestamp("updated_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     deletedAt: timestamp("deleted_at"),

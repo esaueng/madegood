@@ -7,9 +7,20 @@ import { publicProfileKey } from "../auth/users";
 import { privacyZones, type Session, sessions, sessionTombstones } from "../db/schema";
 import { apiError, errorResponse } from "../lib/errors";
 import { logFailure } from "../lib/logging";
-import { enqueuePostprocess, ensureUserRequeued, publicIsCurrent } from "../lib/postprocess";
+import {
+  enqueuePostprocess,
+  ensureUserRequeued,
+  publicIsCurrent,
+  queuePreviewBackfill,
+} from "../lib/postprocess";
 import { limitSessionUpload, rateLimitedResponse } from "../lib/rate-limit";
 import { type ReadableSession, selectReadableSessions } from "../lib/readable-sessions";
+import {
+  PREVIEW_MAX_POINTS,
+  PREVIEW_SPEED_BINS,
+  ROUTE_PREVIEW_VERSION,
+  type RoutePreview,
+} from "../lib/route-preview";
 import { createRouter } from "../lib/router";
 import { SHARED_TRACK_MAX_FIXES, sharedSailingSummary, shareTrack } from "../lib/session-privacy";
 import {
@@ -188,6 +199,52 @@ const BoundsBody = z
   })
   .openapi("Bounds", { description: "A bounding box, degrees (WGS 84)." });
 
+const RoutePreviewBody = z
+  .object({
+    v: z.literal(ROUTE_PREVIEW_VERSION).openapi({
+      type: "integer",
+      // No enum: a generated client must still decode a session carrying a newer version.
+      description: "Route preview format version. Ignore a preview with a version you do not know.",
+    }),
+    polyline: z.string().openapi({
+      description:
+        "Google encoded polyline (precision 5: 1e-5 degrees, latitude then longitude) of " +
+        `every point, run after run; at most ${PREVIEW_MAX_POINTS} points. Draw longitude ` +
+        "differences the short way round across ±180°.",
+    }),
+    bins: z.string().openapi({
+      description:
+        "One character per point: the speed bin `0` (slowest) to " +
+        `\`${PREVIEW_SPEED_BINS - 1}\` (fastest) of the stretch from the previous point to ` +
+        "this one, or `-` without a Doppler speed. Color the line into a point with its bin.",
+    }),
+    breaks: z.array(z.number().int()).openapi({
+      description:
+        "Ascending indices of points that start a new run (never 0): draw no line from the " +
+        "point before. Privacy zones and replay segment changes break runs.",
+    }),
+    speedLowMps: z.number().nullable().openapi({
+      description:
+        "Where bin 0 starts: the 5th percentile Doppler speed, m/s. Null without speeds.",
+    }),
+    speedHighMps: z
+      .number()
+      .nullable()
+      .openapi({
+        description:
+          `Where bin ${PREVIEW_SPEED_BINS - 1} ends: the 97th percentile Doppler speed, m/s. ` +
+          "Bins split the range into equal steps; a range with no width puts every speed in bin 2.",
+      }),
+  })
+  .openapi("RoutePreview", {
+    description:
+      "A simplified, speed-binned outline of the track for thumbnails (docs/formats.md, " +
+      '"Route preview v1"); not for navigation. On a session it is absent until the track ' +
+      "has been processed with one, and when there is nothing to draw; listing a session " +
+      "processed before previews existed queues one. The owner gets the whole track's; " +
+      "everyone else one built from the shared track (privacy zones cut out).",
+  });
+
 const nullableNumber = z.number().nullable();
 const WindBody = z
   .object({
@@ -255,6 +312,7 @@ const SessionBody = z
     trackEndedAt: isoTime.nullable().openapi({
       description: "Last GPS fix, once processed; as for `trackStartedAt`.",
     }),
+    preview: RoutePreviewBody.optional(),
     wind: WindBody.nullable().openapi({
       description:
         "Modelled wind looked up on a session detail view while the session is public or unlisted. " +
@@ -348,6 +406,19 @@ function boundsOf(session: Session, owner: boolean): z.infer<typeof BoundsBody> 
   return { south, west, north, east };
 }
 
+/** The stored preview for this viewer, if it is current; never one cut with older zones. */
+function previewOf(session: Session, owner: boolean): RoutePreview | undefined {
+  if (session.previewVersion !== ROUTE_PREVIEW_VERSION) return undefined;
+  const json = owner ? session.previewJson : session.publicPreviewJson;
+  if (json === null) return undefined;
+  try {
+    const preview = JSON.parse(json) as RoutePreview;
+    return preview.v === ROUTE_PREVIEW_VERSION ? preview : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function windBody(wind: SessionWind): z.infer<typeof WindBody> {
   return {
     source: wind.source,
@@ -368,6 +439,7 @@ function toSessionBody(
   const profileKey = session.visibility === "public" ? publicProfileKey(owner) : null;
   const processed = processingState(session) === "done";
   const shown = processed && (isOwner || publicIsCurrent(session, zonesVersion));
+  const preview = shown ? previewOf(session, isOwner) : undefined;
   // The owner's times cover the whole track; others get the first and last visible fix.
   const [startedAt, endedAt] = isOwner
     ? [session.trackStartedAt, session.trackEndedAt]
@@ -393,6 +465,7 @@ function toSessionBody(
     bounds: shown ? boundsOf(session, isOwner) : null,
     trackStartedAt: shown && startedAt !== null ? iso(startedAt) : null,
     trackEndedAt: shown && endedAt !== null ? iso(endedAt) : null,
+    ...(preview ? { preview } : {}),
     wind: wind && windBody(wind),
     isOwner,
     createdAt: iso(session.createdAt),
@@ -717,6 +790,12 @@ sessionRoutes.openapi(listRoute, async (c) => {
 
   const items = rows.slice(0, limit);
   const last = items.at(-1);
+  // Sessions processed before route previews existed get one in the background.
+  queuePreviewBackfill(
+    c.env,
+    c.executionCtx,
+    items.map((row) => row.session),
+  );
   return c.json(
     {
       sessions: items.map((s) => toSessionBody(s, c.var.userId)),
