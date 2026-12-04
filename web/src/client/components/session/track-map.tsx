@@ -1,5 +1,6 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { StyleSpecification } from "maplibre-gl";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useMemo, useState } from "react";
 import MapGL, { Layer, Marker, NavigationControl, Source } from "react-map-gl/maplibre";
 import { bounds, type Fix, SPEED_BINS, speedLines, type Track } from "@/lib/track";
@@ -70,6 +71,7 @@ export default function TrackMap({
   return (
     <div className="relative h-[55vh] min-h-72 overflow-hidden rounded-xl border sm:h-[28rem]">
       <MapGL
+        workerUrl={workerUrl}
         initialViewState={{ bounds: box, fitBoundsOptions: { padding: 40, maxZoom: 16 } }}
         mapStyle={style}
         style={{ width: "100%", height: "100%" }}

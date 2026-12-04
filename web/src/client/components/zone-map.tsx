@@ -1,4 +1,5 @@
 import "maplibre-gl/dist/maplibre-gl.css";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useMemo } from "react";
 import MapGL, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
 import type { PrivacyZone } from "@/lib/api";
@@ -46,6 +47,7 @@ export default function ZoneMap({
   return (
     <div className="relative h-80 overflow-hidden rounded-xl border sm:h-96">
       <MapGL
+        workerUrl={workerUrl}
         initialViewState={
           first
             ? { latitude: first.lat, longitude: first.lon, zoom: 12 }
