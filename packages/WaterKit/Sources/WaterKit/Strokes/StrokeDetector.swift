@@ -151,6 +151,9 @@ public struct StrokeDetector: LiveAnalyzer {
         /// Paddling side, 0 or 1, for single-blade sports; nil for kayak. Side 0 is the side
         /// paddled first, not left or right: the watch cannot tell which wrist it is on.
         public var side: Int?
+        /// Height of the cycle's lobe on the main axis (rad/s, with acceleration scaled by
+        /// `accelerationScale`), for `StrokeGate`.
+        public var peak: Double = 0
     }
 
     public struct Metrics: Sendable, Hashable {
@@ -856,7 +859,9 @@ public struct StrokeDetector: LiveAnalyzer {
         }
         gravitySum = .zero
         gravityCount = 0
-        if recordsCycles { cycles.append(Cycle(t: peak, period: period, side: tracksSide ? sides.side : nil)) }
+        if recordsCycles {
+            cycles.append(Cycle(t: peak, period: period, side: tracksSide ? sides.side : nil, peak: lobePeak.value))
+        }
         if tracksSide {
             // A confirmed switch moves the cycles that started it to the new side.
             let moved = sides.add(Self.normalized(cycleGravity), tag: recordsCycles ? cycles.count - 1 : nil)

@@ -78,6 +78,15 @@ final class ManOverboardTests: XCTestCase {
         XCTAssertEqual(guidance.arrow, -90, accuracy: 0.5)
     }
 
+    func testMovingDemoFixGivesCourseRelativeGuidance() {
+        let fix = DemoFeed.fix(at: 1_010, startUnix: 1_000, sport: .kayak)
+        let position = ManOverboard.Position(
+            latitude: fix.lat, longitude: fix.lon, at: Date(timeIntervalSince1970: fix.ts),
+            speed: fix.spd, course: fix.crs, courseAccuracy: fix.crsacc, accuracy: fix.hacc)
+
+        XCTAssertTrue(ManOverboard.guidance(from: position, to: mark(at: (0, 0))).isCourseRelative)
+    }
+
     func testArrowPointsFromNorthWhenSlowOrWithoutCourse() {
         let target = mark(at: (225, 150))
         let fixes = [

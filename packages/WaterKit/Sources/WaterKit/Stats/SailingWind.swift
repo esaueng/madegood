@@ -441,6 +441,13 @@ public struct SailingWindTrace: Sendable, Hashable {
             if offset > 90 { offset -= 180 } else if offset <= -90 { offset += 180 }
             if abs(offset) <= Self.maximumTurnOffset { samples.append((turn.t, offset)) }
         }
+        // Every sample within the deadband: so is every median below, so there is no
+        // shift. The common case, and the live tracker rebuilds the trace every refresh.
+        guard samples.contains(where: { abs($0.offset) > Self.deadband }) else {
+            points = []
+            offsets = []
+            return
+        }
         // A sample counts when its neighbour agrees, when it agrees with the start, or
         // when two sustained legs either side of the same axis back it.
         let confirmed = samples.indices.filter { i in
@@ -459,10 +466,16 @@ public struct SailingWindTrace: Sendable, Hashable {
             let joined = abs(confirmed[i].offset - confirmed[i - 1].offset) <= Self.agreement
             regime[i] = regime[i - 1] + (joined ? 0 : 1)
         }
+        // One buffer for every window: the live tracker rebuilds the trace every refresh.
+        var sorted: [Double] = []
+        sorted.reserveCapacity(2 * Self.neighbours + 1)
         let local: [(t: Double, offset: Double)] = confirmed.indices.map { i in
-            let window = (max(0, i - Self.neighbours)...min(confirmed.count - 1, i + Self.neighbours))
-                .filter { regime[$0] == regime[i] }
-            let sorted = window.map { confirmed[$0].offset }.sorted()
+            sorted.removeAll(keepingCapacity: true)
+            for j in max(0, i - Self.neighbours)...min(confirmed.count - 1, i + Self.neighbours)
+            where regime[j] == regime[i] {
+                sorted.append(confirmed[j].offset)
+            }
+            sorted.sort()
             let median =
                 sorted.count % 2 == 1
                 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
@@ -748,7 +761,12 @@ struct SailingTracker: Sendable {
     private var scanTrace: SailingWindTrace?
     /// A different axis waiting to replace the shown one, and for how many refreshes it has won.
     private var pendingAxis: (estimate: WindEstimate, refreshes: Int)?
-    private var maneuvers: [SailingManeuver] = []
+    private var maneuvers: [SailingManeuver] = [] {
+        // Counted when they change, not on every snapshot (once per fix): over a long
+        // session that recount grew with the history. No `oldValue`, so an append stays
+        // in place (SE-0268).
+        didSet { tacks = maneuvers.count { $0.event.type == .tack } }
+    }
     /// The estimate kept (with hysteresis; see `axisSwitchRefreshes`).
     private(set) var estimate: WindEstimate?
     private(set) var trace: SailingWindTrace?
@@ -765,7 +783,7 @@ struct SailingTracker: Sendable {
     }
 
     /// Turns found so far. Live they are never removed, so the counts only grow.
-    var tacks: Int { maneuvers.count { $0.event.type == .tack } }
+    private(set) var tacks = 0
     var gybes: Int { maneuvers.count - tacks }
 
     /// One accepted fix. `course` is the receiver's raw course, as post-session.

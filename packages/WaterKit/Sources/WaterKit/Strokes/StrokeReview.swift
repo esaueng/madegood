@@ -31,7 +31,7 @@ public struct StrokeReview: Sendable {
     public init(session: RawSession) throws {
         sport = session.meta.sport
         let detection = StrokeAnalysis.detect(session: session)
-        let selection = try SessionSelection(session: session)
+        let selection = try SessionSelection(session: session, activity: detection.activity)
         let moving = StrokeAnalysis.movingRanges(of: selection)
         let pauses = Self.manualPauses(session.events)
         // Untrimmed, the selection's source clock is session time.
@@ -113,8 +113,9 @@ public struct StrokeScore: Sendable, Hashable {
     public var ratePasses: Bool { rateError.map { abs($0) <= Self.rateTolerance } ?? false }
 
     public init(labels: StrokeLabels, session: RawSession) throws {
-        let selection = try SessionSelection(session: session)
-        let app = StrokeAnalysis(session: session, selection: selection)
+        let detection = StrokeAnalysis.detect(session: session)
+        let selection = try SessionSelection(session: session, activity: detection.activity)
+        let app = StrokeAnalysis(detection: detection, sport: session.meta.sport, selection: selection)
         // Session detail's strokes are on the replay clock; labels are on the source clock.
         let appTimes = app.strokes.map { selection.sourceTime(forReplayTime: $0.t) }
         self.init(labels: labels, sport: session.meta.sport, appTimes: appTimes, appRate: app.averageStrokeRate)

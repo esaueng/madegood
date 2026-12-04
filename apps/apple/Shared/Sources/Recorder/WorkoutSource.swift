@@ -39,8 +39,9 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     /// generation; check it with `isCurrent(generation:)` before acting.
     private let onInterruption: @Sendable (WorkoutSource, String, Int) -> Void
     /// Where heart rate goes once `start` has run: the raw writer, and a callback (on an
-    /// arbitrary queue) for live analysis.
-    private let heartRateSink = Mutex<(writer: RawStreamWriter, clock: RecorderClock?, onHeartRate: @Sendable (RawFormat.HRLine) -> Void)?>(nil)
+    /// arbitrary queue) for live analysis, both or neither (`DeliveryGate`). `stop` closes it
+    /// once collection has ended.
+    private let heartRateSink = Mutex<(clock: RecorderClock?, gate: DeliveryGate<RawFormat.HRLine>)?>(nil)
 
     init(store: HKHealthStore, onInterruption: @escaping @Sendable (WorkoutSource, String, Int) -> Void) {
         self.store = store
@@ -70,7 +71,11 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         sport: Sport, sessionID: UUID, at date: Date, writer: RawStreamWriter, clock: RecorderClock? = nil,
         onHeartRate: @escaping @Sendable (RawFormat.HRLine) -> Void = { _ in }
     ) async throws {
-        heartRateSink.withLock { $0 = (writer, clock, onHeartRate) }
+        let gate = DeliveryGate<RawFormat.HRLine> { line in
+            writer.append(line)
+            onHeartRate(line)
+        }
+        heartRateSink.withLock { $0 = (clock, gate) }
         let activityType = Self.activityType(for: sport)
         let prepared = state.withLock { state -> (HKWorkoutSession, HKLiveWorkoutBuilder)? in
             guard let session = state.session, let builder = state.builder,
@@ -157,11 +162,16 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         return (session, builder)
     }
 
+    /// Follows the engine's pause state at `time` (the engine's clock): the route's pause
+    /// intervals always, and with `pausesSession` HealthKit's session too, whose pause and
+    /// resume are dated when they are issued (`RecorderStop.WorkoutPauseUpdate`).
     @MainActor
-    func updatePause(_ pause: LiveMetrics.PauseState, at time: Double) {
+    func updatePause(_ pause: LiveMetrics.PauseState, at time: Double, pausesSession: Bool = true) {
         guard let session = state.withLock({ $0.session }) else { return }
         recording.withLock {
-            $0?.pause.update(pause, at: time, pause: session.pause, resume: session.resume)
+            $0?.pause.update(
+                pause, at: time, pause: { if pausesSession { session.pause() } },
+                resume: { if pausesSession { session.resume() } })
         }
     }
 
@@ -181,7 +191,10 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
             state = (nil, nil)
             return current
         }
-        guard let session, let builder else { return false }
+        guard let session, let builder else {
+            closeHeartRate()
+            return false
+        }
         let recorded = recording.withLock { recording in
             let current = recording
             recording = nil
@@ -193,6 +206,9 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         } catch {
             print("WorkoutSource: endCollection failed: \(error)")
         }
+        // Readings delivered until now reach the recording and the callback both; later ones
+        // neither, so what the recorder has read when this returns is what the recording has.
+        closeHeartRate()
         guard save, let recorded else {
             builder.discardWorkout()
             return false
@@ -293,23 +309,28 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         _ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>
     ) {
         let heartRate = HKQuantityType(.heartRate)
-        guard collectedTypes.contains(heartRate),
-            let statistics = workoutBuilder.statistics(for: heartRate),
-            let quantity = statistics.mostRecentQuantity(),
-            let interval = statistics.mostRecentQuantityDateInterval()
-        else { return }
-        let isNew = lastHeartRateDate.withLock { last in
-            guard last != interval.start else { return false }
-            last = interval.start
-            return true
-        }
-        guard isNew, let sink = heartRateSink.withLock({ $0 }) else { return }
-        let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
-        let timestamp = interval.start.timeIntervalSince1970
-        let mono = sink.clock?.sampleTime(unix: timestamp)
-        let line = RawFormat.HRLine(ts: timestamp, mono: mono, bpm: bpm)
-        sink.writer.append(line)
-        sink.onHeartRate(line)
+        guard collectedTypes.contains(heartRate), let sink = heartRateSink.withLock({ $0 }) else { return }
+        // Read and delivered inside the gate: a callback already reading a sample when the
+        // workout stops delivers it before `stop` closes the gate.
+        sink.gate.send(making: { () -> RawFormat.HRLine? in
+            guard let statistics = workoutBuilder.statistics(for: heartRate),
+                let quantity = statistics.mostRecentQuantity(),
+                let interval = statistics.mostRecentQuantityDateInterval()
+            else { return nil }
+            let isNew = lastHeartRateDate.withLock { last in
+                guard last != interval.start else { return false }
+                last = interval.start
+                return true
+            }
+            guard isNew else { return nil }
+            let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
+            let timestamp = interval.start.timeIntervalSince1970
+            return RawFormat.HRLine(ts: timestamp, mono: sink.clock?.sampleTime(unix: timestamp), bpm: bpm)
+        })
+    }
+
+    private func closeHeartRate() {
+        heartRateSink.withLock { $0?.gate.close() }
     }
 
     nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}

@@ -18,11 +18,11 @@ final class PhoneStartLineUITests: XCTestCase {
         let distance = element("startLine.distance", in: app)
         XCTAssertTrue(distance.waitForExistence(timeout: 10))
         waitFor(distance, label: "[0-9]+ m to line", timeout: 10)
-        waitFor(element("startLine.timeToLine", in: app), label: "To line [0-9]:[0-9]{2}", timeout: 10)
+        waitFor(element("startLine.timeToLine", in: app), label: "Time to line [0-9]:[0-9]{2}", timeout: 10)
         waitFor(element("startLine.burn", in: app), label: "Late −0:0[2-4]", timeout: 10)
         let bias = element("startLine.bias", in: app)
         scrollTo(bias, in: app)
-        XCTAssertEqual(bias.label, "Boat end favoured by 6 degrees")
+        XCTAssertEqual(bias.label, "Boat end favored by 6 degrees")
         XCTAssertTrue(element("startLine.notForNavigation", in: app).exists)
         attachScreenshot("1 start line")
         // Sync is unchanged.
@@ -68,6 +68,57 @@ final class PhoneStartLineUITests: XCTestCase {
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endSession(app)
+    }
+
+    /// At the largest text size the countdown's Cancel, Sync and Start and the Pin and Boat
+    /// buttons stack instead of breaking one letter per line (design review #2).
+    @MainActor
+    func testLargestTextStacksCountdownAndPingButtons() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240", "-app.appearance", "light",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        startSailing(app)
+        let window = app.windows.firstMatch.frame
+        let buttons = ["countdown.cancel", "countdown.sync", "countdown.startNow", "startLine.ping.pin", "startLine.ping.boat"]
+            .map { app.buttons[$0] }
+        for button in buttons {
+            scrollTo(button, in: app)
+            XCTAssertTrue(button.isHittable, "\(button)")
+            // Stacked: each is most of the width and no taller than a couple of lines.
+            XCTAssertGreaterThan(button.frame.width, window.width * 0.6, "\(button) \(button.frame)")
+            XCTAssertLessThan(button.frame.height, 160, "\(button) \(button.frame)")
+        }
+        attachScreenshot("largest text countdown")
+        app.buttons["startLine.ping.pin"].tap()
+        let pin = app.buttons["startLine.ping.pin"]
+        let set = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Set'"), object: pin)
+        XCTAssertEqual(XCTWaiter.wait(for: [set], timeout: 15), .completed)
+        attachScreenshot("largest text pin set")
+        let cancel = app.buttons["countdown.cancel"]
+        scrollTo(cancel, in: app)
+        cancel.tap()
+    }
+
+    /// At the default size the countdown buttons and the ping buttons share a row, and the
+    /// ping buttons are at least 44 pt tall.
+    @MainActor
+    func testDefaultSizeKeepsButtonsInRows() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240", "-app.appearance", "light",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ])
+        startSailing(app)
+        let cancel = app.buttons["countdown.cancel"]
+        let start = app.buttons["countdown.startNow"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertEqual(cancel.frame.midY, start.frame.midY, accuracy: 2)
+        let pin = app.buttons["startLine.ping.pin"]
+        let boat = app.buttons["startLine.ping.boat"]
+        scrollTo(boat, in: app)
+        XCTAssertEqual(pin.frame.midY, boat.frame.midY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(pin.frame.height, 44)
+        cancel.tap()
     }
 
     private func startSailing(_ app: XCUIApplication) {

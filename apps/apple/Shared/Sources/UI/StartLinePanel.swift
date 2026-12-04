@@ -2,7 +2,7 @@ import SwiftUI
 import WaterKit
 
 /// The start line during a sailing countdown: ping buttons for both ends, then distance and
-/// time to the line, time to burn and the favoured end. Shared by the watch's line page
+/// time to the line, time to burn and the favored end. Shared by the watch's line page
 /// and the iPhone countdown. `remaining` is the countdown's time left, s.
 struct StartLinePanel: View {
     let startLine: StartLineController
@@ -14,9 +14,17 @@ struct StartLinePanel: View {
     var body: some View {
         let reading = startLine.reading(remaining: remaining)
         VStack(spacing: compact ? 4 : 10) {
-            HStack(spacing: compact ? 6 : 12) {
-                pingButton(.pin)
-                pingButton(.boat)
+            // Side by side, or stacked when large text doesn't fit on one line (at the
+            // largest sizes the names broke mid-word).
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: compact ? 6 : 12) {
+                    pingButton(.pin)
+                    pingButton(.boat)
+                }
+                VStack(spacing: compact ? 6 : 10) {
+                    pingButton(.pin)
+                    pingButton(.boat)
+                }
             }
             if let failed = startLine.lastPingFailed {
                 Text("No GPS fix for the \(failed == .pin ? "pin" : "boat")")
@@ -68,7 +76,7 @@ struct StartLinePanel: View {
             .accessibilityIdentifier("startLine.distance")
             HStack(spacing: compact ? 10 : 24) {
                 value(
-                    title: "To line", text: position.timeToLine.map { Formatting.elapsed($0.rounded()) } ?? "–",
+                    title: "Time to line", text: position.timeToLine.map { Formatting.elapsed($0.rounded()) } ?? "–",
                     id: "startLine.timeToLine")
                 value(
                     title: (reading.timeToBurn ?? 0) < -0.5 ? "Late" : "Burn",
@@ -82,13 +90,13 @@ struct StartLinePanel: View {
                 .accessibilityIdentifier("startLine.waiting")
         }
         if let bias = reading.bias {
-            Text("Favoured: \(LiveDisplay.bias(bias))")
+            Text("Favored: \(LiveDisplay.bias(bias))")
                 .font(compact ? .caption2 : .footnote.weight(.semibold))
                 .foregroundStyle(compact ? Theme.brightPetrol : Color.accentColor)
                 .accessibilityLabel(
                     bias.favoured == nil
                         ? "Line square to the wind"
-                        : "\(bias.favoured == .pin ? "Pin" : "Boat") end favoured by \(Int(abs(bias.degrees).rounded())) degrees"
+                        : "\(bias.favoured == .pin ? "Pin" : "Boat") end favored by \(Int(abs(bias.degrees).rounded())) degrees"
                 )
                 .accessibilityIdentifier("startLine.bias")
         }
@@ -124,10 +132,15 @@ struct StartLinePanel: View {
                 Text(name)
             }
             .font((compact ? Font.footnote : .headline).weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: compact ? 32 : 44)
+            .lineLimit(1)
+            .fixedSize()
+            // 44 pt on both devices: these are tapped with wet hands at the gun.
+            .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.glass)
-        .tint(isSet ? Theme.brightPetrol : nil)
+        // The accent adapts to the mode (bright petrol read 2.4:1 on light glass); the
+        // watch is always dark, where bright petrol is its accent.
+        .tint(isSet ? (compact ? Theme.brightPetrol : Color.accentColor) : nil)
         .disabled(startLine.pending != nil)
         .accessibilityLabel(isPending ? "Pinging \(name.lowercased()) end" : "Ping \(name.lowercased()) end")
         .accessibilityValue(isSet ? "Set" : "Not set")

@@ -58,6 +58,15 @@ extension XCTestCase {
         save.tap()
     }
 
+    /// After Save, the new session opens with its map and stats (the watch shows a summary
+    /// instead); Back returns to the start screen.
+    func leaveSavedSession(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(
+            element("session.panel", in: app).waitForExistence(timeout: 30), "Save didn't open the session",
+            file: file, line: line)
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+    }
+
     /// Saves a screenshot in the test results (export with `xcrun xcresulttool`).
     func attachScreenshot(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())

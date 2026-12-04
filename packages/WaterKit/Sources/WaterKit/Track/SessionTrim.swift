@@ -181,13 +181,35 @@ public struct SessionSelection: Sendable {
     ///
     /// Keep this track local. Persist the original-timeline bounds separately from
     /// the raw recording and track v1. Removing the bounds restores the original.
-    public init(session: RawSession, trim: SessionTrim? = nil, profile: SportProfile? = nil) throws {
+    ///
+    /// Paddling moving time uses the recording's motion evidence (docs/metrics.md "Moving
+    /// time and auto-pause"): pass `activity` from `StrokeAnalysis.detect(session:)` when
+    /// the session was read without motion. Without it, it is detected from the session's
+    /// motion, if any.
+    public init(
+        session: RawSession, trim: SessionTrim? = nil, profile: SportProfile? = nil,
+        activity: PaddlingActivity? = nil
+    ) throws {
+        let activity =
+            activity
+            ?? (session.meta.sport.isPaddling && !session.motion.isEmpty
+                ? StrokeAnalysis.detect(session: session).activity : nil)
         if let trim {
             let ranges = trim.replayRanges
             let selected = try trim.select(from: session, replayRanges: ranges)
             let origin = trim.range.lowerBound
             let removedIntervals = zip(ranges, ranges.dropFirst()).map { $0.upperBound...$1.lowerBound }
-            let replay = SessionReplay(track: selected.track, profile: profile, removedIntervals: removedIntervals)
+            let retained = trim.retainedRanges
+            // On the replay clock, as the selected samples; the engine leaves out an item from
+            // before a cut that becomes known after it.
+            let selectedActivity = activity?.mapTimes { t, knownAt in
+                guard let index = retained.firstIndex(where: { $0.contains(t) }) else { return nil }
+                let lower = ranges[index].lowerBound
+                return (max(t - origin, lower), max(knownAt - origin, lower))
+            }
+            let replay = SessionReplay(
+                track: selected.track, profile: profile, removedIntervals: removedIntervals,
+                activity: selectedActivity)
             self.replay = replay
             track = replay.analyzedTrack(from: selected.track)
             duration = replay.metrics.elapsed
@@ -197,7 +219,7 @@ public struct SessionSelection: Sendable {
             originalGPSClock = OriginalGPSClock(startedAt: session.startedAt, times: selected.gpsTimes)
         } else {
             track = session.track()
-            replay = SessionReplay(track: track, profile: profile)
+            replay = SessionReplay(track: track, profile: profile, activity: activity)
             duration = max(replay.metrics.elapsed, SessionTrim.availableEnd(in: session))
             sourceStart = 0
             retainedRanges = [min(0, replay.fixes.first?.t ?? 0)...duration]

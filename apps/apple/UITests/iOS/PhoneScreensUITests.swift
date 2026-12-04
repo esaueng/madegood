@@ -84,7 +84,7 @@ final class HistoryFiltersUITests: XCTestCase {
         let totals = element("history.totals", in: app)
         XCTAssertTrue(totals.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}km"), object: totals)
+            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}nm"), object: totals)
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 15), .completed)
         let allTotals = totals.label
         XCTAssertTrue(allTotals.hasPrefix("3\u{00A0}sessions\u{00A0}· "), allTotals)
@@ -133,7 +133,7 @@ final class HistoryFiltersUITests: XCTestCase {
         let totals = element("history.totals", in: app)
         XCTAssertTrue(totals.waitForExistence(timeout: 15))
         let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}km"), object: totals)
+            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}nm"), object: totals)
         XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 15), .completed, totals.label)
         attachScreenshot("History totals at the largest text size")
         // At this size the totals card fills the screen, so the month header is below it.
@@ -148,7 +148,7 @@ final class HistoryFiltersUITests: XCTestCase {
             for piece in pieces.dropLast() {
                 XCTAssertTrue(piece.hasSuffix("\u{00A0}·"), "line break inside a metric: \(label)")
             }
-            XCTAssertNotNil(label.range(of: #"\d\x{00A0}km"#, options: .regularExpression), label)
+            XCTAssertNotNil(label.range(of: #"\d\x{00A0}(km|nm)"#, options: .regularExpression), label)
         }
     }
 }

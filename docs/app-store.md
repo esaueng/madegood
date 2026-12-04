@@ -467,10 +467,13 @@ bytes.
 > start (approaching the line from the pre-start side, and wind from sailing both
 > tacks); the screen recording shows them.
 >
-> **Man-overboard.** The iPhone button is off by default: in Settings → Safety, turn on
-> Show Man Overboard (MOB) Button. On the Record tab, touch and hold MOB for about half
-> a second. The man-overboard screen shows distance and bearing back to the mark. Clear
-> removes the current mark. If you made more than one, the next newest becomes the
+> **Man-overboard.** On iPhone, the MOB button shows during sailing and motorboating
+> sessions and their countdowns (tap Sailing on the Record tab). To show it on the
+> start screen and for every sport, or to hide it, use Settings → Safety → Show Man
+> Overboard (MOB) Button. Touch and hold MOB for about half a second to mark, so a stray
+> tap can't set it. On Apple Watch, MOB is always on the session's controls page, next
+> to Pause, and marks with a single tap. The man-overboard screen shows distance and
+> bearing back to the mark. Clear removes the current mark. If you made more than one, the next newest becomes the
 > target, and location keeps running until the last one is cleared.
 >
 > **Anchor alarm (iPhone).** On the Record tab, tap Anchor alarm below the sport list

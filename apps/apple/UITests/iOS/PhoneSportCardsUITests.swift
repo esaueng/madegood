@@ -45,6 +45,7 @@ final class PhoneSportCardsUITests: XCTestCase {
         attachScreenshot("live distance first")
 
         endSession(app)
+        leaveSavedSession(app)
         XCTAssertTrue(sailing.waitForExistence(timeout: 20))
     }
 

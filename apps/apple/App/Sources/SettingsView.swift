@@ -10,7 +10,8 @@ struct SettingsView: View {
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
     @AppStorage(UserSettings.Key.appearance) private var appearance: Appearance = .system
-    @AppStorage(UserSettings.Key.showManOverboardButton) private var showManOverboardButton = false
+    /// Absent until the user changes it: then the button shows for the boat sports only.
+    @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -82,9 +83,25 @@ struct SettingsView: View {
                     Text("System follows your iPhone. The watch app is always dark.")
                 }
 
-                Section("Safety") {
-                    Toggle("Show Man Overboard (MOB) Button", isOn: $showManOverboardButton)
-                        .accessibilityIdentifier("settings.showManOverboardButton")
+                Section {
+                    // On until changed, for sailing and motorboating (the footer says so);
+                    // any change applies to every sport from then on.
+                    Toggle(
+                        "Show Man Overboard (MOB) Button",
+                        isOn: Binding(get: { manOverboardChoice ?? true }, set: { manOverboardChoice = $0 })
+                    )
+                    .accessibilityIdentifier("settings.showManOverboardButton")
+                } header: {
+                    Text("Safety")
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if manOverboardChoice == nil {
+                            Text("Shown for sailing and motorboating until you change it.")
+                        }
+                        Text("Touch and hold to mark. On Apple Watch, MOB is always on the controls page.")
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.manOverboardFooter")
                 }
 
                 SessionSyncSection()
