@@ -76,6 +76,18 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
                 "Delete this session permanently?", confirm: "deleted.confirmDelete", backOut: "deleted.keep",
                 screenshot: "delete permanently", look: look, in: app)
             XCTAssertTrue(row.exists)
+
+            // Tapping the row offers a choice of actions; Cancel changes nothing.
+            let heading = app.staticTexts["confirmation.title"]
+            for _ in 0..<3 where !heading.exists {
+                // The first tap can only close the row's swipe actions.
+                row.tap()
+                _ = heading.waitForExistence(timeout: 3)
+            }
+            checkCard(
+                "Recover this session?", confirm: "deleted.recover", also: ["deleted.deletePermanently"],
+                backOut: "deleted.cancel", screenshot: "recover or delete", look: look, in: app)
+            XCTAssertTrue(row.exists)
         }
     }
 
@@ -225,10 +237,11 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Checks the open card, saves a screenshot, and backs out with `backOut`.
+    /// Checks the open card, saves a screenshot, and backs out with `backOut`. `also` lists
+    /// a card's other buttons, between `confirm` and `backOut`.
     private func checkCard(
-        _ title: String, confirm: String, backOut: String, screenshot: String, look: Look, in app: XCUIApplication,
-        file: StaticString = #filePath, line: UInt = #line
+        _ title: String, confirm: String, also: [String] = [], backOut: String, screenshot: String, look: Look,
+        in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
     ) {
         let heading = app.staticTexts["confirmation.title"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5), file: file, line: line)
@@ -238,7 +251,7 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         attachScreenshot("\(screenshot) \(look.rawValue)")
         let window = app.windows.firstMatch.frame
-        for identifier in [confirm, backOut] {
+        for identifier in [confirm] + also + [backOut] {
             let button = app.buttons[identifier]
             XCTAssertTrue(button.exists, "\(identifier) is missing", file: file, line: line)
             // At accessibility sizes the card scrolls rather than clipping its buttons.

@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// One way to ask before acting on the iPhone: a short sheet from the bottom with an icon,
-/// a title, what is affected, and two full-width buttons, the second of which names how to
-/// back out. Swiping it down backs out too.
+/// a title, what is affected, and two full-width buttons (three for a choice of actions), the
+/// last of which names how to back out. Swiping it down backs out too.
 ///
 /// It replaces `.confirmationDialog`, which on iOS 26 and later shows as a popover that
 /// hides every Cancel button (back out by tapping outside) and, by default, the title.
@@ -16,6 +16,9 @@ struct ConfirmationCard<Details: View> {
     var message: String
     /// The top, filled button.
     var top: ConfirmationChoice
+    /// A second action between the two, when there is a choice of actions rather than a
+    /// yes or no.
+    var middle: ConfirmationChoice? = nil
     /// The bottom, grey button.
     var bottom: ConfirmationChoice
     /// What the confirmation is about (a session, say), between the title and message.
@@ -25,11 +28,11 @@ struct ConfirmationCard<Details: View> {
 extension ConfirmationCard where Details == EmptyView {
     init(
         systemImage: String, tint: Color, title: String, message: String, top: ConfirmationChoice,
-        bottom: ConfirmationChoice
+        middle: ConfirmationChoice? = nil, bottom: ConfirmationChoice
     ) {
         self.init(
-            systemImage: systemImage, tint: tint, title: title, message: message, top: top, bottom: bottom,
-            details: EmptyView())
+            systemImage: systemImage, tint: tint, title: title, message: message, top: top, middle: middle,
+            bottom: bottom, details: EmptyView())
     }
 }
 
@@ -165,6 +168,7 @@ private struct ConfirmationCardView<Details: View>: View {
                 .accessibilityIdentifier("confirmation.message")
             VStack(spacing: 10) {
                 button(card.top)
+                if let middle = card.middle { button(middle) }
                 button(card.bottom)
             }
             .padding(.top, 22)
