@@ -22,6 +22,8 @@ const PAGE_META: Record<string, PageMeta> = {
       "What MadeGood's apps, website and servers collect, why, how long it is kept, and how to export or delete it.",
   },
   "/sessions": { title: "Your sessions · MadeGood", description: SITE_DESCRIPTION },
+  // Statistics is a view under Sessions (its route lands with the session list redesign).
+  "/sessions/statistics": { title: "Statistics · MadeGood", description: SITE_DESCRIPTION },
   "/settings": { title: "Settings · MadeGood", description: SITE_DESCRIPTION },
   "/signin": { title: "Sign in · MadeGood", description: SITE_DESCRIPTION },
 };

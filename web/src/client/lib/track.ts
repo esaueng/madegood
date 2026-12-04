@@ -201,15 +201,40 @@ export function heartRateAt(hr: HeartRate[], t: number): number | null {
   return reading && t - reading.t <= 60 ? reading.bpm : null;
 }
 
-/** The speed the color scale tops out at: the 98th percentile, so one spike does not wash it out. */
-export function speedScaleMax(fixes: Fix[]): number {
-  const speeds = fixes.flatMap((f) => (f.spd === null ? [] : [f.spd])).sort((a, b) => a - b);
-  if (speeds.length === 0) return 1;
-  const p98 = speeds[Math.min(speeds.length - 1, Math.floor(speeds.length * 0.98))] ?? 1;
-  return Math.max(0.5, p98);
+/** The `q` quantile (0 … 1) of sorted values, nearest rank below; null for none. */
+export function percentile(sorted: readonly number[], q: number): number | null {
+  if (sorted.length === 0) return null;
+  const index = Math.floor((sorted.length - 1) * Math.min(1, Math.max(0, q)));
+  return sorted[index] ?? null;
 }
 
-export const SPEED_BINS = 8;
+/** The speeds (m/s) the color scale spans, slowest to fastest bin. */
+export type SpeedRange = { low: number; high: number };
+
+/**
+ * The 5th to the 97th percentile of the fixes' speeds, so a session shows its full range
+ * while one spike or a stop at the dock does not wash the colors out. Null without speeds.
+ * The app uses the same approach (SessionReplayView's range and level).
+ */
+export function speedScaleRange(fixes: Fix[]): SpeedRange | null {
+  const speeds = fixes.flatMap((f) => (f.spd === null ? [] : [f.spd])).sort((a, b) => a - b);
+  const low = percentile(speeds, 0.05);
+  const high = percentile(speeds, 0.97);
+  return low === null || high === null ? null : { low, high };
+}
+
+/** Five steps, as the app's Theme.speedScale (components/session/colors.ts). */
+export const SPEED_BINS = 5;
+
+/**
+ * The color bin (0 … SPEED_BINS - 1) for a speed, clamped at both ends. A session at one
+ * steady speed (an empty range) sits in the middle bin, as in the app.
+ */
+export function speedBin(speed: number, range: SpeedRange): number {
+  if (!(range.high > range.low)) return Math.floor(SPEED_BINS / 2);
+  const fraction = (speed - range.low) / (range.high - range.low);
+  return Math.min(SPEED_BINS - 1, Math.max(0, Math.floor(fraction * SPEED_BINS)));
+}
 
 type LineFeature = {
   type: "Feature";
@@ -222,13 +247,12 @@ type LineFeature = {
  * same color bin (0 … SPEED_BINS - 1, or -1 for unknown speed). Merging runs keeps the
  * feature count small for long sessions.
  */
-export function speedLines(track: Track, maxSpeed: number) {
+export function speedLines(track: Track, range: SpeedRange | null) {
   const features: LineFeature[] = [];
   const binOf = (a: Fix, b: Fix) => {
     const speeds = [a.spd, b.spd].filter((s): s is number => s !== null);
-    if (speeds.length === 0) return -1;
-    const mean = speeds.reduce((sum, s) => sum + s, 0) / speeds.length;
-    return Math.min(SPEED_BINS - 1, Math.floor((mean / maxSpeed) * SPEED_BINS));
+    if (speeds.length === 0 || !range) return -1;
+    return speedBin(speeds.reduce((sum, s) => sum + s, 0) / speeds.length, range);
   };
   for (const [from, to] of track.segments) {
     let current: LineFeature | null = null;

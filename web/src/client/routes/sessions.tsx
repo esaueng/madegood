@@ -16,10 +16,10 @@ import {
 import { useSharingAvailable } from "@/lib/site-config";
 
 export const Route = createFileRoute("/sessions")({
-  component: Dashboard,
+  component: SessionsPage,
 });
 
-function Dashboard() {
+function SessionsPage() {
   const { data: me, isPending } = useMe();
   if (isPending) return <p className="py-16 text-muted-foreground">Loading…</p>;
   if (!me) {

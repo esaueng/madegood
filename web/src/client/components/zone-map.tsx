@@ -2,6 +2,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { useMemo, useState } from "react";
 import MapGL, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
+import { NotForNavigation } from "@/components/ui/not-for-navigation";
 import type { PrivacyZone } from "@/lib/api";
 import { isMapUnavailableError, MAP_UNAVAILABLE_MESSAGE } from "@/lib/map-support";
 import { mapStyle } from "./session/track-map";
@@ -97,9 +98,7 @@ export default function ZoneMap({
           />
         </Source>
       </MapGL>
-      <div className="pointer-events-none absolute top-2 left-2 rounded bg-white/90 px-2 py-0.5 text-xs font-semibold text-neutral-900 shadow">
-        Not for navigation
-      </div>
+      <NotForNavigation />
     </div>
   );
 }

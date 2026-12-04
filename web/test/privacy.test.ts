@@ -288,7 +288,9 @@ describe("review of #64", () => {
       [0, 2],
       [2, 4],
     ]);
-    const lines = speedLines(parsed, 1).features.map((f) => f.geometry.coordinates.length);
+    const lines = speedLines(parsed, { low: 0, high: 1 }).features.map(
+      (f) => f.geometry.coordinates.length,
+    );
     expect(lines.reduce((a, b) => a + b, 0)).toBe(4);
   });
 
@@ -311,7 +313,7 @@ describe("review of #64", () => {
     const parsed = parseTrack(gpsTrack([0, 2], [0, 0], [179.9995, -179.9995]));
     const mid = positionAt(parsed, 1);
     expect(Math.abs(mid?.lon ?? 0)).toBeCloseTo(180, 6);
-    const [line] = speedLines(parsed, 1).features;
+    const [line] = speedLines(parsed, { low: 0, high: 1 }).features;
     const [x0, x1] = (line?.geometry.coordinates ?? []).map(([lon]) => lon);
     expect(x0).toBe(179.9995);
     expect(x1).toBeCloseTo(180.0005, 6);

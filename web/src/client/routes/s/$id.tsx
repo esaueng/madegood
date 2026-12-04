@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Pause, Play } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { SPEED_COLORS } from "@/components/session/colors";
+import { SPEED_SCALE } from "@/components/session/colors";
 import { Button } from "@/components/ui/button";
 import { VISIBILITY } from "@/components/visibility";
 import {
@@ -31,7 +31,8 @@ import {
   heartRateAt,
   MANEUVER_TYPES,
   positionAt,
-  speedScaleMax,
+  type SpeedRange,
+  speedScaleRange,
   type Track,
   TrackTooLargeError,
   trackForViewer,
@@ -283,7 +284,7 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
   const [cursorT, setCursorT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(30);
-  const maxSpeed = useMemo(() => speedScaleMax(track.fixes), [track]);
+  const speedRange = useMemo(() => speedScaleRange(track.fixes), [track]);
   const cursor = useMemo(() => positionAt(track, cursorT), [track, cursorT]);
   const hr = heartRateAt(track.hr, cursorT);
   const frame = useRef<number | null>(null);
@@ -326,9 +327,9 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
               <div className="h-[55vh] min-h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
             }
           >
-            <TrackMap track={track} maxSpeed={maxSpeed} cursor={cursor} isOwner={isOwner} />
+            <TrackMap track={track} speedRange={speedRange} cursor={cursor} isOwner={isOwner} />
           </Suspense>
-          <SpeedLegend maxSpeed={maxSpeed} units={units} />
+          {speedRange && <SpeedLegend range={speedRange} units={units} />}
         </>
       )}
       <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3">
@@ -380,16 +381,17 @@ function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; u
   );
 }
 
-function SpeedLegend({ maxSpeed, units }: { maxSpeed: number; units: Units }) {
+/** The colors run from the 5th to the 97th percentile speed (lib/track's speedScaleRange). */
+function SpeedLegend({ range, units }: { range: SpeedRange; units: Units }) {
   return (
     <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <span>0</span>
+      <span>{toSpeed(range.low, units).toFixed(1)}</span>
       <span
         className="h-2 flex-1 rounded-full sm:max-w-64"
-        style={{ background: `linear-gradient(to right, ${SPEED_COLORS.join(", ")})` }}
+        style={{ background: `linear-gradient(to right, ${SPEED_SCALE.join(", ")})` }}
       />
       <span>
-        {toSpeed(maxSpeed, units).toFixed(1)}+ {speedUnit(units)}
+        {toSpeed(range.high, units).toFixed(1)}+ {speedUnit(units)}
       </span>
     </div>
   );

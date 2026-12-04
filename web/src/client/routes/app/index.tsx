@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// The dashboard moved to /sessions; old /app links keep working.
+// The session list moved to /sessions; old /app links keep working.
 export const Route = createFileRoute("/app/")({
   // Keeps the query string and fragment of old links.
   beforeLoad: ({ location }) => {

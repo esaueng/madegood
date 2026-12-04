@@ -1,4 +1,4 @@
-import type { Sport, Units } from "./api";
+import type { Sport, Units } from "./domain";
 
 // Values arrive in SI (m, s, m/s); convert only for display (AGENTS.md). The exact
 // definitions match WaterKit: 1 nm = 1852 m, 1 mi = 1609.344 m.
