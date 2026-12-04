@@ -165,6 +165,11 @@ private func run(_ sport: Sport, _ samples: [Sample], autoPause: Bool? = nil) ->
         #expect(estimate.noSpeedTime == 600)
         #expect(estimate.idleTime == 1200)
         #expect(abs(estimate.litres - (12 + 4 + 2 * 1200 / 3600)) < 1e-9)
+        // With idle burning more than under way (valid settings), unknown time is charged
+        // at the idle rate: the higher one, as docs/metrics.md "Motorboating" says.
+        let idleHigher = try #require(
+            FuelModel(burnRate: 6, idleBurnRate: 12).estimate(underWayTime: 0, movingTime: 600, noSpeedTime: 600))
+        #expect(abs(idleHigher.litres - 2) < 1e-9)
         // Unknown time never pushes the estimate past moving time.
         #expect(model.estimate(underWayTime: 50, movingTime: 60, noSpeedTime: 30)?.noSpeedTime == 10)
         #expect(model.estimate(underWayTime: 0, movingTime: 60, noSpeedTime: .nan) == nil)

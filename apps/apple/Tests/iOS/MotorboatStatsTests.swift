@@ -44,13 +44,13 @@ final class MotorboatStatsTests: XCTestCase {
     }
 
     /// Review regression: time with no Doppler speed was charged at the idle rate; the
-    /// estimate now charges it at the under-way rate and the screens say how much.
+    /// estimate now charges it at the higher burn rate and the screens say how much.
     func testTheFuelNoteNamesTimeWithoutSpeed() throws {
         let model = FuelModel(burnRate: 24, idleBurnRate: 2)
         let estimate = try XCTUnwrap(model.estimate(underWayTime: 0, movingTime: 600, noSpeedTime: 600))
         XCTAssertEqual(estimate.litres, 4, accuracy: 1e-9)
         XCTAssertEqual(
-            MotorboatStats.noSpeedNote(estimate), "Includes 10 min without GPS speed, counted at the under-way rate.")
+            MotorboatStats.noSpeedNote(estimate), "Includes 10 min without GPS speed, counted at the higher burn rate.")
         XCTAssertNil(MotorboatStats.noSpeedNote(model.estimate(underWayTime: 600, movingTime: 600)))
         XCTAssertNil(MotorboatStats.noSpeedNote(nil))
     }

@@ -56,7 +56,7 @@ public struct FuelEstimate: Sendable, Hashable {
     public var engineTime: Double
     /// Moving time below the under-way speed, s.
     public var idleTime: Double
-    /// Moving time with no Doppler speed, charged at the under-way rate, s.
+    /// Moving time with no Doppler speed, charged at the higher of the two rates, s.
     public var noSpeedTime: Double = 0
 }
 

@@ -48,10 +48,11 @@ enum MotorboatStats {
     }
 
     /// Says how much of the estimate had no GPS speed to tell running from idling, when
-    /// any did. That time is charged at the under-way rate.
+    /// any did. That time is charged at the higher of the two burn rates.
     static func noSpeedNote(_ estimate: FuelEstimate?) -> String? {
         guard let estimate, estimate.noSpeedTime >= 1 else { return nil }
-        return "Includes \(Formatting.duration(estimate.noSpeedTime)) without GPS speed, counted at the under-way rate."
+        let time = Formatting.duration(estimate.noSpeedTime)
+        return "Includes \(time) without GPS speed, counted at the higher burn rate."
     }
 
     static func burnRateText(_ model: FuelModel, unit: VolumeUnit) -> String {
