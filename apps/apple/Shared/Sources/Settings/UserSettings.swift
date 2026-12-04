@@ -19,7 +19,9 @@ enum UserSettings {
         static let legacyPhoneSport = "recorder.sport"
         /// iPhone only, device-local: System, Light or Dark (`Appearance`).
         static let appearance = "app.appearance"
-        /// iPhone only, device-local: whether Record shows the man-overboard button.
+        /// iPhone only, device-local: whether Record shows the man-overboard button. Absent
+        /// until the user changes it, when the button shows for the boat sports only
+        /// (`showsManOverboardButton`).
         static let showManOverboardButton = "app.showManOverboardButton"
         /// iPhone only, device-local: the start screen's sports in the order the user
         /// dragged them (raw values); absent for most recently used first.
@@ -52,6 +54,14 @@ enum UserSettings {
         let settings = settings(for: sport)
         return LiveDisplay(
             speed: settings.resolvedSpeedUnit(for: sport), distance: settings.resolvedDistanceUnit(for: sport))
+    }
+
+    /// Whether the iPhone shows its man-overboard button for a session of `sport` (nil on
+    /// the start screen). `choice` is the stored setting: until the user changes it, the
+    /// button shows for sailing and motorboating sessions and their countdowns.
+    static func showsManOverboardButton(choice: Bool?, sport: Sport?) -> Bool {
+        if let choice { return choice }
+        return sport == .sailing || sport == .motorboating
     }
 
     /// Whether sessions of this sport are saved to Apple Health (off for motorboating

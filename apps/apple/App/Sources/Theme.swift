@@ -22,6 +22,11 @@ extension Theme {
         static let heartRate = dynamic(light: 0xC4303A, dark: 0xFF6B70)
     }
 
+    /// The man-overboard card's fill: deep enough for white text at 4.5:1 in both modes
+    /// (system red holds only about 3.5:1), the same red as `ConfirmationCard`'s
+    /// destructive button. Icons and the arrow on light backgrounds stay system red.
+    static let manOverboard = dynamic(light: 0xC4303A, dark: 0xD7261E)
+
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         func color(_ hex: UInt32) -> UIColor {
             UIColor(
@@ -47,13 +52,15 @@ struct MetricValue: View {
     var color: Color = .secondary
     var size: Size = .large
     var identifier: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            // Two lines at the accessibility sizes, so a long title doesn't truncate.
             Text(title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(color)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
             styled
                 .monospacedDigit()
                 .fontDesign(.rounded)
@@ -87,18 +94,22 @@ struct MetricValue: View {
     }
 }
 
-/// A metric shown as a small caption over a large value.
+/// A metric shown as a small caption over a large value. Its colors are explicit, so a
+/// tile inside a button keeps them instead of taking the tint.
 struct StatTile: View {
     let title: String
     let value: String
     var identifier: String?
+    /// The caption's color: a `Theme.Metric` color for that kind of metric, or secondary.
+    var titleColor: Color = .secondary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(titleColor)
             Text(value)
+                .foregroundStyle(.primary)
                 .font(.title3.weight(.semibold).monospacedDigit())
                 .fontDesign(.rounded)
                 .lineLimit(1)

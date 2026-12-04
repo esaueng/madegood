@@ -21,10 +21,10 @@ final class WatchStartLineUITests: XCTestCase {
         let distance = element("startLine.distance", in: app)
         XCTAssertTrue(distance.waitForExistence(timeout: 10))
         waitFor(distance, label: "[0-9]+ m to line", timeout: 10)
-        waitFor(element("startLine.timeToLine", in: app), label: "To line [0-9]:[0-9]{2}", timeout: 10)
+        waitFor(element("startLine.timeToLine", in: app), label: "Time to line [0-9]:[0-9]{2}", timeout: 10)
         // Square at the line at constant speed: 3 s late, give or take a tick.
         waitFor(element("startLine.burn", in: app), label: "Late −0:0[2-4]", timeout: 10)
-        XCTAssertEqual(element("startLine.bias", in: app).label, "Boat end favoured by 6 degrees")
+        XCTAssertEqual(element("startLine.bias", in: app).label, "Boat end favored by 6 degrees")
         XCTAssertTrue(element("startLine.notForNavigation", in: app).exists)
         attachScreenshot("1 start line")
 

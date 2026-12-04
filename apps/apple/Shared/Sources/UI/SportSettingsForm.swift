@@ -49,7 +49,11 @@ struct SportSettingsForm: View {
             } header: {
                 Text("Session")
             } footer: {
-                Text("Auto-pause stops the clock after 10 s at rest. Distance alerts tap your wrist at each mark.")
+                #if os(watchOS)
+                    Text("Auto-pause stops the clock after 10 s at rest. Distance alerts tap your wrist at each mark.")
+                #else
+                    Text("Auto-pause stops the clock after 10 s at rest. Distance alerts show a banner at each mark.")
+                #endif
             }
 
             if sport == .windsurfing {
@@ -136,7 +140,7 @@ struct SportSettingsForm: View {
             let unit = store[sport].fuelUnit
             Section {
                 Picker("Fuel unit", selection: store.binding(sport, \.fuelUnit)) {
-                    Text("Litres").tag(VolumeUnit.litres)
+                    Text("Liters").tag(VolumeUnit.litres)
                     Text("US gallons").tag(VolumeUnit.usGallons)
                 }
                 .accessibilityIdentifier("sportSettings.fuelUnit")
@@ -201,7 +205,7 @@ extension LiveScreen {
 extension DistanceUnit {
     var name: String {
         switch self {
-        case .metric: "Kilometres"
+        case .metric: "Kilometers"
         case .nauticalMiles: "Nautical miles"
         case .statuteMiles: "Miles"
         }

@@ -38,12 +38,9 @@ final class PhoneMotorboatUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         assertFuel(fuel, matches: engine)
         save.tap()
-        XCTAssertTrue(start.waitForExistence(timeout: 20))
-        app.tabBars.buttons["History"].tap()
-        let row = app.buttons.matching(identifier: "session.row").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
-        row.tap()
+        // Save opens the session it just recorded.
         let detailFuel = element("motor.fuel", in: app)
+        XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 30))
         scrollTo(detailFuel, in: app)
         assertFuel(detailFuel, matches: element("motor.engineTime", in: app))
         attachScreenshot("motorboat 2 detail")
