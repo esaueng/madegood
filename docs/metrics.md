@@ -390,7 +390,7 @@ no light-air recording has checked it yet.
 **Axis confidence** is the share of sailing time on the legs the axis explains (pair
 and supporting), scaled by min(1, shorter pair leg's time ÷ 120 s). When another axis
 explains at least 85 % as much time, or the votes chose an axis that explains less
-than the best, it is also scaled by (v + 1) ÷ (v + w + 2), where v is the chosen
+than the best (both comparisons use prior-weighted time when there is a prior), it is also scaled by (v + 1) ÷ (v + w + 2), where v is the chosen
 axis's turn votes and w the best other axis's: 0.5 with no turns to decide.
 It rates the axis only, not the side, and is a heuristic for whether to show the
 estimate, not a probability. **Axis uncertainty** (±) is the mean circular standard
@@ -414,7 +414,10 @@ gybe. Starting from the entered or estimated direction:
 
 Maneuvers, VMG and the tack totals use the local wind. A limit: without a direction
 the user entered, a mark rounding with a speed dip between two sustained legs looks
-like a lone tack in another wind and is counted as one. The session's direction stays
+like a lone tack in another wind and is counted as one. The reverse holds with an
+entered direction: a lone tack after a persistent shift, with no second turn in the new
+wind to confirm it, is ignored as a sample, and if its legs no longer straddle the
+entered axis it is not counted. The session's direction stays
 the one shown (the estimate, or the user's). When a shift is found during a leg, the
 interpolation spreads it between the turns either side, an approximation. Shift tracking
 has been checked on synthetic persistent and oscillating shifts only; how it behaves
@@ -462,11 +465,12 @@ estimate from 1.0 m/s courses replaces a light-air one at once). Every observati
 rescanned when the wind has moved more than 10° since the last rescan (at the turns,
 or the starting direction), at most once every 5 minutes. When the session stops, the
 turns, the estimate and the shifts are recomputed over everything exactly as session
-detail does and every observation is rescanned, so a turn completed after the last
-refresh still counts and the final count normally matches session detail's (without a
-user direction or forecast). Live, a turn once counted is never removed (counts only
-grow), so one counted earlier against an axis since replaced still counts; session
-detail recomputes from scratch. The estimate appears once both legs have their
+detail does, and the maneuvers are found again over every observation, replacing those
+counted live. The final count therefore matches session detail's without a user direction
+or forecast, and a turn completed after the last refresh still counts. During the
+session a turn once counted is not removed, so the count can drop at the stop. This
+happens when a turn was counted against an axis the whole session does not support, such
+as a dipping mark rounding that briefly outvoted it. The estimate appears once both legs have their
 time, which on a beat is shortly after the first tack. The live page shows the axis at
 the current local wind (both ends, and a line rather than an arrow), |VMG| from the
 current speed (3 s mean) and smoothed course, the angle to the axis, and the total of

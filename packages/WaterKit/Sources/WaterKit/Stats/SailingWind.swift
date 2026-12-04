@@ -232,9 +232,8 @@ public struct CourseHistogram: Sendable, Hashable {
                 pool = agreeing
                 side = .resolvedByPrior
                 priorWeight = {
-                    max(
-                        Self.minimumPriorWeight,
-                        1 - Self.axisDifference(prior, $0.bisector) / WindEstimate.priorAgreement)
+                    1 - (1 - Self.minimumPriorWeight)
+                        * min(1, Self.axisDifference(prior, $0.bisector) / WindEstimate.priorAgreement)
                 }
             }
         }
@@ -695,8 +694,9 @@ public struct LiveSailing: Sendable, Hashable {
 /// window reaching `rescanMargin` before the last scan), re-estimates the wind and its
 /// trace, and looks for maneuvers in the same window, keeping the ones already found.
 /// All observations are rescanned when the trace has moved more than `rescanWindChange`
-/// since the maneuvers were found (at most every `minimumRescanInterval`), and at the end,
-/// when the turns, the estimate and the trace are also recomputed exactly as afterwards.
+/// since the maneuvers were found (at most every `minimumRescanInterval`). At the end the
+/// turns, the estimate, the trace and the maneuvers are recomputed exactly as afterwards,
+/// replacing what was counted live.
 struct SailingTracker: Sendable {
     static let refreshInterval = 10.0
     /// Longer than a turn (20 s) plus both legs (5 s, or 12 s for a dead run) and the
@@ -884,7 +884,13 @@ struct SailingTracker: Sendable {
         self.trace = trace
         let moved = scanTrace.map { trace.difference(from: $0) } ?? .infinity
         let rescanDue = moved > Self.rescanWindChange && t - lastFullRescan >= Self.minimumRescanInterval
-        if final || scanTrace == nil || rescanDue {
+        if final {
+            // Exactly the maneuvers session detail finds: one counted live against an axis
+            // the whole session no longer supports (a dipping rounding that outvoted it) goes.
+            maneuvers = SailingManeuverDetector.detect(in: runs(from: 0), wind: trace.fromDegrees(at:))
+            scanTrace = trace
+            fullRescans += 1
+        } else if scanTrace == nil || rescanDue {
             // Keep every turn already counted; add the ones this wind finds elsewhere.
             merge(SailingManeuverDetector.detect(in: runs(from: 0), wind: trace.fromDegrees(at:)))
             scanTrace = trace

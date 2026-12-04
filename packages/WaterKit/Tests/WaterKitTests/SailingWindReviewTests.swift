@@ -446,6 +446,35 @@ import Testing
         #expect(estimate.axisConfidence > 0.5)
     }
 
+    /// Re-check 5: the prior weight fell to 0 at 60° and was then floored at 0.01, not the
+    /// documented linear ramp to 0.01 at 60°, so a 55°-off axis with 11 times the time lost.
+    @Test func thePriorWeightFallsLinearlyTo60Degrees() throws {
+        var histogram = CourseHistogram()
+        for (course, seconds) in [(315.0, 100.0), (45, 100), (10, 1100), (100, 1100)] {
+            histogram.add(course: course, seconds: seconds)
+        }
+        let estimate = try #require(histogram.windEstimate(prior: 0))
+        // 2,200 s × (1 − 0.99 × 55 ÷ 60) = 203.5 s beats 200 s at the prior.
+        #expect(abs(GPSFilter.signedDifference(from: 55, to: estimate.fromDegrees)) < 1, "\(estimate.fromDegrees)")
+    }
+
+    /// Re-check 4: a dipping rounding outvoted the shown axis live, its turn was counted
+    /// against that axis and kept at the stop, so live counted 4 where session detail
+    /// counted the 3 tacks.
+    @Test func aRoundingCountedLiveIsDroppedAtTheStop() throws {
+        let track = ProbeTrack([
+            .leg(315, 2.5, 300), .leg(315, 2.5, 15, to: 45), .leg(45, 2.5, 300),
+            .leg(45, 2.5, 15, to: 135), .leg(135, 3.5, 200), .leg(135, 3.5, 15, to: 45), .leg(45, 2.5, 100),
+            .turn(45, 135, 2.5), .leg(135, 3.5, 150), .leg(135, 3.5, 15, to: 45),
+            .leg(45, 2.5, 90), .turn(45, -45, 2.5, label: .tack), .leg(315, 2.5, 90),
+            .turn(315, 405, 2.5, label: .tack), .leg(45, 2.5, 90), .turn(45, -45, 2.5, label: .tack),
+            .leg(315, 2.5, 90),
+        ])
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis()
+        #expect(analysis.maneuvers.count == 3)
+        try track.expectLiveMatches(analysis)
+    }
+
     // MARK: Live and session detail agree
 
     @Test func liveAndSessionDetailAgreeOnEveryReviewTrack() throws {
