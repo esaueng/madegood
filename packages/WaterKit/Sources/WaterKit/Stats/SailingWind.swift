@@ -816,7 +816,14 @@ struct SailingTracker: Sendable {
     }
 
     private mutating func updateWind(final: Bool) {
-        guard let candidate = estimateCandidate() else { return }
+        guard let candidate = estimateCandidate() else {
+            if final {
+                // The whole session gives no estimate: as afterwards, no wind.
+                estimate = nil
+                pendingAxis = nil
+            }
+            return
+        }
         guard let current = estimate, !final, !(current.lightAir && !candidate.lightAir) else {
             // The first estimate, better evidence than light air, or the end: as after the session.
             estimate = candidate
@@ -876,7 +883,13 @@ struct SailingTracker: Sendable {
         }
         updateWind(final: final)
         guard let direction = estimate?.fromDegrees else {
-            // The turns are scanned; without a wind there is nothing else to scan yet.
+            // The turns are scanned; without a wind there is nothing else to scan yet (and
+            // at the end, as afterwards, no shifts and no maneuvers).
+            if final {
+                trace = nil
+                scanTrace = nil
+                maneuvers = []
+            }
             lastScan = t
             return
         }

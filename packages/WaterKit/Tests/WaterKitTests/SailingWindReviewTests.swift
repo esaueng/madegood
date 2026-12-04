@@ -475,6 +475,20 @@ import Testing
         try track.expectLiveMatches(analysis)
     }
 
+    /// Re-check 6: legs 73° apart gave a live estimate, then legs 57° apart outweighed them
+    /// and the whole session gave none. The stop kept the live estimate and its tack, so
+    /// live counted 1 where session detail, without a wind, counted none.
+    @Test func noEstimateAtTheStopClearsTheLiveWindAndCounts() throws {
+        let track = ProbeTrack([
+            .leg(323.5, 2.5, 100), .turn(323.5, 396.5, 2.5, label: .tack), .leg(36.5, 2.5, 100),
+            .leg(28.5, 2.5, 500), .leg(331.5, 2.5, 500),
+        ])
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis()
+        #expect(analysis.estimate == nil)
+        #expect(analysis.maneuvers.isEmpty)
+        try track.expectLiveMatches(analysis)
+    }
+
     // MARK: Live and session detail agree
 
     @Test func liveAndSessionDetailAgreeOnEveryReviewTrack() throws {

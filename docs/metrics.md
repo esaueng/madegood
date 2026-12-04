@@ -466,7 +466,8 @@ rescanned when the wind has moved more than 10° since the last rescan (at the t
 or the starting direction), at most once every 5 minutes. When the session stops, the
 turns, the estimate and the shifts are recomputed over everything exactly as session
 detail does, and the maneuvers are found again over every observation, replacing those
-counted live. The final count therefore matches session detail's without a user direction
+counted live (when the whole session gives no estimate, the live wind and its maneuvers
+are cleared, as in session detail). The final count therefore matches session detail's without a user direction
 or forecast, and a turn completed after the last refresh still counts. During the
 session a turn once counted is not removed, so the count can drop at the stop. This
 happens when a turn was counted against an axis the whole session does not support, such
