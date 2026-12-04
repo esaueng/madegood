@@ -7,9 +7,12 @@ import Foundation
 ///
 /// 1. Motion samples are averaged into fixed 40 ms bins (25 Hz), whatever the sensor rate.
 /// 2. Each of the six channels (rotation rate, and user acceleration scaled to a comparable
-///    size) is band-passed to 0.3–3 Hz.
+///    size) is band-passed to 0.3–3 Hz. The cadence (the wrist cycle's period, from the
+///    autocorrelation of the six channels) lowers the low edge for slow paddling, so the
+///    cycle's fundamental always passes and its second half does not count as a cycle.
 /// 3. The filtered vector is projected onto its main axis of movement: the first principal
-///    component over the last 3 s, refreshed every 0.5 s, signed so the projection's
+///    component over the last 3 s (at least 1.25 cycles when paddling is slower), refreshed
+///    every 0.5 s, signed so the projection's
 ///    long-run skewness is positive (the same lobe at any sample rate or start time). A window
 ///    too quiet to hold a stroke has no axis: detection waits for movement to return.
 /// 4. A wrist cycle is a positive lobe of that signal above an adaptive threshold (a share
@@ -25,11 +28,48 @@ public struct StrokeDetector: LiveAnalyzer {
         /// Pass band of the stroke signal, Hz.
         public var lowCut = 0.3
         public var highCut = 3.0
+        /// Lower low edges for slow paddling, Hz, highest first. The band's low edge is the
+        /// highest of `lowCut` and these that is at most `lowCutPerCycle` / the cadence, so
+        /// the fundamental of a wrist cycle (1 / its period) sits at least 1.33 times above
+        /// it. At 0.3 Hz a 4 s cycle's fundamental lost more than its second harmonic, and the
+        /// second half of each cycle counted as a cycle of its own.
+        public var slowLowCuts = [0.2, 0.135, 0.09]
+        public var lowCutPerCycle = 0.75
+        /// The cadence: the lag of the first strong peak of the six channels' autocorrelation.
+        /// Each lag is averaged with a time constant of this many lags, at least
+        /// `cadenceMinimumTimeConstant` s, so a short cycle shows within seconds of a change
+        /// of pace and a long one is still averaged over more than a cycle...
+        public var cadenceTimeConstantLags = 1.5
+        public var cadenceMinimumTimeConstant = 2.0
+        /// ...looked for between these periods, s...
+        public var cadenceShortestPeriod = 0.4
+        public var cadenceLongestPeriod = 8.0
+        /// ...on pairs of bins averaged (12.5 Hz), which is plenty for a cycle of 0.4 s or
+        /// longer, re-estimated this often, s...
+        public var cadenceUpdateInterval = 1.0
+        /// ...when its highest peak correlates at least this much (otherwise the last cadence
+        /// stays, as through a rest)...
+        public var cadenceMinimumCorrelation = 0.3
+        /// ...taking the shortest peak at least this share of the highest, so a cycle is not
+        /// mistaken for two (a harmonic's peak at half the period is weaker) or for half of one.
+        public var cadencePeakShare = 0.8
+        /// A cadence more than this share away from the current one is taken only when the
+        /// next estimate agrees within it: for a moment after an abrupt change of axis the
+        /// short lags lose their correlation before the long ones do.
+        public var cadenceChange = 0.15
+        /// The low edge changes only when the cadence asks for one at least this share past
+        /// the current edge, so a cadence near a boundary does not switch back and forth.
+        public var lowCutHysteresis = 0.1
         /// Window of the principal-axis estimate, s, and how often it is refreshed. PLAN §5
         /// suggests 5 s; 3 s follows a canoe or SUP side switch within about a stroke,
         /// where 5 s missed a stroke or two at each switch on the synthetic tests.
         public var axisWindow = 3.0
         public var axisUpdateInterval = 0.5
+        /// Slower paddling widens the window to this many cycles of the cadence (rounded to
+        /// 0.5 s), up to `longestAxisWindow`, s: an axis fitted to less than a cycle turns
+        /// within it, and each turn could move the peak to the other lobe.
+        public var axisWindowCycles = 1.25
+        public var longestAxisWindow = 10.0
         /// A window whose RMS along its main axis is below this holds nothing a cycle could
         /// come from (the threshold floor is 0.25): its axis would follow noise. There is no
         /// axis until movement returns; then a new one is fitted to it and detection runs over
@@ -68,7 +108,12 @@ public struct StrokeDetector: LiveAnalyzer {
         public var minCycleGap = 0.33
         public var minGapFraction = 0.45
         /// A longer interval between cycles is a pause: it does not count toward the rate, s.
+        /// Slower paddling raises it to `pauseCycles` times the cadence, up to
+        /// `longestCyclePeriod`: a fixed 4 s left kayak below 30 spm (and canoe below 15)
+        /// without a rate.
         public var maxCyclePeriod = 4.0
+        public var pauseCycles = 1.6
+        public var longestCyclePeriod = 10.0
         /// The rate uses the median of up to this many recent cycle periods.
         public var rateCycles = 6
         /// A sensor gap longer than this restarts the filters, the principal axis and the
@@ -148,23 +193,57 @@ public struct StrokeDetector: LiveAnalyzer {
     private var lastSampleTime: Double?
     /// Restarts after sensor gaps (for tests).
     private(set) var restarts = 0
-    // Filtering
+    // Filtering: one band per low edge (`lowCuts`), all running, so a change of edge has no
+    // transient.
+    private let lowCuts: [Double]
+    /// Six channels per band, band after band.
     private var highPass: [Biquad] = []
     private var lowPass: [Biquad] = []
     private var filtersPrimed = false
+    /// The band in use (an index into `lowCuts`).
+    private(set) var band = 0
+    // Cadence
+    /// The wrist cycle's period from the autocorrelation, s; nil until one is found. It
+    /// stays through rests and sensor gaps.
+    private(set) var cadence: Double?
+    /// The last estimate (nil when there was none): a cadence more than
+    /// `cadenceChange` away from the current one is taken only when two estimates in a row
+    /// agree on it.
+    private var lastCadenceEstimate: Double?
+    /// The lowest band's recent pairs of bins (the cadence's steps), and their running
+    /// autocorrelation by lag (in steps).
+    private var cadenceHistory: BinRing
+    /// The lowest band's sum over the bins of the current pair, and how many there are.
+    private var cadencePair = [Double](repeating: 0, count: 6)
+    private var cadencePairBins = 0
+    private var correlation: [Double] = []
+    /// The energy averaged the same way as each lag, to normalize it.
+    private var correlationEnergy: [Double] = []
+    /// Products averaged into each lag since the start or the last gap.
+    private var correlationCounts: [Int] = []
+    /// Each lag's weight once it is settled (1 / its time constant in steps).
+    private let correlationWeights: [Double]
+    private var binsSinceCadence = 0
+    /// Bins the first axis has been held back for the cadence (nil when it is not held), and
+    /// how many there were when it came.
+    private var heldBins: Int?
+    private var heldBinsAtAxis = 0
     // Principal axis
-    private var window: [[Double]] = []
+    /// Recent bins, every band side by side (6 channels each).
+    private var window: BinRing
     /// Time of the newest bin in `window`.
     private var windowEnd = 0.0
-    private var windowHead = 0
     private var binsSinceAxis = 0
     private var axis: [Double]?
     /// The axis when its sign was last decided (a first axis, a turn or a flip).
     private var signReference: [Double]?
-    /// Running second (6 × 6) and third (6 × 6 × 6) moments of the filtered channels, and how
-    /// many bins they hold since the start or the last gap.
-    private var secondMoments = [Double](repeating: 0, count: 36)
-    private var thirdMoments = [Double](repeating: 0, count: 216)
+    /// Running second (6 × 6) and third (6 × 6 × 6) moments of the filtered channels (their
+    /// distinct entries, `Moments`, band after band), and how many bins they hold since the
+    /// start or the last gap.
+    private var secondMoments: [Double] = []
+    private var thirdMoments: [Double] = []
+    /// The filtered bin, every band side by side, reused.
+    private var bands: [Double] = []
     private var momentBins = 0
     /// Times the sign was decided (a flip, a turned axis, a new axis after a quiet window)
     /// since the last peak: an interval between peaks either side of one may span a change of
@@ -188,6 +267,9 @@ public struct StrokeDetector: LiveAnalyzer {
     private var meanSquare = 0.0
     private var inLobe = false
     private var lobePeak = (t: 0.0, value: 0.0)
+    /// When the current lobe rose above the threshold, and when the last counted cycle's did.
+    private var lobeStart = 0.0
+    private var lastLobeStart: Double?
     /// The previous two projected values, for locating a peak between bins.
     private var previous: (older: Double, old: Double)?
     private var peakIsPrevious = false
@@ -207,7 +289,20 @@ public struct StrokeDetector: LiveAnalyzer {
         tracksSide = sport == .canoe || sport == .sup
         self.recordsCycles = recordsCycles
         sides = SideTracker(config: config)
+        let lowCuts = [config.lowCut] + config.slowLowCuts.filter { $0 > 0 && $0 < config.lowCut }.sorted(by: >)
+        self.lowCuts = lowCuts
+        let windowBins = Int((max(config.axisWindow, config.longestAxisWindow) / config.binInterval).rounded())
+        window = BinRing(width: 6 * lowCuts.count, capacity: windowBins)
+        let step = Double(Self.cadenceBins) * config.binInterval
+        let lags = Int((config.cadenceLongestPeriod / step).rounded(.up)) + 1
+        cadenceHistory = BinRing(width: 6, capacity: lags + 1)
+        correlationWeights = (0...lags).map { lag in
+            let timeConstant = max(config.cadenceMinimumTimeConstant, config.cadenceTimeConstantLags * Double(lag) * step)
+            return min(1, step / timeConstant)
+        }
+        bands = [Double](repeating: 0, count: 6 * lowCuts.count)
         resetFilters()
+        resetMoments()
     }
 
     /// Motion samples, and the user's pause and resume events. Pause events the engine
@@ -307,9 +402,30 @@ public struct StrokeDetector: LiveAnalyzer {
     private var strokeRate: Double? {
         guard periods.count >= 2, let lastPeak, let latestTime else { return nil }
         let period = Self.median(periods)
-        guard latestTime - lastPeak <= min(config.maxCyclePeriod, 2.5 * period) + period else { return nil }
+        guard latestTime - lastPeak <= min(longestPeriod, 2.5 * period) + period else { return nil }
         return Self.rate(periods: periods, strokesPerCycle: strokesPerCycle)
     }
+
+    /// The longest interval between cycles that is not a pause, s: `maxCyclePeriod`, or
+    /// `pauseCycles` cadences for slower paddling.
+    var longestPeriod: Double {
+        guard let cadence else { return config.maxCyclePeriod }
+        return min(config.longestCyclePeriod, max(config.maxCyclePeriod, config.pauseCycles * cadence))
+    }
+
+    /// Bins in the principal-axis window: `axisWindow`, or `axisWindowCycles` cadences
+    /// (to the nearest 0.5 s) for slower paddling.
+    private var axisBins: Int {
+        var seconds = config.axisWindow
+        if let cadence {
+            let cycles = (config.axisWindowCycles * cadence * 2).rounded() / 2
+            seconds = max(seconds, min(config.longestAxisWindow, cycles))
+        }
+        return Int((seconds / config.binInterval).rounded())
+    }
+
+    /// The most bins the window ever holds.
+    private var windowCapacity: Int { window.capacity }
 
     /// Strokes per minute from recent cycle periods: the mean period, leaving out periods
     /// far from the median (a missed or split cycle). The mean of consecutive periods
@@ -346,8 +462,15 @@ public struct StrokeDetector: LiveAnalyzer {
         settlePendingAxis(stretchEnd: stretchEnd)
         restarts += 1
         resetFilters()
-        window.removeAll(keepingCapacity: true)
-        windowHead = 0
+        window.removeAll()
+        cadenceHistory.removeAll()
+        cadencePair = [Double](repeating: 0, count: 6)
+        cadencePairBins = 0
+        correlation.removeAll(keepingCapacity: true)
+        correlationEnergy.removeAll(keepingCapacity: true)
+        correlationCounts.removeAll(keepingCapacity: true)
+        binsSinceCadence = 0
+        heldBins = nil
         binsSinceAxis = 0
         inLobe = false
         previous = nil
@@ -359,11 +482,10 @@ public struct StrokeDetector: LiveAnalyzer {
         // window (and run detection over it once it exists).
         axis = nil
         signReference = nil
-        secondMoments = [Double](repeating: 0, count: secondMoments.count)
-        thirdMoments = [Double](repeating: 0, count: thirdMoments.count)
-        momentBins = 0
+        resetMoments()
         // A gap is a pause: the next cycle's period does not count.
         lastPeak = nil
+        lastLobeStart = nil
         signDecisions.removeAll()
         periods.removeAll()
         gravitySum = .zero
@@ -372,67 +494,203 @@ public struct StrokeDetector: LiveAnalyzer {
 
     private mutating func resetFilters() {
         let rate = 1 / config.binInterval
-        highPass = (0..<6).map { _ in Biquad.highPass(cutoff: config.lowCut, sampleRate: rate) }
-        lowPass = (0..<6).map { _ in Biquad.lowPass(cutoff: config.highCut, sampleRate: rate) }
+        highPass = lowCuts.flatMap { cut in (0..<6).map { _ in Biquad.highPass(cutoff: cut, sampleRate: rate) } }
+        lowPass = lowCuts.flatMap { _ in (0..<6).map { _ in Biquad.lowPass(cutoff: config.highCut, sampleRate: rate) } }
         filtersPrimed = false
+    }
+
+    private mutating func resetMoments() {
+        secondMoments = [Double](repeating: 0, count: Moments.pairs.count * lowCuts.count)
+        thirdMoments = [Double](repeating: 0, count: Moments.triples.count * lowCuts.count)
+        momentBins = 0
     }
 
     private mutating func process(_ bin: [Double], at t: Double) {
         if !filtersPrimed {
-            for channel in 0..<6 {
-                highPass[channel].prime(bin[channel])
-                lowPass[channel].prime(0)
+            for index in highPass.indices {
+                highPass[index].prime(bin[index % 6])
+                lowPass[index].prime(0)
             }
             filtersPrimed = true
         }
-        var filtered = [Double](repeating: 0, count: 6)
-        for channel in 0..<6 {
-            filtered[channel] = lowPass[channel].step(highPass[channel].step(bin[channel]))
+        highPass.withUnsafeMutableBufferPointer { highPass in
+            lowPass.withUnsafeMutableBufferPointer { lowPass in
+                bands.withUnsafeMutableBufferPointer { bands in
+                    for index in 0..<bands.count {
+                        bands[index] = lowPass[index].step(highPass[index].step(bin[index % 6]))
+                    }
+                }
+            }
         }
         gravitySum.x += bin[6]
         gravitySum.y += bin[7]
         gravitySum.z += bin[8]
         gravityCount += 1
         processedBins += 1
-        accumulateMoments(filtered)
+        accumulateMoments()
+        trackCadence(at: t)
 
-        let capacity = Int((config.axisWindow / config.binInterval).rounded())
         windowEnd = t
-        if window.count < capacity {
-            window.append(filtered)
-        } else {
-            window[windowHead] = filtered
-            windowHead = (windowHead + 1) % capacity
-        }
+        window.append(bands)
         binsSinceAxis += 1
+        if let held = heldBins { heldBins = held + 1 }
         let hadAxis = axis != nil
         // The first axis waits for a full window: a second of settling filters does not show
         // the movement reliably. Without an axis (at the start, or after a quiet window) every
         // bin may bring one.
-        if window.count >= capacity,
+        if window.count >= axisBins,
             !hadAxis || Double(binsSinceAxis) * config.binInterval >= config.axisUpdateInterval
         {
-            updateAxis(at: t)
+            if !hadAxis, waitsForCadence, let fit = principalComponent(),
+                fit.variance.squareRoot() >= config.quietAxisRMS
+            {
+                // At the start the first axis also waits for the cadence, up to a full
+                // window buffer, so a slow stroke is not split on the usual band before the
+                // cadence moves the band. Detection then runs over every bin it waited for.
+                if heldBins == nil { heldBins = 0 }
+            } else {
+                heldBinsAtAxis = hadAxis ? 0 : (heldBins ?? 0)
+                heldBins = nil
+                updateAxis(at: t)
+            }
             binsSinceAxis = 0
         }
         guard let axis else { return }
         if hadAxis {
-            project(filtered, on: axis, at: t)
+            project(Array(bands[(band * 6)..<(band * 6 + 6)]), on: axis, at: t)
         } else {
-            replayWindow(on: axis)
+            replayWindow(on: axis, held: heldBinsAtAxis)
+            heldBinsAtAxis = 0
+        }
+    }
+
+    /// Whether the first axis since the start still waits for the cadence: none yet, nothing
+    /// detected since the start or the last gap, and room in the window buffer.
+    private var waitsForCadence: Bool {
+        cadence == nil && lastProjected == nil && window.count < windowCapacity
+    }
+
+    // MARK: - Cadence
+
+    /// Adds a bin of the lowest band to the running autocorrelation, and re-estimates the
+    /// cadence every `cadenceUpdateInterval`. The sum over the six channels does not depend
+    /// on the axis, its sign or the watch's orientation.
+    private mutating func trackCadence(at t: Double) {
+        let lowest = bands.count - 6
+        for channel in 0..<6 { cadencePair[channel] += bands[lowest + channel] }
+        cadencePairBins += 1
+        // Pairs of bins by their index on the clock, so every sample rate pairs the same bins.
+        let index = Int((t / config.binInterval).rounded(.down))
+        guard index % Self.cadenceBins == Self.cadenceBins - 1 else { return }
+        let x = cadencePair.map { $0 / Double(cadencePairBins) }
+        cadencePair = [Double](repeating: 0, count: 6)
+        cadencePairBins = 0
+        let lags = correlationWeights.count - 1
+        cadenceHistory.append(x)
+        if correlation.count < lags + 1 {
+            correlation = [Double](repeating: 0, count: lags + 1)
+            correlationEnergy = [Double](repeating: 0, count: lags + 1)
+            correlationCounts = [Int](repeating: 0, count: lags + 1)
+        }
+        let newest = cadenceHistory.count - 1
+        let reach = min(lags, newest)
+        let history = cadenceHistory
+        var energy = 0.0
+        for channel in 0..<6 { energy += x[channel] * x[channel] }
+        history.withRows { rows in
+            correlation.withUnsafeMutableBufferPointer { correlation in
+                correlationEnergy.withUnsafeMutableBufferPointer { correlationEnergy in
+                    correlationCounts.withUnsafeMutableBufferPointer { counts in
+                        correlationWeights.withUnsafeBufferPointer { weights in
+                            for lag in 0...reach {
+                                let y = history.offset(ofRow: newest - lag)
+                                var dot = 0.0
+                                for channel in 0..<6 { dot += x[channel] * rows[y + channel] }
+                                // Evenly over a lag's first products, so it is not undercounted
+                                // while the history fills.
+                                counts[lag] += 1
+                                let weight = max(1 / Double(counts[lag]), weights[lag])
+                                correlation[lag] += weight * (dot - correlation[lag])
+                                correlationEnergy[lag] += weight * (energy - correlationEnergy[lag])
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        binsSinceCadence += Self.cadenceBins
+        if Double(binsSinceCadence) * config.binInterval >= config.cadenceUpdateInterval {
+            binsSinceCadence = 0
+            // A lag needs a second of products before it counts.
+            let step = Double(Self.cadenceBins) * config.binInterval
+            let reliable = correlationCounts.lastIndex { Double($0) * step >= 1 } ?? 0
+            estimateCadence(lags: min(lags, reliable))
+        }
+    }
+
+    /// Bins averaged into each step of the cadence's autocorrelation (by their index on the
+    /// clock, so every sample rate pairs the same bins).
+    private static let cadenceBins = 2
+
+    /// The first autocorrelation peak at least `cadencePeakShare` of the highest one, when
+    /// the highest correlates at least `cadenceMinimumCorrelation`; then the band follows.
+    private mutating func estimateCadence(lags: Int) {
+        let estimate = cadenceEstimate(lags: lags)
+        defer { lastCadenceEstimate = estimate }
+        guard let estimate else { return }
+        if let cadence, abs(estimate - cadence) > config.cadenceChange * cadence {
+            guard let last = lastCadenceEstimate, abs(estimate - last) <= config.cadenceChange * last else { return }
+        }
+        cadence = estimate
+        selectBand(for: estimate)
+    }
+
+    /// The cadence the autocorrelation shows now, if any.
+    private func cadenceEstimate(lags: Int) -> Double? {
+        let step = Double(Self.cadenceBins) * config.binInterval
+        let first = max(1, Int((config.cadenceShortestPeriod / step).rounded(.down)))
+        guard lags - 1 > first else { return nil }
+        let r = zip(correlation, correlationEnergy).map { $1 > 1e-9 ? $0 / $1 : 0 }
+        var peaks: [Int] = []
+        for lag in first..<lags where r[lag] > r[lag - 1] && r[lag] >= r[lag + 1] { peaks.append(lag) }
+        guard let highest = peaks.map({ r[$0] }).max(), highest >= config.cadenceMinimumCorrelation,
+            let lag = peaks.first(where: { r[$0] >= config.cadencePeakShare * highest })
+        else { return nil }
+        var offset = 0.0
+        let curvature = r[lag - 1] - 2 * r[lag] + r[lag + 1]
+        if curvature < 0 { offset = max(-0.5, min(0.5, 0.5 * (r[lag - 1] - r[lag + 1]) / curvature)) }
+        let period = (Double(lag) + offset) * step
+        // Not before the lags reach a cycle twice as long (or the longest looked for): early
+        // on, half of a slow cycle is the only peak there is.
+        guard Double(lags) * step >= min(2.2 * period, config.cadenceLongestPeriod) else { return nil }
+        return period
+    }
+
+    /// The highest low edge at most `lowCutPerCycle` / `period`, changing only past the
+    /// hysteresis.
+    private mutating func selectBand(for period: Double) {
+        let margin = 1 + config.lowCutHysteresis
+        let wanted = config.lowCutPerCycle / period
+        if lowCuts[band] > wanted * margin {
+            band = lowCuts.firstIndex { $0 <= wanted } ?? lowCuts.count - 1
+        } else if band > 0, lowCuts[band - 1] <= wanted / margin {
+            band = lowCuts.firstIndex { $0 <= wanted / margin } ?? band
         }
     }
 
     /// A new axis after none (the start, a restart or a quiet window): run detection over the
     /// window's bins that were waiting for it, oldest first, so the first stroke still counts.
-    private mutating func replayWindow(on axis: [Double]) {
-        let count = window.count
-        var resumed = false
+    private mutating func replayWindow(on axis: [Double], held: Int = 0) {
+        let count = min(window.count, axisBins + held)
+        let first = window.count - count
+        // After a quiet window, not at the start or after a gap (where nothing was detected
+        // yet): there the first replayed bin would otherwise count as the one before.
+        var resumed = lastProjected == nil
         for offset in 0..<count {
             let t = windowEnd - Double(count - 1 - offset) * config.binInterval
             // Bins already run through detection on the axis before the quiet window.
             if let lastProjected, t < lastProjected + config.binInterval / 2 { continue }
-            if !resumed, lastProjected != nil {
+            if !resumed {
                 // After a quiet window detection starts afresh, and an interval across the
                 // quiet stretch is not a period: the axis and its sign are new.
                 resumed = true
@@ -441,7 +699,7 @@ public struct StrokeDetector: LiveAnalyzer {
                 meanSquare = 0
                 decideSign(at: t)
             }
-            project(window[(windowHead + offset) % count], on: axis, at: t)
+            project(window.row(first + offset, from: band * 6, count: 6), on: axis, at: t)
         }
     }
 
@@ -452,24 +710,37 @@ public struct StrokeDetector: LiveAnalyzer {
         guard axis == nil, window.count >= 2, let stretchStart,
             stretchEnd - stretchStart >= config.minimumAxisWindow
         else { return }
+        let held = heldBins ?? 0
+        heldBins = nil
         updateAxis(at: windowEnd)
         binsSinceAxis = 0
-        if let axis { replayWindow(on: axis) }
+        if let axis { replayWindow(on: axis, held: held) }
     }
 
-    /// Adds a filtered bin to the running moments behind the axis's sign.
-    private mutating func accumulateMoments(_ x: [Double]) {
+    /// Adds the filtered bin (every band) to the running moments behind the axis's sign.
+    private mutating func accumulateMoments() {
         momentBins += 1
         let settled = min(1, config.binInterval / config.polarityTimeConstant)
         let weight = max(1 / Double(momentBins), settled)
-        for i in 0..<6 {
-            for j in 0..<6 {
-                let xij = x[i] * x[j]
-                let ij = i * 6 + j
-                secondMoments[ij] += weight * (xij - secondMoments[ij])
-                for k in 0..<6 {
-                    let ijk = ij * 6 + k
-                    thirdMoments[ijk] += weight * (xij * x[k] - thirdMoments[ijk])
+        let bandCount = lowCuts.count
+        let pairs = Moments.pairs
+        let triples = Moments.triples
+        bands.withUnsafeBufferPointer { x in
+            secondMoments.withUnsafeMutableBufferPointer { second in
+                thirdMoments.withUnsafeMutableBufferPointer { third in
+                    for band in 0..<bandCount {
+                        let base = band * 6
+                        var entry = band * pairs.count
+                        for (i, j) in pairs {
+                            second[entry] += weight * (x[base + i] * x[base + j] - second[entry])
+                            entry += 1
+                        }
+                        entry = band * triples.count
+                        for (i, j, k) in triples {
+                            third[entry] += weight * (x[base + i] * x[base + j] * x[base + k] - third[entry])
+                            entry += 1
+                        }
+                    }
                 }
             }
         }
@@ -479,13 +750,14 @@ public struct StrokeDetector: LiveAnalyzer {
     private func skewness(along vector: [Double]) -> Double {
         var m2 = 0.0
         var m3 = 0.0
-        for i in 0..<6 {
-            for j in 0..<6 {
-                let vij = vector[i] * vector[j]
-                let ij = i * 6 + j
-                m2 += secondMoments[ij] * vij
-                for k in 0..<6 { m3 += thirdMoments[ij * 6 + k] * vij * vector[k] }
-            }
+        let pairs = Moments.pairs
+        let triples = Moments.triples
+        for (entry, (i, j)) in pairs.enumerated() {
+            m2 += Moments.pairCounts[entry] * secondMoments[band * pairs.count + entry] * vector[i] * vector[j]
+        }
+        for (entry, (i, j, k)) in triples.enumerated() {
+            m3 += Moments.tripleCounts[entry] * thirdMoments[band * triples.count + entry] * vector[i] * vector[j]
+                * vector[k]
         }
         guard m2 > 0 else { return 0 }
         return m3 / (m2 * m2.squareRoot())
@@ -521,6 +793,7 @@ public struct StrokeDetector: LiveAnalyzer {
             }
         } else if x > threshold {
             inLobe = true
+            lobeStart = t
             lobePeak = (t, x)
             peakIsPrevious = true
         }
@@ -533,7 +806,14 @@ public struct StrokeDetector: LiveAnalyzer {
             gravityCount = 0
             return
         }
-        let typical = periods.isEmpty ? nil : Self.median(periods)
+        // The recent periods, or the cadence (or its latest estimate, before a change is
+        // confirmed) when shorter: after a change to faster paddling the cadence follows
+        // within seconds, while periods only change as cycles count, and a gap from the
+        // slower periods would merge the faster cycles.
+        var typical = periods.isEmpty ? nil : Self.median(periods)
+        if let median = typical {
+            typical = [median, cadence, lastCadenceEstimate].compactMap { $0 }.min()
+        }
         let minimumGap = max(config.minCycleGap, config.minGapFraction * (typical ?? 0))
         if let lastPeak, peak - lastPeak < minimumGap {
             // Part of the previous cycle: a harmonic, or a wobble at the catch.
@@ -542,8 +822,12 @@ public struct StrokeDetector: LiveAnalyzer {
         var period: Double?
         if let lastPeak {
             let interval = peak - lastPeak
-            let spansSignDecision = signDecisions.contains { lastPeak < $0 && $0 <= peak }
-            if interval > config.maxCyclePeriod || pauseSpans(lastPeak, peak) {
+            // From the start of the last cycle's lobe (that bin included), not its peak: a
+            // lobe that rose at or after a decision's bin but peaked after it may be the
+            // jump the new sign made, not a stroke on either lobe.
+            let from = min(lastPeak, lastLobeStart ?? lastPeak)
+            let spansSignDecision = signDecisions.contains { from <= $0 && $0 <= peak }
+            if interval > longestPeriod || pauseSpans(lastPeak, peak) {
                 periods.removeAll()
             } else if !spansSignDecision {
                 period = interval
@@ -552,7 +836,8 @@ public struct StrokeDetector: LiveAnalyzer {
             }
         }
         lastPeak = peak
-        signDecisions.removeAll { $0 <= peak }
+        lastLobeStart = lobeStart
+        signDecisions.removeAll { $0 < min(peak, lobeStart) }
         strokeCount += strokesPerCycle
         if gravityCount > 0 {
             cycleGravity = Vector3(
@@ -569,15 +854,27 @@ public struct StrokeDetector: LiveAnalyzer {
         }
     }
 
-    private mutating func updateAxis(at t: Double) {
-        let count = Double(window.count)
+    /// The window's principal axis in the band in use and the variance along it; nil when
+    /// the window holds too little movement to define one.
+    private func principalComponent() -> (vector: [Double], variance: Double)? {
+        let rowCount = min(window.count, axisBins)
+        let count = Double(rowCount)
+        let first = band * 6
         var mean = [Double](repeating: 0, count: 6)
-        for row in window { for channel in 0..<6 { mean[channel] += row[channel] / count } }
         var covariance = [[Double]](repeating: [Double](repeating: 0, count: 6), count: 6)
-        for row in window {
-            for i in 0..<6 {
-                let di = row[i] - mean[i]
-                for j in i..<6 { covariance[i][j] += di * (row[j] - mean[j]) }
+        let window = window
+        window.withRows { rows in
+            let rowOffsets = (window.count - rowCount)..<window.count
+            for index in rowOffsets {
+                let row = window.offset(ofRow: index) + first
+                for channel in 0..<6 { mean[channel] += rows[row + channel] / count }
+            }
+            for index in rowOffsets {
+                let row = window.offset(ofRow: index) + first
+                for i in 0..<6 {
+                    let di = rows[row + i] - mean[i]
+                    for j in i..<6 { covariance[i][j] += di * (rows[row + j] - mean[j]) }
+                }
             }
         }
         var trace = 0.0
@@ -588,12 +885,17 @@ public struct StrokeDetector: LiveAnalyzer {
             }
             trace += covariance[i][i]
         }
-        // Too little movement to define an axis: keep the last one.
-        guard trace > 1e-9 else { return }
-        guard var vector = Self.principalAxis(of: covariance) else { return }
+        guard trace > 1e-9, let vector = Self.principalAxis(of: covariance) else { return nil }
         var variance = 0.0
         for i in 0..<6 { for j in 0..<6 { variance += vector[i] * covariance[i][j] * vector[j] } }
-        if variance.squareRoot() < config.quietAxisRMS {
+        return (vector, variance)
+    }
+
+    private mutating func updateAxis(at t: Double) {
+        // Too little movement to define an axis: keep the last one.
+        guard let fit = principalComponent() else { return }
+        var vector = fit.vector
+        if fit.variance.squareRoot() < config.quietAxisRMS {
             // Nothing in the window a cycle could come from: its axis would follow noise, and
             // the first stroke after a rest would be projected on it, differently at each
             // sample rate. No axis until movement returns; then one is fitted to that movement
@@ -647,10 +949,11 @@ public struct StrokeDetector: LiveAnalyzer {
 
     /// The sign was decided at `t`: the peak may be on the other lobe after it.
     private mutating func decideSign(at t: Double) {
-        // A period is at most `maxCyclePeriod`, and a peak found now is at most a window
-        // before `t`: older decisions cannot fall inside one, so the list stays short while
-        // no strokes end it.
-        let oldest = t - config.axisWindow - config.maxCyclePeriod
+        // A period is at most `longestCyclePeriod`, and a peak found now is at most the
+        // longest window before `t`: older decisions cannot fall inside one, so the list stays
+        // short while no strokes end it.
+        let oldest = t - max(config.axisWindow, config.longestAxisWindow)
+            - max(config.maxCyclePeriod, config.longestCyclePeriod)
         signDecisions.removeAll { $0 < oldest }
         signDecisions.append(t)
         if recordsCycles { signDecisionLog.append(t) }
@@ -720,6 +1023,62 @@ public struct StrokeDetector: LiveAnalyzer {
     static func angle(_ a: Vector3, _ b: Vector3) -> Double {
         let dot = min(1, max(-1, a.x * b.x + a.y * b.y + a.z * b.z))
         return acos(dot) * 180 / .pi
+    }
+}
+
+/// The distinct entries of the symmetric second (6 × 6) and third (6 × 6 × 6) moment
+/// tensors of six channels, and how many entries of the full tensor each stands for.
+enum Moments {
+    static let pairs: [(Int, Int)] = (0..<6).flatMap { i in (i..<6).map { (i, $0) } }
+    static let triples: [(Int, Int, Int)] = (0..<6).flatMap { i in
+        (i..<6).flatMap { j in (j..<6).map { (i, j, $0) } }
+    }
+    static let pairCounts: [Double] = pairs.map { $0.0 == $0.1 ? 1 : 2 }
+    static let tripleCounts: [Double] = triples.map { i, j, k in
+        i == j && j == k ? 1 : (i == j || j == k || i == k ? 3 : 6)
+    }
+}
+
+/// The last `capacity` rows of `width` values, in one flat array.
+struct BinRing: Sendable {
+    let width: Int
+    let capacity: Int
+    private var storage: [Double]
+    /// The oldest row's index in `storage`, in rows.
+    private var start = 0
+    private(set) var count = 0
+
+    init(width: Int, capacity: Int) {
+        self.width = width
+        self.capacity = max(1, capacity)
+        storage = [Double](repeating: 0, count: width * self.capacity)
+    }
+
+    /// Adds a row, dropping the oldest when full.
+    mutating func append<C: Collection>(_ row: C) where C.Element == Double {
+        let slot = count < capacity ? (start + count) % capacity : start
+        if count < capacity { count += 1 } else { start = (start + 1) % capacity }
+        var index = slot * width
+        for value in row.prefix(width) {
+            storage[index] = value
+            index += 1
+        }
+    }
+
+    mutating func removeAll() {
+        start = 0
+        count = 0
+    }
+
+    /// Where row `index` (0 = the oldest) starts in the storage that `withRows` passes.
+    func offset(ofRow index: Int) -> Int { ((start + index) % capacity) * width }
+
+    func withRows<R>(_ body: (UnsafeBufferPointer<Double>) -> R) -> R { storage.withUnsafeBufferPointer(body) }
+
+    /// `count` values of row `index` (0 = the oldest) from `from`.
+    func row(_ index: Int, from: Int, count: Int) -> [Double] {
+        let base = offset(ofRow: index) + from
+        return Array(storage[base..<(base + count)])
     }
 }
 

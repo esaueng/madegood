@@ -1,0 +1,189 @@
+import Foundation
+import Testing
+
+@testable import WaterKit
+
+/// Slow paddling: wrist cycles of 4 s and longer (kayak at 30 spm or less, canoe and SUP at
+/// 15 or less), down to kayak at 20 spm and canoe and SUP at 10, at 100 and 50 Hz. The
+/// review of the paddling metrics found three problems there (docs/metrics.md "Strokes"):
+///
+/// - F1: the 0.3 Hz high-pass took more off a slow cycle's fundamental than off its second
+///   harmonic, so where the cycle's two halves are of similar size the second counted as a
+///   cycle of its own: +28 % to +100 %.
+/// - F2: the 3 s axis window was shorter than a cycle, so the axis turned within each cycle
+///   and the sign rule moved the peak from lobe to lobe: +5 to +14 % on most seeds at kayak
+///   26–29 spm, even with the simulator's default harmonic.
+/// - F6: an interval over 4 s was a pause, so kayak below 30 spm (canoe and SUP below 15)
+///   had no stroke rate, and the average read 1–3 spm high just above.
+///
+/// The cadence (from the autocorrelation of the six channels) now sets the band's low edge,
+/// the axis window and the longest interval that is not a pause. The PLAN §5 bar applies:
+/// the count within ±3 %, the rate within ±2 spm.
+@Suite struct SlowPaddlingStrokeTests {
+    struct Case: Sendable, CustomTestStringConvertible {
+        var sport: Sport
+        var strokeRate: Double
+        var harmonic = 0.35
+        var testDescription: String { "\(sport) \(strokeRate) spm, harmonic \(harmonic)" }
+    }
+
+    struct Run {
+        var output: PaddleMotionSimulator.Output
+        var count: Int
+        var average: Double?
+        /// Live readings once a second after `settle`: the rate shown and the true rate over
+        /// the cycles before the last one found (nil where none is shown).
+        var live: [(t: Double, rate: Double?, truth: Double?)]
+        var signDecisions: Int
+    }
+
+    /// Two seeds for the grids of rates and harmonics, three where #178 erred by seed.
+    static let seeds: [UInt64] = [1, 2]
+    static let sampleRates = [100.0, 50.0]
+    static let duration = 300.0
+
+    /// The session-detail count and average rate, and the live rate once a second.
+    static func run(_ test: Case, seed: UInt64, sampleRate: Double, settle: Double = 40) -> Run {
+        var simulator = PaddleMotionSimulator(
+            sport: test.sport, segments: [.init(duration: duration, strokeRate: test.strokeRate)])
+        simulator.harmonic = test.harmonic
+        simulator.seed = seed
+        let output = simulator.generate()
+        let motion =
+            sampleRate == 50 ? StrokeRateInvarianceTests.decimated(output.samples) : output.samples
+        var detector = StrokeDetector(sport: test.sport, recordsCycles: true)
+        let strokesPerCycle = detector.strokesPerCycle
+        var live: [(Double, Double?, Double?)] = []
+        var next = settle
+        for sample in motion {
+            detector.ingest(sample)
+            guard sample.t >= next else { continue }
+            next += 1
+            let snapshot = detector.snapshot
+            var truth: Double?
+            if let last = snapshot.lastStrokeAt {
+                let times = output.cycleTimes
+                if let end = times.indices.min(by: { abs(times[$0] - last) < abs(times[$1] - last) }), end >= 2 {
+                    let cycles = min(6, end)
+                    truth = 60 * Double(cycles * strokesPerCycle) / (times[end] - times[end - cycles])
+                }
+            }
+            live.append((sample.t, snapshot.strokeRate, truth))
+        }
+        detector.finish()
+        let strokes = StrokeAnalysis.expand(detector.cycles, strokesPerCycle: strokesPerCycle)
+        let analysis = StrokeAnalysis(
+            detection: .init(cycles: detector.cycles, strokes: strokes), sport: test.sport, distance: nil)
+        return Run(
+            output: output, count: analysis.strokeCount, average: analysis.averageStrokeRate, live: live,
+            signDecisions: detector.signDecisionLog.count)
+    }
+
+    static func expectCount(_ run: Run, _ label: String, sourceLocation: SourceLocation = #_sourceLocation) {
+        let truth = Double(run.output.strokeCount)
+        let error = (Double(run.count) - truth) / truth
+        #expect(
+            abs(error) <= 0.03, "\(label): counted \(run.count) of \(run.output.strokeCount)",
+            sourceLocation: sourceLocation)
+    }
+
+    /// F1: two halves of similar size (harmonic 0.7 and 1.0, as near-symmetric kayak blades
+    /// make) at cycles of 4–6 s. On #178 at dee64ab: +100 % at kayak 20 spm, +28 to +52 % at
+    /// 24, +84 to +97 % at 28 with harmonic 1.0; canoe and SUP the same at half the rate.
+    static let similarHalves: [Case] = [Sport.kayak, .canoe, .sup].flatMap { sport in
+        let rates: [Double] = sport == .kayak ? [20, 24, 28] : [10, 12, 14]
+        return rates.flatMap { rate in [0.7, 1.0].map { Case(sport: sport, strokeRate: rate, harmonic: $0) } }
+    }
+
+    @Test(arguments: similarHalves)
+    func slowCyclesWithSimilarHalvesCountOnce(_ test: Case) {
+        for seed in Self.seeds {
+            for sampleRate in Self.sampleRates {
+                let run = Self.run(test, seed: seed, sampleRate: sampleRate)
+                Self.expectCount(run, "seed \(seed), \(sampleRate) Hz")
+            }
+        }
+    }
+
+    /// F2: the simulator's default harmonic, where main counted exactly and #178 at dee64ab
+    /// counted +5 to +14 % (79 sign decisions in 300 s at kayak 28 spm, against 2 at 32).
+    static let defaultHarmonic: [Case] = [
+        Case(sport: .kayak, strokeRate: 26), Case(sport: .kayak, strokeRate: 28),
+        Case(sport: .kayak, strokeRate: 29), Case(sport: .canoe, strokeRate: 14),
+        Case(sport: .sup, strokeRate: 14),
+    ]
+
+    @Test(arguments: defaultHarmonic)
+    func slowCyclesKeepTheirLobe(_ test: Case) {
+        for seed in Self.seeds + [3] {
+            for sampleRate in Self.sampleRates {
+                let run = Self.run(test, seed: seed, sampleRate: sampleRate)
+                Self.expectCount(run, "seed \(seed), \(sampleRate) Hz")
+                // An axis window of at least a cycle does not turn within it.
+                #expect(run.signDecisions <= 6, "seed \(seed), \(sampleRate) Hz: \(run.signDecisions) sign decisions")
+            }
+        }
+    }
+
+    /// F6: the live rate is shown and within ±2 spm of the true recent rate from 40 s on,
+    /// and the average within ±2 spm. On #178 at dee64ab kayak at 20–24 spm (canoe and SUP
+    /// at 10–12) had no rate, and at 28 spm the average read 30.6–31.1.
+    static let slowRates: [Case] = [
+        Case(sport: .kayak, strokeRate: 20), Case(sport: .kayak, strokeRate: 24),
+        Case(sport: .kayak, strokeRate: 28), Case(sport: .kayak, strokeRate: 30),
+        Case(sport: .canoe, strokeRate: 10), Case(sport: .canoe, strokeRate: 12),
+        Case(sport: .sup, strokeRate: 14), Case(sport: .sup, strokeRate: 15),
+    ]
+
+    @Test(arguments: slowRates)
+    func slowPaddlingHasARate(_ test: Case) {
+        for seed in Self.seeds {
+            for sampleRate in Self.sampleRates {
+                let run = Self.run(test, seed: seed, sampleRate: sampleRate)
+                let label = "seed \(seed), \(sampleRate) Hz"
+                Self.expectCount(run, label)
+                guard let average = run.average else {
+                    Issue.record("\(label): no average rate")
+                    continue
+                }
+                #expect(
+                    abs(average - run.output.averageStrokeRate) <= 2,
+                    "\(label): average \(average), true \(run.output.averageStrokeRate)")
+                let shown = run.live.filter { $0.t < Self.duration - 5 }
+                let blank = shown.filter { $0.rate == nil || $0.truth == nil }.map(\.t)
+                let worst = shown.compactMap { reading in
+                    reading.rate.flatMap { rate in reading.truth.map { abs(rate - $0) } }
+                }.max()
+                #expect(!shown.isEmpty)
+                #expect(blank.isEmpty, "\(label): no rate in \(blank.count) of \(shown.count) readings, from \(blank.first ?? 0) s")
+                #expect((worst ?? 0) <= 2, "\(label): live rate up to \(worst ?? 0) spm from the true rate")
+            }
+        }
+    }
+
+    /// The cadence follows a change of pace both ways, and a rest keeps it: slow, fast, a
+    /// rest, then slow again. Each bout counts within ±3 % (one cycle for the slow bouts).
+    @Test(arguments: [(Sport.kayak, 22.0, 70.0), (.canoe, 11.0, 50.0)], [100.0, 50.0])
+    func theCadenceFollowsAChangeOfPace(paddling: (Sport, Double, Double), sampleRate: Double) {
+        let (sport, slow, fast) = paddling
+        var simulator = PaddleMotionSimulator(
+            sport: sport,
+            segments: [
+                .init(duration: 150, strokeRate: slow), .init(duration: 90, strokeRate: fast),
+                .init(duration: 30, strokeRate: 0), .init(duration: 150, strokeRate: slow),
+            ])
+        simulator.harmonic = 0.7
+        simulator.seed = 9
+        let output = simulator.generate()
+        let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(output.samples) : output.samples
+        let detection = StrokeAnalysis.detect(motion: motion, sport: sport)
+        let edges = [0.0, 150, 240, 270, .infinity]
+        for (from, to) in zip(edges, edges.dropFirst()) where from != 240 {
+            let truth = output.cycleTimes.filter { $0 >= from && $0 < to }.count
+            let found = detection.cycles.filter { $0.t >= from && $0.t < to }.count
+            #expect(
+                abs(found - truth) <= max(1, Int((0.03 * Double(truth)).rounded(.down))),
+                "\(from)–\(to) s: \(found) cycles of \(truth)")
+        }
+    }
+}
