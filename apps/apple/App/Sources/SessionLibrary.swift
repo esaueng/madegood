@@ -90,7 +90,9 @@ final class SessionLibrary {
                 activity = detectingStrokes ? nil : cache.activity(sessionId: sessionId, revision: entry.revision)
                 if activity == nil {
                     // Streams the motion from disk rather than reading it whole (#222).
-                    if let streamed = try? StrokeAnalysis.detect(folder: entry.folder, session: session) {
+                    // `try?` would flatten "no motion" (nil) into "unreadable".
+                    let read = Result { try StrokeAnalysis.detect(folder: entry.folder, session: session) }
+                    if case .success(let streamed) = read {
                         hasMotion = streamed != nil
                         let detected = streamed ?? StrokeAnalysis.Detection(cycles: [], strokes: [])
                         detection = detected
