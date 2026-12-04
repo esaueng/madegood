@@ -94,6 +94,13 @@ final class SessionRecorder {
     /// The session the engine belongs to. Sensor callbacks carry the session they came
     /// from, so a late one from an earlier session never reaches this engine.
     private var liveSession: UUID?
+    /// GPS fixes waiting for the motion analysis to catch up, and events behind them
+    /// (`FixHold`).
+    private enum Held {
+        case fix(RawFormat.GPSLine)
+        case event(SessionEvent)
+    }
+    private var heldFixes = FixHold<Held>()
     /// Unix time of the session start; engine times are seconds since it.
     private var startUnix = 0.0
     /// How many of the engine's generated events are already in events.ndjson.
@@ -249,6 +256,7 @@ final class SessionRecorder {
         writeMeta()
         engine = SessionEngine(profile: profile)
         liveSession = sessionId
+        heldFixes = FixHold()
         startUnix = clock.startUnix
         writtenGeneratedEvents = 0
         metrics = engine?.snapshot
@@ -494,12 +502,44 @@ final class SessionRecorder {
     // its stop event, so readings queued while starting or stopping are not lost.
 
     private func ingestFix(_ line: RawFormat.GPSLine, session: UUID) {
-        guard session == liveSession, let before = engine?.snapshot.acceptedFixes else { return }
+        guard session == liveSession, engine != nil else { return }
+        heldFixes.hold(.fix(line), at: (line.mono ?? line.ts) - startUnix)
+        releaseFixes()
+    }
+
+    /// Passes every held fix to the engine now, for a man-overboard mark: it marks the
+    /// latest position, ahead of live and session detail agreeing.
+    func releaseHeldFixes() {
+        releaseFixes(force: true)
+    }
+
+    /// Passes held fixes to the engine once the motion has caught up with them (`FixHold`).
+    private func releaseFixes(force: Bool = false) {
+        guard !heldFixes.isEmpty else { return }
+        // Without a running motion stream there is no evidence to wait for.
+        let motionTime = liveStrokes != nil && motion != nil ? liveStrokes?.motionTime ?? -.infinity : .infinity
+        // On the engine's clock: monotonic seconds since the start.
+        let now = monotonicClock.map { $0.readNow().mono - startUnix } ?? .infinity
+        for held in heldFixes.release(motionTime: motionTime, now: now, force: force) {
+            switch held {
+            case .fix(let line): applyFix(line)
+            case .event(let event): ingestNow(.event(event))
+            }
+        }
+    }
+
+    private func applyFix(_ line: RawFormat.GPSLine) {
+        guard let before = engine?.snapshot.acceptedFixes else { return }
+        // Paddling: the stroke rhythm and foot strikes found so far, which the engine reads
+        // with this fix for moving time (docs/metrics.md "Moving time and auto-pause").
+        if let activity = liveStrokes?.takeActivity(), !activity.isEmpty {
+            engine.update { $0.ingest(activity: activity) }
+        }
         let fix = GPSFix(
             t: (line.mono ?? line.ts) - startUnix, latitude: line.lat, longitude: line.lon, altitude: line.alt,
             horizontalAccuracy: line.hacc, verticalAccuracy: line.vacc, speed: line.spd,
             speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
-        ingest(.gps(fix))
+        ingestNow(.gps(fix))
         if let after = engine?.snapshot.acceptedFixes, after > before {
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
             workout?.addRouteFix(line)
@@ -523,6 +563,27 @@ final class SessionRecorder {
 
     /// Feeds the engine, stores any events it generated, and publishes the new metrics.
     private func ingest(_ sample: Sample) {
+        // An event follows the fixes before it, as in session detail's replay: behind any
+        // that are held.
+        if case .event(let event) = sample, !heldFixes.isEmpty {
+            heldFixes.hold(.event(event), at: event.t, waitsForMotion: false)
+            metrics = published(engine?.snapshot)
+            return
+        }
+        ingestNow(sample)
+    }
+
+    /// The engine's metrics, showing a pause or resume still held behind fixes.
+    private func published(_ snapshot: LiveMetrics?) -> LiveMetrics? {
+        guard var snapshot, !heldFixes.isEmpty else { return snapshot }
+        let queued = heldFixes.items.compactMap { held -> EventType? in
+            if case .event(let event) = held { event.type } else { nil }
+        }
+        snapshot.pauseState = snapshot.pauseState.after(queued: queued)
+        return snapshot
+    }
+
+    private func ingestNow(_ sample: Sample) {
         // In place: a copy of a still-stored engine would copy its growing buffers each fix.
         guard
             let (generated, snapshot) = engine.update({ engine in
@@ -537,7 +598,7 @@ final class SessionRecorder {
                     mono: startUnix + event.t, type: event.type, data: event.data))
         }
         writtenGeneratedEvents = generated.count
-        metrics = snapshot
+        metrics = published(snapshot)
         if isRecording { workout?.updatePause(snapshot.pauseState, at: sample.t) }
         checkDistanceAlert()
         #if os(iOS)
@@ -556,11 +617,13 @@ final class SessionRecorder {
     /// no sensor is reporting.
     private func tick() {
         guard isRecording, engine != nil, let clock = monotonicClock else { return }
+        releaseFixes()
         let now = clock.readNow().mono - startUnix
-        metrics = engine.update { engine in
-            engine.advance(to: now)
-            return engine.snapshot
-        }
+        metrics = published(
+            engine.update { engine in
+                engine.advance(to: now)
+                return engine.snapshot
+            })
         updateStrokes()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -701,10 +764,12 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         // Samples already in flight at `motion.stop()` reach the detector before its last bin
-        // closes, as they reach the saved recording session detail reads.
+        // closes, as they reach the saved recording session detail reads, and before the
+        // held fixes go to the engine with the stop.
         await motion?.drain()
+        releaseFixes(force: true)
+        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         liveStrokes?.finish()
         updateStrokes()
         writers[.events]?.append(RawFormat.EventLine(ts: stopped.unix, mono: stopped.mono, type: .stop))

@@ -91,19 +91,23 @@ public struct SessionStats: Sendable, Hashable, Codable {
 
 extension SessionStats {
     public init(session: RawSession) {
+        let detection =
+            session.meta.sport.isPaddling && !session.motion.isEmpty ? StrokeAnalysis.detect(session: session) : nil
         self.init(
             track: session.track(), motion: session.motion.map(\.t), heading: session.heading.map(\.t),
-            duration: session.duration, issues: session.issues.map(\.description))
-        if session.meta.sport.isPaddling, !session.motion.isEmpty {
+            duration: session.duration, issues: session.issues.map(\.description), activity: detection?.activity)
+        if let detection {
             // As session detail: strokes in moving time (not in an auto-pause or a vehicle
             // leg, nor a manual pause), per metre of moving distance.
             // Without GPS a selection has no time range, so only the pauses apply.
             let retained =
                 session.gps.isEmpty
                 ? nil
-                : (try? SessionSelection(session: session)).map { StrokeAnalysis.movingRanges(of: $0) }
+                : (try? SessionSelection(session: session, activity: detection.activity)).map {
+                    StrokeAnalysis.movingRanges(of: $0)
+                }
             let analysis = StrokeAnalysis(
-                detection: StrokeAnalysis.detect(session: session), sport: session.meta.sport,
+                detection: detection, sport: session.meta.sport,
                 distance: movingDistance, retained: retained)
             let singleBlade = session.meta.sport != .kayak
             strokes = StrokeStats(
@@ -122,7 +126,7 @@ extension SessionStats {
 
     public init(
         track: Track, motion: [Double] = [], heading: [Double] = [], duration: Double? = nil,
-        issues: [String] = []
+        issues: [String] = [], activity: PaddlingActivity? = nil
     ) {
         sessionId = track.sessionId.uuidString.lowercased()
         sport = track.sport.rawValue
@@ -155,7 +159,7 @@ extension SessionStats {
         // Speeds come from the receiver's Doppler values, never from position changes
         // (docs/PLAN.md §4.2), over the fixes the live engine's GPS filter accepts, so
         // every speed shown here matches live and session detail.
-        let replay = SessionReplay(track: track)
+        let replay = SessionReplay(track: track, activity: activity)
         averageSpeed = SpeedProfile(replay.fixes).mean(maxGap: Self.maxSpeedGap)
         maxSpeed2s = replay.metrics.maxSpeed2s
         maxSpeed10s = replay.metrics.maxSpeed10s

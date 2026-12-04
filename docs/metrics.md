@@ -152,6 +152,36 @@ start of the interval in which the speed first rose: the time and distance since
 are added. The engine records these as `pause` and `resume` events with
 `{"auto": true}`.
 
+**Strokes (kayak, canoe, SUP).** Speed over ground is not the only sign of paddling: a
+paddler going upstream, holding station in wind or surfing a standing wave can make
+less than 0.4 m/s while paddling hard, and a canoe drifting at 0.6 m/s may not be
+paddled at all. When the recording has wrist motion, the engine also reads the stroke
+rhythm (`PaddlingActivity`, built from the same detector as "Strokes"):
+
+| Rule | Definition |
+|---|---|
+| Steady stroke rhythm | At least 3 counted wrist cycles in a row (see "Strokes"; cycles the swell gate leaves out do not count), the last two periods within 0.6–1.6× the median of the last six, and the last cycle no older than min(4 s, 2.5 periods) plus one period |
+| No pause while it lasts | A slow fix does not start or continue the 10 s pause hold. Once the rhythm stops, the hold runs from the first slow fix after its last cycle, and a pause is dated back there. A GPS gap or a fix without a trusted speed starts the hold again, as for any hold (see below) |
+| Resume on it | A rhythm while auto-paused resumes the session at once, whatever the speed, dated back to the start of the interval (between fixes) in which its first cycle fell, at most 30 s back and never before the pause, the current lap or an earlier run of fast fixes. It is never dated back into or across a GPS gap, whose time is unknown: a rhythm that began in one resumes at the first fix after it |
+| Evidence delay | A cycle (or foot strike, see "Portage") is used at the first fix at least 1 s after the detector confirmed it |
+
+The delay makes live and session detail agree: live, the watch and iPhone hand the
+engine what the detector has found before each fix; session detail hands the replay the
+whole recording's evidence, and the engine uses each item at the same fix. Motion that
+runs up to 1 s behind GPS live still gives the same result, and the recorder holds a fix
+back (up to 3 s) until the motion has been analyzed to within 1 s of it, with any pause,
+resume, lap or mark after it waiting behind it (the controls show a held pause or resume
+at once), so a late motion callback does too. Motion
+more than 3 s late, or a man-overboard press (which marks the latest fix at once), can
+still change the live result. Without motion (an older
+iPhone recording, or motion unavailable) moving time follows GPS alone, as do sailing,
+windsurfing and motorboating. Strokes still count only in moving time, so with this rule
+strokes below the pause speed count. The rhythm thresholds are those of the live stroke
+rate; they are set on synthetic motion and are provisional until real slow-river and
+rough-water recordings confirm them. History and uploads read the evidence from a cache
+the iPhone keeps beside the trims (never in the recording folder), so the motion stream
+is read once per recording and analyzer version.
+
 A manual pause stops all accounting until a manual resume, and auto-resume does not
 end it. After a manual resume, accounting restarts from the next fix: the interval
 that spans the resume is not counted.
@@ -195,6 +225,31 @@ limit. A paddler who really holds 8 m/s for 10 s (a downwind foil, or a fast cur
 ground) loses at most the 60 s before the run, the run itself and everything until they
 next drop below 0.8 m/s. A slow drive that stays below 8 m/s for more than 60 s after its
 last stop keeps that slow part, with a max speed under 8 m/s.
+
+**Portage (kayak, canoe, SUP).** Carrying the boat on foot at 1.2–1.5 m/s is above the
+resume speed, and the swinging arm or the step rhythm itself makes regular wrist cycles,
+so a 5-minute carry added about 400 m and hundreds of strokes. Walking is found from the
+foot strikes in the wrist motion (`FootStrikeDetector`): each step on land sends a short
+jolt up the arm, which paddling does not.
+
+| Step | Definition |
+|---|---|
+| Foot strike | Vertical user acceleration (along gravity), averaged into 40 ms bins and high-passed at 4 Hz; a strike is the top of a jolt above 1.2 m/s², at least 0.3 s after the previous one |
+| Walking | 8 strikes in a row 0.42–0.71 s apart (1.4–2.4 steps per second; one missed strike, a double interval, does not break the run, but two in a row do), each of the last 7 intervals within 25 % of their median; it begins at the first of the strikes leading into it with no gap over 1.43 s, uneven ones included |
+| Confirmed | At a fix with Doppler speed 0.5–2.5 m/s while walking, and not manually paused |
+| Ends | At the first fix more than two longest step intervals (1.4 s) after the last strike, plus the evidence delay |
+
+A confirmed portage is left out like a vehicle leg (see "Transport"): moving time,
+distance and the max speeds return to their values at the last fix before the first
+strike (as the auto-pause accounting left them, when a pause was dated back over that
+fix), nothing counts until the walk ends, and heart rate and strokes leave it out. The
+engine records the pause as a `pause` event with `{"auto": true, "portage": true}`. With
+auto-pause on, the session then stays auto-paused until the normal resume rules (speed
+or a stroke rhythm) apply; with it off, it resumes where the walk ended. The strike
+threshold, cadence range and run length are provisional: they separate the simulator's
+paddling (no strike runs at 30–120 spm) from synthetic walking with 3–4 m/s² jolts, and
+real portages have to confirm them. A carry with a much softer step, or one slower than
+0.5 m/s, still counts as before.
 
 Hold timers only run on observed fixes. After a GPS gap (more than 5 s between fixes, a
 re-anchor or recovery from rejected fixes) or a fix without a trusted speed they start
@@ -275,6 +330,7 @@ so post-session strokes need the raw recording.
 | Main axis | First principal component of the filtered channels over the last 3 s, refreshed every 0.5 s: the eigenvector with the largest eigenvalue of their covariance, by the Jacobi method, so a change of movement plane is always found; the previous axis only keeps the sign. After a restart the axis is found afresh and detection runs over the bins that waited for it. PLAN §5 suggests 5 s; 3 s follows a side switch within about a stroke |
 | Cycle | A positive lobe of the projected signal above max(0.25, 0.5 × running RMS (3 s time constant)), ended by a swing below −0.3 × that threshold. The peak time is refined with a parabola through the top three bins |
 | Minimum gap | Peaks closer than max(0.33 s, 0.45 × median recent period) are one cycle |
+| Swell gate | A cycle counts only when its lobe is at least 35 % of the median lobe of the last 30 counted cycles. Until 6 have counted, and once none has for 5 minutes, every cycle counts |
 | Strokes | Kayak: two per wrist cycle (left and right). Canoe and SUP: one |
 
 **Stroke rate (SPM).** From the last six cycle periods: the mean, leaving out periods
@@ -283,6 +339,22 @@ than 4 s is a pause and does not count. Live, the rate needs three cycles in a r
 blanks once the last cycle is older than min(4 s, 2.5 periods) plus one period. After
 the session, the rate over time uses up to four periods per point, and the average is
 strokes in counted periods over their total time.
+
+**Swell and chop.** A boat rolling in swell or chop moves the wrist in a regular rhythm
+at 0.3–0.8 Hz, which the detector finds as cycles: drifting above the pause speed after
+paddling counted 35–96 canoe strokes in 2 minutes. Those cycles are far weaker than
+strokes (on synthetic motion a lobe of 0.4–0.7 against 1.9–2.8 for paddling), so the
+swell gate leaves them out, live and after the session alike, and they do not make a
+stroke rhythm for moving time. A left-out cycle breaks the run of periods, as a pause
+does. When a walk is found (by the foot strikes), the cycles from 1 s before it began
+leave the gate's reference, however long it took to confirm, and none join it while
+walking, so a big arm swing on a portage, even one that starts the recording, does not
+shut out gentler strokes after it. The gate leans towards counting:
+before the session has paddled every cycle
+counts, and after 5 minutes without a counted stroke the reference is dropped, so
+paddling much gentler than before (below 35 % of the earlier strokes' lobe) is left out
+for at most 5 minutes, and swell during a longer drift counts again. The 35 % and the
+5 minutes are provisional and need real rough-water recordings.
 
 **Distance per stroke.** Distance (moving, as above) over the strokes in moving time. Shown in metres
 with one decimal, or feet with statute-mile units.
@@ -297,7 +369,7 @@ balance is the share of strokes on side 0.
 whose time (a cycle's peak, or kayak's inferred second stroke) falls in [pause, resume)
 does not count, whenever its cycle is confirmed, and no period spans a pause. Strokes
 count only in moving time, like distance: a stroke in an auto-pause (events with
-`{"auto": true}`) or a vehicle leg (see "Transport") does not count. After the session
+`{"auto": true}`), a vehicle leg (see "Transport") or a portage does not count. After the session
 (session detail and `waterkit-replay`) no period spans one either. Live on the watch and
 iPhone, the count leaves out strokes in the engine's auto-pauses and vehicle legs so far
 (`SessionEngine.autoPausedIntervals`, found as replay finds them), counted as session
@@ -311,8 +383,9 @@ it reads the latest cycles and blanks on its own when paddling stops. In a real 
 found while auto-paused were getting in, a stop at the turn, carrying the boat and hand
 movements in a car: irregular, with a median period of 1.1 s against 2.3 s while
 paddling. They were 20 % of the count, and distance per stroke divided moving distance by
-strokes that were not all made while moving. Paddling below the pause speed (0.4 m/s for
-10 s) no longer counts after the session.
+strokes that were not all made while moving. A steady stroke rhythm is moving time
+whatever the speed (see "Moving time and auto-pause"), so paddling below the pause speed
+counts, while irregular movements in a stop do not.
 
 **Clock.** Detection runs on device uptime, the motion sensor's own clock, live and after
 the session, so a wall-clock correction cannot reorder strokes, pauses or the rate's
@@ -726,9 +799,15 @@ These are cues, not metrics, but they follow fixed rules:
 
 ## Heart rate
 
-Current heart rate is the latest reading. Average is the mean of the readings, and max
-the highest. Readings that are not positive and finite are ignored, and so are readings
-in a vehicle leg (see "Transport"), including those before it was confirmed.
+Current heart rate is the latest reading. Average is the mean of the readings in moving
+time, and max the highest of them, as time in zones counts only moving time: readings in
+a manual pause, an auto-pause, a vehicle leg (see "Transport") or a portage are left out,
+from where the pause or leg is dated back to, and a reading at a stop made while paused
+is in the pause. A lunch break paused by hand no longer pulls
+the average down (an hour at 140 bpm and 30 minutes at 75 bpm averaged 118 bpm). The
+average is still per reading, not weighted by time. Readings that are not positive and
+finite are ignored. Live, a reading counts until a pause dated back over it is confirmed,
+as distance does.
 
 **Heart-rate zones** apply to all sports. The default maximum of 190 bpm is a starting
 point. Set your own maximum (60–250 bpm) and optionally change the four thresholds in
@@ -860,14 +939,23 @@ approximate. A press still waiting for a fix stores no position.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.10.0`,
-bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
-left vehicle legs out of paddle sessions, 1.4.0 replayed with the recorded settings and
-split credited intervals at lap marks, 1.5.0 measured raw v4 elapsed time on the
-recording device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS
-gaps only when under way, ignored untrusted Doppler and pre-start fixes, and stopped speed
-windows at GPS gaps, re-anchors and manual pauses, and 1.10.0 added sailing results;
-versions are compared only for equality, so they need not be consecutive):
+Track v1 stores the analysis as `summary`, with `analyzerVersion`, bumped whenever a
+definition on this page changes. The current version is `1.9.0`. Versions are compared
+only for equality, so they need not be consecutive or increasing. In the order they
+landed:
+
+- 1.1.0 added the windsurf keys.
+- 1.2.0 left vehicle legs out of paddle sessions.
+- 1.4.0 replayed with the recorded settings and split credited intervals at lap marks.
+- 1.5.0 measured raw v4 elapsed time on the recording device's monotonic clock.
+- 1.8.0 bounded distance by Doppler, bridged GPS gaps only when under way, ignored
+  untrusted Doppler and pre-start fixes, and stopped speed windows at GPS gaps,
+  re-anchors and manual pauses.
+- 1.10.0 added sailing results.
+- 1.9.0 made paddling moving time follow the stroke rhythm and leave out portages, and
+  took heart-rate average and max over moving time only.
+
+The summary's keys:
 
 | Key | Meaning |
 |---|---|

@@ -73,14 +73,41 @@ final class SessionLibrary {
         var savedTrim: SavedTrim
         var windFromDegreesTrue: Double?
 
-        func analyze() -> LoadedSession? {
+        /// Replays the recording. Paddling moving time reads the motion evidence
+        /// (docs/metrics.md "Moving time and auto-pause"), from the cache when it is there;
+        /// `detectingStrokes` reads the motion stream anyway, for session detail's strokes.
+        func analyze(detectingStrokes: Bool = false) -> LoadedSession? {
             guard let session = try? RawSessionReader.read(folder: entry.folder, includeMotion: false),
                 session.meta == entry.meta
             else { return nil }
             let profile = SportProfile.recorded(for: session.meta.sport, settings: session.meta.analysisSettings)
-            guard let original = try? SessionSelection(session: session, profile: profile) else { return nil }
+            var detection: StrokeAnalysis.Detection?
+            var hasMotion = false
+            var activity: PaddlingActivity?
+            if session.meta.sport.isPaddling {
+                let sessionId = session.meta.sessionId
+                let cache = SessionLibrary.activityCache
+                activity = detectingStrokes ? nil : cache.activity(sessionId: sessionId, revision: entry.revision)
+                if activity == nil {
+                    // Streams the motion from disk rather than reading it whole (#222).
+                    if let streamed = try? StrokeAnalysis.detect(folder: entry.folder, session: session) {
+                        hasMotion = streamed != nil
+                        let detected = streamed ?? StrokeAnalysis.Detection(cycles: [], strokes: [])
+                        detection = detected
+                        activity = detected.activity
+                        if session.meta.endedAt != nil {
+                            cache.save(detected.activity, sessionId: sessionId, revision: entry.revision)
+                        }
+                    } else if detectingStrokes {
+                        // Unreadable motion: no strokes, and moving time from GPS alone.
+                        detection = StrokeAnalysis.Detection(cycles: [], strokes: [])
+                    }
+                }
+            }
+            guard let original = try? SessionSelection(session: session, profile: profile, activity: activity)
+            else { return nil }
             let trimmed = savedTrim.trim.flatMap {
-                try? SessionSelection(session: session, trim: $0, profile: profile)
+                try? SessionSelection(session: session, trim: $0, profile: profile, activity: activity)
             }
             let originalAnalyzedTrack: Track?
             if session.meta.endedAt != nil {
@@ -95,7 +122,8 @@ final class SessionLibrary {
                 session: session, profile: profile, original: original, selection: trimmed ?? original,
                 trim: trimmed == nil ? nil : savedTrim.trim,
                 trimUnavailable: savedTrim == .unreadable || (savedTrim.trim != nil && trimmed == nil),
-                originalAnalyzedTrack: originalAnalyzedTrack)
+                originalAnalyzedTrack: originalAnalyzedTrack, activity: activity, strokeDetection: detection,
+                hasMotion: hasMotion)
         }
     }
 
@@ -107,6 +135,11 @@ final class SessionLibrary {
         var trim: SessionTrim?
         var trimUnavailable: Bool
         let originalAnalyzedTrack: Track?
+        /// Paddling: the motion evidence the selections used (nil for other sports).
+        var activity: PaddlingActivity?
+        /// With `detectingStrokes`: the strokes over the whole recording.
+        var strokeDetection: StrokeAnalysis.Detection?
+        var hasMotion = false
     }
 
     enum EditError: Error {
@@ -123,6 +156,19 @@ final class SessionLibrary {
             return SessionTrimStore(directory: trims.appendingPathComponent(namespace.uuidString, isDirectory: true))
         }
         return SessionTrimStore(directory: trims)
+    }
+
+    /// Paddling motion evidence, beside the trims and likewise outside the recording folders.
+    nonisolated static var activityCache: PaddlingActivityCache {
+        let support =
+            DemoOffWater.storage
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let directory = support.appendingPathComponent("PaddlingActivity", isDirectory: true)
+        if let namespace = RecordingStore.demoNamespace {
+            return PaddlingActivityCache(
+                directory: directory.appendingPathComponent(namespace.uuidString, isDirectory: true))
+        }
+        return PaddlingActivityCache(directory: directory)
     }
 
     /// Names and notes, beside the trims and likewise outside the recording folders, so
@@ -314,6 +360,7 @@ final class SessionLibrary {
             {
                 // Try both, so a failed trim removal doesn't leave the name and notes behind.
                 let details = Result { try detailsStore.remove(sessionId: sessionId) }
+                activityCache.remove(sessionId: sessionId)
                 try trimStore.restoreOriginal(sessionId: sessionId)
                 try details.get()
             }
