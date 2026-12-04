@@ -9,13 +9,20 @@ import WaterKit
 /// Detection runs on the session's monotonic clock (the motion lines' clock), never the
 /// wall clock, so a system clock change cannot make the rate look stale.
 ///
-/// The count is of strokes in moving time, as session detail counts them: strokes in the
-/// engine's auto-pauses and vehicle legs are left out. Those are dated back when they are
+/// The count is of strokes in moving time, as session detail counts them: cycles
+/// `StrokeGate` leaves out (swell, chop) never count, and strokes in the engine's
+/// auto-pauses, vehicle legs and portages are left out. Those are dated back when they are
 /// confirmed, so the count can step down (and back up after an auto-resume), as distance
 /// does. The engine and stroke detector both use elapsed time on the monotonic clock.
+///
+/// It also builds the motion evidence for moving time (`PaddlingActivity`: steady stroke
+/// rhythms and foot strikes), which the recorder hands to the engine before each fix
+/// (`takeActivity`), as session detail hands the replay the whole recording's.
 final class LiveStrokes: Sendable {
     private struct State {
-        var detector: StrokeDetector
+        var builder: PaddlingActivity.Builder
+        /// How much of the builder's evidence has been handed to the engine.
+        var handed = (cycles: 0, steps: 0)
         /// The latest motion sample, to close its bin at the end.
         var lastSample: MotionSample?
     }
@@ -27,7 +34,7 @@ final class LiveStrokes: Sendable {
 
     /// `now` returns the monotonic clock's current time (absolute, Unix s).
     init(sport: Sport, startMono: Double, now: @escaping @Sendable () -> Double) {
-        state = Mutex(State(detector: StrokeDetector(sport: sport, recordsCycles: true)))
+        state = Mutex(State(builder: PaddlingActivity.Builder(sport: sport)))
         self.startMono = startMono
         self.now = now
     }
@@ -46,7 +53,7 @@ final class LiveStrokes: Sendable {
             rotationRate: Vector3(x: line.rx, y: line.ry, z: line.rz),
             attitude: Quaternion(x: line.qx, y: line.qy, z: line.qz, w: line.qw))
         state.withLock { state in
-            state.detector.ingest(sample)
+            state.builder.ingest(sample)
             state.lastSample = sample
         }
     }
@@ -55,7 +62,7 @@ final class LiveStrokes: Sendable {
     /// other accounting does. Auto-pause is not passed here; `snapshot(excluding:)` applies it.
     func userEvent(_ type: EventType) {
         let event = SessionEvent(t: now() - startMono, type: type)
-        state.withLock { $0.detector.ingest(event) }
+        state.withLock { $0.builder.ingest(event) }
     }
 
     /// Closes the last motion bin at the end of the session, as session detail does, so a
@@ -63,8 +70,7 @@ final class LiveStrokes: Sendable {
     func finish() {
         state.withLock { state in
             guard let last = state.lastSample else { return }
-            state.detector.ingest(
-                StrokeAnalysis.closingSample(after: last, binInterval: state.detector.config.binInterval))
+            state.builder.finish(after: last)
             state.lastSample = nil
         }
     }
@@ -74,13 +80,32 @@ final class LiveStrokes: Sendable {
     func snapshot(excluding excluded: [ClosedRange<Double>] = []) -> StrokeDetector.Metrics {
         let current = now() - startMono
         return state.withLock { state in
-            state.detector.advance(to: current)
-            var metrics = state.detector.snapshot
-            let detector = state.detector
+            state.builder.advance(to: current)
+            let detector = state.builder.detector
+            var metrics = detector.snapshot
             metrics.strokeCount = StrokeAnalysis.strokeCount(
-                cycles: detector.cycles, strokesPerCycle: detector.strokesPerCycle, excluding: excluded,
+                cycles: state.builder.admittedCycles, strokesPerCycle: detector.strokesPerCycle, excluding: excluded,
                 isPaused: { detector.isPaused(at: $0) })
             return metrics
+        }
+    }
+
+    /// The latest motion sample analyzed, in monotonic seconds since the start (the engine's
+    /// clock); nil before the first.
+    var motionTime: Double? {
+        state.withLock { $0.lastSample?.t }
+    }
+
+    /// The motion evidence found since the last call, in monotonic seconds since the start
+    /// (the engine's clock), for `SessionEngine.ingest(activity:)`.
+    func takeActivity() -> PaddlingActivity {
+        state.withLock { state in
+            let activity = state.builder.activity
+            let new = PaddlingActivity(
+                cycles: Array(activity.cycles[state.handed.cycles...]),
+                steps: Array(activity.steps[state.handed.steps...]))
+            state.handed = (activity.cycles.count, activity.steps.count)
+            return new
         }
     }
 }

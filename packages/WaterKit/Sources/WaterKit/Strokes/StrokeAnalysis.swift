@@ -43,14 +43,19 @@ public struct StrokeAnalysis: Sendable, Hashable {
     /// Strokes found in a recording, on the session clock: detect once and keep this (not
     /// the motion stream) to re-analyze after a trim.
     public struct Detection: Sendable, Hashable {
-        /// Every counted wrist cycle.
+        /// Every counted wrist cycle: those `StrokeGate` let through.
         public var cycles: [StrokeDetector.Cycle]
         /// Every counted stroke: two per kayak cycle, none inside a manual pause.
         public var strokes: [Stroke]
+        /// The evidence for moving time (`SessionEngine`), on the session clock.
+        public var activity: PaddlingActivity
 
-        public init(cycles: [StrokeDetector.Cycle], strokes: [Stroke]) {
+        public init(
+            cycles: [StrokeDetector.Cycle], strokes: [Stroke], activity: PaddlingActivity = PaddlingActivity()
+        ) {
             self.cycles = cycles
             self.strokes = strokes
+            self.activity = activity
         }
     }
 
@@ -71,21 +76,23 @@ public struct StrokeAnalysis: Sendable, Hashable {
         sport: Sport, events: [SessionEvent], config: StrokeDetector.Config,
         toSessionTime: (Double) -> Double, read: ((MotionSample) -> Void) throws -> Void
     ) rethrows -> (detection: Detection, hasMotion: Bool) {
-        var detector = StrokeDetector(sport: sport, config: config, recordsCycles: true)
+        var builder = PaddlingActivity.Builder(sport: sport, config: config)
         let pauses = events.filter { $0.type == .pause || $0.type == .resume }
         var next = pauses.startIndex
         var last: MotionSample?
         try read { sample in
             while next < pauses.endIndex, pauses[next].t <= sample.t {
-                detector.ingest(pauses[next])
+                builder.ingest(pauses[next])
                 next += 1
             }
-            detector.ingest(sample)
+            builder.ingest(sample)
             last = sample
         }
-        if let last { detector.ingest(closingSample(after: last, binInterval: config.binInterval)) }
-        for event in pauses[next...] { detector.ingest(event) }
-        let cycles = detector.cycles
+        // Close the last bin, so a cycle that ended in it is not lost.
+        if let last { builder.finish(after: last) }
+        for event in pauses[next...] { builder.ingest(event) }
+        let detector = builder.detector
+        let cycles = builder.cyclesWithSides
         let strokes = expand(cycles, strokesPerCycle: detector.strokesPerCycle) { detector.isPaused(at: $0) }
         let detection = Detection(
             cycles: cycles.map { cycle in
@@ -93,7 +100,8 @@ public struct StrokeAnalysis: Sendable, Hashable {
                 cycle.t = toSessionTime(cycle.t)
                 return cycle
             },
-            strokes: strokes.map { Stroke(t: toSessionTime($0.t), side: $0.side) })
+            strokes: strokes.map { Stroke(t: toSessionTime($0.t), side: $0.side) },
+            activity: builder.activity.mapTimes { (toSessionTime($0), toSessionTime($1)) })
         return (detection, last != nil)
     }
 

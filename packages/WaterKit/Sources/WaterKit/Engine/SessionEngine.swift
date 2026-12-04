@@ -180,9 +180,19 @@ public struct SessionEngine: LiveAnalyzer {
         var noSpeedTime: Double
         var best2s: WindowBest?
         var best10s: WindowBest?
-        var heartRateSum: Double
-        var heartRateCount: Int
-        var heartRateMax: Double?
+    }
+
+    /// One accounted interval between fixes, kept for a short while so a resume on a stroke
+    /// rhythm can be dated back to where the rhythm began.
+    private struct Step {
+        var start: Double
+        var end: Double
+        var dt: Double
+        var distance: Double
+        /// As `MovementInterval.underWay`: nil without a trusted speed at either end.
+        var underWay: Bool?
+        /// False for a bridged GPS gap (`Interval.observed`).
+        var observed: Bool
     }
 
     /// Opt-in for post-session analysis. Live sessions only need the aggregate totals.
@@ -221,9 +231,12 @@ public struct SessionEngine: LiveAnalyzer {
     private var best10s: WindowBest?
     private var latestTime = 0.0
     private var heartRate: HRSample?
-    private var heartRateSum = 0.0
-    private var heartRateCount = 0
-    private var heartRateMax: Double?
+    /// Valid readings in time order, for the average and max over moving time.
+    private var heartRates: [HRSample] = []
+    /// Readings before this index are older than `heartRateSettleTime`: no pause can be dated
+    /// back over them any more, so they are summed once.
+    private var settledHeartRates = 0
+    private var settledHeartRate = (sum: 0.0, count: 0, max: nil as Double?)
     private var laps: [Lap] = []
     private var lapStart = LapStart(since: 0, movingTime: 0, distance: 0, autoLapOrigin: 0)
     private var autoLapsSinceManual = 0
@@ -238,6 +251,8 @@ public struct SessionEngine: LiveAnalyzer {
     private var sailingTracker: SailingTracker?
     /// Transport: the last fix slower than the profile's `stoppedBelow` (or the first fix).
     private var transportCheckpoint: Checkpoint?
+    /// The stop, when it came during an auto-pause or leg: a reading at it is in that pause.
+    private var stoppedWhileAutoPaused: Double?
     /// Transport: the first and latest fix of the current run above the speed limit.
     private var transportRunStart: Double?
     private var transportRunLast: Double?
@@ -249,13 +264,40 @@ public struct SessionEngine: LiveAnalyzer {
     private var awaitingResumeFix = false
     /// Set while in a vehicle: where the leg was dated back to.
     private var transportSince: Double?
+    /// Whether the leg going on is a portage (walking) rather than a vehicle.
+    private var legIsPortage = false
     private var closedTransportIntervals: [ClosedRange<Double>] = []
+    private var closedPortageIntervals: [ClosedRange<Double>] = []
+    /// Replay-only: intervals cut out by a trim.
+    private var removedIntervals: [ClosedRange<Double>] = []
 
-    /// Vehicle legs left out of the session, in seconds since the session start (docs/metrics.md
-    /// "Transport"). An open leg ends at the latest sample.
+    // Motion evidence (docs/metrics.md "Moving time and auto-pause", "Portage").
+    private var pendingCycles: [PaddlingActivity.Cycle] = []
+    private var nextCycle = 0
+    private var pendingSteps: [PaddlingActivity.Step] = []
+    private var nextStep = 0
+    private var rhythm: StrokeRhythm?
+    private var walking: WalkingRhythm?
+    /// Recently accounted intervals (moving or auto-paused), oldest first.
+    private var recentSteps: [Step] = []
+    /// While auto-paused: where the pause was dated back to, or where a leg ended.
+    private var autoPausedSince: Double?
+    /// While moving on a stroke rhythm below the pause speed: the slow fixes since its last
+    /// stroke, and that stroke.
+    private var slowDuringRhythm: [Mark] = []
+    private var lastRhythmCycle: Double?
+
+    /// Vehicle legs and portages left out of the session, in seconds since the session start
+    /// (docs/metrics.md "Transport", "Portage"). An open leg ends at the latest sample.
     public var transportIntervals: [ClosedRange<Double>] {
         guard let transportSince else { return closedTransportIntervals }
         return closedTransportIntervals + [transportSince...max(transportSince, latestTime)]
+    }
+
+    /// The portages among `transportIntervals`.
+    public var portageIntervals: [ClosedRange<Double>] {
+        guard let transportSince, legIsPortage else { return closedPortageIntervals }
+        return closedPortageIntervals + [transportSince...max(transportSince, latestTime)]
     }
 
     /// The user's pause, resume and stop events so far, for `autoPausedIntervals`.
@@ -269,7 +311,7 @@ public struct SessionEngine: LiveAnalyzer {
     public var autoPausedIntervals: [ClosedRange<Double>] {
         let events = (userPauseEvents + generatedEvents).sorted { $0.t < $1.t }
         return SessionReplay.autoPausedIntervals(
-            events: events, transport: transportIntervals, removed: [], end: .infinity)
+            events: events, transport: transportIntervals, removed: removedIntervals, end: .infinity)
     }
 
     public init(profile: SportProfile, filter: GPSFilter.Config = GPSFilter.Config()) {
@@ -277,6 +319,10 @@ public struct SessionEngine: LiveAnalyzer {
         self.filter = GPSFilter(config: filter)
         if profile.tracksSpeedCategories { categoryTracker = SpeedCategoryTracker() }
         if profile.tracksSailing { sailingTracker = SailingTracker() }
+        if let rules = profile.activity {
+            rhythm = StrokeRhythm(rules: rules)
+            walking = WalkingRhythm(rules: rules)
+        }
     }
 
     init(profile: SportProfile, recordsMovement: Bool) {
@@ -300,10 +346,17 @@ public struct SessionEngine: LiveAnalyzer {
             autoLapOrigin: distance)
         autoLapsSinceManual = 0
         retainedSpanStart = interval.upperBound
+        removedIntervals.append(interval)
         if let since = transportSince {
             closedTransportIntervals.append(since...max(since, interval.lowerBound))
+            if legIsPortage { closedPortageIntervals.append(since...max(since, interval.lowerBound)) }
         }
         transportSince = nil
+        legIsPortage = false
+        rhythm?.reset()
+        walking?.reset()
+        recentSteps.removeAll(keepingCapacity: true)
+        autoPausedSince = nil
         transportRunStart = nil
         transportCheckpoint = nil
         transportHistory.removeAll(keepingCapacity: true)
@@ -322,6 +375,7 @@ public struct SessionEngine: LiveAnalyzer {
         mode = .moving
         slow = nil
         fast = nil
+        slowDuringRhythm.removeAll()
         heartRate = nil
     }
 
@@ -335,7 +389,51 @@ public struct SessionEngine: LiveAnalyzer {
         case .event(let event): ingestEvent(event)
         case .motion, .heading: break
         }
+        settleHeartRates()
     }
+
+    /// Motion evidence for moving time (docs/metrics.md "Moving time and auto-pause"), in
+    /// `knownAt` order on the session clock; it may run ahead of the fixes. Each item is used
+    /// at the first fix at least `PaddlingActivity.Rules.evidenceDelay` after its `knownAt`,
+    /// so the replay, given the whole recording's evidence at once, decides as live did.
+    /// Ignored without `SportProfile.activity`.
+    public mutating func ingest(activity: PaddlingActivity) {
+        guard profile.activity != nil else { return }
+        Self.merge(activity.cycles, into: &pendingCycles, from: &nextCycle)
+        Self.merge(activity.steps, into: &pendingSteps, from: &nextStep)
+    }
+
+    private static func merge<Item: KnownAt>(_ items: [Item], into pending: inout [Item], from next: inout Int) {
+        guard !items.isEmpty else { return }
+        if next > 1_024, next * 2 > pending.count {
+            pending.removeFirst(next)
+            next = 0
+        }
+        let sorted = pending.last.map { last in items.allSatisfy { $0.knownAt >= last.knownAt } } ?? true
+        pending += items
+        if !sorted || !zip(items, items.dropFirst()).allSatisfy({ $0.knownAt <= $1.knownAt }) {
+            pending[next...].sort { $0.knownAt < $1.knownAt }
+        }
+    }
+
+    /// Hands the evidence known by `t` (less the delay) to the rhythm and walking trackers.
+    private mutating func applyEvidence(at t: Double) {
+        guard let rules = profile.activity else { return }
+        let known = t - rules.evidenceDelay
+        // After a cut, evidence from before it is not part of this span.
+        let spanStart = retainedSpanStart ?? -.infinity
+        while nextCycle < pendingCycles.count, pendingCycles[nextCycle].knownAt <= known {
+            if pendingCycles[nextCycle].t >= spanStart { rhythm?.add(pendingCycles[nextCycle]) }
+            nextCycle += 1
+        }
+        while nextStep < pendingSteps.count, pendingSteps[nextStep].knownAt <= known {
+            if pendingSteps[nextStep].t >= spanStart { walking?.add(pendingSteps[nextStep]) }
+            nextStep += 1
+        }
+    }
+
+    /// Where the steady stroke rhythm going on at `t` began, or nil without one.
+    private func rhythmSince(at t: Double) -> Double? { rhythm?.steadySince(at: t) }
 
     /// Moves the session clock forward without a sample, so time-based values (elapsed
     /// time, blanking a stale current speed) stay current while the sensors are quiet.
@@ -345,7 +443,8 @@ public struct SessionEngine: LiveAnalyzer {
     }
 
     public var snapshot: LiveMetrics {
-        LiveMetrics(
+        let heartRates = heartRateOverMovingTime
+        return LiveMetrics(
             elapsed: latestTime, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
             noSpeedTime: noSpeedTime,
             speed: currentSpeed, averageSpeed: movingTime > 0 ? distance / movingTime : nil,
@@ -353,8 +452,7 @@ public struct SessionEngine: LiveAnalyzer {
             maxSpeed2sRange: best2s?.range, maxSpeed10sRange: best10s?.range, course: course,
             latitude: lastAccepted?.latitude, longitude: lastAccepted?.longitude,
             heartRate: heartRate?.bpm, heartRateTime: heartRate?.t,
-            heartRateAverage: heartRateCount > 0 ? heartRateSum / Double(heartRateCount) : nil,
-            heartRateMax: heartRateMax,
+            heartRateAverage: heartRates.average, heartRateMax: heartRates.max,
             pauseState: pauseState, laps: laps, currentLap: lap(endingAt: latestTime, isAuto: false),
             acceptedFixes: acceptedFixes, rejectedFixes: rejectedFixes, isFinished: finished,
             speedCategories: speedCategories, sailing: sailing)
@@ -392,6 +490,9 @@ public struct SessionEngine: LiveAnalyzer {
     // MARK: - GPS
 
     private mutating func ingestFix(_ fix: GPSFix) {
+        // Motion evidence is applied at every fix, as it arrives, so live and replay
+        // decide alike (`ingest(activity:)`).
+        applyEvidence(at: fix.t)
         // A fix from before the session started (a cached fix, delivered as recording
         // begins) is not part of the session: it would add time, distance and speed from
         // before the start.
@@ -455,7 +556,9 @@ public struct SessionEngine: LiveAnalyzer {
         intervalBroken = false
         account(step, speed: speed, at: fix.t, intervalStart: intervalStart)
         updateSpeeds(fix, speed: speed, isAnchor: accepted.isAnchor, userPaused: userPaused)
+        recordCheckpoint(fix, speed: speed)
         if checkTransport(fix, speed: speed, isAnchor: accepted.isAnchor) { return }
+        if checkPortage(fix, speed: speed) { return }
         if accepted.isAnchor || mode == .manuallyPaused { sailingTracker?.breakRun() }
         if mode != .manuallyPaused {
             sailingTracker?.ingest(t: fix.t, speed: speed, course: fix.course, courseAccuracy: fix.courseAccuracy)
@@ -551,6 +654,7 @@ public struct SessionEngine: LiveAnalyzer {
             // Hold timers must not be satisfied by time nobody observed.
             slow = nil
             fast = nil
+            slowDuringRhythm.removeAll()
         }
         switch mode {
         case .manuallyPaused:
@@ -565,19 +669,36 @@ public struct SessionEngine: LiveAnalyzer {
                 allocateAcrossLaps(movement)
                 // Bridged gaps are left out here: paddling splits and planing need observed steps.
                 if interval.observed { movementIntervals?.append(movement) }
+                rememberStep(
+                    Step(
+                        start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay,
+                        observed: interval.observed))
             }
             guard config.enabled else { return }
             // A fix without a trusted speed breaks the hold, as a gap does.
             guard let speed else {
                 slow = nil
+                slowDuringRhythm.removeAll()
                 return
             }
             if speed < config.pauseBelow {
+                let here = Mark(
+                    since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
+                    noSpeedTime: noSpeedTime)
+                // A steady stroke rhythm is paddling, whatever the speed over ground
+                // (upstream, holding station, surfing a standing wave). Its slow fixes are
+                // kept, so once it stops the pause dates back to the first slow fix after
+                // its last stroke, not to when the rhythm timed out.
+                if rhythmSince(at: t) != nil {
+                    lastRhythmCycle = rhythm?.lastCycleTime
+                    slow = nil
+                    slowDuringRhythm.removeAll { $0.since < lastRhythmCycle ?? -.infinity }
+                    slowDuringRhythm.append(here)
+                    return
+                }
                 let mark =
-                    slow
-                    ?? Mark(
-                        since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
-                        noSpeedTime: noSpeedTime)
+                    slow ?? slowDuringRhythm.first { $0.since >= lastRhythmCycle ?? -.infinity } ?? here
+                slowDuringRhythm.removeAll()
                 slow = mark
                 if t - mark.since >= config.pauseAfter {
                     // Date the pause back to when the boat slowed down, but not past the
@@ -593,14 +714,27 @@ public struct SessionEngine: LiveAnalyzer {
                     underWayTime = mark.underWayTime
                     noSpeedTime = mark.noSpeedTime
                     rollBackMovement(to: mark.since)
+                    restateCheckpoints(pausedFrom: mark)
                     mode = .autoPaused
+                    autoPausedSince = mark.since
                     slow = nil
                     generatedEvents.append(SessionEvent(t: mark.since, type: .pause, data: ["auto": true]))
                 }
             } else {
                 slow = nil
+                slowDuringRhythm.removeAll()
             }
         case .autoPaused:
+            if dt > 0 {
+                rememberStep(
+                    Step(
+                        start: intervalStart, end: t, dt: dt, distance: step, underWay: underWay,
+                        observed: interval.observed))
+            }
+            if let rhythmStart = rhythmSince(at: t) {
+                resumeOnRhythm(from: rhythmStart, at: t)
+                return
+            }
             guard let speed, speed >= config.resumeAbove else {
                 fast = nil
                 return
@@ -629,12 +763,69 @@ public struct SessionEngine: LiveAnalyzer {
                 underWayTime += mark.underWayTime
                 noSpeedTime += mark.noSpeedTime
                 for interval in pendingResumeIntervals { allocateAcrossLaps(interval) }
+                creditCheckpoints(pendingResumeIntervals)
                 movementIntervals?.append(contentsOf: pendingResumeIntervals)
                 mode = .moving
                 fast = nil
+                autoPausedSince = nil
                 generatedEvents.append(SessionEvent(t: mark.since, type: .resume, data: ["auto": true]))
             }
         }
+    }
+
+    private mutating func rememberStep(_ step: Step) {
+        guard profile.activity != nil else { return }
+        recentSteps.append(step)
+        let keep = step.end - 2 * (profile.activity?.rhythmLookback ?? 0) - 60
+        if let first = recentSteps.firstIndex(where: { $0.end >= keep }), first > 0 { recentSteps.removeFirst(first) }
+    }
+
+    /// Resumes on a steady stroke rhythm that began at `rhythmStart`: dated back to the start
+    /// of the interval it began in (not before the pause, the current lap, or an earlier run
+    /// of fast fixes), adding the time and distance since. A GPS gap's time is unknown
+    /// (docs/metrics.md "GPS cleaning"), so a resume is never dated into or across one: with
+    /// a gap since the rhythm began, it resumes at the first fix after the last gap, as a
+    /// speed resume does.
+    private mutating func resumeOnRhythm(from rhythmStart: Double, at t: Double) {
+        let floor = max(autoPausedSince ?? -.infinity, lapStart.since)
+        var since = max(rhythmStart, floor)
+        // Back to the start of the observed interval the rhythm began in.
+        if let containing = recentSteps.first(where: { $0.end > since }), containing.observed,
+            containing.start <= since, containing.start >= floor
+        {
+            since = containing.start
+        }
+        if let fast, fast.since < since, fast.since >= floor { since = fast.since }
+        // Never into or across a GPS gap: after the last one since then, start at the first
+        // fix after it. A bridged gap is an unobserved step; an unbridged one leaves no step,
+        // so the next step starts after the previous one ended (or none reaches this fix).
+        let from = since
+        var reached = from
+        for step in recentSteps where step.end > from {
+            if step.start > reached { since = step.start }
+            if !step.observed { since = step.end }
+            reached = step.end
+        }
+        if reached < t { since = t }
+        var credited: [MovementInterval] = []
+        for step in recentSteps where step.start >= since {
+            movingTime += step.dt
+            distance += step.distance
+            if step.underWay == true { underWayTime += step.dt } else if step.underWay == nil { noSpeedTime += step.dt }
+            let interval = MovementInterval(
+                elapsedRange: step.start...step.end, distance: step.distance, underWay: step.underWay)
+            allocateAcrossLaps(interval)
+            // Bridged gaps are left out here, as when moving.
+            if step.observed { movementIntervals?.append(interval) }
+            credited.append(interval)
+        }
+        creditCheckpoints(credited)
+        mode = .moving
+        fast = nil
+        slow = nil
+        slowDuringRhythm.removeAll()
+        autoPausedSince = nil
+        generatedEvents.append(SessionEvent(t: since, type: .resume, data: ["auto": true]))
     }
 
     /// Updates the current speed and the max-speed windows with an accepted fix and its
@@ -691,27 +882,77 @@ public struct SessionEngine: LiveAnalyzer {
     private var checkpointNow: Checkpoint {
         Checkpoint(
             since: lastAccepted?.t ?? latestTime, movingTime: movingTime, distance: distance,
-            underWayTime: underWayTime, noSpeedTime: noSpeedTime, best2s: best2s, best10s: best10s,
-            heartRateSum: heartRateSum,
-            heartRateCount: heartRateCount, heartRateMax: heartRateMax)
+            underWayTime: underWayTime, noSpeedTime: noSpeedTime, best2s: best2s, best10s: best10s)
     }
+
+    /// Keeps the checkpoints a vehicle leg or portage rolls back to, after a fix has been
+    /// accounted.
+    private mutating func recordCheckpoint(_ fix: GPSFix, speed: Double?) {
+        let portage = profile.activity?.detectsPortage == true
+        guard profile.transport != nil || portage else { return }
+        // An anchor does not move the checkpoint: a vehicle leg can run through a GPS gap
+        // (a tunnel), and the rollback must still reach the stop before it.
+        let now = checkpointNow
+        let stoppedBelow = profile.transport?.stoppedBelow ?? Transport.Config().stoppedBelow
+        if transportCheckpoint == nil || (speed.map { $0 < stoppedBelow } ?? false) {
+            transportCheckpoint = now
+        }
+        transportHistory.append(now)
+        let span = profile.transport.map { $0.lookback + $0.after + $0.maxGap } ?? 0
+        let keep = fix.t - max(span, portage ? Self.portageHistory : 0)
+        if let firstKept = transportHistory.firstIndex(where: { $0.since >= keep }), firstKept > 0 {
+            transportHistory.removeFirst(firstKept)
+        }
+        transportResumeFixes.removeAll { $0 < keep }
+    }
+
+    /// A pause dated back to `mark` took away what came after it, which checkpoints taken
+    /// since then (before the pause was confirmed) still count: a leg rolled back to one
+    /// would restore it.
+    private mutating func restateCheckpoints(pausedFrom mark: Mark) {
+        func restate(_ checkpoint: inout Checkpoint) {
+            guard checkpoint.since >= mark.since else { return }
+            checkpoint.movingTime = mark.movingTime
+            checkpoint.distance = mark.distance
+            checkpoint.underWayTime = mark.underWayTime
+            checkpoint.noSpeedTime = mark.noSpeedTime
+        }
+        for index in transportHistory.indices { restate(&transportHistory[index]) }
+        if var checkpoint = transportCheckpoint {
+            restate(&checkpoint)
+            transportCheckpoint = checkpoint
+        }
+    }
+
+    /// A resume dated back credits the intervals since, which checkpoints taken in the
+    /// pause (with its totals) leave out: a leg rolled back to one would lose them.
+    private mutating func creditCheckpoints(_ intervals: [MovementInterval]) {
+        guard !intervals.isEmpty else { return }
+        func credit(_ checkpoint: inout Checkpoint) {
+            for interval in intervals where interval.elapsedRange.upperBound <= checkpoint.since {
+                checkpoint.movingTime += interval.duration
+                checkpoint.distance += interval.distance
+                if interval.underWay == true {
+                    checkpoint.underWayTime += interval.duration
+                } else if interval.underWay == nil {
+                    checkpoint.noSpeedTime += interval.duration
+                }
+            }
+        }
+        for index in transportHistory.indices { credit(&transportHistory[index]) }
+        if var checkpoint = transportCheckpoint {
+            credit(&checkpoint)
+            transportCheckpoint = checkpoint
+        }
+    }
+
+    /// How far back a portage can be dated, s: well past the strikes needed to confirm one.
+    static let portageHistory = 75.0
 
     /// Watches for a vehicle leg after a fix has been accounted. Returns true when this fix
     /// confirmed one, which rolls the session back to the last slow fix.
     private mutating func checkTransport(_ fix: GPSFix, speed: Double?, isAnchor: Bool) -> Bool {
         guard let config = profile.transport else { return false }
-        // An anchor does not move the checkpoint: a vehicle leg can run through a GPS gap
-        // (a tunnel), and the rollback must still reach the stop before it.
-        let now = checkpointNow
-        if transportCheckpoint == nil || (speed.map { $0 < config.stoppedBelow } ?? false) {
-            transportCheckpoint = now
-        }
-        transportHistory.append(now)
-        let keep = fix.t - (config.lookback + config.after + config.maxGap)
-        if let firstKept = transportHistory.firstIndex(where: { $0.since >= keep }), firstKept > 0 {
-            transportHistory.removeFirst(firstKept)
-        }
-        transportResumeFixes.removeAll { $0 < keep }
         guard let speed, speed > config.above else {
             transportRunStart = nil
             return false
@@ -722,26 +963,39 @@ public struct SessionEngine: LiveAnalyzer {
         transportRunStart = runStart
         transportRunLast = fix.t
         guard fix.t - runStart >= config.after else { return false }
-        startTransport(runStart: runStart, lookback: config.lookback)
-        return true
-    }
-
-    /// Rolls back to the last slow fix, or to `lookback` before the hold when that fix is
-    /// older (and never past the start of the current lap, so closed laps keep their
-    /// totals), and pauses until the vehicle stops.
-    private mutating func startTransport(runStart: Double, lookback: Double) {
-        var checkpoint =
-            transportCheckpoint
-            ?? Checkpoint(
-                since: lapStart.since, movingTime: lapStart.movingTime, distance: lapStart.distance,
-                underWayTime: lapStart.underWayTime, noSpeedTime: lapStart.noSpeedTime, best2s: nil, best10s: nil,
-                heartRateSum: 0, heartRateCount: 0,
-                heartRateMax: nil)
-        if checkpoint.since < runStart - lookback,
-            let bounded = transportHistory.first(where: { $0.since >= runStart - lookback })
+        var checkpoint = transportCheckpoint ?? lapStartCheckpoint
+        if checkpoint.since < runStart - config.lookback,
+            let bounded = transportHistory.first(where: { $0.since >= runStart - config.lookback })
         {
             checkpoint = bounded
         }
+        startLeg(from: checkpoint, portage: false)
+        return true
+    }
+
+    private var lapStartCheckpoint: Checkpoint {
+        Checkpoint(
+            since: lapStart.since, movingTime: lapStart.movingTime, distance: lapStart.distance,
+            underWayTime: lapStart.underWayTime, noSpeedTime: lapStart.noSpeedTime, best2s: nil, best10s: nil)
+    }
+
+    /// Watches for a portage (docs/metrics.md "Portage"): walking, from regular foot strikes,
+    /// at a walking speed. Returns true when this fix confirmed one, which rolls the session
+    /// back to the fix before the first strike, as for a vehicle leg.
+    private mutating func checkPortage(_ fix: GPSFix, speed: Double?) -> Bool {
+        guard let rules = profile.activity, rules.detectsPortage, mode != .manuallyPaused,
+            let walkStart = walking?.walkingSince(at: fix.t), let speed, rules.walkingSpeed.contains(speed)
+        else { return false }
+        let checkpoint =
+            transportHistory.last(where: { $0.since <= walkStart }) ?? transportHistory.first ?? lapStartCheckpoint
+        startLeg(from: checkpoint, portage: true)
+        return true
+    }
+
+    /// Rolls back to `checkpoint` (never past the start of the current lap, so closed laps
+    /// keep their totals), and pauses until the vehicle stops or the walk ends.
+    private mutating func startLeg(from checkpoint: Checkpoint, portage: Bool) {
+        let data: [String: JSONValue] = portage ? ["auto": true, "portage": true] : ["auto": true, "transport": true]
         transportHistory.removeAll(keepingCapacity: true)
         let since = max(checkpoint.since, lapStart.since)
         let target =
@@ -764,54 +1018,65 @@ public struct SessionEngine: LiveAnalyzer {
             {
                 generatedEvents.removeLast()
             } else {
-                generatedEvents.append(
-                    SessionEvent(t: since, type: .pause, data: ["auto": true, "transport": true]))
+                generatedEvents.append(SessionEvent(t: since, type: .pause, data: data))
             }
         }
         // A manual resume inside the rolled-back leg would reopen it for everything that
         // reads pause and resume events (heart-rate zones, strokes): pause again at the
         // fix after it, where the engine's own accounting restarted.
         for resumed in transportResumeFixes where resumed > since {
-            generatedEvents.append(SessionEvent(t: resumed, type: .pause, data: ["auto": true, "transport": true]))
+            generatedEvents.append(SessionEvent(t: resumed, type: .pause, data: data))
         }
         transportResumeFixes.removeAll(keepingCapacity: true)
         if mode == .moving { mode = .autoPaused }
         slow = nil
         fast = nil
-        // Max speeds and heart rate leave out the whole leg, including the part before
-        // the speed limit was crossed.
+        slowDuringRhythm.removeAll()
+        // Max speeds leave out the whole leg, including the part before the speed limit
+        // was crossed (heart rate leaves the leg out through `autoPausedIntervals`).
         best2s = checkpoint.best2s
         best10s = checkpoint.best10s
-        heartRateSum = checkpoint.heartRateSum
-        heartRateCount = checkpoint.heartRateCount
-        heartRateMax = checkpoint.heartRateMax
         transportSince = since
+        legIsPortage = portage
         transportRunStart = nil
+        autoPausedSince = since
+        recentSteps.removeAll(keepingCapacity: true)
     }
 
-    /// A fix while in a vehicle (its speed already the trusted one): nothing counts until
-    /// one is slower than `stoppedBelow`.
+    /// A fix while in a vehicle or on a portage (its speed already the trusted one): nothing counts until one is slower than
+    /// `stoppedBelow`, or the walk has ended.
     private mutating func continueTransport(_ fix: GPSFix) {
-        guard let since = transportSince, let config = profile.transport else { return }
+        guard let since = transportSince else { return }
         let speed = fix.speed
-        guard let speed, speed < config.stoppedBelow else {
+        let ended =
+            legIsPortage
+            ? walking?.walkingSince(at: fix.t) == nil
+            : speed.map { $0 < (profile.transport?.stoppedBelow ?? Transport.Config().stoppedBelow) } ?? false
+        guard ended else {
             // Shown as the current speed, but never part of a max-speed window.
             if speed != nil { appendRecent(fix) }
             return
         }
         closedTransportIntervals.append(since...fix.t)
+        if legIsPortage { closedPortageIntervals.append(since...fix.t) }
+        let data: [String: JSONValue] =
+            legIsPortage ? ["auto": true, "portage": true] : ["auto": true, "transport": true]
         transportSince = nil
-        // Windows restart here, so none spans the vehicle leg. While manually paused they
+        legIsPortage = false
+        // Windows restart here, so none spans the leg. While manually paused they
         // restart at the first fix after the resume instead.
         recent = [fix]
         breakRun()
         if mode != .manuallyPaused { run = [fix] }
         if mode == .autoPaused, !profile.autoPause.enabled {
             mode = .moving
-            generatedEvents.append(SessionEvent(t: fix.t, type: .resume, data: ["auto": true, "transport": true]))
+            generatedEvents.append(SessionEvent(t: fix.t, type: .resume, data: data))
         }
         slow = nil
         fast = nil
+        slowDuringRhythm.removeAll()
+        autoPausedSince = fix.t
+        recentSteps.removeAll(keepingCapacity: true)
         transportCheckpoint = checkpointNow
     }
 
@@ -824,14 +1089,86 @@ public struct SessionEngine: LiveAnalyzer {
 
     // MARK: - Heart rate
 
+    /// A reading this old cannot be reclassified: no pause, resume or leg is dated back
+    /// this far, s.
+    static let heartRateSettleTime = 300.0
+
     private mutating func ingestHeartRate(_ sample: HRSample) {
         guard sample.bpm.isFinite, sample.bpm > 0 else { return }
         heartRate = sample
-        // Readings in a vehicle are not part of the workout's average or max.
-        guard transportSince == nil else { return }
-        heartRateSum += sample.bpm
-        heartRateCount += 1
-        heartRateMax = max(heartRateMax ?? sample.bpm, sample.bpm)
+        // Average and max are over moving time (docs/metrics.md "Heart rate"), which pauses
+        // and legs dated back can still change, so readings are kept and classified when
+        // read, until they settle.
+        if let last = heartRates.last, sample.t < last.t {
+            let index = heartRates.firstIndex { $0.t > sample.t } ?? heartRates.endIndex
+            if index < settledHeartRates {
+                if !Self.contains(movingTimeGaps, sample.t) { add(sample.bpm, to: &settledHeartRate) }
+                return
+            }
+            heartRates.insert(sample, at: index)
+        } else {
+            heartRates.append(sample)
+        }
+    }
+
+    private mutating func settleHeartRates() {
+        let before = latestTime - Self.heartRateSettleTime
+        guard settledHeartRates < heartRates.count, heartRates[settledHeartRates].t < before else { return }
+        let gaps = movingTimeGaps
+        while settledHeartRates < heartRates.count, heartRates[settledHeartRates].t < before {
+            let reading = heartRates[settledHeartRates]
+            if !Self.contains(gaps, reading.t) { add(reading.bpm, to: &settledHeartRate) }
+            settledHeartRates += 1
+        }
+        if settledHeartRates > 4_096 {
+            heartRates.removeFirst(settledHeartRates)
+            settledHeartRates = 0
+        }
+    }
+
+    private func add(_ bpm: Double, to total: inout (sum: Double, count: Int, max: Double?)) {
+        total.sum += bpm
+        total.count += 1
+        total.max = Swift.max(total.max ?? bpm, bpm)
+    }
+
+    /// Average and max heart rate over moving time.
+    private var heartRateOverMovingTime: (average: Double?, max: Double?) {
+        var total = settledHeartRate
+        if settledHeartRates < heartRates.count {
+            let gaps = movingTimeGaps
+            for reading in heartRates[settledHeartRates...] where !Self.contains(gaps, reading.t) {
+                add(reading.bpm, to: &total)
+            }
+        }
+        return (total.count > 0 ? total.sum / Double(total.count) : nil, total.max)
+    }
+
+    /// Manual pauses, auto-pauses and legs so far, in time order (may overlap).
+    private var movingTimeGaps: [ClosedRange<Double>] {
+        var manual: [ClosedRange<Double>] = []
+        var pausedSince: Double?
+        for event in userPauseEvents {
+            switch event.type {
+            case .pause: if pausedSince == nil { pausedSince = event.t }
+            case .resume:
+                if let since = pausedSince { manual.append(since...max(since, event.t)) }
+                pausedSince = nil
+            case .stop:
+                // A pause the stop ends takes in a reading at the stop itself.
+                if let since = pausedSince { manual.append(since...Double.infinity) }
+                pausedSince = nil
+            default: break
+            }
+        }
+        if let since = pausedSince { manual.append(since...Double.infinity) }
+        let auto = autoPausedIntervals.map { $0.upperBound == stoppedWhileAutoPaused ? $0.lowerBound...Double.infinity : $0 }
+        return (manual + auto).sorted { $0.lowerBound < $1.lowerBound }
+    }
+
+    /// Whether `t` is in one of `gaps`: from its start, not at its end.
+    private static func contains(_ gaps: [ClosedRange<Double>], _ t: Double) -> Bool {
+        gaps.contains { $0.lowerBound <= t && t < $0.upperBound }
     }
 
     // MARK: - Events
@@ -847,6 +1184,9 @@ public struct SessionEngine: LiveAnalyzer {
             mode = .manuallyPaused
             slow = nil
             fast = nil
+            slowDuringRhythm.removeAll()
+            autoPausedSince = nil
+            recentSteps.removeAll(keepingCapacity: true)
         case .resume:
             sailingTracker?.breakRun()
             // At a cut boundary there is no pre-pause fix to disconnect in this span.
@@ -856,7 +1196,9 @@ public struct SessionEngine: LiveAnalyzer {
                 // say what the engine counts. A vehicle still going is confirmed again from
                 // the next fix, which starts a new interval and a new checkpoint.
                 closedTransportIntervals.append(since...max(since, event.t))
+                if legIsPortage { closedPortageIntervals.append(since...max(since, event.t)) }
                 transportSince = nil
+                legIsPortage = false
                 transportRunStart = nil
                 transportCheckpoint = nil
                 recent.removeAll(keepingCapacity: true)
@@ -864,13 +1206,17 @@ public struct SessionEngine: LiveAnalyzer {
                 if event.t != retainedSpanStart { intervalBroken = true }
             }
             if mode != .moving { mode = .moving }
-            if profile.transport != nil { awaitingResumeFix = true }
+            autoPausedSince = nil
+            recentSteps.removeAll(keepingCapacity: true)
+            if profile.transport != nil || profile.activity?.detectsPortage == true { awaitingResumeFix = true }
             slow = nil
             fast = nil
+            slowDuringRhythm.removeAll()
         case .lap:
             closeLap(at: event.t, isAuto: false)
         case .stop:
             sailingTracker?.finish(at: event.t)
+            if mode == .autoPaused || transportSince != nil { stoppedWhileAutoPaused = event.t }
             finished = true
         default:
             break

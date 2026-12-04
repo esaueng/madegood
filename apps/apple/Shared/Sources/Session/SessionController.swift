@@ -149,6 +149,11 @@ final class SessionController {
     /// when there is one.
     @discardableResult
     func markManOverboard() -> ManOverboard.MarkResult {
+        // Fixes held for the motion analysis (`FixHold`) are newer than the latest position;
+        // a press at the mark limit marks nothing and leaves them.
+        if recorder.isRecording, ManOverboard.shared.marks.count < ManOverboard.markLimit {
+            recorder.releaseHeldFixes()
+        }
         let result = ManOverboard.shared.press()
         // At the mark limit nothing was marked: ManOverboard has said so with a failure buzz.
         guard result != .full else { return result }

@@ -481,7 +481,9 @@ struct SessionTrimEditor: View {
             return Preview(draft: draft, trim: nil, presentation: analysis.original)
         }
         let trim = try SessionTrim(retaining: draft.spans)
-        let selection = try SessionSelection(session: analysis.session, trim: trim, profile: analysis.profile)
+        let selection = try SessionSelection(
+            session: analysis.session, trim: trim, profile: analysis.profile,
+            activity: analysis.strokeDetection?.activity)
         return Preview(
             draft: draft, trim: trim,
             presentation: .init(selection: selection, display: analysis.display, isTrimmed: true))

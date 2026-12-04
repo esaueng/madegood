@@ -16,8 +16,11 @@ public struct SessionReplay: Sendable {
     /// Observed moving steps for paddling analyses, excluding replay route gaps.
     let paddlingMovement: [SessionEngine.MovementInterval]
     let windsurfPlaning: WindsurfAnalysis.Planing?
-    /// Vehicle legs the engine left out (docs/metrics.md "Transport"), on the replay clock.
+    /// Vehicle legs and portages the engine left out (docs/metrics.md "Transport",
+    /// "Portage"), on the replay clock.
     public let transportIntervals: [ClosedRange<Double>]
+    /// The portages among `transportIntervals`.
+    public let portageIntervals: [ClosedRange<Double>]
     /// Auto-pauses and vehicle legs on the replay clock, merged and in time order: each
     /// auto-pause runs to the next resume, manual pause or stop, or a removed interval; one
     /// still open at the end has no upper bound (+infinity). Manual pauses are left out: stroke detection already applies them on
@@ -41,11 +44,17 @@ public struct SessionReplay: Sendable {
         return spans
     }
 
-    public init(track: Track, profile: SportProfile? = nil) {
-        self.init(track: track, profile: profile, removedIntervals: [])
+    /// `activity` is the recording's motion evidence on the track's clock (`StrokeAnalysis`
+    /// `.detect(session:).activity`); tracks do not keep motion, so without it moving time
+    /// follows GPS alone (docs/metrics.md "Moving time and auto-pause").
+    public init(track: Track, profile: SportProfile? = nil, activity: PaddlingActivity? = nil) {
+        self.init(track: track, profile: profile, removedIntervals: [], activity: activity)
     }
 
-    init(track: Track, profile: SportProfile?, removedIntervals: [ClosedRange<Double>]) {
+    init(
+        track: Track, profile: SportProfile?, removedIntervals: [ClosedRange<Double>],
+        activity: PaddlingActivity? = nil
+    ) {
         self.removedIntervals = removedIntervals
         var profile = profile ?? .recorded(for: track.sport, settings: track.analysisSettings)
         analysisSettings = .init(profile: profile)
@@ -54,6 +63,7 @@ public struct SessionReplay: Sendable {
         profile.tracksSailing = false
         var engine = SessionEngine(
             profile: profile, recordsMovement: track.sport.isPaddling || track.sport == .windsurfing)
+        if let activity { engine.ingest(activity: activity) }
         // Events the engine generated live are stored with {"auto": true}. They are left
         // out here and regenerated; fed back in, an auto-pause would act as a manual one.
         let userEvents = track.events.filter { $0.data?["auto"] != .bool(true) }
@@ -111,6 +121,7 @@ public struct SessionReplay: Sendable {
         routeSegments = segments
         self.replayGPS = replayGPS
         transportIntervals = engine.transportIntervals
+        portageIntervals = engine.portageIntervals
         autoPausedIntervals = Self.autoPausedIntervals(
             events: events, transport: engine.transportIntervals, removed: removedIntervals, end: .infinity)
         let intervals = engine.movementIntervals ?? []
@@ -185,7 +196,7 @@ public struct SessionReplay: Sendable {
     /// Version of the analysis that produced `summary` and the generated events. Bump it
     /// when a metric definition in docs/metrics.md changes, so stored tracks can be
     /// re-analyzed.
-    public static let analyzerVersion = "1.11.0"
+    public static let analyzerVersion = "1.9.0"
 
     /// The session summary stored in track v1 (`summary`, docs/metrics.md "Session
     /// summary"). Values are SI; absent values are left out.

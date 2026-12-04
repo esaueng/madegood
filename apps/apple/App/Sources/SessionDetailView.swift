@@ -157,7 +157,8 @@ struct SessionDetailView: View {
     private func load() async {
         let folder = item.entry.folder
         let result = await Task.detached(priority: .userInitiated) { () -> Analysis? in
-            guard let source = SessionLibrary.source(for: folder), let loaded = source.analyze() else { return nil }
+            guard let source = SessionLibrary.source(for: folder), let loaded = source.analyze(detectingStrokes: true)
+            else { return nil }
             let display = UserSettings.display(for: loaded.session.meta.sport)
             let original = Presentation(selection: loaded.original, display: display, isTrimmed: false)
             let current =
@@ -167,13 +168,8 @@ struct SessionDetailView: View {
                     trimUnavailable: loaded.trimUnavailable)
                 : original
             let sport = loaded.session.meta.sport
-            var detection: StrokeAnalysis.Detection?
-            var hasMotion = false
-            if sport.isPaddling {
-                detection = try? StrokeAnalysis.detect(folder: folder, session: loaded.session)
-                hasMotion = detection != nil
-                if detection == nil { detection = .init(cycles: [], strokes: []) }
-            }
+            let detection = sport.isPaddling ? loaded.strokeDetection : nil
+            let hasMotion = loaded.hasMotion
             return Analysis(
                 source: source, session: loaded.session, profile: loaded.profile, original: original,
                 current: current, trim: loaded.trim, display: display, strokeDetection: detection,
