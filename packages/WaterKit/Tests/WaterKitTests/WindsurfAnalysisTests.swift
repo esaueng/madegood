@@ -75,9 +75,10 @@ import Testing
         let trimmed = try SessionSelection(session: session, trim: trim)
         #expect(trimmed.windsurfAnalysis()?.estimatedGybeCount == course.labels.count - 1)
 
+        // A planing gybe keeps its speed: no dip is needed (windsurf review #6).
         for index in course.fixes.indices { course.fixes[index].speed = 9 }
         let noDip = try SessionSelection(session: course.session(sport: .windsurfing))
-        #expect(noDip.windsurfAnalysis()?.estimatedGybeCount == 0)
+        #expect(noDip.windsurfAnalysis()?.estimatedGybeCount == course.labels.count)
         let sailing = try SessionSelection(session: course.session())
         #expect(sailing.windsurfAnalysis() == nil)
         #expect(sailing.estimatedWind() == nil)

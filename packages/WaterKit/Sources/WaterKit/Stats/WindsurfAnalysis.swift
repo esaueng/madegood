@@ -54,24 +54,34 @@ public struct WindsurfAnalysis: Sendable, Hashable {
 
     /// Nil without a usable Doppler interval.
     public let planing: Planing?
-    /// Nil when the course evidence cannot establish an axis or finds turns around both directions.
+    /// Nil when the course evidence cannot establish an axis or finds turns around both
+    /// directions. Without a wind direction it assumes the turns at one end are gybes,
+    /// so a tack there counts too.
     public let estimatedGybeCount: Int?
 }
 
 extension SessionSelection {
-    public func windsurfAnalysis() -> WindsurfAnalysis? {
+    /// Planing and gybes. With a wind-from direction (degrees true, 0...360: the user's
+    /// or a forecast's) only turns across its downwind axis count as gybes; without one
+    /// the course evidence has to find the axis, and either end could be downwind.
+    public func windsurfAnalysis(windFromDegreesTrue wind: Double? = nil) -> WindsurfAnalysis? {
         guard track.sport == .windsurfing else { return nil }
         let runs = sailingObservationRuns()
-        let histogram = Self.courseHistogram(runs, minimumSpeed: 3)
         var count: Int?
-        if let axis = histogram.windEstimate(legAngles: 65...170),
-            histogram.legTime(axis) >= histogram.totalTime / 2
-        {
-            // Either end of the axis could be downwind. A gybe from above beam may
-            // follow the longer arc (>180°). Require the turns to favor a single end.
-            let turns = SailingManeuverDetector.detect(in: runs, windFrom: axis.fromDegrees, maximumTurnAngle: 240)
-            let towardOpposite = turns.count { $0.event.type == .gybe }
-            if towardOpposite == 0 || towardOpposite == turns.count { count = turns.count }
+        if let wind, wind.isFinite, (0...360).contains(wind) {
+            count = SailingManeuverDetector.detect(in: runs, windFrom: wind, rules: .windsurfing)
+                .count { $0.event.type == .gybe }
+        } else {
+            let histogram = Self.courseHistogram(runs, minimumSpeed: 3)
+            if let axis = histogram.windEstimate(legAngles: 65...170, supportingLegs: false),
+                histogram.legTime(axis) >= histogram.totalTime / 2
+            {
+                // Either end of the axis could be downwind. A gybe from above beam may
+                // follow the longer arc (>180°). Require the turns to favor a single end.
+                let turns = SailingManeuverDetector.detect(in: runs, windFrom: axis.fromDegrees, rules: .windsurfing)
+                let towardOpposite = turns.count { $0.event.type == .gybe }
+                if towardOpposite == 0 || towardOpposite == turns.count { count = turns.count }
+            }
         }
         return WindsurfAnalysis(planing: replay.windsurfPlaning, estimatedGybeCount: count)
     }

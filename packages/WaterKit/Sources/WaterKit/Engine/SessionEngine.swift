@@ -361,7 +361,7 @@ public struct SessionEngine: LiveAnalyzer {
         guard case .accepted(let accepted) = filter.ingest(fix) else {
             rejectedFixes += 1
             // A rejected fix can still say the course was unreliable (as post-session).
-            if !SailingManeuverDetector.reliableCourseAccuracy(fix.courseAccuracy) { sailingTracker?.breakRun() }
+            sailingTracker?.reject(speed: fix.speed, courseAccuracy: fix.courseAccuracy)
             return
         }
         acceptedFixes += 1
