@@ -99,6 +99,10 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
                     index += step
                 }
             }
+            // A bout too short to have any: the gap's own cycles.
+            if nearby.isEmpty {
+                nearby = (low...high).filter { cycles.indices.contains($0) && paddling[$0] }.map { cycles[$0] }
+            }
             return Self.longestCycle(typical: nearby.isEmpty ? nil : StrokeDetector.median(nearby))
         }
     }

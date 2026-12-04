@@ -210,8 +210,9 @@ public struct StrokeDetector: LiveAnalyzer {
     /// `cadenceChange` away from the current one is taken only when two estimates in a row
     /// agree on it.
     private var lastCadenceEstimate: Double?
-    /// The last axis window was too quiet for an axis (a rest). The autocorrelation starts
-    /// afresh when a rest begins: as the bout before it decays, a multiple of the cycle
+    /// The last axis window was too quiet for an axis, and so was the lowest band over the
+    /// longest cycle (a rest). The autocorrelation starts afresh when a rest begins, and no
+    /// cadence is read during it: as the bout before it decays, a multiple of the cycle
     /// outlives the cycle, and the next bout would start on it.
     private var resting = false
     /// The lowest band's recent pairs of bins (the cadence's steps), and their running
@@ -623,7 +624,11 @@ public struct StrokeDetector: LiveAnalyzer {
             // A lag needs a second of products before it counts.
             let step = Double(Self.cadenceBins) * config.binInterval
             let reliable = correlationCounts.lastIndex { Double($0) * step >= 1 } ?? 0
-            estimateCadence(lags: min(lags, reliable))
+            if resting {
+                lastCadenceEstimate = nil
+            } else {
+                estimateCadence(lags: min(lags, reliable))
+            }
         }
     }
 
@@ -858,10 +863,14 @@ public struct StrokeDetector: LiveAnalyzer {
 
     /// The window's principal axis in the band in use and the variance along it; nil when
     /// the window holds too little movement to define one.
-    private func principalComponent() -> (vector: [Double], variance: Double)? {
-        let rowCount = min(window.count, axisBins)
+    private func principalComponent(in band: Int? = nil, seconds: Double? = nil) -> (
+        vector: [Double], variance: Double
+    )? {
+        let bins = seconds.map { Int(($0 / config.binInterval).rounded()) } ?? axisBins
+        let rowCount = min(window.count, bins)
+        guard rowCount > 0 else { return nil }
         let count = Double(rowCount)
-        let first = band * 6
+        let first = (band ?? self.band) * 6
         var mean = [Double](repeating: 0, count: 6)
         var covariance = [[Double]](repeating: [Double](repeating: 0, count: 6), count: 6)
         let window = window
@@ -913,11 +922,18 @@ public struct StrokeDetector: LiveAnalyzer {
                 }
             }
             axis = nil
-            if !resting {
-                // A rest begins: the autocorrelation starts afresh, as after a gap, and
-                // fills with the rest while the cadence holds (noise has no peak to take).
-                // Kept, the bout before it lasted longest at the longest lags, and the next
-                // bout started on one of them (8 s for a 2 s cycle).
+            // A rest when the lowest band is quiet too, over the longest cycle looked for: a
+            // gentle slow stroke can stay below the threshold on a band picked for a faster
+            // cadence, and the cadence that moves the band down has to be found; rocking at
+            // rest is quieter still.
+            let lowest = principalComponent(in: lowCuts.count - 1, seconds: config.cadenceLongestPeriod)
+            if let lowest, lowest.variance.squareRoot() >= config.quietAxisRMS {
+                resting = false
+            } else if !resting {
+                // A rest begins: the autocorrelation starts afresh, as after a gap, and no
+                // cadence is read from it until the rest ends. Kept, the bout before it lasted
+                // longest at the longest lags, and the next bout started on one of them (8 s
+                // for a 2 s cycle); read, rocking at rest could set it.
                 resting = true
                 restartCadence()
             }

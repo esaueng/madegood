@@ -70,6 +70,15 @@ import Testing
     /// Re-check of that fix: a gap's own cycles fed its limit, so a 5 s kayak stop (cycles of
     /// 7.1 s either side of it, against 3 s around them) raised its limit to 8.1 s and
     /// counted as paddling: 38.03 spm. Only the cycles next to the gap's own count now.
+    @Test func aShortBoutKeepsItsOwnCycles() throws {
+        // Re-check of the neighbour rule: with no cycle next to a gap's own, its limit fell
+        // to 4 s and a steady 20 spm kayak bout split into pairs (no rate).
+        for count in [3, 4] {
+            let labels = StrokeLabels(strokes: Self.strokes(from: 0, every: 3, count: count))
+            #expect(abs(try #require(labels.strokeRate(sport: .kayak)) - 20) < 1e-9)
+        }
+    }
+
     @Test func aShortStopDoesNotRaiseItsOwnLimit() throws {
         let labels = StrokeLabels(
             strokes: Self.strokes(from: 0, every: 1.5, count: 41) + [70, 70.9, 73, 78, 80.1, 81].map { .init(t: $0) },
