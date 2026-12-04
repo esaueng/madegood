@@ -8,15 +8,40 @@ final class PhoneManOverboardUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testPhoneButtonIsHiddenByDefaultAndCanBeToggled() {
-        let immediateStart = ["-settings.countdown.kayak", "0"]
+    /// Until the setting is changed, the button shows for sailing and motorboating only
+    /// (design review #8); Settings says so, and how MOB works on each device.
+    func testPhoneButtonDefaultsToBoatSportsAndCanBeToggled() {
+        let immediateStart = ["-settings.countdown.kayak", "0", "-settings.countdown.sailing", "0"]
         var app = launchDemoApp(extraArguments: immediateStart)
         XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 15))
         XCTAssertFalse(element("control.mob", in: app).exists)
 
-        let toggle = openButtonSetting(app)
-        XCTAssertEqual(toggle.value as? String, "0")
-        setSwitch(toggle, on: true, in: app)
+        // Sailing shows it by default; kayak doesn't.
+        let sailing = app.buttons["sport.sailing"]
+        scrollTo(sailing, in: app)
+        sailing.tap()
+        XCTAssertTrue(app.buttons["control.pause"].waitForExistence(timeout: 15))
+        XCTAssertTrue(element("control.mob", in: app).waitForExistence(timeout: 5))
+        attachScreenshot("sailing with MOB by default")
+        endSession(app)
+        leaveSavedSession(app)
+        startKayak(app, waitForSpeed: false)
+        XCTAssertFalse(element("control.mob", in: app).exists)
+        endSession(app)
+        leaveSavedSession(app)
+
+        var toggle = openButtonSetting(app)
+        XCTAssertEqual(toggle.value as? String, "1")
+        let footer = element("settings.manOverboardFooter", in: app)
+        scrollFullyIntoView(footer, in: app)
+        XCTAssertTrue(footer.label.contains("Shown for sailing and motorboating until you change it."), footer.label)
+        XCTAssertTrue(
+            footer.label.contains("Touch and hold to mark. On Apple Watch, MOB is always on the controls page."),
+            footer.label)
+        attachScreenshot("safety footer")
+        // Any change applies to every sport from then on.
+        turnOnForAllSports(toggle, in: app)
+        XCTAssertFalse(footer.label.contains("until you change it"), footer.label)
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("control.mob", in: app).waitForExistence(timeout: 5))
 
@@ -24,9 +49,9 @@ final class PhoneManOverboardUITests: XCTestCase {
         let mob = element("control.mob", in: app)
         XCTAssertTrue(mob.waitForExistence(timeout: 15))
 
-        let persistedToggle = openButtonSetting(app)
-        XCTAssertEqual(persistedToggle.value as? String, "1")
-        setSwitch(persistedToggle, on: false, in: app)
+        toggle = openButtonSetting(app)
+        XCTAssertEqual(toggle.value as? String, "1")
+        setSwitch(toggle, on: false, in: app)
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 5))
         XCTAssertTrue(mob.waitForNonExistence(timeout: 5))
@@ -38,6 +63,21 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(mob.exists)
         save.tap()
+        leaveSavedSession(app)
+
+        // Turned off, it stays off for sailing too.
+        scrollTo(sailing, in: app)
+        sailing.tap()
+        XCTAssertTrue(app.buttons["control.pause"].waitForExistence(timeout: 15))
+        XCTAssertFalse(mob.exists)
+        endSession(app)
+    }
+
+    /// Turns the button on for every sport: until the setting is changed it already reads
+    /// on (for the boat sports), so turn it off first.
+    private func turnOnForAllSports(_ toggle: XCUIElement, in app: XCUIApplication) {
+        if toggle.value as? String == "1" { setSwitch(toggle, on: false, in: app) }
+        setSwitch(toggle, on: true, in: app)
     }
 
     func testHoldToMarkShowsTheWayBackAndSurvivesRelaunch() {
@@ -293,7 +333,7 @@ final class PhoneManOverboardUITests: XCTestCase {
 
     private func launchWithPhoneButton(countdownMinutes: Int = 0, extraArguments: [String]) -> XCUIApplication {
         let app = launchDemoApp(extraArguments: ["-settings.countdown.kayak", String(countdownMinutes)] + extraArguments)
-        setSwitch(openButtonSetting(app), on: true, in: app)
+        turnOnForAllSports(openButtonSetting(app), in: app)
         app.tabBars.buttons["Record"].tap()
         return app
     }

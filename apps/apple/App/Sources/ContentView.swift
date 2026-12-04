@@ -12,6 +12,8 @@ struct ContentView: View {
     @State private var tab = AppTab.record
     @State private var anchorWatch = AnchorWatch.shared
     @State private var showingAnchorAlarm = false
+    /// The folder of the session just saved on this phone, until Record opens it.
+    @State private var savedSession: URL?
     @Environment(SessionSync.self) private var sessionSync: SessionSync?
 
     #if MADEGOOD_VOYAGES
@@ -59,7 +61,10 @@ struct ContentView: View {
             #if MADEGOOD_VOYAGES
                 voyageRecorder.liveSharing = PrivateVoyageSync.shared?.liveSharing
             #endif
-            controller.onFinish = { _, _, _ in library.reload() }
+            controller.onFinish = { _, _, folder in
+                library.reload()
+                savedSession = folder
+            }
             library.reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
@@ -81,13 +86,23 @@ struct ContentView: View {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()
                 }
             }
+            // `-demoWatchMirrorAfter <seconds>`: the watch session starts later, so a test can
+            // have a session open on Record when it arrives.
+            .task {
+                let delay = UserDefaults.standard.double(forKey: "demoWatchMirrorAfter")
+                guard delay > 0 else { return }
+                try? await Task.sleep(for: .seconds(delay))
+                WatchWorkoutMirror.shared.seedDemoIfRequested()
+            }
         #endif
     }
 
     private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Record", systemImage: "record.circle", value: AppTab.record) {
-                RecordView(controller: controller, library: library, showHistory: { tab = .history })
+                RecordView(
+                    controller: controller, library: library, savedSession: $savedSession,
+                    showHistory: { tab = .history })
             }
             #if MADEGOOD_VOYAGES
                 if !Self.releaseTabs {
@@ -121,8 +136,15 @@ struct ContentView: View {
 private struct RecordView: View {
     let controller: SessionController
     let library: SessionLibrary
+    @Binding var savedSession: URL?
     let showHistory: () -> Void
-    @AppStorage(UserSettings.Key.showManOverboardButton) private var showManOverboardButton = false
+    /// Sessions opened from Recent, or the one just saved.
+    @State private var path: [SessionLibrary.Item] = []
+    /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
+    @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
+    private var showManOverboardButton: Bool {
+        UserSettings.showsManOverboardButton(choice: manOverboardChoice, sport: nil)
+    }
     @State private var manOverboard = ManOverboard.shared
     @State private var showingManOverboard = false
 
@@ -134,7 +156,7 @@ private struct RecordView: View {
 
     var body: some View {
         let showManOverboard = { showingManOverboard = true }
-        NavigationStack {
+        NavigationStack(path: $path) {
             if let countdown = controller.countdown {
                 PhoneCountdownView(controller: controller, countdown: countdown, showManOverboard: showManOverboard)
             } else {
@@ -190,6 +212,19 @@ private struct RecordView: View {
         }
         // The start screen pushed from an inline mark gives way to the countdown or recording.
         .id(showsManOverboardInline)
+        // The stack starts over with it, so a session open on top never hides the mark.
+        .onChange(of: showsManOverboardInline) { path = [] }
+        // Likewise for a countdown, recording or watch session that starts while a session
+        // is open (from Shortcuts or the watch): it takes the tab.
+        .onChange(of: controller.isBusy) { _, busy in
+            if busy { path = [] }
+        }
+        // Save opens the new session: its map and stats, as the watch shows a summary.
+        .onChange(of: savedSession) { _, folder in
+            guard let folder else { return }
+            savedSession = nil
+            openSaved(folder)
+        }
         .sheet(isPresented: $showingManOverboard) {
             NavigationStack {
                 ManOverboardScreen(
@@ -229,6 +264,21 @@ private struct RecordView: View {
     }
 }
 
+extension RecordView {
+    /// Opens the session saved at `folder` over the start screen, unless something more
+    /// urgent has the tab: a man-overboard mark, a countdown, a new recording, or a watch
+    /// session the phone is following.
+    fileprivate func openSaved(_ folder: URL) {
+        guard controller.countdown == nil, controller.recorder.state == .idle, controller.watchWorkout == nil,
+            !WatchWorkoutMirror.shared.isAttached, !manOverboard.isActive
+        else { return }
+        let path = folder.resolvingSymlinksInPath().path
+        guard let item = library.items.first(where: { $0.entry.folder.resolvingSymlinksInPath().path == path })
+        else { return }
+        self.path = [item]
+    }
+}
+
 /// Sport cards like the watch's: tap one to start (through its countdown), or its gear
 /// for that sport's settings. Most recently used first until the user drags them into
 /// their own order. Local conditions sit above them once turned on.
@@ -237,7 +287,11 @@ private struct StartView: View {
     let library: SessionLibrary
     let showHistory: () -> Void
     let showManOverboard: () -> Void
-    @AppStorage(UserSettings.Key.showManOverboardButton) private var showManOverboardButton = false
+    /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
+    @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
+    private var showManOverboardButton: Bool {
+        UserSettings.showsManOverboardButton(choice: manOverboardChoice, sport: nil)
+    }
     @State private var manOverboard = ManOverboard.shared
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
@@ -596,7 +650,11 @@ private struct PhoneCountdownView: View {
     let controller: SessionController
     let countdown: SessionController.Countdown
     let showManOverboard: () -> Void
-    @AppStorage(UserSettings.Key.showManOverboardButton) private var showManOverboardButton = false
+    /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
+    @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
+    private var showManOverboardButton: Bool {
+        UserSettings.showsManOverboardButton(choice: manOverboardChoice, sport: countdown.sport)
+    }
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
 
@@ -641,33 +699,11 @@ private struct PhoneCountdownView: View {
                     Text("Recording starts at zero")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        Button(role: .cancel) {
-                            controller.cancelCountdown()
-                        } label: {
-                            Label("Cancel", systemImage: "xmark").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityIdentifier("countdown.cancel")
-                        if countdown.canSync {
-                            Button {
-                                controller.sync()
-                            } label: {
-                                Label("Sync", systemImage: "arrow.trianglehead.2.clockwise")
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .buttonStyle(.glassProminent)
-                            .accessibilityHint("Rounds to the nearest minute")
-                            .accessibilityIdentifier("countdown.sync")
-                        }
-                        Button {
-                            controller.startNow()
-                        } label: {
-                            Label("Start", systemImage: "play.fill").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel("Start now")
-                        .accessibilityIdentifier("countdown.startNow")
+                    // Side by side, or stacked when large text doesn't fit on one line (at
+                    // the largest sizes each label broke one letter per line).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { countdownButtons }
+                        VStack(spacing: 10) { countdownButtons }
                     }
                     .font(.headline)
                     .labelStyle(.titleAndIcon)
@@ -696,6 +732,42 @@ private struct PhoneCountdownView: View {
         .navigationTitle("Countdown")
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    @ViewBuilder private var countdownButtons: some View {
+        Button(role: .cancel) {
+            controller.cancelCountdown()
+        } label: {
+            countdownLabel("Cancel", systemImage: "xmark")
+        }
+        .buttonStyle(.glass)
+        .accessibilityIdentifier("countdown.cancel")
+        if countdown.canSync {
+            Button {
+                controller.sync()
+            } label: {
+                countdownLabel("Sync", systemImage: "arrow.trianglehead.2.clockwise")
+            }
+            .buttonStyle(.glassProminent)
+            .accessibilityHint("Rounds to the nearest minute")
+            .accessibilityIdentifier("countdown.sync")
+        }
+        Button {
+            controller.startNow()
+        } label: {
+            countdownLabel("Start", systemImage: "play.fill")
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel("Start now")
+        .accessibilityIdentifier("countdown.startNow")
+    }
+
+    /// One line at its own width, so the row reports what it needs to `ViewThatFits`.
+    private func countdownLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .lineLimit(1)
+            .fixedSize()
+            .frame(maxWidth: .infinity, minHeight: 44)
+    }
 }
 
 /// The live session: the numbers that matter at a glance, a small map, and controls.
@@ -707,7 +779,11 @@ private struct LiveView: View {
     let library: SessionLibrary
     @State private var banner: SessionRecorder.DistanceAlertEvent?
     let showManOverboard: () -> Void
-    @AppStorage(UserSettings.Key.showManOverboardButton) private var showManOverboardButton = false
+    /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
+    @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
+    private var showManOverboardButton: Bool {
+        UserSettings.showsManOverboardButton(choice: manOverboardChoice, sport: sport)
+    }
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
     @ScaledMetric(relativeTo: .largeTitle) private var primarySize = 64.0
@@ -1028,7 +1104,7 @@ private struct LiveView: View {
             }
             let column = GridItem(.flexible(), alignment: .leading)
             LazyVGrid(columns: [column, column], alignment: .leading, spacing: 12) {
-                ForEach(sailingMetrics(sailing, course: course, display: display)) { metric in
+                ForEach(sailingMetrics(sailing, display: display)) { metric in
                     VStack(alignment: .leading, spacing: 2) {
                         metric.caption.font(.caption)
                         metric.reading(numberFont: .title3.weight(.semibold), unitFont: .footnote)
@@ -1052,10 +1128,10 @@ private struct LiveView: View {
         .accessibilityIdentifier("live.sailing")
     }
 
-    private func sailingMetrics(_ sailing: SailingReadings, course: Double?, display: LiveDisplay) -> [LiveMetric] {
+    private func sailingMetrics(_ sailing: SailingReadings, display: LiveDisplay) -> [LiveMetric] {
         [
             LiveMetric(id: "metric.vmg", title: sailing.vmgTitle, text: display.vmg(sailing.vmg)),
-            LiveMetric(id: "metric.heading", title: "Heading", text: LiveDisplay.course(course)),
+            // No heading here: it repeats Course, which the metrics above always show.
             LiveMetric(id: "metric.wind", title: "\(sailing.windTitle) (est.)", text: sailing.windText),
             LiveMetric(id: "metric.windAngle", title: sailing.angleTitle, text: sailing.angleText),
         ] + sailing.maneuverRows.map { LiveMetric(id: "metric.\($0.id)", title: $0.title, text: "\($0.count)") }
@@ -1102,11 +1178,12 @@ private struct LiveMetric: Identifiable {
         let number = degrees ? String(text.dropLast()) : parts.first ?? text
         let unit = degrees ? "°" : parts.dropFirst().first
         return HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(number)
+            // Degrees stay on the number ("40°"), as on the watch and the MOB screen.
+            Text(degrees ? text : number)
                 .font(numberFont.monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
-            if let unit {
+            if let unit, !degrees {
                 Text(unit)
                     .font(unitFont)
                     .foregroundStyle(.secondary)
