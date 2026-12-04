@@ -15,6 +15,7 @@ import {
   ThemedScreenshot,
 } from "../src/client/components/themed-screenshot";
 import { LOGO_LINK, NAV_LINK } from "../src/client/lib/layout";
+import { resolveTheme } from "../src/client/lib/theme";
 import rootSource from "../src/client/routes/__root.tsx?raw";
 
 // The landing page in Night Water: the three DOWNLOAD_URL states, the screenshots' alt text,
@@ -64,6 +65,24 @@ describe("landing page download", () => {
     expect(html.match(/Checking…/g)).toHaveLength(2);
   });
 
+  // Review of #239: at 320 px the App Store link took GitHub's place when the config loaded,
+  // so a tap during loading could hit the wrong link.
+  it("keeps GitHub first in the hero and on the card, so it never moves as the config loads", () => {
+    for (const download of [undefined, null, APP_STORE] as const) {
+      const html = renderHome(download);
+      const links = [...html.matchAll(/<a\b[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+      const github = links.filter((href) => href === "https://github.com/esaueng/madegood");
+      expect(github, String(download)).toHaveLength(2);
+      if (download) {
+        // Each App Store link comes right after a GitHub link.
+        links.forEach((href, i) => {
+          if (href === APP_STORE.url)
+            expect(links[i - 1]).toBe("https://github.com/esaueng/madegood");
+        });
+      }
+    }
+  });
+
   it("renders the button only for a set link", () => {
     expect(renderToString(createElement(DownloadButton, { download: null }))).toBe("");
     expect(renderToString(createElement(DownloadButton, { download: undefined }))).toBe("");
@@ -92,6 +111,8 @@ describe("landing page screenshots", () => {
     expect(all.length - described.length).toBe(1);
     for (const shot of [HERO_PHONE, ...SEE_IT]) {
       expect(shot.alt.length, shot.name).toBeGreaterThan(30);
+      // Review of #239: kilometres are for distance only.
+      expect(shot.alt, shot.name).not.toMatch(/(heart rate|speeds?) in (kilometres|km(?!\/h))/);
       // The light and the dark capture: whichever shows is read, never neither.
       expect(
         described.filter((alt) => alt === shot.alt),
@@ -113,12 +134,19 @@ describe("landing page screenshots", () => {
     expect(html).toContain('loading="lazy"');
   });
 
-  it("loads the hero captures at once and first", () => {
+  // Review of #239: both hero captures loaded eagerly at high priority.
+  it("loads only the showing hero capture at once; the other theme's waits", () => {
     const html = renderToString(
       createElement(ThemedScreenshot, { shot: HERO_PHONE, priority: true }),
     );
-    expect(html).toContain('loading="eager"');
-    expect(html).toContain('fetchPriority="high"');
+    // Outside a browser the theme resolves to light (System, no dark media match).
+    expect(html).toMatch(
+      /src="[^"]*iphone-live-light.webp"[^>]*loading="eager"[^>]*fetchPriority="high"/,
+    );
+    expect(html).toMatch(
+      /src="[^"]*iphone-live-dark.webp"[^>]*loading="lazy"[^>]*fetchPriority="low"/,
+    );
+    expect(html.match(/loading="eager"/g)).toHaveLength(1);
   });
 
   it("has a light and a dark file for every iPhone screenshot, and nothing unused", () => {
@@ -130,6 +158,48 @@ describe("landing page screenshots", () => {
       ]),
     ];
     expect([...files].sort()).toEqual([...used].sort());
+  });
+});
+
+describe("screenshot files", () => {
+  // The files' bytes, as data URLs (Vite's `?inline`), since the tests run without a file system.
+  const inline = import.meta.glob("../public/screenshots/*.webp", {
+    query: "?inline",
+    import: "default",
+    eager: true,
+  }) as Record<string, string>;
+
+  /** The RIFF chunk IDs of a WebP file. */
+  function chunks(bytes: Uint8Array): string[] {
+    const ids: string[] = [];
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 12; i + 8 <= bytes.length; ) {
+      ids.push(String.fromCharCode(...bytes.subarray(i, i + 4)));
+      const size = view.getUint32(i + 4, true);
+      i += 8 + size + (size & 1);
+    }
+    return ids;
+  }
+
+  // Review of #239: the captures carried an ICC profile; nothing but the image may ship.
+  it("are small WebP images with no metadata (no ICC profile, EXIF or XMP)", () => {
+    const entries = Object.entries(inline);
+    expect(entries.length).toBe(11);
+    for (const [path, url] of entries) {
+      const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      expect(String.fromCharCode(...bytes.subarray(8, 12)), path).toBe("WEBP");
+      expect(bytes.length, path).toBeLessThanOrEqual(25_000);
+      expect(chunks(bytes), path).toEqual(["VP8 "]);
+    }
+  });
+});
+
+describe("resolved theme", () => {
+  it("follows Light and Dark, and the system for System", () => {
+    expect(resolveTheme("light", true)).toBe("light");
+    expect(resolveTheme("dark", false)).toBe("dark");
+    expect(resolveTheme("system", true)).toBe("dark");
+    expect(resolveTheme("system", false)).toBe("light");
   });
 });
 

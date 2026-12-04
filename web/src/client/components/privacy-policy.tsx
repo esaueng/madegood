@@ -48,7 +48,31 @@ export const POLICY_SECTIONS = [
  */
 export const POLICY_LAST_UPDATED: string | null = null;
 
-export function PrivacyPolicy() {
+/**
+ * The rest of the Sharing section. While sharing is off it sits in a closed `<details>`; when
+ * sharing is on nothing is folded, so readers see what unlisted and public sessions expose.
+ */
+function SharingDetails({ sharing, children }: { sharing: boolean; children: ReactNode }) {
+  if (sharing) return <div className="grid gap-3">{children}</div>;
+  return (
+    <details className="group grid gap-3 rounded-card border bg-card px-4 sm:px-5">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-4 font-semibold [&::-webkit-details-marker]:hidden">
+        How sharing works when it is available
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+          aria-hidden
+        />
+      </summary>
+      <div className="grid gap-3 pb-5">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * The policy page. `sharing` is whether sharing is available on this server (GET /api/config;
+ * routes/privacy.tsx passes it); it only decides whether the Sharing details are folded.
+ */
+export function PrivacyPolicy({ sharing = false }: { sharing?: boolean } = {}) {
   return (
     <>
       <SubHero
@@ -305,65 +329,56 @@ export function PrivacyPolicy() {
             and previews stopped working for others. The rest of this section describes how sharing
             works when it is available.
           </p>
-          {/* While sharing is off, how it works when it is available folds away. */}
-          <details className="group grid gap-3 rounded-card border bg-card px-4 sm:px-5">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-4 font-semibold [&::-webkit-details-marker]:hidden">
-              How sharing works when it is available
-              <ChevronDown
-                className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
-                aria-hidden
-              />
-            </summary>
-            <div className="grid gap-3 pb-5">
-              <p>
-                A new upload takes your account's <strong>Visibility of new sessions</strong>{" "}
-                setting, which is Private unless you change it in{" "}
-                <Link to="/settings" className={link}>
-                  Settings
-                </Link>
-                . If you set it to Unlisted or Public, sessions you upload afterwards are shared
-                without any further step. You can also change each session's visibility. An{" "}
-                <em>unlisted</em> session can be seen by anyone with its link; a <em>public</em>{" "}
-                session by anyone. Others see its track, statistics, title and notes, but not your
-                heart rate, and parts of the track inside your privacy zones are cut out.
-              </p>
-              <ul>
-                <li>
-                  <strong>Public profile.</strong> Profiles start off. Enable yours in Settings to
-                  show the display name you enter for the profile, your totals and your public
-                  sessions once you have at least one public session. The link uses a random ID by
-                  default. If you choose a custom URL username, that username appears in the link.
-                  Anyone can also get the enabled profile's display name and public session data
-                  from the public profile API (<code>/api/users/</code> and the profile's URL
-                  identifier). Turning off your profile hides its page, public API data and
-                  personalized link preview. Public session pages and the public session API (
-                  <code>/api/sessions/</code> and the session ID) link to an enabled profile and
-                  show its chosen name if present. Private and unlisted sessions omit the profile,
-                  as do all session link previews. Each session keeps its own visibility.
-                </li>
-                <li>
-                  <strong>Link previews.</strong> When an unlisted or public session's link is
-                  posted in a chat app or on a social site, that service fetches a preview: the
-                  session's title, sport, distance, duration and top speed, and an image of the
-                  route with your privacy zones cut out. The server draws the image when it is
-                  requested and keeps it in Cloudflare's cache for at most five minutes; it is not
-                  stored with your data. Private sessions get a generic MadeGood image. An enabled
-                  public profile link previews with your display name, number of public sessions and
-                  their total distance. Search engines may index public sessions and your profile;
-                  unlisted sessions ask them not to.
-                </li>
-                <li>
-                  <strong>Turning sharing off.</strong> Settings, on this website and in the iPhone
-                  app, lists every session others can see and lets you make each one private.
-                  Turning off <em>Allow sharing</em> makes every session private at once: their
-                  links, previews and your profile stop working for others, and nothing can be
-                  shared again until you turn it back on. Copies that others already saved, and
-                  previews a chat app or search engine already fetched, are outside MadeGood's
-                  control.
-                </li>
-              </ul>
-            </div>
-          </details>
+          {/* How sharing works when it is available: folded away while sharing is off on this
+              server, and shown in full when it is on (a self-hosted copy can turn it on). */}
+          <SharingDetails sharing={sharing}>
+            <p>
+              A new upload takes your account's <strong>Visibility of new sessions</strong> setting,
+              which is Private unless you change it in{" "}
+              <Link to="/settings" className={link}>
+                Settings
+              </Link>
+              . If you set it to Unlisted or Public, sessions you upload afterwards are shared
+              without any further step. You can also change each session's visibility. An{" "}
+              <em>unlisted</em> session can be seen by anyone with its link; a <em>public</em>{" "}
+              session by anyone. Others see its track, statistics, title and notes, but not your
+              heart rate, and parts of the track inside your privacy zones are cut out.
+            </p>
+            <ul>
+              <li>
+                <strong>Public profile.</strong> Profiles start off. Enable yours in Settings to
+                show the display name you enter for the profile, your totals and your public
+                sessions once you have at least one public session. The link uses a random ID by
+                default. If you choose a custom URL username, that username appears in the link.
+                Anyone can also get the enabled profile's display name and public session data from
+                the public profile API (<code>/api/users/</code> and the profile's URL identifier).
+                Turning off your profile hides its page, public API data and personalized link
+                preview. Public session pages and the public session API (
+                <code>/api/sessions/</code> and the session ID) link to an enabled profile and show
+                its chosen name if present. Private and unlisted sessions omit the profile, as do
+                all session link previews. Each session keeps its own visibility.
+              </li>
+              <li>
+                <strong>Link previews.</strong> When an unlisted or public session's link is posted
+                in a chat app or on a social site, that service fetches a preview: the session's
+                title, sport, distance, duration and top speed, and an image of the route with your
+                privacy zones cut out. The server draws the image when it is requested and keeps it
+                in Cloudflare's cache for at most five minutes; it is not stored with your data.
+                Private sessions get a generic MadeGood image. An enabled public profile link
+                previews with your display name, number of public sessions and their total distance.
+                Search engines may index public sessions and your profile; unlisted sessions ask
+                them not to.
+              </li>
+              <li>
+                <strong>Turning sharing off.</strong> Settings, on this website and in the iPhone
+                app, lists every session others can see and lets you make each one private. Turning
+                off <em>Allow sharing</em> makes every session private at once: their links,
+                previews and your profile stop working for others, and nothing can be shared again
+                until you turn it back on. Copies that others already saved, and previews a chat app
+                or search engine already fetched, are outside MadeGood's control.
+              </li>
+            </ul>
+          </SharingDetails>
         </Section>
 
         <Section id="website" title="This website">

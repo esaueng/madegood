@@ -174,9 +174,11 @@ function Hero({ download }: { download: DownloadState }) {
             iPhone, and turns each session into the numbers your sport cares about. Free, open
             source, and private by default.
           </p>
+          {/* GitHub comes first and never moves: the download button appears after it once
+              the config loads, so a tap during loading can't land on the wrong link. */}
           <div className="mt-8 flex flex-wrap gap-3">
-            <DownloadButton download={download} className={HERO_PRIMARY} />
             <GitHubLink className={HERO_SECONDARY} />
+            <DownloadButton download={download} className={HERO_PRIMARY} />
           </div>
           <p
             className="mt-4 flex items-start gap-2 text-[15px] text-[#D5E7EF]"
@@ -379,12 +381,13 @@ function GetMadeGood({ download }: { download: DownloadState }) {
           {downloadNote(download, "card")}
         </p>
       </div>
+      {/* As in the hero: GitHub first, so it stays put when the download button arrives. */}
       <div className="flex flex-wrap gap-2.5 sm:col-span-2 lg:col-span-1">
-        <DownloadButton download={download} />
         <a href={GITHUB_URL} className={buttonVariants({ variant: "secondary", size: "lg" })}>
           <Code aria-hidden />
           Source on GitHub
         </a>
+        <DownloadButton download={download} />
       </div>
     </section>
   );

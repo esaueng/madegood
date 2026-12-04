@@ -116,3 +116,40 @@ export function useThemePreference(): [ThemePreference, (preference: ThemePrefer
 
   return [preference, choose];
 }
+
+/** The theme a page actually shows: the person's choice, or the system's for System. */
+export type ResolvedTheme = "light" | "dark";
+
+export function resolveTheme(preference: ThemePreference, systemDark: boolean): ResolvedTheme {
+  if (preference === "system") return systemDark ? "dark" : "light";
+  return preference;
+}
+
+/** The system appearance query; matchMedia is missing outside a browser (tests). */
+type MediaQuery = {
+  matches: boolean;
+  addEventListener(type: "change", listener: () => void): void;
+  removeEventListener(type: "change", listener: () => void): void;
+};
+const systemDarkQuery = (): MediaQuery | undefined =>
+  (globalThis as { matchMedia?: (query: string) => MediaQuery }).matchMedia?.(
+    "(prefers-color-scheme: dark)",
+  );
+
+/**
+ * The theme showing now, following the switch and, for System, the system setting. For
+ * choosing what to load (such as a screenshot's light or dark file); styles keep using `dark:`.
+ */
+export function useResolvedTheme(): ResolvedTheme {
+  const [preference] = useThemePreference();
+  const [systemDark, setSystemDark] = useState(() => systemDarkQuery()?.matches ?? false);
+  useEffect(() => {
+    const query = systemDarkQuery();
+    if (!query) return;
+    const update = () => setSystemDark(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return resolveTheme(preference, systemDark);
+}

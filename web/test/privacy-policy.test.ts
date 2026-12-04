@@ -177,6 +177,10 @@ function elementsOf(node: ReactNode): { type: unknown; props: Props }[] {
   if (Array.isArray(node)) return node.flatMap(elementsOf);
   if (!isValidElement<Props>(node)) return [];
   const { props } = node;
+  // The Sharing details are a component of their own; expand it to see what it renders.
+  if (typeof node.type === "function" && node.type.name === "SharingDetails") {
+    return elementsOf((node.type as (p: Props) => ReactNode)(props));
+  }
   const own = [{ type: node.type, props }];
   const { children, ...rest } = props;
   const nested = [children, ...Object.values(rest).filter((v) => isValidElement(v))];
@@ -211,5 +215,21 @@ describe("/privacy layout", () => {
     expect(folded).toContain("Turning sharing off.");
     // The notice that sharing is off stays visible above it.
     expect(folded).not.toContain("Sharing is unavailable for now.");
+  });
+
+  // Review of #239: on a server with SHARING=on the disclosure stayed collapsed, hiding what
+  // unlisted and public sessions expose.
+  it("shows how sharing works in full, unfolded, when sharing is on", () => {
+    const shared = PrivacyPolicy({ sharing: true });
+    const elements = elementsOf(shared);
+    expect(elements.filter((e) => e.type === "details" || e.type === "summary")).toEqual([]);
+    const text = textOf(shared).replace(/\s+/g, " ");
+    expect(text).toContain("Visibility of new sessions");
+    expect(text).toContain("Turning sharing off.");
+    expect(text).not.toContain("How sharing works when it is available");
+    // Off is the default, as GET /api/config reports until it loads.
+    expect(elementsOf(PrivacyPolicy({ sharing: false })).some((e) => e.type === "details")).toBe(
+      true,
+    );
   });
 });
