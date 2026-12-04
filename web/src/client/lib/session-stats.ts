@@ -56,17 +56,25 @@ export type DateRange = keyof typeof DATE_RANGES;
 
 export type SessionFilters = { sport?: Sport; dates?: DateRange };
 
-/** The earliest start a date range keeps, or null for all dates. */
+/**
+ * The earliest start a date range keeps (local midnight), or null for all dates. As in the
+ * app, "Last 30 days" is today and the 29 days before it, and "Last 90 days" today and the
+ * 89 before. "Last 12 months" starts on this date a year ago, or on the last day of that
+ * month when it is shorter (Feb 29 goes back to Feb 28, never forward to Mar 1).
+ */
 export function rangeStart(range: DateRange | undefined, now: Date): Date | null {
+  const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
   switch (range) {
     case "30d":
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30);
+      return new Date(y, m, d - 29);
     case "90d":
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate() - 90);
-    case "12m":
-      return new Date(now.getFullYear(), now.getMonth() - 12, now.getDate());
+      return new Date(y, m, d - 89);
+    case "12m": {
+      const lastDay = new Date(y - 1, m + 1, 0).getDate();
+      return new Date(y - 1, m, Math.min(d, lastDay));
+    }
     case "year":
-      return new Date(now.getFullYear(), 0, 1);
+      return new Date(y, 0, 1);
     default:
       return null;
   }
@@ -99,6 +107,22 @@ export function validateSessionsSearch(search: Record<string, unknown>): Session
     filters.dates = dates as DateRange;
   }
   return filters;
+}
+
+/**
+ * Where sign-in returns to: the same view with its valid filters (and Statistics' period),
+ * so signing in doesn't drop them.
+ */
+export function sessionsReturnPath(statistics: boolean, search: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  const { sport, dates } = validateSessionsSearch(search);
+  if (sport) params.set("sport", sport);
+  if (dates) params.set("dates", dates);
+  if (statistics && (search.period === "week" || search.period === "year")) {
+    params.set("period", search.period);
+  }
+  const query = params.toString();
+  return `/sessions${statistics ? "/statistics" : ""}${query ? `?${query}` : ""}`;
 }
 
 export const hasFilters = (filters: SessionFilters) =>
@@ -194,10 +218,12 @@ export function bucketSessions(
   const last = periodStart(now, period);
   let count: number;
   if (period === "year") {
-    const years = sessions
-      .map((s) => new Date(s.startedAt).getFullYear())
-      .filter((y) => Number.isFinite(y));
-    const oldest = Math.min(now.getFullYear(), ...years);
+    // A loop, not Math.min(...years): spreading thousands of sessions overflows the stack.
+    let oldest = now.getFullYear();
+    for (const s of sessions) {
+      const year = new Date(s.startedAt).getFullYear();
+      if (year < oldest) oldest = year;
+    }
     count = Math.min(MAX_YEAR_BARS, Math.max(5, now.getFullYear() - oldest + 1));
   } else {
     count = PERIOD_BARS[period];

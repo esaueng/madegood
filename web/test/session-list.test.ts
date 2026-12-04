@@ -10,9 +10,13 @@ import {
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { niceMax } from "../src/client/components/session/bar-chart";
+import { BarChart, niceMax } from "../src/client/components/session/bar-chart";
 import { SPEED_SCALE, SPEED_UNKNOWN_COLOR } from "../src/client/components/session/colors";
-import { boundsAspect, RouteThumb } from "../src/client/components/session/route-thumb";
+import {
+  boundsAspect,
+  RouteThumb,
+  thumbStrokes,
+} from "../src/client/components/session/route-thumb";
 import {
   LoadError,
   SessionHistoryView,
@@ -26,14 +30,21 @@ import {
 import { SessionsHead } from "../src/client/components/session/sessions-head";
 import type { Units } from "../src/client/lib/domain";
 import { durationParts, formatDurationWords, sessionHeading } from "../src/client/lib/format";
-import { decodePolyline, parseRoutePreview, previewStrokes } from "../src/client/lib/route-preview";
+import {
+  decodePolyline,
+  MAX_PREVIEW_POINTS,
+  parseRoutePreview,
+  previewStrokes,
+} from "../src/client/lib/route-preview";
 import {
   bucketSessions,
   filterSessions,
   groupByMonth,
   type ListSession,
   maxSpeed10s,
+  rangeStart,
   type StatsTotals,
+  sessionsReturnPath,
   validateSessionsSearch,
 } from "../src/client/lib/session-stats";
 
@@ -162,15 +173,62 @@ describe("route previews", () => {
     expect(parseRoutePreview({ v: 1, polyline: "??" })).toBeNull(); // one point
   });
 
-  it("drops bad bins and breaks instead of failing", () => {
-    const preview = parseRoutePreview({
+  // Review of #236: bad bins and breaks were patched over instead of rejected.
+  it("rejects bins that don't match the points, and breaks that aren't ascending run starts", () => {
+    const valid = { v: 1, polyline: DOC_EXAMPLE.polyline, bins: "0124-", breaks: [3] };
+    expect(parseRoutePreview(valid)).not.toBeNull();
+    for (const bins of ["012", "0124-0", "0127-", "01x4-", undefined]) {
+      expect(parseRoutePreview({ ...valid, bins }), String(bins)).toBeNull();
+    }
+    for (const breaks of [[0], [5], [3, 2], [2, 2], [1.5], ["3"], undefined]) {
+      expect(parseRoutePreview({ ...valid, breaks }), JSON.stringify(breaks)).toBeNull();
+    }
+  });
+
+  // Review of #236: a 150,000-point preview threw RangeError (Math.min over a spread) while
+  // rendering, which took the whole History list down.
+  it("rejects a preview over v1's 128 points, and never throws on a huge one", () => {
+    const points = (n: number) =>
+      Array.from({ length: n }, (_, i) => [(i % 100) * 1e-4, i * 1e-5] as [number, number]);
+    const at = (n: number) => ({
       v: 1,
-      polyline: DOC_EXAMPLE.polyline,
-      bins: "07x",
-      breaks: [0, 2, 99, 1.5, "3"],
+      polyline: encodePolyline(points(n)),
+      bins: "2".repeat(n),
+      breaks: [],
     });
-    expect(preview?.bins).toEqual([0, null, null, null, null]);
-    expect([...(preview?.breaks ?? [])]).toEqual([2]);
+    expect(parseRoutePreview(at(MAX_PREVIEW_POINTS))?.points).toHaveLength(MAX_PREVIEW_POINTS);
+    expect(parseRoutePreview(at(MAX_PREVIEW_POINTS + 1))).toBeNull();
+    const huge = at(150_000);
+    expect(parseRoutePreview(huge)).toBeNull();
+    expect(thumbStrokes(huge)).toEqual([]);
+    const html = renderToString(
+      createElement(RouteThumb, { session: session({ preview: huge as never }) }),
+    );
+    expect(html).toContain('data-thumb="bounds"');
+  });
+
+  it("falls back to the bounds panel when reading the preview throws", () => {
+    const hostile = {
+      v: 1,
+      get polyline(): string {
+        throw new Error("boom");
+      },
+    };
+    expect(thumbStrokes(hostile)).toEqual([]);
+    const html = renderToString(
+      createElement(RouteThumb, { session: session({ preview: hostile as never }) }),
+    );
+    expect(html).toContain('data-thumb="bounds"');
+  });
+
+  it("projects a long route without spreading it into Math.min", () => {
+    const n = 200_000;
+    const preview = {
+      points: Array.from({ length: n }, (_, i) => [i * 1e-6, i * 1e-6] as [number, number]),
+      bins: Array.from({ length: n }, () => 2),
+      breaks: new Set<number>(),
+    };
+    expect(() => previewStrokes(preview, 360, 130, 16)).not.toThrow();
   });
 
   it("takes longitude the short way across the antimeridian", () => {
@@ -281,10 +339,53 @@ describe("statistics buckets", () => {
     expect(filterSessions(sessions, { dates: "year" }, now)).toHaveLength(3);
   });
 
+  // Review of #236: "Last 30 days" kept 31 dates, and a 12-month cutoff on Feb 29 rolled
+  // forward to Mar 1.
+  it("counts today and the 29 (or 89) days before it, and clamps 12 months back on Feb 29", () => {
+    const today = new Date(2027, 5, 16, 12);
+    expect(rangeStart("30d", today)).toEqual(new Date(2027, 4, 18));
+    expect(rangeStart("90d", today)).toEqual(new Date(2027, 2, 19));
+    const at = (iso: string) => session({ startedAt: new Date(iso).toISOString() });
+    const edge = [at("2027-05-17T23:59:00"), at("2027-05-18T00:00:00"), at("2027-06-16T08:00:00")];
+    expect(filterSessions(edge, { dates: "30d" }, today)).toHaveLength(2);
+    expect(rangeStart("12m", new Date(2028, 1, 29, 9))).toEqual(new Date(2027, 1, 28));
+    expect(rangeStart("12m", new Date(2027, 2, 31, 9))).toEqual(new Date(2026, 2, 31));
+  });
+
+  it("buckets years without spreading every session into Math.min", () => {
+    const many = Array.from({ length: 200_000 }, () =>
+      session({ startedAt: "2026-03-01T00:00:00Z" }),
+    );
+    expect(() => bucketSessions(many, "year", now)).not.toThrow();
+  });
+
   it("reads the 10 s best from the summary only, never one fix", () => {
     expect(maxSpeed10s(session({ summary: null }))).toBeNull();
     expect(maxSpeed10s(session({ summary: { maxSpeed: 20 } }))).toBeNull();
     expect(maxSpeed10s(session({ summary: { maxSpeed10s: "fast" } }))).toBeNull();
+  });
+
+  // Review of #236: a month without a 10 s speed was announced as "0.0 kn".
+  it("reads an unknown bar as unknown, not zero", async () => {
+    const html = renderToString(
+      createElement(BarChart, {
+        title: "Fastest 10 s",
+        metric: "speed",
+        unit: "kn",
+        bars: [
+          { key: "a", tick: "M", name: "May 2027", value: null },
+          { key: "b", tick: "J", name: "June 2027", value: 0 },
+          { key: "c", tick: "J", name: "July 2027", value: 7.84 },
+        ],
+        format: (v: number) => `${v.toFixed(1)} kn`,
+        unknown: "No 10 s speed",
+      }),
+    ).replaceAll("<!-- -->", "");
+    expect(html).toContain("<li>May 2027: No 10 s speed</li>");
+    expect(html).toContain('title="May 2027: No 10 s speed"');
+    expect(html).not.toContain("May 2027: 0.0 kn");
+    expect(html).toContain("<li>June 2027: 0.0 kn</li>");
+    expect(html).toContain("<li>July 2027: 7.8 kn</li>");
   });
 
   it("rounds chart axes up to a tidy maximum", () => {
@@ -296,6 +397,20 @@ describe("statistics buckets", () => {
 });
 
 describe("filters in the address", () => {
+  // Review of #236: signing in from a filtered view returned to the bare page.
+  it("keeps valid filters and the period in the sign-in return path", () => {
+    expect(sessionsReturnPath(false, { sport: "kayak", dates: "30d", period: "week" })).toBe(
+      "/sessions?sport=kayak&dates=30d",
+    );
+    expect(sessionsReturnPath(true, { sport: "kayak", period: "year" })).toBe(
+      "/sessions/statistics?sport=kayak&period=year",
+    );
+    expect(sessionsReturnPath(true, { sport: "toString", period: "month", dates: "all" })).toBe(
+      "/sessions/statistics",
+    );
+    expect(sessionsReturnPath(false, {})).toBe("/sessions");
+  });
+
   it("keeps known sports and ranges, and drops the rest", () => {
     expect(validateSessionsSearch({ sport: "kayak", dates: "30d" })).toEqual({
       sport: "kayak",
@@ -432,6 +547,7 @@ describe("sessions page", () => {
     // Sharing is off, so the route passes no visibility icon.
     expect(html).not.toContain("data-badge");
     expect(html).toMatch(/aria-current="page"[^>]*>History</);
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
     expect(html).toContain('href="/sessions/statistics"');
   });
 
@@ -486,6 +602,9 @@ describe("statistics page", () => {
     });
     expect(html).toMatch(/<h1[^>]*>Statistics<\/h1>/);
     expect(html).toMatch(/aria-current="page"[^>]*>Statistics</);
+    // Review of #236: History was marked current here too.
+    expect(html.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(html).not.toMatch(/aria-current="page"[^>]*>History</);
     expect(html).toContain("From your most recent session");
     expect(html).toContain("Include 20 more");
     expect(html).toMatch(/aria-pressed="true"[^>]*>Month</);

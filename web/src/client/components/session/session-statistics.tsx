@@ -182,6 +182,7 @@ export function PeriodCharts({
           unit={speedUnit(units)}
           bars={bars((b) => (b.maxSpeed10sMps === null ? null : toSpeed(b.maxSpeed10sMps, units)))}
           format={(v) => `${v.toFixed(1)} ${speedUnit(units)}`}
+          unknown="No 10 s speed"
           summary={fastest === null ? "No 10 s speeds yet" : `Best ${formatSpeed(fastest, units)}`}
         />
       </section>

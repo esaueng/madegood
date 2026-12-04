@@ -37,9 +37,12 @@ function ViewSwitch({ statistics }: { statistics: boolean }) {
   const filters = useSessionFilters();
   return (
     <nav aria-label="Sessions view" className={segmentedGroup()}>
+      {/* Exact: /sessions would otherwise also count as current on /sessions/statistics, and
+          the Link would mark both segments with aria-current. */}
       <Link
         to="/sessions"
         search={filters}
+        activeOptions={{ exact: true, includeSearch: false }}
         aria-current={statistics ? undefined : "page"}
         className={segmentedItem({ selected: !statistics })}
       >
@@ -48,6 +51,7 @@ function ViewSwitch({ statistics }: { statistics: boolean }) {
       <Link
         to="/sessions/statistics"
         search={filters}
+        activeOptions={{ includeSearch: false }}
         aria-current={statistics ? "page" : undefined}
         className={segmentedItem({ selected: statistics })}
       >

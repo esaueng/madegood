@@ -8,7 +8,7 @@ export type Bar = {
   tick: string;
   /** The full name screen readers hear ("June 2027"). */
   name: string;
-  /** In display units; null or 0 draws no bar. */
+  /** In display units; 0 draws no bar, and null means unknown (no bar, read as `unknown`). */
   value: number | null;
 };
 
@@ -50,6 +50,7 @@ export function BarChart({
   format,
   summary,
   action,
+  unknown = "No data",
   height = 140,
   className,
 }: {
@@ -62,10 +63,13 @@ export function BarChart({
   format: (value: number) => string;
   summary?: ReactNode;
   action?: ReactNode;
+  /** How a bar with an unknown value reads ("No 10 s speed"), never as zero. */
+  unknown?: string;
   height?: number;
   className?: string;
 }) {
   const max = niceMax(Math.max(0, ...bars.map((b) => b.value ?? 0)));
+  const describe = (bar: Bar) => `${bar.name}: ${bar.value === null ? unknown : format(bar.value)}`;
   const ticks = [4, 3, 2, 1, 0].map((i) => (max * i) / 4);
   return (
     <figure className={cn("m-0 min-w-0", className)}>
@@ -76,9 +80,7 @@ export function BarChart({
       </figcaption>
       <ul className="sr-only">
         {bars.map((bar) => (
-          <li key={bar.key}>
-            {bar.name}: {format(bar.value ?? 0)}
-          </li>
+          <li key={bar.key}>{describe(bar)}</li>
         ))}
       </ul>
       <div className="mt-3 grid grid-cols-[1fr_auto] gap-x-2" aria-hidden="true">
@@ -96,8 +98,8 @@ export function BarChart({
                 key={bar.key}
                 className={cn("min-w-0 flex-1 rounded-t-[4px]", BAR_COLOR[metric])}
                 style={{ height: `${Math.min(100, ((bar.value ?? 0) / max) * 100)}%` }}
-                title={`${bar.name}: ${format(bar.value ?? 0)}`}
-                data-value={bar.value ?? 0}
+                title={describe(bar)}
+                data-value={bar.value ?? "unknown"}
               />
             ))}
           </div>

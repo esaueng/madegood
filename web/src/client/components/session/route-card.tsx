@@ -12,7 +12,7 @@ import {
 } from "@/lib/format";
 import { type ListSession, maxSpeed10s } from "@/lib/session-stats";
 import { cn } from "@/lib/utils";
-import { RouteThumb } from "./route-thumb";
+import { SafeRouteThumb } from "./route-thumb";
 
 /**
  * A session in the list, as the app's route card: the speed-colored map, the sport badge,
@@ -44,7 +44,7 @@ export function RouteCard({
         "has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring has-[a:focus-visible]:outline-solid",
       )}
     >
-      <RouteThumb session={session} className="border-b" />
+      <SafeRouteThumb session={session} className="border-b" />
       <div className="flex flex-col gap-3.5 p-4 pt-3.5">
         <div className="flex min-w-0 items-center gap-3">
           <SportBadge sport={session.sport} />

@@ -2,7 +2,7 @@
 // that route-card thumbnails draw as SVG. Servers without previews leave it out, so every
 // field is checked here and anything unexpected falls back to the plain thumbnail.
 
-import { lonDelta, SPEED_BINS } from "./track";
+import { lonDelta } from "./track";
 
 /** The preview as the API sends it. Optional on list items; read it with parseRoutePreview. */
 export type RoutePreview = {
@@ -55,29 +55,61 @@ export function decodePolyline(text: string): [number, number][] | null {
   return points;
 }
 
+/** Route preview v1 holds at most this many points (docs/formats.md). */
+export const MAX_PREVIEW_POINTS = 128;
+
 /**
- * Reads a list item's `preview`. Null when it is missing, of a version this page doesn't
- * know, malformed, or has fewer than two points: the card then shows the plain thumbnail.
+ * Longest polyline text worth decoding: each coordinate delta takes at most 6 characters
+ * at precision 5 (a ±180° jump), two per point. Anything longer can't be a v1 preview.
+ */
+const MAX_POLYLINE_LENGTH = MAX_PREVIEW_POINTS * 2 * 6;
+
+/**
+ * Reads a list item's `preview`. Null, so the card shows the plain thumbnail, when it is
+ * missing, of a version this page doesn't know, or breaks v1's rules: more than 128 points
+ * (or fewer than two), a coordinate out of range, a `bins` string whose length differs from
+ * the point count or holds anything but 0–4 and "-", or `breaks` that aren't ascending
+ * indices inside the route. Never throws.
  */
 export function parseRoutePreview(raw: unknown): DecodedPreview | null {
+  try {
+    return parseStrict(raw);
+  } catch {
+    return null;
+  }
+}
+
+function parseStrict(raw: unknown): DecodedPreview | null {
   if (typeof raw !== "object" || raw === null) return null;
   const preview = raw as Partial<Record<keyof RoutePreview, unknown>>;
-  if (preview.v !== 1 || typeof preview.polyline !== "string") return null;
-  const points = decodePolyline(preview.polyline);
-  if (!points || points.length < 2) return null;
+  if (preview.v !== 1) return null;
+  const { polyline, bins: binText, breaks: breakList } = preview;
+  if (typeof polyline !== "string" || polyline.length > MAX_POLYLINE_LENGTH) return null;
+  const points = decodePolyline(polyline);
+  if (!points || points.length < 2 || points.length > MAX_PREVIEW_POINTS) return null;
   if (points.some(([lat, lon]) => Math.abs(lat) > 90 || Math.abs(lon) > 180)) return null;
-  const binText = typeof preview.bins === "string" ? preview.bins : "";
-  const bins = points.map((_, i) => {
-    const bin = Number.parseInt(binText[i] ?? "", 10);
-    return Number.isInteger(bin) && bin >= 0 && bin < SPEED_BINS ? bin : null;
-  });
+  if (typeof binText !== "string" || binText.length !== points.length) return null;
+  if (!/^[0-4-]*$/.test(binText)) return null;
+  const bins = [...binText].map((c) => (c === "-" ? null : Number(c)));
+  if (!Array.isArray(breakList)) return null;
   const breaks = new Set<number>();
-  if (Array.isArray(preview.breaks)) {
-    for (const index of preview.breaks) {
-      if (Number.isInteger(index) && index > 0 && index < points.length) breaks.add(index);
-    }
+  let previous = 0;
+  for (const index of breakList) {
+    if (!Number.isInteger(index) || index <= previous || index >= points.length) return null;
+    breaks.add(index);
+    previous = index;
   }
   return { points, bins, breaks };
+}
+
+function extent(values: readonly number[]): [number, number] {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const value of values) {
+    if (value < min) min = value;
+    if (value > max) max = value;
+  }
+  return [min, max];
 }
 
 /** One stroke of the thumbnail: consecutive stretches in one bin (null: unknown speed). */
@@ -105,8 +137,9 @@ export function previewStrokes(
   const kx = Math.max(0.01, Math.cos((meanLat * Math.PI) / 180));
   const xs = lons.map((lon) => lon * kx);
   const ys = points.map(([lat]) => -lat);
-  const [minX, maxX] = [Math.min(...xs), Math.max(...xs)];
-  const [minY, maxY] = [Math.min(...ys), Math.max(...ys)];
+  // Loops, not Math.min(...xs): spreading a long array overflows the call stack.
+  const [minX, maxX] = extent(xs);
+  const [minY, maxY] = extent(ys);
   const spanX = maxX - minX;
   const spanY = maxY - minY;
   const innerW = Math.max(0, width - 2 * pad);

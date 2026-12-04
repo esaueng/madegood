@@ -1,6 +1,7 @@
+import { Component, type ReactNode } from "react";
 import { NotForNavigation } from "@/components/ui/not-for-navigation";
 import { SportGlyph } from "@/components/ui/sport-badge";
-import { parseRoutePreview, previewStrokes } from "@/lib/route-preview";
+import { type PreviewStroke, parseRoutePreview, previewStrokes } from "@/lib/route-preview";
 import type { ListSession } from "@/lib/session-stats";
 import { lonDelta } from "@/lib/track";
 import { cn } from "@/lib/utils";
@@ -26,8 +27,7 @@ export function RouteThumb({
   session: Pick<ListSession, "sport" | "bounds" | "preview">;
   className?: string;
 }) {
-  const preview = parseRoutePreview(session.preview);
-  const strokes = preview ? previewStrokes(preview, WIDTH, HEIGHT - STRIP, PAD) : [];
+  const strokes = thumbStrokes(session.preview);
   return (
     <div
       className={cn("relative h-[150px] overflow-hidden bg-map-water", className)}
@@ -68,6 +68,44 @@ export function RouteThumb({
       <NotForNavigation variant="strip" />
     </div>
   );
+}
+
+/**
+ * The preview's strokes in the thumbnail's box, or none when there is no usable preview.
+ * Never throws: a preview that fails to decode or project draws the bounds panel instead.
+ */
+export function thumbStrokes(raw: unknown): PreviewStroke[] {
+  try {
+    const preview = parseRoutePreview(raw);
+    return preview ? previewStrokes(preview, WIDTH, HEIGHT - STRIP, PAD) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * RouteThumb that can't take the list down: if drawing the preview fails while rendering,
+ * this card alone falls back to the bounds panel.
+ */
+export class SafeRouteThumb extends Component<
+  { session: Pick<ListSession, "sport" | "bounds" | "preview">; className?: string },
+  { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render(): ReactNode {
+    const { session, className } = this.props;
+    return (
+      <RouteThumb
+        session={this.state.failed ? { ...session, preview: undefined } : session}
+        className={className}
+      />
+    );
+  }
 }
 
 /** The bounds' width:height in a local metre frame (longitude the short way), or null. */

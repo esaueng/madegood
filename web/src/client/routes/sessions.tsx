@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Outlet, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useRouterState, useSearch } from "@tanstack/react-router";
 import { AppleSignInButton } from "@/components/apple-sign-in-button";
 import type { SessionsState } from "@/components/session/session-history";
 import { SessionsHead, useSessionFilters } from "@/components/session/sessions-head";
@@ -7,7 +7,7 @@ import { VISIBILITY } from "@/components/visibility";
 import type { Session } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 import { sessionsQuery, statsQuery } from "@/lib/session-queries";
-import { validateSessionsSearch } from "@/lib/session-stats";
+import { sessionsReturnPath, validateSessionsSearch } from "@/lib/session-stats";
 import { useSharingAvailable } from "@/lib/site-config";
 
 export const Route = createFileRoute("/sessions")({
@@ -25,16 +25,14 @@ function SessionsLayout() {
   const statistics = useRouterState({
     select: (s) => /\/statistics\/?$/i.test(s.location.pathname),
   });
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
   if (isPending) return <p className="py-16 text-muted-foreground">Loading…</p>;
   if (!me) {
     return (
       <section className="mx-auto max-w-sm py-16 text-center">
         <h1 className="text-2xl font-semibold">Your sessions</h1>
         <p className="mt-2 text-muted-foreground">Sign in to see the sessions you synced.</p>
-        <AppleSignInButton
-          next={statistics ? "/sessions/statistics" : "/sessions"}
-          className="mt-6"
-        />
+        <AppleSignInButton next={sessionsReturnPath(statistics, search)} className="mt-6" />
       </section>
     );
   }
