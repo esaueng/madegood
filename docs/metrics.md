@@ -672,10 +672,11 @@ just started ringing.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.5.0`,
+Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.8.0`,
 bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
 left vehicle legs out of paddle sessions, 1.4.0 replayed with the recorded settings and
-split credited intervals at lap marks, 1.5.0 bounded distance by Doppler, bridged GPS
+split credited intervals at lap marks, 1.5.0 measured raw v4 elapsed time on the
+recording device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS
 gaps only when under way, ignored untrusted Doppler and pre-start fixes, and stopped speed
 windows at GPS gaps, re-anchors and manual pauses):
 
