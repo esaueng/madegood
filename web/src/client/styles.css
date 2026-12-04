@@ -205,3 +205,18 @@
     @apply bg-background text-foreground antialiased;
   }
 }
+
+/*
+ * The session map's attribution sits above its "Not for navigation" pill
+ * (components/session/map-chrome.tsx), and above the phone sheet's overlap. MapLibre's own CSS
+ * is unlayered, so this is too: a utility in a layer would lose to it.
+ */
+.session-map .maplibregl-ctrl-bottom-right {
+  bottom: 76px;
+}
+@media (min-width: 900px) {
+  .session-map .maplibregl-ctrl-bottom-right {
+    right: 8px;
+    bottom: 48px;
+  }
+}
