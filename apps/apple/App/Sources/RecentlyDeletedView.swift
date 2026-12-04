@@ -64,14 +64,24 @@ struct RecentlyDeletedView: View {
                 }
             }
         }
-        .confirmationDialog(
-            chosen?.title ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }),
-            titleVisibility: .visible, presenting: chosen
-        ) { item in
-            Button("Recover") { recover(item) }
-            Button("Delete Permanently", role: .destructive) { deletePermanently([item]) }
-        } message: { item in
-            Text(Self.remaining(item))
+        // A choice of actions: Recover, or Delete Permanently, which asks again like the
+        // row's swipe Delete (its card opens once this one has closed).
+        .confirmationCard(item: $chosen) { item in
+            ConfirmationCard(
+                systemImage: "arrow.uturn.backward", tint: .accentColor, title: "Recover this session?",
+                message:
+                    "Recovering puts it back in History. Otherwise it's deleted from this iPhone in \(Self.days(item)).",
+                top: ConfirmationChoice(title: "Recover", identifier: "deleted.recover", style: .prominent) {
+                    recover(item)
+                },
+                middle: ConfirmationChoice(
+                    title: "Delete Permanently", identifier: "deleted.deletePermanently", style: .caution
+                ) { confirmDelete = item },
+                bottom: .backOut("Cancel", identifier: "deleted.cancel"),
+                // The message gives the days left, which leaves the date more room.
+                details: DeletedSessionRow(item: item, showsDaysLeft: false)
+                    .padding(12)
+                    .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 14, style: .continuous)))
         }
         .confirmationCard(item: $confirmDelete) { item in
             ConfirmationCard(
@@ -104,8 +114,13 @@ struct RecentlyDeletedView: View {
     }
 
     static func remaining(_ item: SessionLibrary.DeletedItem, now: Date = .now) -> String {
+        "Deleted from this iPhone in \(days(item, now: now))."
+    }
+
+    /// "1 day" or "N days" left.
+    static func days(_ item: SessionLibrary.DeletedItem, now: Date = .now) -> String {
         let days = item.entry.daysLeft(now: now)
-        return "Deleted from this iPhone in \(days) \(days == 1 ? "day" : "days")."
+        return "\(days) \(days == 1 ? "day" : "days")"
     }
 
     private func recover(_ item: SessionLibrary.DeletedItem) {
@@ -145,6 +160,7 @@ struct RecentlyDeletedView: View {
 /// The sport, the session's name (or its sport's), when it was recorded, and the days left.
 private struct DeletedSessionRow: View {
     let item: SessionLibrary.DeletedItem
+    var showsDaysLeft = true
 
     var body: some View {
         HStack(spacing: 12) {
@@ -167,11 +183,12 @@ private struct DeletedSessionRow: View {
                 }
             }
             Spacer(minLength: 8)
-            let days = item.entry.daysLeft(now: .now)
-            Text("\(days) \(days == 1 ? "day" : "days")")
-                .font(.footnote.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityLabel(RecentlyDeletedView.remaining(item))
+            if showsDaysLeft {
+                Text(RecentlyDeletedView.days(item))
+                    .font(.footnote.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel(RecentlyDeletedView.remaining(item))
+            }
         }
         .accessibilityElement(children: .combine)
     }
