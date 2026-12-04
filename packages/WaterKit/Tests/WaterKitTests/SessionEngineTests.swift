@@ -183,6 +183,27 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         #expect(approx(m.maxSpeed10s, SessionStats.bestAverageSpeed(fixes, window: 10)!, tolerance: 1e-9))
     }
 
+    @Test func sparseFixesKeepTheFixBeforeTheWindowStart() {
+        // Review regression, adapted to the 5 s GPS-gap limit (docs/metrics.md "Speed"):
+        // fixes 9 s apart at 4, 12, 12, 4 m/s once gave 8–18 s instead of the exact
+        // 8.5–18.5 s, because the buffer had dropped the fix before the window start. Those
+        // intervals are GPS gaps now, so no 10 s window forms at all.
+        let gapped = [(0.0, 4.0), (9, 12), (18, 12), (27, 4)].map {
+            GPSFix(t: $0.0, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: $0.1)
+        }
+        #expect(simulate(.windsurfing, gapped.map(Sample.gps)).snapshot.maxSpeed10s == nil)
+
+        // 5 s apart at 4, 4, 12, 12, 4, 4 m/s: the best 10 s is 7.5–17.5 s (11 m/s), both
+        // edges between fixes.
+        let fixes = [(0.0, 4.0), (5, 4), (10, 12), (15, 12), (20, 4), (25, 4)].map {
+            GPSFix(t: $0.0, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: $0.1)
+        }
+        let m = simulate(.windsurfing, fixes.map(Sample.gps)).snapshot
+        #expect(approx(m.maxSpeed10s, 11, tolerance: 1e-9))
+        #expect(m.maxSpeed10sRange.map { abs($0.lowerBound - 7.5) < 1e-9 && abs($0.upperBound - 17.5) < 1e-9 } == true)
+        #expect(approx(m.maxSpeed10s, SessionStats.bestAverageSpeed(fixes, window: 10)!, tolerance: 1e-12))
+    }
+
     @Test func maxSpeedWindowsKeepTheEarliestExactTie() {
         // This run outlasts the recent speed buffer. The original winners remain available.
         let fixes = Run(speed: { _ in 2 }).fixes(0...60)
@@ -385,9 +406,10 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         let range = isShort ? replay.metrics.maxSpeed2sRange : replay.metrics.maxSpeed10sRange
 
         #expect(replay.fixes == fixes)
-        // The causal window ends at the last fix, with an interpolated start at 4 m/s.
-        #expect(mean == 3.5)
-        #expect(range == (0.5 * scale)...(2.5 * scale))
+        // The best window starts at the first fix and ends between fixes, where speed has
+        // fallen back to 2 m/s: 4 m/s. (Ending at the last fix gave 3.5.)
+        #expect(mean == 4)
+        #expect(range == 0...(2 * scale))
         // waterkit-replay shows the same value as live and session detail.
         #expect((isShort ? offline.maxSpeed2s : offline.maxSpeed10s) == mean)
     }
