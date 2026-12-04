@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Pause, Play } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft } from "lucide-react";
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
 import { AppleWeatherMark } from "@/components/apple-weather-mark";
-import { SpeedLegend } from "@/components/session/speed-legend";
-import { Button } from "@/components/ui/button";
+import { SessionDetailLayout } from "@/components/session/detail-layout";
+import { MapFallback } from "@/components/session/map-chrome";
+import { Fact, num, PanelSection } from "@/components/session/panel-section";
+import { REPLAY_CONTROLS_HEIGHT, ReplayControls, useReplay } from "@/components/session/replay";
+import { SportSection } from "@/components/session/sport-section";
+import { MetricList, MetricValue } from "@/components/ui/metric-value";
+import { SportBadge } from "@/components/ui/sport-badge";
 import { VISIBILITY } from "@/components/visibility";
 import {
   ApiError,
@@ -16,6 +21,7 @@ import {
   type Visibility,
 } from "@/lib/api";
 import { useMe } from "@/lib/auth";
+import { CHART_BLOCK_HEIGHT } from "@/lib/chart-scale";
 import {
   formatDate,
   formatDistance,
@@ -24,11 +30,12 @@ import {
   SPORT_NAMES,
   sessionTitle,
 } from "@/lib/format";
+import { SITE_CONTAINER } from "@/lib/layout";
+import { mapPadding, useSessionLayout } from "@/lib/session-layout";
 import { useSharingAvailable } from "@/lib/site-config";
 import {
   fetchTrack,
   heartRateAt,
-  MANEUVER_TYPES,
   positionAt,
   speedScaleRange,
   type Track,
@@ -41,11 +48,12 @@ const TrackMap = lazy(() => import("@/components/session/track-map"));
 const SessionCharts = lazy(() => import("@/components/session/charts"));
 
 export const Route = createFileRoute("/s/$id")({
+  staticData: { layout: "bleed" },
   component: SessionPage,
 });
 
-const num = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
+/** Fills the map's space while the track or MapLibre loads, so nothing moves when it arrives. */
+const mapPlaceholder = <div className="absolute inset-0 animate-pulse bg-muted" aria-hidden />;
 
 function SessionPage() {
   const { id } = Route.useParams();
@@ -70,11 +78,17 @@ function SessionPage() {
     else if (session.isError) document.title = "MadeGood";
   }, [session.data, session.isError]);
 
-  if (session.isPending) return <p className="py-16 text-muted-foreground">Loading…</p>;
+  if (session.isPending) {
+    return (
+      <SessionDetailLayout map={mapPlaceholder}>
+        <PanelSkeleton />
+      </SessionDetailLayout>
+    );
+  }
   if (session.isError) {
     const missing = session.error instanceof ApiError && session.error.status === 404;
     return (
-      <section className="py-24 text-center">
+      <section className={`${SITE_CONTAINER} py-24 text-center`}>
         <h1 className="text-2xl font-semibold">
           {missing ? "Session not found" : "Could not load this session"}
         </h1>
@@ -96,48 +110,247 @@ function SessionPage() {
   }
 
   const s = session.data;
-  const trackSummary = track.data?.summary;
-  const sailingSummary = num(trackSummary?.windFrom) === null ? s.summary : trackSummary;
+  if (s.hasTrack && track.data) {
+    return (
+      <TrackedSession
+        key={s.id}
+        session={s}
+        source={track.data}
+        units={units}
+        showProfile={!session.isFetching}
+      />
+    );
+  }
+  const notice = !s.hasTrack
+    ? "No track has been uploaded for this session yet."
+    : track.isPending
+      ? null
+      : track.error instanceof TrackTooLargeError
+        ? "This track is too long to show to anyone but its owner."
+        : track.isError
+          ? "The track could not be loaded."
+          : "The track is not available.";
   return (
-    <article className="grid gap-6 py-6">
-      <Header session={s} showProfile={!session.isFetching} />
-      <Stats session={s} units={units} />
-      {s.hasTrack ? (
-        track.isPending ? (
-          <div className="h-[55vh] min-h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
-        ) : track.data ? (
-          <Replay source={track.data} isOwner={s.isOwner} units={units} />
-        ) : (
-          <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
-            {track.error instanceof TrackTooLargeError
-              ? "This track is too long to show to anyone but its owner."
-              : track.isError
-                ? "The track could not be loaded."
-                : "The track is not available."}
-          </p>
-        )
+    <SessionDetailLayout map={notice === null ? mapPlaceholder : null}>
+      <PanelHeader session={s} units={units} showProfile={!session.isFetching} />
+      {notice === null ? (
+        <ReplayPlaceholder heartRate={s.isOwner && num(s.summary?.heartRateAverage) !== null} />
       ) : (
-        <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
-          No track has been uploaded for this session yet.
-        </p>
+        <PanelSection title="Track">
+          <p className="text-[15px] text-muted-foreground">{notice}</p>
+        </PanelSection>
       )}
-      <SpeedBests session={s} units={units} />
-      {sailing && <SailingStats summary={sailingSummary ?? null} units={units} />}
-      {s.wind?.source === "weatherkit" && <SessionWind wind={s.wind} units={units} />}
-      {track.data && <Maneuvers track={track.data} />}
-      <Laps session={s} units={units} />
-      {s.notes && (
-        <section>
-          <h2 className="mb-2 font-semibold">Notes</h2>
-          <p className="whitespace-pre-wrap text-sm">{s.notes}</p>
-        </section>
-      )}
-    </article>
+      <PanelFooter session={s} track={null} units={units} />
+    </SessionDetailLayout>
   );
 }
 
-function Header({ session, showProfile }: { session: Session; showProfile: boolean }) {
+/** The page once the track is in: map, replay, charts and the sport section. */
+function TrackedSession({
+  session,
+  source,
+  units,
+  showProfile,
+}: {
+  session: Session;
+  source: Track;
+  units: Units;
+  showProfile: boolean;
+}) {
+  // Heart rate is the owner's alone; memoized so the map and charts keep their caches.
+  const track = useMemo(() => trackForViewer(source, session.isOwner), [source, session.isOwner]);
+  const replay = useReplay(track.endT);
+  const speedRange = useMemo(() => speedScaleRange(track.fixes), [track]);
+  const cursor = useMemo(() => positionAt(track, replay.cursorT), [track, replay.cursorT]);
+  const hr = heartRateAt(track.hr, replay.cursorT);
+  const layout = useSessionLayout();
+  const padding = useMemo(() => mapPadding(layout), [layout]);
+  const [mapUnavailable, setMapUnavailable] = useState(false);
+  const hasMap = track.fixes.length > 0 && !mapUnavailable;
+  const empty = track.fixes.length === 0 && track.hr.length === 0;
+
+  return (
+    <SessionDetailLayout
+      map={
+        hasMap ? (
+          <Suspense fallback={mapPlaceholder}>
+            <TrackMap
+              track={track}
+              speedRange={speedRange}
+              cursor={cursor}
+              isOwner={session.isOwner}
+              units={units}
+              padding={padding}
+              onUnavailable={() => setMapUnavailable(true)}
+            />
+          </Suspense>
+        ) : null
+      }
+    >
+      <PanelHeader session={session} units={units} showProfile={showProfile} />
+      {mapUnavailable && (
+        <PanelSection title="Map">
+          <MapFallback />
+        </PanelSection>
+      )}
+      {empty ? (
+        <PanelSection title="Track">
+          <p className="text-[15px] text-muted-foreground">This track has no positions to show.</p>
+        </PanelSection>
+      ) : (
+        <PanelSection title="Replay" data-section="replay">
+          <ReplayControls
+            cursorT={replay.cursorT}
+            endT={track.endT}
+            playing={replay.playing}
+            rate={replay.rate}
+            onToggle={replay.toggle}
+            onSeek={replay.seek}
+            onRate={replay.setRate}
+            speed={
+              track.fixes.length > 0
+                ? cursor?.spd != null
+                  ? formatSpeed(cursor.spd, units)
+                  : "–"
+                : null
+            }
+            heartRate={hr === null ? null : `${Math.round(hr)} bpm`}
+          />
+          <div className="mt-4">
+            <Suspense fallback={<ChartPlaceholders count={chartCount(track)} />}>
+              <SessionCharts
+                track={track}
+                units={units}
+                cursorT={replay.cursorT}
+                cursorSpeed={cursor?.spd ?? null}
+                cursorHeartRate={hr}
+                onSeek={replay.seek}
+              />
+            </Suspense>
+          </div>
+        </PanelSection>
+      )}
+      <PanelFooter session={session} track={track} units={units} />
+    </SessionDetailLayout>
+  );
+}
+
+const chartCount = (track: Track) =>
+  (track.fixes.length > 0 ? 1 : 0) + (track.hr.length > 1 ? 1 : 0);
+
+function ChartPlaceholders({ count }: { count: number }) {
+  return (
+    <div className="grid gap-4" aria-hidden>
+      {Array.from({ length: count }, (_, i) => (
+        <div
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholders are interchangeable.
+          key={i}
+          className="animate-pulse rounded-[14px] bg-muted"
+          style={{ height: CHART_BLOCK_HEIGHT }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Replay and charts while the track downloads, at their final heights. */
+function ReplayPlaceholder({ heartRate }: { heartRate: boolean }) {
+  return (
+    <PanelSection title="Replay" aria-busy="true">
+      <div
+        className="animate-pulse rounded-[14px] bg-muted"
+        style={{ height: REPLAY_CONTROLS_HEIGHT }}
+        aria-hidden
+      />
+      <div className="mt-4">
+        <ChartPlaceholders count={heartRate ? 2 : 1} />
+      </div>
+    </PanelSection>
+  );
+}
+
+/** The panel while the session loads: the header's shape, so the real one doesn't jump. */
+function PanelSkeleton() {
+  return (
+    <section className="px-4 py-[18px] min-[900px]:px-[22px] min-[900px]:py-5" aria-busy="true">
+      <p className="sr-only" role="status">
+        Loading…
+      </p>
+      <div aria-hidden className="animate-pulse">
+        <div className="h-11 w-24 rounded-lg bg-muted" />
+        <div className="mt-2 flex items-center gap-3">
+          <div className="size-10 rounded-full bg-muted" />
+          <div className="grid flex-1 gap-2">
+            <div className="h-6 w-2/3 rounded-md bg-muted" />
+            <div className="h-4 w-1/2 rounded-md bg-muted" />
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-[58px] rounded-lg bg-muted" />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function PanelHeader({
+  session,
+  units,
+  showProfile,
+}: {
+  session: Session;
+  units: Units;
+  showProfile: boolean;
+}) {
+  const { data: me } = useMe();
+  const owner = showProfile && session.visibility === "public" ? session.owner : null;
+  return (
+    <section className="px-4 pt-2 pb-[18px] min-[900px]:px-[22px] min-[900px]:pt-5 min-[900px]:pb-5">
+      {me && (
+        <Link
+          to="/sessions"
+          className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-lg pr-2 text-[15px] font-semibold text-accent-foreground hover:underline sm:min-h-9"
+        >
+          <ChevronLeft className="size-[18px]" aria-hidden />
+          Sessions
+        </Link>
+      )}
+      <div className="mt-2 flex items-center gap-3">
+        <SportBadge sport={session.sport} size="md" />
+        <div className="min-w-0">
+          <h1 className="text-[24px] leading-tight font-extrabold tracking-[-0.01em] wrap-anywhere">
+            {sessionTitle(session)}
+          </h1>
+          <p className="text-sm text-muted-foreground wrap-anywhere">
+            {SPORT_NAMES[session.sport]} · {formatDate(session.startedAt)}
+            {owner && (
+              <>
+                {owner.displayName ? " · by " : " · "}
+                <Link
+                  to="/u/$profileKey"
+                  params={{ profileKey: owner.profileKey }}
+                  className="text-accent-foreground underline underline-offset-4"
+                >
+                  {owner.displayName ?? "Public profile"}
+                </Link>
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+      <VisibilityControl session={session} />
+      <Metrics session={session} units={units} />
+    </section>
+  );
+}
+
+/** The visibility control, only while sharing is available on this server. */
+function VisibilityControl({ session }: { session: Session }) {
   const queryClient = useQueryClient();
+  const sharing = useSharingAvailable();
+  const sharingOff = useMe().data?.sharingEnabled === false;
   const change = useMutation({
     mutationFn: (visibility: Visibility) => updateSession(session.id, { visibility }),
     onSuccess: (updated) => {
@@ -152,89 +365,153 @@ function Header({ session, showProfile }: { session: Session; showProfile: boole
       queryClient.invalidateQueries({ queryKey: ["profile"] });
     },
   });
+  if (!sharing) return null;
   const current = VISIBILITY[session.visibility];
-  const owner = showProfile && session.visibility === "public" ? session.owner : null;
-  const sharingOff = useMe().data?.sharingEnabled === false;
-  const sharing = useSharingAvailable();
+  if (!session.isOwner) {
+    return (
+      <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm text-muted-foreground">
+        <current.icon className="size-3.5" aria-hidden />
+        {current.label}
+      </span>
+    );
+  }
   return (
-    <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div className="min-w-0">
-        <h1 className="truncate text-2xl font-semibold sm:text-3xl">{sessionTitle(session)}</h1>
-        <p className="wrap-anywhere text-muted-foreground">
-          {SPORT_NAMES[session.sport]} · {formatDate(session.startedAt)}
-          {owner && (
-            <>
-              {owner.displayName ? " · by " : " · "}
-              <Link
-                to="/u/$profileKey"
-                params={{ profileKey: owner.profileKey }}
-                className="text-primary underline underline-offset-4"
-              >
-                {owner.displayName ?? "Public profile"}
-              </Link>
-            </>
-          )}
-        </p>
-      </div>
-      {session.isOwner && sharing ? (
-        <label className="flex shrink-0 items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Visibility</span>
-          <select
-            className="h-9 rounded-md border bg-background px-2"
-            value={session.visibility}
-            disabled={change.isPending}
-            onChange={(event) => change.mutate(event.target.value as Visibility)}
-            title={current.hint}
-          >
-            {(Object.keys(VISIBILITY) as Visibility[]).map((v) => (
-              <option key={v} value={v} disabled={sharingOff && v !== "private"}>
-                {VISIBILITY[v].label}
-              </option>
-            ))}
-          </select>
-          {sharingOff && (
-            <Link to="/settings" className="text-muted-foreground underline underline-offset-4">
-              Sharing is off
-            </Link>
-          )}
-          {change.isError && <span className="text-destructive">Not saved</span>}
-        </label>
-      ) : (
-        <span className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full border px-3 py-1 text-sm text-muted-foreground sm:self-auto">
-          <current.icon className="size-3.5" aria-hidden />
-          {current.label}
-        </span>
+    <label className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+      <span className="text-muted-foreground">Visibility</span>
+      <select
+        className="h-11 rounded-[10px] border bg-card px-2 sm:h-9"
+        value={session.visibility}
+        disabled={change.isPending}
+        onChange={(event) => change.mutate(event.target.value as Visibility)}
+        title={current.hint}
+      >
+        {(Object.keys(VISIBILITY) as Visibility[]).map((v) => (
+          <option key={v} value={v} disabled={sharingOff && v !== "private"}>
+            {VISIBILITY[v].label}
+          </option>
+        ))}
+      </select>
+      {sharingOff && (
+        <Link to="/settings" className="text-muted-foreground underline underline-offset-4">
+          Sharing is off
+        </Link>
       )}
-    </header>
+      {change.isError && <span className="text-destructive">Not saved</span>}
+    </label>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border bg-card p-3">
-      <dt className="text-xs text-muted-foreground uppercase tracking-wide">{label}</dt>
-      <dd className="mt-0.5 text-lg font-semibold tabular-nums">{value}</dd>
-    </div>
-  );
-}
-
-function Stats({ session, units }: { session: Session; units: Units }) {
+/** Two by two primary metrics, then the rest under a dashed rule, as in the app. */
+function Metrics({ session, units }: { session: Session; units: Units }) {
   const summary = session.summary ?? {};
   const max2 = num(summary.maxSpeed2s) ?? session.maxSpeedMps;
   const max10 = num(summary.maxSpeed10s);
   const hrAvg = num(summary.heartRateAverage);
   const hrMax = num(summary.heartRateMax);
+  const secondary: ReactNode[] = [
+    <MetricValue
+      key="total"
+      label="Total time"
+      value={formatDuration(session.durationS)}
+      metric="time"
+      size="md"
+    />,
+  ];
+  if (max10 !== null) {
+    secondary.push(
+      <MetricValue
+        key="max2"
+        label="Max 2 s"
+        value={formatSpeed(max2, units)}
+        metric="speed"
+        size="md"
+      />,
+    );
+  }
+  if (hrAvg !== null) {
+    secondary.push(
+      <MetricValue
+        key="hr-avg"
+        label="Avg heart rate"
+        value={`${Math.round(hrAvg)} bpm`}
+        metric="heart"
+        size="md"
+      />,
+    );
+  }
+  if (hrMax !== null) {
+    secondary.push(
+      <MetricValue
+        key="hr-max"
+        label="Max heart rate"
+        value={`${Math.round(hrMax)} bpm`}
+        metric="heart"
+        size="md"
+      />,
+    );
+  }
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      <Stat label="Distance" value={formatDistance(session.distanceM, units)} />
-      <Stat label="Moving time" value={formatDuration(session.movingS)} />
-      <Stat label="Total time" value={formatDuration(session.durationS)} />
-      <Stat label="Avg speed" value={formatSpeed(session.avgSpeedMps, units)} />
-      <Stat label="Max speed (2 s)" value={formatSpeed(max2, units)} />
-      {max10 !== null && <Stat label="Max speed (10 s)" value={formatSpeed(max10, units)} />}
-      {hrAvg !== null && <Stat label="Avg heart rate" value={`${Math.round(hrAvg)} bpm`} />}
-      {hrMax !== null && <Stat label="Max heart rate" value={`${Math.round(hrMax)} bpm`} />}
-    </dl>
+    <>
+      <MetricList className="mt-5 grid-cols-2 gap-x-3 gap-y-4" data-metrics="primary">
+        <MetricValue
+          label="Distance"
+          value={formatDistance(session.distanceM, units)}
+          metric="distance"
+          size="lg"
+        />
+        <MetricValue
+          label="Moving time"
+          value={formatDuration(session.movingS)}
+          metric="time"
+          size="lg"
+        />
+        {/* Without a 10 s best (older tracks), the 2 s best takes its place. */}
+        <MetricValue
+          label={max10 !== null ? "Max 10 s" : "Max 2 s"}
+          value={formatSpeed(max10 ?? max2, units)}
+          metric="speed"
+          size="lg"
+        />
+        <MetricValue
+          label="Average"
+          value={formatSpeed(session.avgSpeedMps, units)}
+          metric="speed"
+          size="lg"
+        />
+      </MetricList>
+      <MetricList
+        className="mt-[18px] grid-cols-2 gap-x-3 gap-y-3.5 border-t border-dashed pt-4"
+        data-metrics="secondary"
+      >
+        {secondary}
+      </MetricList>
+    </>
+  );
+}
+
+/** Everything after replay: the sport section, the modelled wind, notes and the disclaimer. */
+function PanelFooter({
+  session,
+  track,
+  units,
+}: {
+  session: Session;
+  track: Track | null;
+  units: Units;
+}) {
+  return (
+    <>
+      <SportSection session={session} track={track} units={units} />
+      {session.wind?.source === "weatherkit" && <SessionWind wind={session.wind} units={units} />}
+      {session.notes && (
+        <PanelSection title="Notes">
+          <p className="text-[15px] whitespace-pre-wrap wrap-anywhere">{session.notes}</p>
+        </PanelSection>
+      )}
+      <p className="border-t px-4 py-4 text-[13px] text-muted-foreground min-[900px]:px-[22px]">
+        Routes and charts are not for navigation.
+      </p>
+    </>
   );
 }
 
@@ -242,288 +519,28 @@ function SessionWind({ wind, units }: { wind: NonNullable<Session["wind"]>; unit
   const direction =
     wind.directionDeg === null ? "–" : `${Math.round(wind.directionDeg) % 360}° true`;
   return (
-    <section aria-labelledby="session-wind">
-      <h2 id="session-wind" className="mb-2 font-semibold">
-        Modelled wind
-      </h2>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="From" value={direction} />
-        <Stat label="Avg wind speed" value={formatSpeed(wind.speedMps, units)} />
+    <PanelSection title="Modelled wind">
+      <MetricList className="grid-cols-2 gap-x-3 gap-y-3.5">
+        <Fact label="From" value={direction} />
+        <MetricValue
+          label="Avg wind speed"
+          value={formatSpeed(wind.speedMps, units)}
+          metric="speed"
+          size="md"
+        />
         {wind.gustMps !== null && (
-          <Stat label="Peak gust" value={formatSpeed(wind.gustMps, units)} />
+          <MetricValue
+            label="Peak gust"
+            value={formatSpeed(wind.gustMps, units)}
+            metric="speed"
+            size="md"
+          />
         )}
-      </dl>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      </MetricList>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <AppleWeatherMark />
         <span>Not for navigation.</span>
       </div>
-    </section>
-  );
-}
-
-const RATES = [10, 30, 60, 120];
-
-function Replay({ source, isOwner, units }: { source: Track; isOwner: boolean; units: Units }) {
-  // Heart rate is the owner's alone; memoized so the map and charts keep their caches.
-  const track = useMemo(() => trackForViewer(source, isOwner), [source, isOwner]);
-  const [cursorT, setCursorT] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [rate, setRate] = useState(30);
-  const speedRange = useMemo(() => speedScaleRange(track.fixes), [track]);
-  const cursor = useMemo(() => positionAt(track, cursorT), [track, cursorT]);
-  const hr = heartRateAt(track.hr, cursorT);
-  const frame = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!playing) return;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = ((now - last) / 1000) * rate;
-      last = now;
-      setCursorT((t) => {
-        const next = t + dt;
-        if (next >= track.endT) {
-          setPlaying(false);
-          return track.endT;
-        }
-        return next;
-      });
-      frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
-    return () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current);
-    };
-  }, [playing, rate, track.endT]);
-
-  if (track.fixes.length === 0 && track.hr.length === 0) {
-    return (
-      <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
-        This track has no positions to show.
-      </p>
-    );
-  }
-  return (
-    <section className="grid gap-4" aria-label="Map and replay">
-      {track.fixes.length > 0 && (
-        <>
-          <Suspense
-            fallback={
-              <div className="h-[55vh] min-h-72 animate-pulse rounded-xl border bg-muted sm:h-[28rem]" />
-            }
-          >
-            <TrackMap track={track} speedRange={speedRange} cursor={cursor} isOwner={isOwner} />
-          </Suspense>
-          {speedRange && <SpeedLegend range={speedRange} units={units} />}
-        </>
-      )}
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-3">
-        <Button
-          size="icon"
-          variant="outline"
-          aria-label={playing ? "Pause replay" : "Play replay"}
-          onClick={() => {
-            if (!playing && cursorT >= track.endT) setCursorT(0);
-            setPlaying(!playing);
-          }}
-        >
-          {playing ? <Pause /> : <Play />}
-        </Button>
-        <input
-          type="range"
-          aria-label="Replay position"
-          className="min-w-40 flex-1 accent-[var(--primary)]"
-          min={0}
-          max={track.endT}
-          step={0.5}
-          value={cursorT}
-          onChange={(event) => setCursorT(Number(event.target.value))}
-        />
-        <select
-          aria-label="Replay speed"
-          className="h-9 rounded-md border bg-background px-2 text-sm"
-          value={rate}
-          onChange={(event) => setRate(Number(event.target.value))}
-        >
-          {RATES.map((r) => (
-            <option key={r} value={r}>
-              {r}×
-            </option>
-          ))}
-        </select>
-        <div className="flex w-full gap-4 text-sm tabular-nums sm:w-auto">
-          <span>{formatDuration(cursorT)}</span>
-          {track.fixes.length > 0 && (
-            <span>{cursor?.spd != null ? formatSpeed(cursor.spd, units) : "–"}</span>
-          )}
-          {hr !== null && <span>{Math.round(hr)} bpm</span>}
-        </div>
-      </div>
-      <Suspense fallback={null}>
-        <SessionCharts track={track} units={units} cursorT={cursorT} onSeek={setCursorT} />
-      </Suspense>
-    </section>
-  );
-}
-
-const BESTS: [key: string, label: string][] = [
-  ["best5x10s", "5 × 10 s"],
-  ["best100m", "100 m"],
-  ["best500m", "500 m"],
-  ["bestNauticalMile", "Nautical mile"],
-  ["best1h", "1 hour"],
-  ["alpha500", "Alpha 500"],
-];
-
-function SpeedBests({ session, units }: { session: Session; units: Units }) {
-  const summary = session.summary ?? {};
-  const bests = BESTS.flatMap(([key, label]) => {
-    const value = num(summary[key]);
-    return value === null ? [] : [{ key, label, value }];
-  });
-  if (bests.length === 0) return null;
-  return (
-    <section>
-      <h2 className="mb-2 font-semibold">Speed bests</h2>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {bests.map((b) => (
-          <Stat key={b.key} label={b.label} value={formatSpeed(b.value, units)} />
-        ))}
-      </dl>
-    </section>
-  );
-}
-
-function SailingStats({ summary, units }: { summary: Session["summary"]; units: Units }) {
-  const wind = num(summary?.windFrom);
-  if (!summary || wind === null) return null;
-  const resolved = summary.windResolved === true;
-  const direction = Math.round(wind) % 360;
-  const windText = resolved
-    ? `${direction}° true`
-    : `${direction}° / ${(direction + 180) % 360}° true`;
-  const source = summary.windSource === "user" ? "entered" : "estimated";
-  const speedStats = resolved
-    ? ([
-        ["VMG upwind", summary.upwindVMG],
-        ["VMG downwind", summary.downwindVMG],
-      ] as const)
-    : ([["VMG along the wind axis", summary.axisVMG]] as const);
-  const angle = num(resolved ? summary.pointing : summary.axisAngle);
-  const confidence = num(summary.axisConfidence);
-  const starboard = num(summary.starboardTime);
-  const port = num(summary.portTime);
-  return (
-    <section>
-      <h2 className="mb-2 font-semibold">Sailing</h2>
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Stat label={resolved ? "True wind from" : "Wind axis"} value={`${windText} (${source})`} />
-        {source === "estimated" && confidence !== null && (
-          <Stat label="Wind axis confidence" value={`${Math.round(confidence * 100)}%`} />
-        )}
-        {speedStats.map(([label, field]) => {
-          const value = num(field);
-          return value === null ? null : (
-            <Stat key={label} label={label} value={formatSpeed(value, units)} />
-          );
-        })}
-        {angle !== null && (
-          <Stat
-            label={resolved ? "Pointing" : "Angle to the wind axis"}
-            value={`${Math.round(angle)}°`}
-          />
-        )}
-        {resolved && starboard !== null && (
-          <Stat label="Time on starboard tack" value={formatDuration(starboard)} />
-        )}
-        {resolved && port !== null && (
-          <Stat label="Time on port tack" value={formatDuration(port)} />
-        )}
-      </dl>
-    </section>
-  );
-}
-
-function Maneuvers({ track }: { track: Track }) {
-  const maneuvers = track.events.filter((e) => MANEUVER_TYPES.has(e.type));
-  if (maneuvers.length === 0) return null;
-  const tacks = maneuvers.filter((m) => m.type === "tack" && m.data?.resolved === true).length;
-  const gybes = maneuvers.filter((m) => m.type === "gybe" && m.data?.resolved === true).length;
-  const unresolved = maneuvers.length - tacks - gybes;
-  const counts = [
-    tacks > 0 ? `${tacks} ${tacks === 1 ? "tack" : "tacks"}` : null,
-    gybes > 0 ? `${gybes} ${gybes === 1 ? "gybe" : "gybes"}` : null,
-    unresolved > 0 ? `${unresolved} with unknown wind side` : null,
-  ].filter(Boolean);
-  return (
-    <section>
-      <h2 className="mb-2 font-semibold">
-        Maneuvers <span className="font-normal text-muted-foreground">· {counts.join(" · ")}</span>
-      </h2>
-      <ol className="grid max-h-72 gap-1 overflow-y-auto rounded-xl border p-2 text-sm">
-        {maneuvers.map((m, i) => {
-          const duration = num(m.data?.durationS);
-          const angle = num(m.data?.angleDeg);
-          const speedLoss = num(m.data?.speedLossPct);
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: events have no ID and never reorder.
-            <li key={`${m.t}-${i}`} className="flex justify-between gap-4 px-2 py-1 tabular-nums">
-              <span>
-                {m.data?.resolved === true ? (m.type === "tack" ? "Tack" : "Gybe") : "Tack or gybe"}
-              </span>
-              <span className="text-muted-foreground">
-                {formatDuration(m.t)}
-                {duration !== null && ` · ${duration.toFixed(1)} s`}
-                {angle !== null && ` · Turn ${Math.round(angle)}°`}
-                {speedLoss !== null && ` · Speed loss ${Math.round(speedLoss)}%`}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
-}
-
-function Laps({ session, units }: { session: Session; units: Units }) {
-  const laps = Array.isArray(session.summary?.laps)
-    ? (session.summary.laps as Record<string, unknown>[])
-    : [];
-  if (laps.length === 0) return null;
-  return (
-    <section>
-      <h2 className="mb-2 font-semibold">Laps</h2>
-      <div className="overflow-x-auto rounded-xl border">
-        <table className="w-full text-sm tabular-nums">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th className="px-3 py-2 font-medium">#</th>
-              <th className="px-3 py-2 font-medium">Distance</th>
-              <th className="px-3 py-2 font-medium">Moving time</th>
-              <th className="px-3 py-2 font-medium">Avg speed</th>
-            </tr>
-          </thead>
-          <tbody>
-            {laps.map((lap, i) => {
-              const distance = num(lap.distance);
-              const moving = num(lap.movingTime);
-              const speed = distance !== null && moving ? distance / moving : null;
-              return (
-                // biome-ignore lint/suspicious/noArrayIndexKey: laps have no ID and never reorder.
-                <tr key={i} className="border-t">
-                  <td className="px-3 py-2">
-                    {i + 1}
-                    {lap.auto === true && <span className="ml-1 text-muted-foreground">auto</span>}
-                  </td>
-                  <td className="px-3 py-2">{formatDistance(distance, units)}</td>
-                  <td className="px-3 py-2">{formatDuration(moving)}</td>
-                  <td className="px-3 py-2">{formatSpeed(speed, units)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </PanelSection>
   );
 }
