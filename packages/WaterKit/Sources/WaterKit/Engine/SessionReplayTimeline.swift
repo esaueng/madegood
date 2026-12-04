@@ -41,7 +41,9 @@ public struct SessionReplayTimeline: Sendable {
         start = min(0, replay.fixes.first?.t ?? 0)
         duration = max(replay.metrics.elapsed, endTime ?? 0)
         removedIntervals = replay.removedIntervals
-        speedProfiles = replay.fixSpans.map { SpeedProfile($0.filter { ($0.speed ?? -1) >= 0 }) }
+        // The engine's max-speed windows use only trusted Doppler readings; so does their curve.
+        let config = GPSFilter.Config()
+        speedProfiles = replay.fixSpans.map { SpeedProfile($0.filter { config.trustedSpeed(of: $0) != nil }) }
         var points: [Point] = []
         for (fix, segment) in zip(replay.fixes, replay.routeSegments) {
             let position = Position(latitude: fix.latitude, longitude: fix.longitude)

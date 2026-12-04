@@ -109,6 +109,14 @@ public struct SessionEngine: LiveAnalyzer {
     /// An interval counts toward `underWayTime` at or above this mean Doppler speed, m/s
     /// (about 1.9 kn): faster than drifting or swinging at anchor.
     public static let underWaySpeed = 1.0
+    /// A longer interval between accepted fixes is a GPS gap, s (docs/metrics.md "GPS
+    /// cleaning"). Auto-pause holds and max-speed windows never span one; distance and
+    /// moving time bridge it only when the boat was under way at both ends.
+    public static let maxObservedGap = 5.0
+    /// A gap is bridged only if the straight line across it is at least this share of what
+    /// the slower end's speed covers in the time: shorter, and the boat may have stopped or
+    /// turned back in it.
+    public static let minGapStraightness = 0.5
 
     public let profile: SportProfile
     public private(set) var filter: GPSFilter
@@ -124,6 +132,8 @@ public struct SessionEngine: LiveAnalyzer {
         var movingTime: Double
         var distance: Double
         var underWayTime = 0.0
+        /// Fixes observed in the hold so far.
+        var fixes = 0
     }
     private struct LapStart {
         var since: Double
@@ -176,6 +186,13 @@ public struct SessionEngine: LiveAnalyzer {
     private var distance = 0.0
     private var underWayTime = 0.0
     private var lastAccepted: GPSFix?
+    /// The trusted Doppler speed of `lastAccepted` (`GPSFilter.Config.trustedSpeed(of:)`).
+    private var lastSpeed: Double?
+    /// `lastAccepted`'s Doppler reading, trusted or not: still the best bound for its step.
+    private var lastReading: Double?
+    /// The latest manual pause or resume received. A fix stamped before it arrived too late
+    /// to know whether it was paused, so it is left out.
+    private var latestPauseEvent = -Double.infinity
     private var course: Double?
     /// While moving: totals when the speed first fell below the pause threshold.
     private var slow: Mark?
@@ -185,8 +202,11 @@ public struct SessionEngine: LiveAnalyzer {
             if fast == nil { pendingResumeIntervals.removeAll(keepingCapacity: true) }
         }
     }
-    /// Recent accepted fixes with a speed, for the current and windowed speeds.
+    /// Recent accepted fixes with a trusted speed (in `speed`), for the current speed.
     private var recent: [GPSFix] = []
+    /// The current run of fixes with a trusted speed, for the max-speed windows: no GPS
+    /// gap, re-anchor, manual pause or vehicle leg between them.
+    private var run: [GPSFix] = []
     private typealias WindowBest = (mean: Double, range: ClosedRange<Double>)
     private var best2s: WindowBest?
     private var best10s: WindowBest?
@@ -281,8 +301,11 @@ public struct SessionEngine: LiveAnalyzer {
         awaitingResumeFix = false
         filter = GPSFilter(config: filter.config)
         lastAccepted = nil
+        lastSpeed = nil
+        lastReading = nil
         course = nil
         recent.removeAll(keepingCapacity: true)
+        run.removeAll(keepingCapacity: true)
         categoryTracker?.breakRun()
         sailingTracker?.breakRun()
         intervalBroken = false
@@ -358,6 +381,23 @@ public struct SessionEngine: LiveAnalyzer {
     // MARK: - GPS
 
     private mutating func ingestFix(_ fix: GPSFix) {
+        // A fix from before the session started (a cached fix, delivered as recording
+        // begins) is not part of the session: it would add time, distance and speed from
+        // before the start.
+        guard fix.t >= 0 else {
+            rejectedFixes += 1
+            return
+        }
+        // Live, a fix can arrive after a manual pause or resume stamped later than it. Whether
+        // it was paused, and what it connects to, is then unknown, so it counts for nothing
+        // (no distance, time, speed window, lap or vehicle check). Replay sees samples in
+        // time order and never meets this. The GPS filter still sees it, so it keeps
+        // following the boat: fixes during a pause usually are where it moved to.
+        guard fix.t >= latestPauseEvent else {
+            _ = filter.ingest(fix)
+            rejectedFixes += 1
+            return
+        }
         guard case .accepted(let accepted) = filter.ingest(fix) else {
             rejectedFixes += 1
             // A rejected fix can still say the course was unreliable (as post-session).
@@ -365,13 +405,21 @@ public struct SessionEngine: LiveAnalyzer {
             return
         }
         acceptedFixes += 1
-        let speed = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let reading = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         var replayFix = accepted.fix
-        replayFix.speed = speed
+        replayFix.speed = reading
         latestAcceptedGPS = (replayFix, accepted.isAnchor)
         course = accepted.course
         let previous = lastAccepted
+        let previousSpeed = lastSpeed
+        let previousReading = lastReading
+        // Everything below uses only a trusted Doppler reading; an unreliable one is unknown.
+        let speed = accepted.speed
+        var fix = fix
+        fix.speed = speed
         lastAccepted = fix
+        lastSpeed = speed
+        lastReading = reading
         if awaitingResumeFix {
             awaitingResumeFix = false
             transportResumeFixes.append(fix.t)
@@ -381,44 +429,33 @@ public struct SessionEngine: LiveAnalyzer {
             return
         }
 
-        var dt = 0.0
-        var step = 0.0
-        let startsInterval = accepted.isAnchor || intervalBroken
+        let userPaused = mode == .manuallyPaused
+        // After a manual resume the interval spans the pause, so this fix starts afresh.
+        var step = Interval.none
+        var intervalStart = fix.t
+        if let previous, !intervalBroken {
+            step = interval(
+                from: previous, previousSpeed, to: fix, speed,
+                readings: [previousReading, reading].compactMap { $0 }, isAnchor: accepted.isAnchor)
+            intervalStart = previous.t
+        }
         intervalBroken = false
-        if startsInterval {
-            // Hold timers must not be satisfied by time nobody observed.
-            slow = nil
-            fast = nil
-        }
-        if let previous, !startsInterval {
-            dt = fix.t - previous.t
-            step = Geo.distance(
-                lat1: previous.latitude, lon1: previous.longitude, lat2: fix.latitude, lon2: fix.longitude)
-        }
-        // The interval's speed is the mean of its two Doppler readings (or the one known).
-        let previousSpeed = startsInterval ? nil : previous?.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        let intervalSpeed: Double? =
-            switch (previousSpeed, speed) {
-            case (let a?, let b?): (a + b) / 2
-            case (let a?, nil): a
-            case (nil, let b?): b
-            case (nil, nil): nil
-            }
-        account(
-            dt: dt, step: step, speed: speed, underWay: (intervalSpeed ?? 0) >= Self.underWaySpeed, at: fix.t,
-            intervalStart: startsInterval ? fix.t : (previous?.t ?? fix.t))
-        updateSpeeds(fix, speed: speed)
+        account(step, speed: speed, at: fix.t, intervalStart: intervalStart)
+        updateSpeeds(fix, speed: speed, isAnchor: accepted.isAnchor, userPaused: userPaused)
         if checkTransport(fix, speed: speed, isAnchor: accepted.isAnchor) { return }
         if accepted.isAnchor || mode == .manuallyPaused { sailingTracker?.breakRun() }
         if mode != .manuallyPaused {
             sailingTracker?.ingest(t: fix.t, speed: speed, course: fix.course, courseAccuracy: fix.courseAccuracy)
         }
-        if let speed {
-            categoryTracker?.ingest(
-                t: fix.t, speed: speed, latitude: fix.latitude, longitude: fix.longitude, isAnchor: accepted.isAnchor)
-        } else if accepted.isAnchor {
-            // The position jump still breaks alpha's start-to-end check.
-            categoryTracker?.noteAnchor(t: fix.t, latitude: fix.latitude, longitude: fix.longitude)
+        if !userPaused {
+            if let speed {
+                categoryTracker?.ingest(
+                    t: fix.t, speed: speed, latitude: fix.latitude, longitude: fix.longitude,
+                    isAnchor: accepted.isAnchor)
+            } else if accepted.isAnchor {
+                // The position jump still breaks alpha's start-to-end check.
+                categoryTracker?.noteAnchor(t: fix.t, latitude: fix.latitude, longitude: fix.longitude)
+            }
         }
         // Auto-laps fall at whole multiples of the lap distance from the last manual lap,
         // so one lap's overshoot is not added to the next. The epsilon absorbs rounding
@@ -431,11 +468,74 @@ public struct SessionEngine: LiveAnalyzer {
         }
     }
 
+    /// What one interval between accepted fixes adds to the totals (docs/metrics.md
+    /// "Distance" and "Moving time").
+    private struct Interval {
+        /// Time and distance credited, s and m.
+        var dt: Double
+        var step: Double
+        var underWay: Bool
+        /// Short enough, and not to a re-anchor, for auto-pause holds to count it.
+        var observed: Bool
+        /// The fix it starts at has a trusted speed, so an auto-resume may date back to it.
+        var startSpeedKnown = false
+
+        static let none = Interval(dt: 0, step: 0, underWay: false, observed: false)
+    }
+
+    /// The interval from `previous` to `fix`, with their trusted Doppler speeds.
+    ///
+    /// A step counts at most the distance the Doppler readings allow (the faster of the
+    /// two, or the one known, times the time), so position jitter while stopped adds
+    /// nothing. Untrusted readings still bound the step: they are the best evidence there is.
+    /// A GPS gap (longer than `maxObservedGap`, or to a re-anchor) counts only when both ends
+    /// were under way (trusted speeds) and the straight line between them is consistent with
+    /// moving all the way: no longer than the GPS filter's jump limit for those speeds, and
+    /// at least `minGapStraightness` of what the slower one covers in the gap. The boat was
+    /// moving before and after, so that line is the least it covered. Otherwise its time is
+    /// unknown and its distance is not counted.
+    private func interval(
+        from previous: GPSFix, _ previousSpeed: Double?, to fix: GPSFix, _ speed: Double?, readings: [Double],
+        isAnchor: Bool
+    ) -> Interval {
+        let dt = fix.t - previous.t
+        guard dt > 0 else { return .none }
+        let observed = !isAnchor && dt <= Self.maxObservedGap
+        let chord = Geo.distance(
+            lat1: previous.latitude, lon1: previous.longitude, lat2: fix.latitude, lon2: fix.longitude)
+        let fastest = readings.max()
+        if !observed {
+            let config = filter.config
+            guard let previousSpeed, let speed, min(previousSpeed, speed) >= Self.underWaySpeed,
+                chord <= config.jumpSpeedFactor * max(previousSpeed, speed) * dt + (previous.horizontalAccuracy ?? 0)
+                    + (fix.horizontalAccuracy ?? 0) + config.jumpMargin,
+                chord >= Self.minGapStraightness * min(previousSpeed, speed) * dt
+            else { return .none }
+        }
+        // The interval's speed is the mean of its two Doppler readings (or the one known).
+        let intervalSpeed: Double? =
+            switch (previousSpeed, speed) {
+            case (let a?, let b?): (a + b) / 2
+            case (let a?, nil): a
+            case (nil, let b?): b
+            case (nil, nil): nil
+            }
+        // Without any Doppler reading there is nothing to bound the step with.
+        let step = fastest.map { min(chord, $0 * dt) } ?? chord
+        return Interval(
+            dt: dt, step: step, underWay: (intervalSpeed ?? 0) >= Self.underWaySpeed, observed: observed,
+            startSpeedKnown: previousSpeed != nil)
+    }
+
     /// Adds one interval between accepted fixes to the totals and runs auto-pause.
-    private mutating func account(
-        dt: Double, step: Double, speed: Double?, underWay: Bool, at t: Double, intervalStart: Double
-    ) {
+    private mutating func account(_ interval: Interval, speed: Double?, at t: Double, intervalStart: Double) {
         let config = profile.autoPause
+        let (dt, step, underWay) = (interval.dt, interval.step, interval.underWay)
+        if !interval.observed {
+            // Hold timers must not be satisfied by time nobody observed.
+            slow = nil
+            fast = nil
+        }
         switch mode {
         case .manuallyPaused:
             return
@@ -443,12 +543,18 @@ public struct SessionEngine: LiveAnalyzer {
             movingTime += dt
             distance += step
             if underWay { underWayTime += dt }
-            if dt > 0 {
-                let interval = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
-                allocateAcrossLaps(interval)
-                movementIntervals?.append(interval)
+            // Bridged gaps are left out: paddling splits and planing need observed steps.
+            if dt > 0, interval.observed {
+                let movement = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
+                allocateAcrossLaps(movement)
+                movementIntervals?.append(movement)
             }
-            guard config.enabled, let speed else { return }
+            guard config.enabled else { return }
+            // A fix without a trusted speed breaks the hold, as a gap does.
+            guard let speed else {
+                slow = nil
+                return
+            }
             if speed < config.pauseBelow {
                 let mark =
                     slow ?? Mark(since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime)
@@ -478,16 +584,24 @@ public struct SessionEngine: LiveAnalyzer {
                 fast = nil
                 return
             }
-            var mark = fast ?? Mark(since: intervalStart, movingTime: 0, distance: 0)
-            mark.movingTime += dt
-            mark.distance += step
-            if underWay { mark.underWayTime += dt }
-            fast = mark
-            if dt > 0 {
-                pendingResumeIntervals.append(
-                    MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay))
+            // The hold dates back to the start of the interval in which the speed rose, when
+            // that start had a known speed. After a gap, or from an unknown speed, it starts at
+            // this fix and the interval is not credited.
+            let datesBack = interval.observed && interval.startSpeedKnown
+            var mark = fast ?? Mark(since: datesBack ? intervalStart : t, movingTime: 0, distance: 0)
+            if datesBack {
+                mark.movingTime += dt
+                mark.distance += step
+                if underWay { mark.underWayTime += dt }
+                if dt > 0 {
+                    pendingResumeIntervals.append(
+                        MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay))
+                }
             }
-            if t - mark.since >= config.resumeAfter {
+            mark.fixes += 1
+            fast = mark
+            // One fix after a long interval is not a hold: it needs a second fast fix.
+            if mark.fixes >= 2, t - mark.since >= config.resumeAfter {
                 // Date the resume back to when the boat started moving again.
                 movingTime += mark.movingTime
                 distance += mark.distance
@@ -501,19 +615,40 @@ public struct SessionEngine: LiveAnalyzer {
         }
     }
 
-    private mutating func updateSpeeds(_ fix: GPSFix, speed: Double?) {
-        guard speed != nil else { return }
-        appendRecent(fix)
-        let profile = SpeedProfile(recent)
+    /// Updates the current speed and the max-speed windows with an accepted fix and its
+    /// trusted speed. A window covers one run of trusted readings: a re-anchor, a GPS gap
+    /// (longer than `maxObservedGap`) or a manual pause ends the run, and no interval in a
+    /// window is longer than the window either. A reading in between that is missing or
+    /// untrusted is interpolated across, as a missing fix is.
+    private mutating func updateSpeeds(_ fix: GPSFix, speed: Double?, isAnchor: Bool, userPaused: Bool) {
+        if speed != nil { appendRecent(fix) }
+        let gap = run.last.map { fix.t - $0.t > Self.maxObservedGap } ?? false
+        if isAnchor || gap || userPaused {
+            breakRun()
+        }
+        guard speed != nil, !userPaused else { return }
+        run.append(fix)
+        let keep = fix.t - 2 * Self.maxSpeedWindows.long
+        if let firstKept = run.firstIndex(where: { $0.t >= keep }), firstKept > 0 {
+            run.removeFirst(firstKept)
+        }
+        let profile = SpeedProfile(run)
         for (window, keyPath) in [
             (Self.maxSpeedWindows.short, \SessionEngine.best2s), (Self.maxSpeedWindows.long, \.best10s),
         ] {
             let start = fix.t - window
-            guard let area = profile.integral(from: start, to: fix.t, maxGap: window) else { continue }
+            guard let area = profile.integral(from: start, to: fix.t, maxGap: min(window, Self.maxObservedGap))
+            else { continue }
             let mean = area / window
             if let best = self[keyPath: keyPath], !(best.mean < mean) { continue }
             self[keyPath: keyPath] = (mean, start...fix.t)
         }
+    }
+
+    /// Ends the run of readings the max-speed windows and speedsurfing categories use.
+    private mutating func breakRun() {
+        run.removeAll(keepingCapacity: true)
+        categoryTracker?.breakRun()
     }
 
     private mutating func appendRecent(_ fix: GPSFix) {
@@ -624,10 +759,11 @@ public struct SessionEngine: LiveAnalyzer {
         transportRunStart = nil
     }
 
-    /// A fix while in a vehicle: nothing counts until one is slower than `stoppedBelow`.
+    /// A fix while in a vehicle (its speed already the trusted one): nothing counts until
+    /// one is slower than `stoppedBelow`.
     private mutating func continueTransport(_ fix: GPSFix) {
         guard let since = transportSince, let config = profile.transport else { return }
-        let speed = fix.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        let speed = fix.speed
         guard let speed, speed < config.stoppedBelow else {
             // Shown as the current speed, but never part of a max-speed window.
             if speed != nil { appendRecent(fix) }
@@ -637,6 +773,8 @@ public struct SessionEngine: LiveAnalyzer {
         transportSince = nil
         // Windows restart here, so none spans the vehicle leg.
         recent = [fix]
+        breakRun()
+        run = [fix]
         if mode == .autoPaused, !profile.autoPause.enabled {
             mode = .moving
             generatedEvents.append(SessionEvent(t: fix.t, type: .resume, data: ["auto": true, "transport": true]))
@@ -669,9 +807,12 @@ public struct SessionEngine: LiveAnalyzer {
 
     private mutating func ingestEvent(_ event: SessionEvent) {
         if event.type == .pause || event.type == .resume || event.type == .stop { userPauseEvents.append(event) }
+        if event.type == .pause || event.type == .resume { latestPauseEvent = max(latestPauseEvent, event.t) }
         switch event.type {
         case .pause:
             sailingTracker?.breakRun()
+            // Max speeds leave out what the user paused, as distance and time do.
+            breakRun()
             mode = .manuallyPaused
             slow = nil
             fast = nil
@@ -688,6 +829,7 @@ public struct SessionEngine: LiveAnalyzer {
                 transportRunStart = nil
                 transportCheckpoint = nil
                 recent.removeAll(keepingCapacity: true)
+                breakRun()
                 if event.t != retainedSpanStart { intervalBroken = true }
             }
             if mode != .moving { mode = .moving }

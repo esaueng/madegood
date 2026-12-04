@@ -44,9 +44,17 @@ private func run(_ sport: Sport, _ samples: [Sample], autoPause: Bool? = nil) ->
         // 21–40 is paused and the interval spanning the resume is not counted (20 + 1 s).
         #expect(m.underWayTime == 140 - 21)
 
-        // A 41 s outage (49 → 90) re-anchors the filter: the step across it is not engine time.
+        // A 41 s outage (49 → 90) re-anchors the filter, but the boat was under way at both
+        // ends, so the gap is bridged (docs/metrics.md "Distance"): it stays engine time.
         let gap = Self.trip.filter { $0.t < 50 || $0.t >= 90 }
-        #expect(run(.motorboating, gap.map(Sample.gps)).underWayTime == 140 - 41)
+        let bridged = run(.motorboating, gap.map(Sample.gps))
+        #expect(bridged.underWayTime == 140)
+        #expect(bridged.movingTime == 199)
+        // An outage while idling (110 → 150) is unknown time: neither engine nor moving time.
+        let idle = Self.trip.filter { $0.t <= 110 || $0.t >= 150 }
+        let unknown = run(.motorboating, idle.map(Sample.gps))
+        #expect(unknown.underWayTime == 140)
+        #expect(unknown.movingTime == 199 - 40)
     }
 
     @Test func engineTimeFollowsAutoPauseRollback() {
