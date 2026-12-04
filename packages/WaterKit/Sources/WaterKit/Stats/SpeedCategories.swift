@@ -186,6 +186,8 @@ public struct SpeedCategoryTracker: Sendable {
     public static let turnAngle = 60.0
     /// A steady stretch is at most this long, s (as the gybe detector's stable legs).
     static let steadyMaximumSpan = 5.0
+    /// Times closer than this are the same instant: rounding in the 50 m check, s (1 µs).
+    static let timeRounding = 1e-6
 
     /// A fix the GPS filter accepted after a position jump. Alpha starts may not precede
     /// it; a start between it and the next fix is interpolated from its position.
@@ -586,8 +588,8 @@ public struct SpeedCategoryTracker: Sendable {
                 continue
             }
             // A start at the turn counts only as the limit of starts just before it, so some
-            // of them must be within 50 m too.
-            guard near.lowerBound < turn.end else { continue }
+            // of them must be within 50 m too, by more than rounding.
+            guard near.lowerBound < turn.end - Self.timeRounding else { continue }
             candidates += [near.lowerBound, near.upperBound]
             // The average rises while the speed at the start is below it; with speed rising
             // along the segment it peaks where they are equal.

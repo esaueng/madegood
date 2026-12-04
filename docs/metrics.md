@@ -708,7 +708,7 @@ The 2 s, 10 s, 100 m, 500 m, nautical mile and hour may include turns.
 - it starts on the steady part of one run (at or after its first steady stretch, up to
   the turn) and ends at a fix in the next run, which began with a turn from it (not a
   stop or a gap). A start at the turn itself counts only when starts just before it also
-  qualify, so when no qualifying span reaches back before the turn (for instance after a
+  qualify (more than 1 µs before it, beyond rounding), so when no qualifying span reaches back before the turn (for instance after a
   GPS gap there) there is no alpha;
 - that next run settled on a heading at least 120° from the one before, within 20 s of
   the turn (the gybe detector's longest turn). A full circle, or a turn that ends up
