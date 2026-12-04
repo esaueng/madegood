@@ -49,6 +49,20 @@ import Testing
         #expect(selection.replay.fixes.count == 150)
     }
 
+    @Test(arguments: [-60.0, 60.0])
+    func aDelayedSampleCanUseTheOffsetBeforeTheStep(step: Double) {
+        let clock = RawFormat.MonotonicClock(startUnix: Self.start, startUptime: 0)
+        let before = clock.anchor(unix: Self.start + 119, uptime: 119)
+        let after = clock.anchor(unix: Self.start + 120 + step, uptime: 120)
+        let receipt = clock.anchor(unix: Self.start + 121 + step, uptime: 121)
+        let delayed = clock.sampleTime(
+            unix: Self.start + 119.5, receivedAt: receipt, beforeStep: before, afterStep: after)
+        let fresh = clock.sampleTime(
+            unix: Self.start + 120.5 + step, receivedAt: receipt, beforeStep: before, afterStep: after)
+        #expect(delayed == Self.start + 119.5)
+        #expect(fresh == Self.start + 120.5)
+    }
+
     @Test func motionStreamsAcrossMembersAndChunkBoundaries() throws {
         let folder = try TempFolder()
         var simulator = PaddleMotionSimulator(
@@ -67,7 +81,8 @@ import Testing
         try folder.write("motion.ndjson.gz", members)
         let loaded = try RawSessionReader.read(folder: folder.url, includeMotion: false)
         let full = try RawSessionReader.read(folder: folder.url)
-        let streamed = try #require(StrokeAnalysis.detect(folder: folder.url, session: loaded))
+        let result = try StrokeAnalysis.detect(folder: folder.url, session: loaded)
+        let streamed = try #require(result)
         #expect(!streamed.strokes.isEmpty)
         #expect(streamed == StrokeAnalysis.detect(session: full))
     }

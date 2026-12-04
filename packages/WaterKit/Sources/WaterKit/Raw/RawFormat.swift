@@ -12,8 +12,8 @@ import Foundation
 /// Clock anchors in `clock.ndjson` pair the two (wall and monotonic, both absolute) so
 /// readers can put every stream on one timeline. Version 1 stored raw device uptime in
 /// `meta.clock`, motion and clock lines; `RawSessionReader` still reads it (`RawFormat.V1`).
-/// Version 3 writes each motion line as an array of its 14 numbers instead of an object
-/// (`MotionLine`); every other line, and every value, is as in version 2.
+/// Version 3 writes motion lines as arrays. Version 4 adds a monotonic timestamp to
+/// GPS, heart rate, heading and events, and a monotonic clean stop to metadata.
 ///
 /// The recorder writes lines with `RawFormat.line(_:)` and readers decode them with the
 /// same types, so the format is defined once.
@@ -137,10 +137,18 @@ public enum RawFormat {
             startUnix + (uptime - startUptime)
         }
 
-        /// Projects a sensor's UTC sample time into the clock segment in which it was
-        /// received. Clamp future samples to receipt, including across a backward step.
-        public func sampleTime(unix: Double, receivedAt: ClockAnchor) -> Double {
-            receivedAt.mono + min(0, unix - receivedAt.unix)
+        /// Projects a sensor's UTC time using the offsets observed around the most recent
+        /// clock step. A sample whose UTC can belong to either segment uses the newer one.
+        public func sampleTime(
+            unix: Double, receivedAt: ClockAnchor, beforeStep: ClockAnchor? = nil,
+            afterStep: ClockAnchor? = nil
+        ) -> Double {
+            let current = receivedAt.mono + (unix - receivedAt.unix)
+            if let beforeStep, let afterStep, current < beforeStep.mono || current > receivedAt.mono {
+                let previous = beforeStep.mono + (unix - beforeStep.unix)
+                if previous <= afterStep.mono, previous <= receivedAt.mono { return previous }
+            }
+            return min(current, receivedAt.mono)
         }
 
         /// A clock anchor for a wall-clock and uptime reading taken together.

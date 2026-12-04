@@ -31,15 +31,12 @@ definitions 1 nm = 1852 m, 1 mi = 1609.344 m and 1 h = 3600 s.
 
 ---
 
-## Raw recording v3
+## Raw recording v4
 
-A session folder, zipped for sharing. Version 3 differs from version 2 only in the shape
-of `motion` lines: each is an array of its 14 numbers instead of an object (see
-[motion](#stream-lines)). Every other file, and every value, is as in version 2, which
-readers still accept and some watches still write (see [Raw recording v2](#raw-recording-v2)).
-Like version 2 it holds only absolute timestamps: no file carries a reading of the
-device's boot-time clock (version 1 did; see [Raw recording v1](#raw-recording-v1), which
-readers still accept):
+A session folder, zipped for sharing. Version 4 adds monotonic timestamps to the
+wall-clock streams and to clean-stop metadata. Motion retains the compact array of
+14 numbers introduced in version 3. Readers still accept versions 1 through 3.
+Since version 2, no recording file carries a device boot-time reading:
 
 ```
 <sessionId>/
@@ -96,8 +93,9 @@ unix = anchor.unix + (mono - anchor.mono)
 ```
 
 Version 4 writes an additional `mono` value on GPS, heart rate, heading and event rows.
-For sensor rows it projects the original sensor time into the receiver's current clock
-segment and caps it at receipt. The original UTC `ts` remains available in the raw
+For sensor rows it projects the original sensor time using the clock offset at receipt
+or the preceding offset when a delayed sample belongs there. When both offsets fit a
+repeated UTC reading, it uses the more recent offset. The original UTC `ts` remains available in the raw
 recording. Motion already uses monotonic `ts`. Session elapsed time is
 `t = mono - meta.startedAt`; the stop uses the monotonic time captured when Stop is
 pressed. Versions 1–3 keep their historical wall-time replay semantics since repeated
@@ -234,6 +232,11 @@ The watch sends a recording only when its `meta.json` names a version the iPhone
 reads; one whose version it cannot read stays on the watch until the iPhone app is updated.
 An iPhone never acknowledges a recording whose version it cannot read, so the watch keeps
 its copy.
+
+### Raw recording v3
+
+Identical to version 4 except that `meta.json` has `"version": 3`, there is no
+`endedMono`, and only the motion and clock streams record monotonic timestamps.
 
 ### Raw recording v2
 

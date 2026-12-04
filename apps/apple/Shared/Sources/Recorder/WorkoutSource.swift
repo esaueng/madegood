@@ -34,7 +34,7 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     private let onInterruption: @Sendable (WorkoutSource, String, Int) -> Void
     /// Where heart rate goes once `start` has run: the raw writer, and a callback (on an
     /// arbitrary queue) for live analysis.
-    private let heartRateSink = Mutex<(writer: RawStreamWriter, clock: RawFormat.MonotonicClock?, onHeartRate: @Sendable (RawFormat.HRLine) -> Void)?>(nil)
+    private let heartRateSink = Mutex<(writer: RawStreamWriter, clock: RecorderClock?, onHeartRate: @Sendable (RawFormat.HRLine) -> Void)?>(nil)
 
     init(store: HKHealthStore, onInterruption: @escaping @Sendable (WorkoutSource, String, Int) -> Void) {
         self.store = store
@@ -61,7 +61,7 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     /// Begins the workout: the prepared session if there is a usable one for `sport`,
     /// otherwise a new one. Heart rate goes to `writer` and `onHeartRate` from here on.
     func start(
-        sport: Sport, at date: Date, writer: RawStreamWriter, clock: RawFormat.MonotonicClock? = nil,
+        sport: Sport, at date: Date, writer: RawStreamWriter, clock: RecorderClock? = nil,
         onHeartRate: @escaping @Sendable (RawFormat.HRLine) -> Void = { _ in }
     ) async throws {
         heartRateSink.withLock { $0 = (writer, clock, onHeartRate) }
@@ -255,7 +255,7 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         guard isNew, let sink = heartRateSink.withLock({ $0 }) else { return }
         let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
         let timestamp = interval.start.timeIntervalSince1970
-        let mono = sink.clock.map { $0.sampleTime(unix: timestamp, receivedAt: $0.readNow()) }
+        let mono = sink.clock?.sampleTime(unix: timestamp)
         let line = RawFormat.HRLine(ts: timestamp, mono: mono, bpm: bpm)
         sink.writer.append(line)
         sink.onHeartRate(line)

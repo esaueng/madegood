@@ -99,10 +99,9 @@ public enum RawSessionReader {
         var motion: [MotionSample] = []
         if includeMotion {
             do {
-                issues += try forEachMotion(in: folder, legacyClock: legacyClock) { sample in
-                    guard motion.count < maximumMaterializedMotionSamples else {
-                        throw MotionReadError.sampleLimit
-                    }
+                issues += try forEachMotion(
+                    in: folder, legacyClock: legacyClock, inflateLimit: Gzip.defaultOutputLimit
+                ) { sample in
                     motion.append(sample)
                 }
             } catch let error as Error {
@@ -238,20 +237,16 @@ public enum RawSessionReader {
         return NDJSON.decode(Line.self, from: data, file: fileName, issues: &issues)
     }
 
-    /// Limit only callers that explicitly materialize the motion array. Stroke analysis
-    /// uses the streaming entry point below and keeps only the detector state and cycles.
-    private static let maximumMaterializedMotionSamples = 1_000_000
-    private enum MotionReadError: Swift.Error { case sampleLimit }
-
     static func forEachMotion(
         in folder: URL, _ body: (MotionSample) throws -> Void
     ) throws -> [RawReadIssue] {
         let (_, legacyClock) = try readMetaAndLegacyClock(folder: folder)
-        return try forEachMotion(in: folder, legacyClock: legacyClock, body)
+        return try forEachMotion(in: folder, legacyClock: legacyClock, inflateLimit: Int.max, body)
     }
 
     private static func forEachMotion(
-        in folder: URL, legacyClock: RawFormat.V1.ClockAnchor?, _ body: (MotionSample) throws -> Void
+        in folder: URL, legacyClock: RawFormat.V1.ClockAnchor?, inflateLimit: Int,
+        _ body: (MotionSample) throws -> Void
     ) throws -> [RawReadIssue] {
         let stream = RawFormat.Stream.motion
         let plain = folder.appendingPathComponent(stream.fileName)
@@ -329,7 +324,7 @@ public enum RawSessionReader {
                     return chunk
                 }
                 return try next()
-            }, emit: consume, limit: Int.max)
+            }, emit: consume, limit: inflateLimit)
             if !complete { report(.truncatedFile, line: nil) }
         } else {
             try consume(initial)

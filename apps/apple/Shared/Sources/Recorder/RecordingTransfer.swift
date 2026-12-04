@@ -1645,6 +1645,8 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         ) -> Bool {
             let fm = FileManager.default
             let destination = folder.appendingPathComponent(name)
+            let repeatedLegacyMeta = name == RawFormat.metaFileName && expectedFiles == nil
+                && RecordingStore.transferManifest(in: folder)?.isEmpty == true
             // Stage next to the destination (same volume) so replacing is atomic and an old
             // copy survives if anything fails.
             var staged: URL?
@@ -1684,8 +1686,12 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             afterStoring()
             // Joins every file whose parts are all here: the one just completed, or one whose
             // join was cut short (the app stopped) and that no further part would trigger.
-            joinCompleteFiles(in: folder, sessionId: sessionId) { time.hasTime }
-            acknowledge(folder: folder, sessionId: sessionId, file: name, session: session, via: via)
+            let joined = joinCompleteFiles(in: folder, sessionId: sessionId) { time.hasTime }
+            // A legacy sender retries when it receives an acknowledgement without meta.
+            // A duplicate that changes nothing needs no wake-up.
+            if !repeatedLegacyMeta || !joined.isEmpty {
+                acknowledge(folder: folder, sessionId: sessionId, file: name, session: session, via: via)
+            }
             return true
         }
 
@@ -1739,7 +1745,9 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 chunk.expectedFiles == nil || RecordingStore.transferManifest(in: folder) == chunk.expectedFiles
             {
                 MessageTransfer.removeStaging(of: chunk, in: folder)
-                acknowledge(folder: folder, sessionId: sessionId, file: chunk.file, session: session, via: "again")
+                if chunk.file != RawFormat.metaFileName || RecordingStore.transferManifest(in: folder)?.isEmpty != true {
+                    acknowledge(folder: folder, sessionId: sessionId, file: chunk.file, session: session, via: "again")
+                }
                 reply(.init(have: chunk.length, done: true))
                 return
             }

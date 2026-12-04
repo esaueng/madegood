@@ -21,7 +21,7 @@ public enum RawFormatConversion {
     static let chunkSize = 1 << 20
 
     /// Writes the converted recording into `destination` (created if needed). Returns false,
-    /// writing nothing, when `folder` is already the current version.
+    /// writing nothing, when `folder` already has uptime-free timestamps (version 2 or later).
     @discardableResult
     public static func convertToCurrent(
         folder: URL, into destination: URL, progress: @escaping (Double) -> Void = { _ in }

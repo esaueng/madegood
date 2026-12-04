@@ -46,10 +46,14 @@ final class RecordingTransferTests: XCTestCase {
         let bytes = try RawFormat.encodeMeta(meta)
         try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
         try bytes.write(to: root.appendingPathComponent("meta.json"))
-        XCTAssertNil(RecordingStore.entry(in: root).meta)
+        let receiving = RecordingStore.entry(in: root)
+        XCTAssertNil(receiving.meta)
         let files = ["meta.json": Int64(bytes.count)]
         try RecordingStore.saveTransferManifest(files, metaSize: Int64(bytes.count), in: root)
-        XCTAssertEqual(RecordingStore.entry(in: root).meta?.sessionId, meta.sessionId)
+        let finished = RecordingStore.entry(in: root)
+        XCTAssertEqual(finished.meta?.sessionId, meta.sessionId)
+        XCTAssertEqual(receiving.revision, finished.revision)
+        XCTAssertNotEqual(receiving, finished, "a stale receiving row must not delete the completed recording")
         try RecordingStore.saveTransferManifest(nil, metaSize: Int64(bytes.count), in: root)
         XCTAssertEqual(RecordingStore.entry(in: root).meta?.sessionId, meta.sessionId)
     }

@@ -79,6 +79,14 @@ final class MessageTransferTests: XCTestCase {
         }
     }
 
+    func testMetaChunkCarriesTheRecordingManifest() throws {
+        let data = bytes(100)
+        var message = chunk(data, file: "meta.json", part: nil, from: 0, size: data.count)
+        XCTAssertNil(try MessageTransfer.decode(MessageTransfer.encode(message)).expectedFiles)
+        message.expectedFiles = ["meta.json": 100, "hr.ndjson.gz": 20, "events.ndjson.gz": 50]
+        XCTAssertEqual(try MessageTransfer.decode(MessageTransfer.encode(message)), message)
+    }
+
     // MARK: Chunk size and fallback
 
     func testTheChunkSizeHalvesOnPayloadTooLargeDownToTheSmallest() {

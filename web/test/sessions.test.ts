@@ -161,7 +161,11 @@ describe("PUT /api/sessions/:id", () => {
     const durationS = 8 * 24 * 3600;
     const movingS = durationS - 120;
     const endedAt = new Date(Date.parse(START) + (durationS - 60) * 1000).toISOString();
-    const result = await putSession(owner.accessToken, id, metadata({ durationS, movingS, endedAt }));
+    const result = await putSession(
+      owner.accessToken,
+      id,
+      metadata({ durationS, movingS, endedAt }),
+    );
     expect(result.ok).toBe(true);
     const response = await getSession(owner.accessToken, id);
     expect(await response.json()).toMatchObject({ durationS, movingS, endedAt });

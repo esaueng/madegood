@@ -893,7 +893,6 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 604800,
             "description": "Elapsed time, s."
           },
           "movingS": {
@@ -902,7 +901,6 @@
               "null"
             ],
             "minimum": 0,
-            "maximum": 604800,
             "description": "Moving time, s."
           },
           "distanceM": {

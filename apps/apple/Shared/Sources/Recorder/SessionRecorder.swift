@@ -84,7 +84,7 @@ final class SessionRecorder {
     private var startupInterruption: (message: String, source: WorkoutSource, generation: Int)?
     private var clockObserver: (any NSObjectProtocol)?
     /// The recording's monotonic clock; its uptime reading stays in memory.
-    private var monotonicClock: RawFormat.MonotonicClock?
+    private var monotonicClock: RecorderClock?
     private var engine: SessionEngine?
     private var liveStrokes: LiveStrokes?
     private var liveSport: Sport?
@@ -206,6 +206,7 @@ final class SessionRecorder {
 
         let sessionId = UUID()
         let startedAt = Date()
+        let recorderClock = RecorderClock(startedAt: startedAt, uptime: ProcessInfo.processInfo.systemUptime)
         let folder = RecordingStore.folder(for: sessionId)
         // Before the folder exists, so the watch never sends or deletes it while recording.
         RecordingTransfer.shared.markActive(folder, true)
@@ -222,9 +223,8 @@ final class SessionRecorder {
 
         // The session's monotonic clock (raw format 2): boot-time readings become absolute
         // times from here on, and only those are written (docs/formats.md, "Clocks").
-        let clock = RawFormat.MonotonicClock(
-            startUnix: startedAt.timeIntervalSince1970, startUptime: ProcessInfo.processInfo.systemUptime)
-        monotonicClock = clock
+        let clock = recorderClock.base
+        monotonicClock = recorderClock
         // A watch writes a version its phone reads (docs/formats.md, "Which version a device
         // writes"); every file of the recording uses the same one.
         let version = RecordingTransfer.recordingVersion()
@@ -262,7 +262,7 @@ final class SessionRecorder {
         if WorkoutSource.isAvailable, !demo, let hrWriter = writers[.hr] {
             let workout = preparedWorkout ?? makeWorkout()
             do {
-                try await workout.start(sport: sport, at: startedAt, writer: hrWriter, clock: clock) { [weak self] line in
+                try await workout.start(sport: sport, at: startedAt, writer: hrWriter, clock: recorderClock) { [weak self] line in
                     Task { @MainActor in self?.ingestHeartRate(line, session: sessionId) }
                 }
                 if let interruption = startupInterruption,
@@ -300,7 +300,7 @@ final class SessionRecorder {
             startDemoFeed(session: sessionId, sport: sport, startMono: clock.startUnix)
         } else if let writer = writers[.gps] {
             let location = LocationSource(
-                writer: writer, clock: clock,
+                writer: writer, clock: recorderClock,
                 onFix: { [weak self] line in
                     Task { @MainActor in self?.ingestFix(line, session: sessionId) }
                 },
@@ -317,7 +317,7 @@ final class SessionRecorder {
             self.motion = motion
         }
         if !demo, let writer = writers[.heading] {
-            let heading = HeadingSource(writer: writer, clock: clock)
+            let heading = HeadingSource(writer: writer, clock: recorderClock)
             heading.start()
             self.heading = heading
         }
