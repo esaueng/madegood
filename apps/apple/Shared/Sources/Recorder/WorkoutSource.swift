@@ -309,22 +309,24 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         _ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>
     ) {
         let heartRate = HKQuantityType(.heartRate)
-        guard collectedTypes.contains(heartRate),
-            let statistics = workoutBuilder.statistics(for: heartRate),
-            let quantity = statistics.mostRecentQuantity(),
-            let interval = statistics.mostRecentQuantityDateInterval()
-        else { return }
-        let isNew = lastHeartRateDate.withLock { last in
-            guard last != interval.start else { return false }
-            last = interval.start
-            return true
-        }
-        guard isNew, let sink = heartRateSink.withLock({ $0 }) else { return }
-        let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
-        let timestamp = interval.start.timeIntervalSince1970
-        let mono = sink.clock?.sampleTime(unix: timestamp)
-        let line = RawFormat.HRLine(ts: timestamp, mono: mono, bpm: bpm)
-        sink.gate.send(line)
+        guard collectedTypes.contains(heartRate), let sink = heartRateSink.withLock({ $0 }) else { return }
+        // Read and delivered inside the gate: a callback already reading a sample when the
+        // workout stops delivers it before `stop` closes the gate.
+        sink.gate.send(making: { () -> RawFormat.HRLine? in
+            guard let statistics = workoutBuilder.statistics(for: heartRate),
+                let quantity = statistics.mostRecentQuantity(),
+                let interval = statistics.mostRecentQuantityDateInterval()
+            else { return nil }
+            let isNew = lastHeartRateDate.withLock { last in
+                guard last != interval.start else { return false }
+                last = interval.start
+                return true
+            }
+            guard isNew else { return nil }
+            let bpm = quantity.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
+            let timestamp = interval.start.timeIntervalSince1970
+            return RawFormat.HRLine(ts: timestamp, mono: sink.clock?.sampleTime(unix: timestamp), bpm: bpm)
+        })
     }
 
     private func closeHeartRate() {

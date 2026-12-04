@@ -143,9 +143,9 @@ final class RecorderStopTests: XCTestCase {
         }
         var hold = FixHold<Held>()
         let inbox = DeliveryInbox<GPSFix>()
-        // Motion is analyzed to 98 s, so the hold keeps fixes after 99 s until forced.
+        // Motion is analyzed to 97 s, so the hold keeps fixes from 99 s until forced.
         func release(force: Bool) {
-            for item in hold.release(motionTime: 98, now: 100, force: force) {
+            for item in hold.release(motionTime: 97, now: 100, force: force) {
                 switch item {
                 case .fix(let fix): engine.ingest(.gps(fix))
                 case .event(let event): engine.ingest(.event(event))
@@ -190,30 +190,48 @@ final class RecorderStopTests: XCTestCase {
 
     /// Third re-check: the workout's delegate wrote a reading and then posted it to the inbox,
     /// so a stop that read the inbox in between, while the delegate was suspended, missed a
-    /// reading the recording kept. The gate closes only after a send in progress has done both.
+    /// reading the recording kept. Fourth re-check: so did one still reading its sample. The
+    /// gate closes only after a callback in progress has read, written and posted its line.
     func testClosingTheHeartRateGateWaitsForAReadingBeingDelivered() {
+        checkCloseWaits(suspendedWhileMaking: false)
+        checkCloseWaits(suspendedWhileMaking: true)
+    }
+
+    private func checkCloseWaits(suspendedWhileMaking: Bool) {
         let written = DeliveryInbox<Int>()
         let inbox = DeliveryInbox<Int>()
-        let wrote = DispatchSemaphore(value: 0)
+        let suspended = DispatchSemaphore(value: 0)
         let proceed = DispatchSemaphore(value: 0)
         let sent = DispatchSemaphore(value: 0)
+        let closing = DispatchSemaphore(value: 0)
         let closed = DispatchSemaphore(value: 0)
         let gate = DeliveryGate<Int> { line in
             written.post(line)
-            wrote.signal()
-            // The delegate is suspended between the recording and the inbox.
-            proceed.wait()
+            if !suspendedWhileMaking {
+                // The delegate is suspended between the recording and the inbox.
+                suspended.signal()
+                proceed.wait()
+            }
             inbox.post(line)
         }
         DispatchQueue.global().async {
-            gate.send(170)
+            gate.send(making: {
+                if suspendedWhileMaking {
+                    // The delegate is suspended while it reads HealthKit's statistics.
+                    suspended.signal()
+                    proceed.wait()
+                }
+                return 170
+            })
             sent.signal()
         }
-        wrote.wait()
+        suspended.wait()
         DispatchQueue.global().async {
+            closing.signal()
             gate.close()
             closed.signal()
         }
+        closing.wait()
         let closedEarly = closed.wait(timeout: .now() + 0.2) == .success
         XCTAssertFalse(closedEarly)
         proceed.signal()
