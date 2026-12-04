@@ -25,7 +25,9 @@ public struct VoyageMooring: Codable, Hashable, Sendable {
 ///   cancels it. A stop that lasts `arrivalHold` is an arrival, dated back to its start.
 ///
 /// "Clearly" means the distance minus the fix's horizontal accuracy. A fix without a
-/// Doppler speed counts only through its position.
+/// Doppler speed counts only through its position. Silence longer than `maxSilence`
+/// between fixes restarts the departure and arrival holds, because the boat may have
+/// moved unseen, unless Core Location reported the phone stationary throughout.
 public struct VoyageDepartureDetector: Sendable {
     public struct Config: Sendable, Hashable {
         /// Making way at or above this Doppler speed, m/s (about 1.9 kn)…
@@ -44,6 +46,8 @@ public struct VoyageDepartureDetector: Sendable {
         public var arrivalRadius: Double = 100
         /// …for this long, s.
         public var arrivalHold: Double = 600
+        /// Silence between fixes longer than this restarts the holds, s.
+        public var maxSilence: Double = 30
 
         public init() {}
     }
@@ -102,17 +106,20 @@ public struct VoyageDepartureDetector: Sendable {
     }
 
     /// Feeds one fix. Unusable fixes and fixes not newer than the last one are ignored.
-    public mutating func ingest(_ fix: VoyagePosition) -> Event? {
+    /// Pass `stationaryBefore` when Core Location reported the phone stationary for the
+    /// whole silence before this fix, so a long pause can still complete an arrival.
+    public mutating func ingest(_ fix: VoyagePosition, stationaryBefore: Bool = false) -> Event? {
         guard fix.isUsable, lastTime.map({ fix.timestamp > $0 }) ?? true else { return nil }
+        let unseen = !stationaryBefore && (lastTime.map { fix.timestamp - $0 > config.maxSilence } ?? false)
         lastTime = fix.timestamp
         switch state {
         case .moored(let mean):
             state = moored(mean, fix)
             return nil
         case .departing(let departure):
-            return departing(departure, fix)
+            return departing(departure, fix, afterSilence: unseen)
         case .underway(let stop):
-            return underway(stop, fix)
+            return underway(unseen ? nil : stop, fix)
         }
     }
 
@@ -129,9 +136,18 @@ public struct VoyageDepartureDetector: Sendable {
         return .moored(mean)
     }
 
-    private mutating func departing(_ departure: Departure, _ fix: VoyagePosition) -> Event? {
+    private mutating func departing(_ departure: Departure, _ fix: VoyagePosition, afterSilence: Bool) -> Event? {
+        if fix.timestamp - departure.since >= config.departureTimeout {
+            // A false alarm, or the boat dragged or moved to a new spot. A boat still
+            // making way wakes again from here.
+            let moved = clearance(fix, from: departure.mooring.center) > config.wakeRadius
+            let mooring = moved ? Mean(fix) : departure.mooring
+            state = isFast(fix) ? .departing(Departure(mooring: mooring, fix: fix, fast: true)) : .moored(mooring)
+            return nil
+        }
         var departure = departure
         departure.positions.append(fix)
+        if afterSilence { departure.fastSince = nil }
         if isFast(fix) {
             departure.fastSince = departure.fastSince ?? fix.timestamp
         } else if isSlow(fix) {
@@ -142,12 +158,6 @@ public struct VoyageDepartureDetector: Sendable {
         {
             state = .underway(nil)
             return .departed(at: departure.since, positions: departure.positions)
-        }
-        if fix.timestamp - departure.since >= config.departureTimeout {
-            // A false alarm, or the boat dragged or moved to a new spot and stopped there.
-            let moved = clearance(fix, from: departure.mooring.center) > config.wakeRadius
-            state = .moored(moved ? Mean(fix) : departure.mooring)
-            return nil
         }
         state = .departing(departure)
         return nil

@@ -18,8 +18,10 @@ public struct VoyageSamplingPolicy: Sendable, Hashable {
     public var turningInterval: Double = 5
     /// A course change of at least this much since the last kept fix is a turn, degrees.
     public var turnAngle: Double = 20
-    /// Under way, keep a fix early once the boat is this far from the last kept fix, m,
-    /// so fast boats keep their shape (at 12.5 m/s, 8 s is already 100 m).
+    /// Under way, keep a fix early once the boat is clearly this far from the last kept
+    /// fix (distance minus the fix's accuracy), m, so fast boats keep their shape (at
+    /// 12.5 m/s, 8 s is already 100 m). It needs a Doppler speed of at least
+    /// `movingAbove`, so position jitter alone never triggers it.
     public var maxSpacing: Double = 100
     /// Keep one fix per this interval while stopped during a leg, s.
     public var stoppedInterval: Double = 60
@@ -51,9 +53,9 @@ public struct VoyageSamplingPolicy: Sendable, Hashable {
     public func keeps(_ fix: VoyagePosition, after lastKept: VoyagePosition, stopped: Bool) -> Bool {
         let elapsed = fix.timestamp - lastKept.timestamp
         if stopped { return elapsed >= stoppedInterval }
-        if Geo.distance(
-            lat1: lastKept.latitude, lon1: lastKept.longitude, lat2: fix.latitude, lon2: fix.longitude)
-            >= maxSpacing
+        if let speed = fix.speed, speed >= movingAbove,
+            Geo.distance(lat1: lastKept.latitude, lon1: lastKept.longitude, lat2: fix.latitude, lon2: fix.longitude)
+                - fix.horizontalAccuracy >= maxSpacing
         {
             return true
         }

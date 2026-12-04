@@ -20,7 +20,7 @@ GPS for the whole leg. Every value is SI (m, s, m/s, degrees true). Speeds are D
 
 | Phase | Location demand | Incoming fixes | Fixes kept in the leg |
 |---|---|---|---|
-| Under way, steady course | navigation | about 1 Hz, for the display | one every 8 s, or sooner once the boat is 100 m from the last kept fix |
+| Under way, steady course | navigation | about 1 Hz, for the display | one every 8 s, or sooner once the boat is clearly 100 m from the last kept fix at 0.8 m/s or more |
 | Under way, turning (≥ 20° since the last kept fix) or just after a stop | navigation | about 1 Hz | one every 5 s |
 | Stopped during a leg (below 0.4 m/s, moving again at 0.8 m/s) | navigation | about 1 Hz, or none while Core Location pauses for a stationary phone | one every 60 s |
 | Departing (checking a possible departure) | navigation | about 1 Hz, for at most 5 min per wake | the fixes since the wake start the new leg |
@@ -47,7 +47,10 @@ reported that it paused because the phone is stationary.
 | `arrivalHold` | 600 s | …for this long to count as arrived |
 
 Distances are "clear" distances: the distance minus the fix's horizontal accuracy, so a
-coarse fix cannot trigger a departure or cancel an arrival on its own.
+coarse fix cannot trigger a departure or cancel an arrival on its own. Silence longer
+than 30 s between fixes (`maxSilence`) restarts the departure and arrival holds, because
+the boat may have moved unseen. The exception is silence during which Core Location
+reported the phone stationary; the caller passes that as `stationaryBefore`.
 
 - **Moored.** The mooring is the running mean of the boat's fixes, weighted by accuracy.
   A fix at or above 1.0 m/s, or clearly more than 75 m from the mooring, wakes the
@@ -56,7 +59,8 @@ coarse fix cannot trigger a departure or cancel an arrival on its own.
   for 60 s (a fix below 0.5 m/s restarts that run) and the boat is clearly 150 m from
   the mooring. It is dated back to the waking fix, and the detector hands over every
   fix since then so the new leg starts where the boat started moving. Without a
-  confirmation within 300 s, the detector goes back to Moored. If the boat is now
+  confirmation within 300 s of the wake, the detector goes back to Moored, or wakes
+  again from the current fix if the boat is still making way. If the boat is now
   clearly more than 75 m from the old mooring, as after a dragged anchor or a move to
   another berth, the mooring restarts at its new position.
 - **Under way.** A fix below 0.5 m/s starts a stop where it was taken. A fix at or

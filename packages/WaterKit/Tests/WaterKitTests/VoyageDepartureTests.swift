@@ -218,7 +218,8 @@ import Testing
         var detector = Detector.moored()
         var noise = Noise(seed: 6)
         for t in stride(from: 0.0, to: 2400, by: 1) {
-            #expect(detector.ingest(fix(t, east: noise.signed(4), north: noise.signed(4), speed: noise.unit() * 0.3)) == nil)
+            let drift = fix(t, east: noise.signed(4), north: noise.signed(4), speed: noise.unit() * 0.3)
+            #expect(detector.ingest(drift) == nil)
         }
         #expect(detector.phase == .moored)
     }
@@ -231,11 +232,63 @@ import Testing
         #expect(detector.ingest(fix(101, speed: 3, accuracy: 500)) == nil)  // Unusable accuracy.
         #expect(detector.ingest(fix(102, speed: -1)) == nil)  // Invalid speed.
         #expect(detector.phase == .arriving)
-        if case .arrived(let at, _) = detector.ingest(fix(700, speed: 0)) {
+        if case .arrived(let at, _) = detector.ingest(fix(700, speed: 0), stationaryBefore: true) {
             #expect(at == 100)
         } else {
             Issue.record("Expected an arrival")
         }
+    }
+
+    /// Review of #217: silence in the stream must not count towards a hold, because the
+    /// boat may have moved unseen.
+    @Test func silenceRestartsTheDepartureHold() {
+        var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
+        #expect(detector.ingest(fix(0, speed: 1.5)) == nil)
+        #expect(detector.phase == .departing)
+        #expect(detector.ingest(fix(90, east: 170, speed: 0.7)) == nil)
+        #expect(detector.phase == .departing)
+        // With coverage again, the hold runs from the next fast fix.
+        #expect(detector.ingest(fix(91, east: 172, speed: 2)) == nil)
+        var departedAt: Double?
+        for t in stride(from: 92.0, through: 160, by: 1) {
+            if case .departed(let at, _) = detector.ingest(fix(t, east: 172 + 2 * (t - 91), speed: 2)) {
+                #expect(at == 0)
+                departedAt = t
+                break
+            }
+        }
+        #expect(departedAt == 151)
+    }
+
+    @Test(arguments: [false, true])
+    func silenceRestartsTheArrivalHoldUnlessTheCaptureWasStationary(stationaryBefore: Bool) {
+        var detector = Detector.underway()
+        #expect(detector.ingest(fix(0, speed: 0.2)) == nil)
+        let event = detector.ingest(fix(601, east: 25, speed: 0.2), stationaryBefore: stationaryBefore)
+        if stationaryBefore {
+            #expect(event.map { if case .arrived(let at, _) = $0 { at == 0 } else { false } } == true)
+            #expect(detector.phase == .moored)
+        } else {
+            #expect(event == nil)
+            #expect(detector.phase == .arriving)
+            // The stop now runs from the fix after the silence.
+            #expect(detector.ingest(fix(1200, east: 25, speed: 0.1), stationaryBefore: true) == nil)
+            #expect(detector.ingest(fix(1201, east: 25, speed: 0.1)) != nil)
+        }
+    }
+
+    /// Review of #217: a fix after the wake timeout must not confirm the old departure.
+    @Test func aDepartureMustBeConfirmedBeforeTheWakeTimesOut() throws {
+        var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
+        for second in 0..<300 {
+            let t = Double(second)
+            #expect(detector.ingest(fix(t, east: min(2 * t, 154), speed: 2, course: 90)) == nil)
+        }
+        #expect(detector.ingest(fix(301, east: 158, speed: 2, course: 90)) == nil)
+        // Still making way, so it wakes again from here, with the mooring moved here.
+        #expect(detector.phase == .departing)
+        let mooring = try #require(detector.mooring)
+        #expect(distance(from: mooring, toEast: 158, north: 0) < 1)
     }
 
     // MARK: Sampling policy
@@ -243,9 +296,19 @@ import Testing
     @Test func keepsFixesEarlyOnceTheBoatHasMovedTheMaximumSpacing() {
         var sampling = VoyageSampling(startedAt: 100, acceptsFrom: 100, lastSaved: nil, interrupted: false)
         var track = Track(time: 99)
-        // 15 m/s on a steady course passes 100 m between the 6th and 7th second.
-        let kept = (0..<30).compactMap { _ in sampling.ingest(track.advance(speed: 15, course: 90)) }
-        #expect(kept.map(\.position.timestamp) == [100, 107, 114, 121, 128])
+        // At 20 m/s the boat is clearly 100 m away (105 m with 5 m accuracy) after 6 s.
+        let kept = (0..<30).compactMap { _ in sampling.ingest(track.advance(speed: 20, course: 90)) }
+        #expect(kept.map(\.position.timestamp) == [100, 106, 112, 118, 124])
+    }
+
+    /// Review of #217: coarse jitter without a Doppler speed kept a fix every second.
+    @Test func positionJitterDoesNotTriggerTheSpacingRule() {
+        var sampling = VoyageSampling(startedAt: 100, acceptsFrom: 100, lastSaved: nil, interrupted: false)
+        let kept = (0..<9).compactMap { index in
+            let east = index.isMultiple(of: 2) ? 65.0 : -65
+            return sampling.ingest(fix(100 + Double(index), east: east, speed: nil, accuracy: 90))
+        }
+        #expect(kept.map(\.position.timestamp) == [100, 108])
     }
 
     @Test func documentedCadences() {
