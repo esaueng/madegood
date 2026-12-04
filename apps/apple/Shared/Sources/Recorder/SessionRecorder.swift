@@ -204,6 +204,17 @@ final class SessionRecorder {
             }
         }
 
+        #if os(iOS)
+            // A watch workout can attach while the phone is asking for authorization.
+            if WatchWorkoutMirror.shared.isAttached {
+                preparedWorkout?.cancel()
+                serviceSession?.invalidate()
+                serviceSession = nil
+                state = .idle
+                return
+            }
+        #endif
+
         let sessionId = UUID()
         let startedAt = Date()
         let recorderClock = RecorderClock(startedAt: startedAt, uptime: ProcessInfo.processInfo.systemUptime)
@@ -262,7 +273,9 @@ final class SessionRecorder {
         if WorkoutSource.isAvailable, !demo, let hrWriter = writers[.hr] {
             let workout = preparedWorkout ?? makeWorkout()
             do {
-                try await workout.start(sport: sport, at: startedAt, writer: hrWriter, clock: recorderClock) { [weak self] line in
+                try await workout.start(
+                    sport: sport, sessionID: sessionId, at: startedAt, writer: hrWriter, clock: recorderClock
+                ) { [weak self] line in
                     Task { @MainActor in self?.ingestHeartRate(line, session: sessionId) }
                 }
                 if let interruption = startupInterruption,
@@ -279,6 +292,16 @@ final class SessionRecorder {
                 lastError = "Workout session failed: \(error.localizedDescription)"
             }
         }
+        #if os(iOS)
+            // Collection startup also suspends. No local samples have started yet, so
+            // hand the UI to the watch if its mirror attached in that window.
+            if WatchWorkoutMirror.shared.isAttached {
+                await workout?.stop(at: Date())
+                workout = nil
+                abandonStart(folder: folder)
+                return
+            }
+        #endif
         #if os(watchOS)
             // Without a workout the watch suspends the app when the wrist drops, so a
             // recording would silently stop. Don't start one.
@@ -475,7 +498,7 @@ final class SessionRecorder {
         ingest(.gps(fix))
         if let after = engine?.snapshot.acceptedFixes, after > before {
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
-            workout?.addRoute([Self.location(line)])
+            workout?.addRouteFix(line)
             ManOverboard.shared.update(
                 ManOverboard.Position(
                     latitude: line.lat, longitude: line.lon, at: Date(timeIntervalSince1970: line.ts),
@@ -511,6 +534,7 @@ final class SessionRecorder {
         }
         writtenGeneratedEvents = generated.count
         metrics = snapshot
+        if isRecording { workout?.updatePause(snapshot.pauseState, at: sample.t) }
         checkDistanceAlert()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -546,7 +570,7 @@ final class SessionRecorder {
         strokes = liveStrokes.snapshot(excluding: engine?.autoPausedIntervals ?? [])
     }
 
-    static func location(_ line: RawFormat.GPSLine) -> CLLocation {
+    nonisolated static func location(_ line: RawFormat.GPSLine) -> CLLocation {
         CLLocation(
             coordinate: CLLocationCoordinate2D(latitude: line.lat, longitude: line.lon),
             altitude: line.alt ?? 0, horizontalAccuracy: line.hacc ?? 0, verticalAccuracy: line.vacc ?? -1,
@@ -659,8 +683,13 @@ final class SessionRecorder {
         ManOverboard.shared.setRecorderLocationIssue(nil)
         motion?.stop()
         heading?.stop()
+        await stoppedLocation?.value
+        let saveWorkout = stoppingSport.map(UserSettings.savesWorkout) ?? false
         savedToHealth =
-            await workout?.stop(at: endedAt, save: stoppingSport.map(UserSettings.savesWorkout) ?? false) ?? false
+            await workout?.stop(
+                at: endedAt, endMono: stopped.mono, save: saveWorkout,
+                automaticPauses: saveWorkout ? engine?.autoPausedIntervals ?? [] : []
+            ) ?? false
         #if os(iOS)
             backgroundActivity?.invalidate()
             backgroundActivity = nil
@@ -668,7 +697,6 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        await stoppedLocation?.value
         ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
         // Samples already in flight at `motion.stop()` reach the detector before its last bin
         // closes, as they reach the saved recording session detail reads.

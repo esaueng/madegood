@@ -55,6 +55,11 @@ request to the MadeGood API until the user attempts to sign in. What leaves the 
 goes to Apple, not to MadeGood: an optional Apple Weather request (below), Apple Maps
 tiles, and what the user chooses to save to Apple Health or share as a file.
 
+When Save to Health is on, the workout's pause and resume events, route and
+recording UUID used as the HealthKit sync identifier go to Apple Health. The
+sync identifier is the on-device recording UUID and carries no account identifier.
+Saving to Health adds no data collection by MadeGood for the nutrition label.
+
 **Attempting sign-in** (Settings → Account → Sign in with Apple, or the website) sends
 `POST /api/auth/apple` (`web/src/server/routes/auth.ts`) to the MadeGood API, a
 Cloudflare Worker run by the developer, with Apple's identity token (it carries Apple's
@@ -255,7 +260,11 @@ Draft justification for App Review:
 > continues with the screen off, reads heart rate during the session to show it live
 > with the current heart-rate zone and in the session summary (time in each zone),
 > and, if the user keeps "Save to Health" on for that
-> sport, saves the session to Health as a workout with its route. Motorboating is not
+> sport, saves the session to Health as a workout with manual pause and resume
+> events and a route that leaves out positions from manual and automatic pauses.
+> The recording UUID
+> identifies the workout for HealthKit sync. A mirrored recording is saved by the
+> Apple Watch. Motorboating is not
 > saved to Health unless the user turns it on. Health data is not used for advertising
 > and is not shared with third parties. If the user signs in and turns on sync, heart
 > rate recorded in a session is uploaded with that session to their private MadeGood
