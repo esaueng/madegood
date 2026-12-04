@@ -22,9 +22,12 @@ const LABELLED: readonly SegmentedOption<ThemePreference>[] = [
 export function ThemeSwitch({
   variant = "compact",
   className,
+  itemClassName,
 }: {
   variant?: "compact" | "labelled";
   className?: string;
+  /** Extra segment classes for the labelled variant (tighter padding in a narrow column). */
+  itemClassName?: string;
 }) {
   const [preference, setPreference] = useThemePreference();
   const compact = variant === "compact";
@@ -36,7 +39,9 @@ export function ThemeSwitch({
       onChange={setPreference}
       fill={!compact}
       className={cn(compact && "rounded-full", className)}
-      itemClassName={compact ? "size-11 rounded-full px-0 sm:size-[34px] sm:min-h-0" : undefined}
+      itemClassName={
+        compact ? "size-11 rounded-full px-0 sm:size-[34px] sm:min-h-0" : itemClassName
+      }
     />
   );
 }

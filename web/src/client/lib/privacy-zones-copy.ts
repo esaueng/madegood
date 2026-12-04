@@ -9,7 +9,8 @@ export function privacyZonesIntro(sharing: boolean | undefined): string {
     return `Hide the parts of your tracks near home or your usual launch spots. Anyone else who opens a shared or public session sees the track with these areas cut out. You always see your whole track. ${how}`;
   }
   if (sharing === false) {
-    return `Mark places you want kept private, such as home or your usual launch spots. Your sessions are private: only you can see them, and you always see the whole track. Zones are saved with your account and included in your data export. ${how}`;
+    // Sharing is off for now (#202): nobody else can open a session, so say what zones will do.
+    return "Zones are cut out of any session you share once sharing is available. You always see your whole track. Click or tap the map to add a zone.";
   }
   return `Mark places you want kept private, such as home or your usual launch spots. ${how}`;
 }

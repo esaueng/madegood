@@ -116,3 +116,33 @@ export function useThemePreference(): [ThemePreference, (preference: ThemePrefer
 
   return [preference, choose];
 }
+
+/** The system query, typed here so tests compiled without the DOM library build. */
+type SchemeQuery = {
+  matches: boolean;
+  addEventListener(type: "change", listener: () => void): void;
+  removeEventListener(type: "change", listener: () => void): void;
+};
+
+function systemDarkQuery(): SchemeQuery | null {
+  const { matchMedia } = globalThis as { matchMedia?: (query: string) => SchemeQuery };
+  return matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+}
+
+/**
+ * Whether the page is dark now: Light or Dark as chosen, or the system setting under System.
+ * For drawing that CSS can't reach, such as map paint colors.
+ */
+export function useDarkTheme(): boolean {
+  const [preference] = useThemePreference();
+  const [systemDark, setSystemDark] = useState(() => systemDarkQuery()?.matches ?? false);
+  useEffect(() => {
+    const query = systemDarkQuery();
+    if (!query) return;
+    const update = () => setSystemDark(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return preference === "system" ? systemDark : preference === "dark";
+}
