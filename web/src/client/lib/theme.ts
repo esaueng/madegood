@@ -117,6 +117,14 @@ export function useThemePreference(): [ThemePreference, (preference: ThemePrefer
   return [preference, choose];
 }
 
+/** The theme a page actually shows: the person's choice, or the system's for System. */
+export type ResolvedTheme = "light" | "dark";
+
+export function resolveTheme(preference: ThemePreference, systemDark: boolean): ResolvedTheme {
+  if (preference === "system") return systemDark ? "dark" : "light";
+  return preference;
+}
+
 /** The system query, typed here so tests compiled without the DOM library build. */
 type SchemeQuery = {
   matches: boolean;
@@ -142,10 +150,11 @@ export function appliedThemePreference(
 }
 
 /**
- * Whether the page is dark now: Light or Dark as applied, or the system setting under System.
- * For drawing that CSS can't reach, such as map paint colors.
+ * The theme showing now: Light or Dark as applied, or the system setting under System. For
+ * what CSS can't reach, such as map paint colors or which screenshot file to load; styles
+ * keep using `dark:`.
  */
-export function useDarkTheme(): boolean {
+export function useResolvedTheme(): ResolvedTheme {
   // Re-renders on every choice, in this tab or another; the page's attribute is the answer.
   useThemePreference();
   const preference = appliedThemePreference();
@@ -158,5 +167,10 @@ export function useDarkTheme(): boolean {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
-  return preference === "system" ? systemDark : preference === "dark";
+  return resolveTheme(preference, systemDark);
+}
+
+/** Whether the page is dark now (see useResolvedTheme). */
+export function useDarkTheme(): boolean {
+  return useResolvedTheme() === "dark";
 }

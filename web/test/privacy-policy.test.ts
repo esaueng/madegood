@@ -1,6 +1,10 @@
 import { isValidElement, type ReactNode } from "react";
 import { describe, expect, it } from "vitest";
-import { PrivacyPolicy } from "../src/client/components/privacy-policy";
+import {
+  POLICY_LAST_UPDATED,
+  POLICY_SECTIONS,
+  PrivacyPolicy,
+} from "../src/client/components/privacy-policy";
 
 /**
  * The policy's text, read from its React element tree rather than from rendered HTML, so
@@ -21,8 +25,9 @@ function textOf(node: ReactNode): string {
   return "";
 }
 
+/** The policy as text, on a server where sharing is off (the default deployment). */
 async function renderPolicy() {
-  return textOf(PrivacyPolicy()).replace(/\s+/g, " ");
+  return textOf(PrivacyPolicy({ sharing: false })).replace(/\s+/g, " ");
 }
 
 /** The link targets in the policy, for checking where its history links point. */
@@ -163,5 +168,111 @@ describe("/privacy", () => {
     expect(hrefs).toContain(
       "https://github.com/esaueng/madegood/commits/main/web/src/client/routes/privacy.tsx",
     );
+  });
+});
+
+type Props = { children?: ReactNode; id?: string; title?: string; href?: string };
+
+/** Every element in the policy's tree, without calling function components (so sections stay). */
+function elementsOf(node: ReactNode): { type: unknown; props: Props }[] {
+  if (Array.isArray(node)) return node.flatMap(elementsOf);
+  if (!isValidElement<Props>(node)) return [];
+  const { props } = node;
+  // The Sharing details are a component of their own; expand it to see what it renders.
+  if (typeof node.type === "function" && node.type.name === "SharingDetails") {
+    return elementsOf((node.type as (p: Props) => ReactNode)(props));
+  }
+  const own = [{ type: node.type, props }];
+  const { children, ...rest } = props;
+  const nested = [children, ...Object.values(rest).filter((v) => isValidElement(v))];
+  return [...own, ...nested.flatMap(elementsOf)];
+}
+
+describe("/privacy layout", () => {
+  const tree = PrivacyPolicy({ sharing: false });
+  const all = elementsOf(tree);
+  const sections = all
+    .filter((e) => typeof e.type === "function" && e.type.name === "Section")
+    .map((e) => ({ id: e.props.id, title: e.props.title }));
+
+  it("lists every section, in page order, under On this page", () => {
+    expect(sections).toEqual([...POLICY_SECTIONS]);
+    const tocLinks = all.filter((e) => e.type === "a" && e.props.href?.startsWith("#"));
+    expect(tocLinks.map((e) => e.props.href)).toEqual(POLICY_SECTIONS.map((s) => `#${s.id}`));
+  });
+
+  it("says when it was last updated, or where its history is until the date is set", () => {
+    const text = textOf(tree).replace(/\s+/g, " ");
+    if (POLICY_LAST_UPDATED) expect(text).toContain(`Last updated: ${POLICY_LAST_UPDATED}`);
+    else expect(text).toContain("Last updated: see the history of this policy");
+  });
+
+  it("folds how sharing works into a details element while sharing is off", () => {
+    const details = all.filter((e) => e.type === "details");
+    expect(details).toHaveLength(1);
+    const folded = textOf(details[0]?.props.children).replace(/\s+/g, " ");
+    expect(folded).toContain("How sharing works when it is available");
+    expect(folded).toContain("Visibility of new sessions");
+    expect(folded).toContain("Turning sharing off.");
+    // The notice that sharing is off stays visible above it.
+    expect(folded).not.toContain("Sharing is unavailable for now.");
+  });
+
+  // Review of #239: on a server with SHARING=on the disclosure stayed collapsed, hiding what
+  // unlisted and public sessions expose.
+  it("shows how sharing works in full, unfolded, when sharing is on", () => {
+    const shared = PrivacyPolicy({ sharing: true });
+    const elements = elementsOf(shared);
+    expect(elements.filter((e) => e.type === "details" || e.type === "summary")).toEqual([]);
+    const text = textOf(shared).replace(/\s+/g, " ");
+    expect(text).toContain("Visibility of new sessions");
+    expect(text).toContain("Turning sharing off.");
+    expect(text).not.toContain("How sharing works when it is available");
+  });
+});
+
+// Review of #239: the notice said "unavailable" while the configuration was still loading, and
+// whatever the server's setting, it must agree with the fold below it.
+describe("/privacy sharing notice", () => {
+  const OFF_NOTICE = "Sharing is unavailable for now. Every session is private";
+  const NEUTRAL_NOTICE =
+    "Whether sessions can be shared depends on how this server is set up. This section describes how sharing works when it is available.";
+  const stateOf = (sharing: boolean | undefined) => {
+    const tree = PrivacyPolicy({ sharing });
+    return {
+      text: textOf(tree).replace(/\s+/g, " "),
+      folded: elementsOf(tree).some((e) => e.type === "details"),
+    };
+  };
+
+  it("makes no claim either way while the configuration loads, and keeps the details folded", () => {
+    // Undefined is what routes/privacy.tsx passes until GET /api/config answers.
+    for (const tree of [PrivacyPolicy({ sharing: undefined }), PrivacyPolicy()]) {
+      const text = textOf(tree).replace(/\s+/g, " ");
+      const folded = elementsOf(tree).some((e) => e.type === "details");
+      expect(text).toContain(NEUTRAL_NOTICE);
+      expect(text).not.toContain("unavailable");
+      expect(text).not.toContain("switched off");
+      expect(folded).toBe(true);
+    }
+  });
+
+  it("says sharing is unavailable, and folds the details, when it is off", () => {
+    const { text, folded } = stateOf(false);
+    expect(text).toContain(OFF_NOTICE);
+    expect(text).toContain(
+      "The rest of this section describes how sharing works when it is available.",
+    );
+    expect(text).not.toContain(NEUTRAL_NOTICE);
+    expect(folded).toBe(true);
+  });
+
+  it("drops both notices, and unfolds the details, when it is on", () => {
+    const { text, folded } = stateOf(true);
+    expect(text).not.toContain("unavailable");
+    expect(text).not.toContain(NEUTRAL_NOTICE);
+    expect(text).not.toContain("describes how sharing works when it is available");
+    expect(text).toContain("Visibility of new sessions");
+    expect(folded).toBe(false);
   });
 });

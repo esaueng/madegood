@@ -50,8 +50,8 @@ struct HistoryDateRangePicker: View {
 
     init(range: Range<Date>?, apply: @escaping (Date, Date) -> Void) {
         // The range ends at the start of the next day; show the last included date.
-        _start = State(initialValue: range?.lowerBound ?? .now)
-        _end = State(initialValue: range?.upperBound.addingTimeInterval(-1) ?? .now)
+        _start = State(initialValue: range?.lowerBound ?? DemoClock.now)
+        _end = State(initialValue: range?.upperBound.addingTimeInterval(-1) ?? DemoClock.now)
         self.apply = apply
     }
 

@@ -530,7 +530,7 @@ private struct StartHeader: View {
                     .minimumScaleFactor(0.7)
                 // Ticks so the date rolls over at midnight while the screen stays open.
                 TimelineView(.everyMinute) { context in
-                    Text(context.date, format: .dateTime.weekday(.wide).month(.wide).day())
+                    Text(DemoClock.date(context.date), format: .dateTime.weekday(.wide).month(.wide).day())
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
                 }

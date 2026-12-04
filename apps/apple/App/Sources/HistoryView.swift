@@ -43,7 +43,7 @@ struct HistoryView: View {
     }
 
     var body: some View {
-        let shown = filteredItems(on: .now)
+        let shown = filteredItems(on: DemoClock.now)
         let totalsDisplay = display(for: shown)
         NavigationStack {
             List {
@@ -117,7 +117,7 @@ struct HistoryView: View {
                 SessionDetailView(item: item, library: library)
             }
             .sheet(isPresented: $choosingDates) {
-                HistoryDateRangePicker(range: dates.range(on: .now, calendar: calendar)) { start, end in
+                HistoryDateRangePicker(range: dates.range(on: DemoClock.now, calendar: calendar)) { start, end in
                     dates = .custom(start: start, end: end)
                 }
             }
