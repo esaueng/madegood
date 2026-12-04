@@ -448,4 +448,20 @@ import Testing
         #expect(auto.map(\.t) == [10, 50])
         #expect(replay.metrics.movingTime == 10 + 9)
     }
+
+    /// Auto-paused while drifting; from 40 s the fixes have no Doppler speed, and the
+    /// paddler starts paddling at 44 s. The rhythm resume credits those intervals as time
+    /// without speed (#227's `noSpeedTime`), as moving time with an unknown speed does.
+    @Test func aStrokeRhythmResumeCreditsTimeWithoutSpeed() throws {
+        var session = RawSession.synthetic(
+            sport: .canoe, duration: 60, speed: { (t: Double) -> Double in t < 10 ? 1.5 : 0.3 }, motion: [])
+        for index in session.gps.indices where session.gps[index].t >= 40 { session.gps[index].speed = nil }
+        let replay = try SessionSelection(
+            session: session, activity: PaddlingActivity(cycles: Self.cycles(from: 44, through: 59))
+        ).replay
+        #expect(replay.events.filter { $0.data?["auto"] == .bool(true) }.map(\.t) == [10, 44])
+        #expect(replay.metrics.movingTime == 10 + 15)
+        #expect(replay.metrics.noSpeedTime == 15)
+        #expect(replay.metrics.underWayTime == 9)
+    }
 }
