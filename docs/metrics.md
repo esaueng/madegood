@@ -311,8 +311,11 @@ so one marginal decision (a stretch 40.0° from that direction at one sample rat
 39.9° at another) taken at one rate and not the other swapped every label after it. Now
 such a decision changes the labels of the stretch it concerns, and paddling in an
 orientation seen before gets that orientation's side again. A new orientation's side does
-not depend on the side of the stretch before it, and a brief marginal orientation does not
-outlive its stretch, so neither can carry a marginal decision further. Because a cycle's gravity is
+not depend on the side of the stretch just before it, and a brief marginal orientation is
+forgotten once 10 cycles pass without it. This narrows how far a marginal decision reaches
+but does not remove it: paddling that comes back near a marginal orientation within those
+10 cycles still takes its side, and with three or more orientations far apart (no two-side
+labelling fits) which one is "paddled most" can itself hinge on a marginal stretch. Because a cycle's gravity is
 averaged from the end of the cycle before, the first stroke after a real switch mixes both
 orientations and may stay on the old side. On synthetic switches the switch is counted
 live by the fourth stroke on the new side, and after the session every stroke from the

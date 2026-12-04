@@ -12,9 +12,12 @@ import Foundation
 /// 39.9° at another) swapped every label after it. A new orientation's side does not depend on
 /// the side paddled just before it either (the review of this change found that a marginal
 /// stretch then put the next real switch on the wrong side for good), and an orientation
-/// paddled only briefly is forgotten once it is left, so a marginal one does not pull later
-/// paddling nearby to its side. A marginal decision changes the labels of the stretch it
-/// concerns, and paddling in an orientation seen before gets that orientation's side again.
+/// paddled only briefly is forgotten once `briefCycles` pass without it, so a marginal one
+/// stops pulling later paddling nearby to its side. A marginal decision mostly changes the
+/// labels of the stretch it concerns, and paddling in an orientation seen before gets that
+/// orientation's side again. Not fully: paddling back near a marginal orientation before it
+/// is forgotten still takes its side, and with three or more orientations far apart the
+/// orientation paddled most can depend on a marginal stretch (docs/metrics.md "Sides").
 struct SideTracker: Sendable {
     struct Orientation: Sendable, Hashable {
         /// Unit gravity direction in the device frame.
