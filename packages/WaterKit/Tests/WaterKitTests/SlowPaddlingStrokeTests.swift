@@ -161,29 +161,85 @@ import Testing
         }
     }
 
-    /// The cadence follows a change of pace both ways, and a rest keeps it: slow, fast, a
-    /// rest, then slow again. Each bout counts within ±3 % (one cycle for the slow bouts).
+    /// Review of this fix: after a sudden slow-down (canoe 60 to 10 spm) the periods of the
+    /// old pace held the live rate at 59 spm 14 s into the slow bout, and then at 22. A
+    /// confirmed change of pace leaves them out: the rate blanks until the new periods
+    /// count, and never shows the old pace once the cadence has followed.
+    @Test(arguments: [(Sport.canoe, 60.0, 10.0), (.kayak, 120.0, 20.0)], [100.0, 50.0])
+    func theLiveRateLeavesTheOldPaceBehind(paddling: (Sport, Double, Double), sampleRate: Double) {
+        let (sport, fast, slow) = paddling
+        var simulator = PaddleMotionSimulator(
+            sport: sport, segments: [.init(duration: 30, strokeRate: fast), .init(duration: 60, strokeRate: slow)])
+        simulator.harmonic = 1.0
+        simulator.seed = 1
+        let output = simulator.generate()
+        let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(output.samples) : output.samples
+        var detector = StrokeDetector(sport: sport, recordsCycles: true)
+        var readings: [(t: Double, rate: Double?)] = []
+        var next = 1.0
+        for sample in motion {
+            detector.ingest(sample)
+            guard sample.t >= next else { continue }
+            next += 1
+            readings.append((sample.t, detector.snapshot.strokeRate))
+        }
+        // Once the slow bout has run a cadence window (13 s at 6 s cycles) and two estimates.
+        let late = readings.filter { $0.t >= 47 }
+        let wrong = late.filter { $0.rate.map { abs($0 - slow) > 2 } ?? false }
+        #expect(wrong.isEmpty, "\(wrong.count) readings off the slow pace, first \(wrong.first.map { "\($0)" } ?? "")")
+        let blank = late.filter { $0.t >= 70 && $0.rate == nil }
+        #expect(blank.isEmpty, "no rate in \(blank.count) readings from 70 s")
+    }
+
+    /// The cadence follows a change of pace both ways: slow, fast, then slow again. Each
+    /// bout counts within ±3 % (one cycle for the slow bouts).
     @Test(arguments: [(Sport.kayak, 22.0, 70.0), (.canoe, 11.0, 50.0)], [100.0, 50.0])
     func theCadenceFollowsAChangeOfPace(paddling: (Sport, Double, Double), sampleRate: Double) {
         let (sport, slow, fast) = paddling
-        var simulator = PaddleMotionSimulator(
+        Self.expectBouts(
             sport: sport,
             segments: [
                 .init(duration: 150, strokeRate: slow), .init(duration: 90, strokeRate: fast),
-                .init(duration: 30, strokeRate: 0), .init(duration: 150, strokeRate: slow),
-            ])
+                .init(duration: 150, strokeRate: slow),
+            ], sampleRate: sampleRate)
+    }
+
+    /// A rest keeps the cadence: the bout after it starts on the slow band. The rest's
+    /// autocorrelation starts afresh and is not read while the axis window is quiet: as it
+    /// decayed, a multiple of the cycle outlived the cycle (8 s for a kayak's 2 s cycle) and
+    /// the bout after the rest started on that.
+    @Test(arguments: [(Sport.kayak, 22.0), (.canoe, 11.0), (.kayak, 60.0)], [100.0, 50.0])
+    func aRestKeepsTheCadence(paddling: (Sport, Double), sampleRate: Double) {
+        let (sport, rate) = paddling
+        Self.expectBouts(
+            sport: sport,
+            segments: [
+                .init(duration: 150, strokeRate: rate), .init(duration: 30, strokeRate: 0),
+                .init(duration: 150, strokeRate: rate),
+            ], sampleRate: sampleRate)
+    }
+
+    /// Each paddling segment of `segments` counts within ±3 % of its cycles (at least one).
+    static func expectBouts(
+        sport: Sport, segments: [PaddleMotionSimulator.Segment], sampleRate: Double,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        var simulator = PaddleMotionSimulator(sport: sport, segments: segments)
         simulator.harmonic = 0.7
         simulator.seed = 9
         let output = simulator.generate()
         let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(output.samples) : output.samples
         let detection = StrokeAnalysis.detect(motion: motion, sport: sport)
-        let edges = [0.0, 150, 240, 270, .infinity]
-        for (from, to) in zip(edges, edges.dropFirst()) where from != 240 {
+        var from = 0.0
+        for (index, segment) in segments.enumerated() {
+            let to = index == segments.count - 1 ? Double.infinity : from + segment.duration
+            defer { from = to }
+            guard segment.strokeRate > 0 else { continue }
             let truth = output.cycleTimes.filter { $0 >= from && $0 < to }.count
             let found = detection.cycles.filter { $0.t >= from && $0.t < to }.count
             #expect(
                 abs(found - truth) <= max(1, Int((0.03 * Double(truth)).rounded(.down))),
-                "\(from)–\(to) s: \(found) cycles of \(truth)")
+                "\(from)–\(to) s: \(found) cycles of \(truth)", sourceLocation: sourceLocation)
         }
     }
 }

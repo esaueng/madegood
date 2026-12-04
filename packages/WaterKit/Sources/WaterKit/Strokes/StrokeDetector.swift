@@ -210,6 +210,10 @@ public struct StrokeDetector: LiveAnalyzer {
     /// `cadenceChange` away from the current one is taken only when two estimates in a row
     /// agree on it.
     private var lastCadenceEstimate: Double?
+    /// The last axis window was too quiet for an axis (a rest). The cadence holds then: as
+    /// the autocorrelation of a rest decays, a multiple of the cycle outlives the cycle, and
+    /// the next bout would start on it.
+    private var resting = false
     /// The lowest band's recent pairs of bins (the cadence's steps), and their running
     /// autocorrelation by lag (in steps).
     private var cadenceHistory: BinRing
@@ -463,13 +467,7 @@ public struct StrokeDetector: LiveAnalyzer {
         restarts += 1
         resetFilters()
         window.removeAll()
-        cadenceHistory.removeAll()
-        cadencePair = [Double](repeating: 0, count: 6)
-        cadencePairBins = 0
-        correlation.removeAll(keepingCapacity: true)
-        correlationEnergy.removeAll(keepingCapacity: true)
-        correlationCounts.removeAll(keepingCapacity: true)
-        binsSinceCadence = 0
+        restartCadence()
         heldBins = nil
         binsSinceAxis = 0
         inLobe = false
@@ -481,6 +479,7 @@ public struct StrokeDetector: LiveAnalyzer {
         // The watch may sit differently after a gap: find the axis afresh from the new
         // window (and run detection over it once it exists).
         axis = nil
+        resting = false
         signReference = nil
         resetMoments()
         // A gap is a pause: the next cycle's period does not count.
@@ -624,7 +623,11 @@ public struct StrokeDetector: LiveAnalyzer {
             // A lag needs a second of products before it counts.
             let step = Double(Self.cadenceBins) * config.binInterval
             let reliable = correlationCounts.lastIndex { Double($0) * step >= 1 } ?? 0
-            estimateCadence(lags: min(lags, reliable))
+            if resting {
+                lastCadenceEstimate = nil
+            } else {
+                estimateCadence(lags: min(lags, reliable))
+            }
         }
     }
 
@@ -640,6 +643,9 @@ public struct StrokeDetector: LiveAnalyzer {
         guard let estimate else { return }
         if let cadence, abs(estimate - cadence) > config.cadenceChange * cadence {
             guard let last = lastCadenceEstimate, abs(estimate - last) <= config.cadenceChange * last else { return }
+            // A change of pace: periods of the old pace would hold the rate there (until
+            // half of the recent ones were new) and are left out of it.
+            periods.removeAll { $0 < 0.6 * estimate || $0 > 1.6 * estimate }
         }
         cadence = estimate
         selectBand(for: estimate)
@@ -911,6 +917,14 @@ public struct StrokeDetector: LiveAnalyzer {
                 }
             }
             axis = nil
+            if !resting {
+                // A rest begins: the autocorrelation starts afresh, as after a gap, and
+                // fills with the rest while the cadence holds. Kept, the bout before it
+                // lasted longest at the longest lags, and the next bout started on one of
+                // them (8 s for a 2 s cycle).
+                resting = true
+                restartCadence()
+            }
             return
         }
         // The eigenvector's sign is arbitrary, and it decides which lobe of the wrist cycle
@@ -945,6 +959,19 @@ public struct StrokeDetector: LiveAnalyzer {
             signReference = vector
         }
         axis = vector
+        resting = false
+    }
+
+    /// Clears the autocorrelation; the cadence stays until a new one is found.
+    private mutating func restartCadence() {
+        cadenceHistory.removeAll()
+        cadencePair = [Double](repeating: 0, count: 6)
+        cadencePairBins = 0
+        correlation.removeAll(keepingCapacity: true)
+        correlationEnergy.removeAll(keepingCapacity: true)
+        correlationCounts.removeAll(keepingCapacity: true)
+        binsSinceCadence = 0
+        lastCadenceEstimate = nil
     }
 
     /// The sign was decided at `t`: the peak may be on the other lobe after it.

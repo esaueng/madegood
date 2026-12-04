@@ -60,19 +60,62 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     public static let maxCyclePeriod = 4.0
     public static let pauseCycles = 1.6
     public static let longestCyclePeriod = 10.0
+    /// Labelled cycles each side of a gap that make its typical cycle.
+    static let nearbyCycles = 4
 
     /// The longest wrist cycle of one bout in these labels, s: `pauseCycles` × the median
     /// labelled cycle (a gap for canoe and SUP, two gaps in a row for kayak, up to
     /// `longestCyclePeriod` each), at least `maxCyclePeriod` and at most `longestCyclePeriod`.
-    /// The detector follows the cadence as it goes; one median for the whole recording is
-    /// the same while the cadence is steady.
     public func longestCycle(sport: Sport) -> Double {
-        let gaps = zip(strokes, strokes.dropFirst()).map { $1.t - $0.t }
-        let cycles = (sport == .kayak ? zip(gaps, gaps.dropFirst()).map { $0 + $1 } : gaps)
-            .filter { $0 > 0 && $0 <= Self.longestCyclePeriod }
-        guard !cycles.isEmpty else { return Self.maxCyclePeriod }
-        let typical = StrokeDetector.median(cycles)
-        return min(Self.longestCyclePeriod, max(Self.maxCyclePeriod, Self.pauseCycles * typical))
+        let cycles = Self.cycles(gaps: gaps, sport: sport).filter { $0 > 0 && $0 <= Self.longestCyclePeriod }
+        return Self.longestCycle(typical: cycles.isEmpty ? nil : StrokeDetector.median(cycles))
+    }
+
+    /// The longest wrist cycle at each gap, s: as `longestCycle(sport:)`, over the labelled
+    /// cycles near it (up to `nearbyCycles` each side, not across an excluded segment or a
+    /// cycle over `longestCyclePeriod`). The detector follows the cadence as it goes, so a
+    /// slow bout after a fast one gets its own limit.
+    func longestCycles(sport: Sport) -> [Double] {
+        let gaps = gaps
+        let cycles = Self.cycles(gaps: gaps, sport: sport)
+        // A cycle that is paddling: a gap (two for kayak) up to the longest, not across an
+        // excluded segment.
+        let paddling = cycles.indices.map { index in
+            let last = index + (sport == .kayak ? 1 : 0)
+            return cycles[index] > 0 && cycles[index] <= Self.longestCyclePeriod
+                && !(index...last).contains { crossesExcluded($0) }
+        }
+        return gaps.indices.map { gap in
+            // The cycles that hold this gap (one for canoe and SUP, up to two for kayak),
+            // then the paddling cycles next to them each way, up to the first that is not.
+            let own = (sport == .kayak ? [gap - 1, gap] : [gap]).filter { cycles.indices.contains($0) }
+            guard let low = own.first, let high = own.last else { return Self.maxCyclePeriod }
+            var nearby = own.filter { paddling[$0] }.map { cycles[$0] }
+            for (from, step) in [(low - 1, -1), (high + 1, 1)] {
+                var index = from
+                while cycles.indices.contains(index), abs(index - from) < Self.nearbyCycles, paddling[index] {
+                    nearby.append(cycles[index])
+                    index += step
+                }
+            }
+            return Self.longestCycle(typical: nearby.isEmpty ? nil : StrokeDetector.median(nearby))
+        }
+    }
+
+    private var gaps: [Double] { zip(strokes, strokes.dropFirst()).map { $1.t - $0.t } }
+
+    private func crossesExcluded(_ gap: Int) -> Bool {
+        excluded.contains { $0.overlaps(strokes[gap].t, strokes[gap + 1].t) }
+    }
+
+    /// A gap for canoe and SUP, two gaps in a row for kayak.
+    private static func cycles(gaps: [Double], sport: Sport) -> [Double] {
+        sport == .kayak ? zip(gaps, gaps.dropFirst()).map { $0 + $1 } : gaps
+    }
+
+    private static func longestCycle(typical: Double?) -> Double {
+        guard let typical else { return maxCyclePeriod }
+        return min(longestCyclePeriod, max(maxCyclePeriod, pauseCycles * typical))
     }
 
     /// Strokes counted in the truth: every labelled stroke.
@@ -82,7 +125,8 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     /// excluded segment or a pause, and the rate is the intervals within bouts of at least
     /// three strokes over their total time. Nil when no such bout exists.
     ///
-    /// A pause is a wrist cycle longer than `longestCycle(sport:)` (4 s at usual cadences).
+    /// A pause is a wrist cycle longer than the longest one near it (`longestCycles(sport:)`,
+    /// 4 s at usual cadences).
     /// For canoe and SUP a cycle is one stroke, so a gap over it. For kayak it is two
     /// strokes, and the labels do not say which strokes pair: a gap over half of it is a
     /// pause when it makes a cycle over it with either neighbouring gap that is paddling
@@ -91,21 +135,18 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     /// after a 0.5 s gap still splits at the stop.
     public func strokeRate(sport: Sport) -> Double? {
         guard strokes.count >= 2 else { return nil }
-        let longest = longestCycle(sport: sport)
-        let gaps = zip(strokes, strokes.dropFirst()).map { $1.t - $0.t }
-        func crossesExcluded(_ index: Int) -> Bool {
-            excluded.contains { $0.overlaps(strokes[index].t, strokes[index + 1].t) }
-        }
+        let longest = longestCycles(sport: sport)
+        let gaps = gaps
         func isPauseAlone(_ index: Int) -> Bool {
-            gaps[index] <= 0 || gaps[index] > longest || crossesExcluded(index)
+            gaps[index] <= 0 || gaps[index] > longest[index] || crossesExcluded(index)
         }
         func isPause(_ index: Int) -> Bool {
             let gap = gaps[index]
             if isPauseAlone(index) { return true }
-            guard sport == .kayak, gap > longest / 2 else { return false }
+            guard sport == .kayak, gap > longest[index] / 2 else { return false }
             let neighbours = [index - 1, index + 1].filter { gaps.indices.contains($0) && !isPauseAlone($0) }
             if neighbours.isEmpty { return true }
-            return neighbours.contains { gap + gaps[$0] > longest }
+            return neighbours.contains { gap + gaps[$0] > longest[index] }
         }
         var intervals = 0
         var time = 0.0

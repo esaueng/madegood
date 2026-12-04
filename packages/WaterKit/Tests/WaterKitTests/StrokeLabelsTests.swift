@@ -52,6 +52,21 @@ import Testing
         #expect(StrokeLabels(strokes: Self.strokes(from: 0, every: 1, count: 30)).longestCycle(sport: .kayak) == 4)
     }
 
+    /// Review of the slow-paddling fix: a slow bout after a faster one took the limit of the
+    /// whole recording's median (4 s), so each of its intervals was a pause and the rate
+    /// was the fast bout's alone (60 spm). Each gap now takes the cadence near it.
+    @Test func aSlowBoutAfterAFastOneKeepsItsRate() throws {
+        let canoe = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 1, count: 10) + Self.strokes(from: 30, every: 6, count: 5),
+            excluded: [.init(start: 12, end: 28)])
+        // 9 s over 9 intervals, then 24 s over 4.
+        #expect(abs(try #require(canoe.strokeRate(sport: .canoe)) - 60 * 13 / 33) < 1e-9)
+        let kayak = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 0.5, count: 20) + Self.strokes(from: 30, every: 3, count: 9))
+        // The 20.5 s stop splits; 9.5 s over 19 intervals, then 24 s over 8.
+        #expect(abs(try #require(kayak.strokeRate(sport: .kayak)) - 60 * 27 / 33.5) < 1e-9)
+    }
+
     /// Review of #177: kayak blades 0.9 s and 2.1 s apart (a 3 s cycle, 40 spm) were split
     /// at every 2.1 s gap, every bout had two strokes, and the rate came out nil, which
     /// dropped the rate check. Bouts now split per wrist cycle.

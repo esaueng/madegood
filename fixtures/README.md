@@ -143,8 +143,10 @@ for generated data), as stated in `labels.json`.
 Include only measured values. Stroke truth from `strokeTimes`: the count is every
 labelled stroke. For the rate, strokes form bouts that end at an excluded stretch or a
 pause: a wrist cycle longer than the detector's longest, 4 s, or 1.6 times the median
-labelled cycle when that is longer (up to 10 s; a cycle is a gap for canoe and SUP and two
-gaps in a row for kayak), so slow paddling stays one bout. For canoe and SUP that is a gap
+labelled cycle near it when that is longer (up to 10 s; a cycle is a gap for canoe and SUP
+and two gaps in a row for kayak; near is up to four cycles each side, not across an
+excluded stretch or a cycle over 10 s), so slow paddling stays one bout, also after a
+faster one. For canoe and SUP that is a gap
 over that limit. For kayak it is a gap over it, or a gap over half of it that makes more
 than the limit with a neighbouring paddling gap, so blades that are not evenly spaced
 still make one bout. The rate is
