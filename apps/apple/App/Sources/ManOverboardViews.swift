@@ -266,7 +266,8 @@ struct ManOverboardCard: View {
                 .foregroundStyle(.white)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.red, in: .rect(cornerRadius: 12))
+                // White text needs the deeper red (Theme.manOverboard) for 4.5:1.
+                .background(Theme.manOverboard, in: .rect(cornerRadius: 12))
             }
         }
         .buttonStyle(.plain)

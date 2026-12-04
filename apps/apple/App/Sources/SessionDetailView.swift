@@ -28,6 +28,7 @@ struct SessionDetailView: View {
     /// Bumped when a file arrives from the watch, to reload a recording still arriving.
     @State private var reloads = 0
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     struct Presentation: Sendable {
         let selection: SessionSelection
@@ -230,7 +231,7 @@ struct SessionDetailView: View {
         _ title: String, value: Double?, range: ClosedRange<Double>?, ranges: [ClosedRange<Double>]? = nil,
         analysis: Analysis, scroll: ScrollViewProxy
     ) -> some View {
-        let tile = StatTile(title: title, value: analysis.display.speed(value))
+        let tile = StatTile(title: title, value: analysis.display.speed(value), titleColor: Theme.Metric.speed)
         if let range, !analysis.current.replayData.timeline.points.isEmpty {
             Button {
                 // Several windows (5 × 10 s) are highlighted on the route; the speed window
@@ -246,7 +247,9 @@ struct SessionDetailView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .buttonStyle(.borderless)
+            // Plain, so the tile keeps its own colors: a borderless button tinted the
+            // caption and value with the accent.
+            .buttonStyle(.plain)
             .accessibilityLabel("\(title), \(analysis.display.speed(value))")
             .accessibilityHint("Show this interval in replay")
             .accessibilityAddTraits(replayHighlight?.title == title ? .isSelected : [])
@@ -315,23 +318,20 @@ struct SessionDetailView: View {
             // the whole screen behind it, as a background so it never changes that space.
             let insets = geometry.safeAreaInsets
             let panelHeight = panelDetent.height(in: geometry.size.height)
-            SessionPanel(detent: $panelDetent, available: geometry.size.height) {
-                panelHeader(analysis)
-            } content: {
-                content(analysis, scroll: scroll)
-            }
-            // On the panel's top edge, so it follows the panel while it is dragged.
-            .overlay(alignment: .topTrailing) {
+            VStack(alignment: .trailing, spacing: 0) {
+                // On the map just above the panel, across from the Maps logo, so it follows
+                // the panel while it is dragged and never covers the header. Capped in
+                // size: at the largest text sizes it covered the session's date.
                 if !data.timeline.points.isEmpty {
-                    Text("Not for navigation")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(.regularMaterial, in: .capsule)
-                        .alignmentGuide(.top) { $0[.bottom] + 8 }
-                        .padding(.trailing, 12)
+                    NotForNavigationLabel()
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .padding(.trailing, 4)
                         .allowsHitTesting(false)
+                }
+                SessionPanel(detent: $panelDetent, available: geometry.size.height) {
+                    panelHeader(analysis)
+                } content: {
+                    content(analysis, scroll: scroll)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -431,11 +431,19 @@ struct SessionDetailView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Group {
                     if name.isEmpty {
-                        Text(startedAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
+                        // Shorter at the largest text sizes, where the long date truncated.
+                        Text(
+                            startedAt,
+                            format: dynamicTypeSize.isAccessibilitySize
+                                ? .dateTime.weekday(.abbreviated).day().month(.abbreviated).year()
+                                : .dateTime.weekday(.wide).day().month(.wide).year()
+                        )
+                        .lineLimit(2)
                     } else {
                         Text(name).lineLimit(2)
                     }
                 }
+                .fixedSize(horizontal: false, vertical: true)
                 .font(.headline)
                 .fontDesign(.rounded)
                 HStack(spacing: 8) {
@@ -457,6 +465,7 @@ struct SessionDetailView: View {
         .padding(.bottom, 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("session.header")
     }
 
     /// A tap on the map moves the replay there, as a tap on the chart does.
@@ -518,12 +527,20 @@ struct SessionDetailView: View {
             Section {
                 Grid(horizontalSpacing: 16, verticalSpacing: 14) {
                     GridRow {
-                        StatTile(title: "Distance", value: display.distance(metrics.distance))
-                        StatTile(title: "Moving time", value: Formatting.elapsed(metrics.movingTime))
+                        StatTile(
+                            title: "Distance", value: display.distance(metrics.distance),
+                            titleColor: Theme.Metric.distance)
+                        StatTile(
+                            title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
+                            titleColor: Theme.Metric.time)
                     }
                     GridRow {
-                        StatTile(title: "Average", value: display.speed(metrics.averageSpeed))
-                        StatTile(title: "Total time", value: Formatting.elapsed(selectedTrackDuration))
+                        StatTile(
+                            title: "Average", value: display.speed(metrics.averageSpeed),
+                            titleColor: Theme.Metric.speed)
+                        StatTile(
+                            title: "Total time", value: Formatting.elapsed(selectedTrackDuration),
+                            titleColor: Theme.Metric.time)
                     }
                     GridRow {
                         speedTile(
@@ -535,8 +552,12 @@ struct SessionDetailView: View {
                     }
                     if metrics.heartRateAverage != nil {
                         GridRow {
-                            StatTile(title: "Avg heart rate", value: LiveDisplay.heartRate(metrics.heartRateAverage))
-                            StatTile(title: "Max heart rate", value: LiveDisplay.heartRate(metrics.heartRateMax))
+                            StatTile(
+                                title: "Avg heart rate", value: LiveDisplay.heartRate(metrics.heartRateAverage),
+                                titleColor: Theme.Metric.heartRate)
+                            StatTile(
+                                title: "Max heart rate", value: LiveDisplay.heartRate(metrics.heartRateMax),
+                                titleColor: Theme.Metric.heartRate)
                         }
                     }
                 }
@@ -570,13 +591,13 @@ struct SessionDetailView: View {
                             ForEach(heartRate[index]) { point in
                                 if heartRate[index].count == 1 {
                                     PointMark(x: .value("Minutes", point.minutes), y: .value("bpm", point.value))
-                                        .foregroundStyle(Theme.coral)
+                                        .foregroundStyle(Theme.Metric.heartRate)
                                 } else {
                                     LineMark(
                                         x: .value("Minutes", point.minutes), y: .value("bpm", point.value),
                                         series: .value("Span", index)
                                     )
-                                    .foregroundStyle(Theme.coral)
+                                    .foregroundStyle(Theme.Metric.heartRate)
                                 }
                             }
                         }

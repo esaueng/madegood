@@ -73,8 +73,18 @@ final class PhoneSessionUITests: XCTestCase {
         reveal(marks, above: lap, in: app)
 
         endSession(app)
+        // Save opens the new session, map first with its stats in the panel, as the watch
+        // shows a summary (design review #1); Back returns to the start screen.
+        XCTAssertTrue(app.navigationBars["Kayak"].waitForExistence(timeout: 20))
+        let distanceStat = app.staticTexts["stat.Distance"]
+        XCTAssertTrue(distanceStat.waitForExistence(timeout: 20))
+        XCTAssertTrue(element("label.notForNavigation", in: app).exists)
+        attachScreenshot("5 saved session")
+        app.navigationBars["Kayak"].buttons.firstMatch.tap()
         XCTAssertTrue(start.waitForExistence(timeout: 20))
-        attachScreenshot("5 stopped")
+        // It is the newest of Recent.
+        XCTAssertTrue(app.buttons.matching(identifier: "recent.session").firstMatch.waitForExistence(timeout: 10))
+        attachScreenshot("6 stopped")
     }
 
     func testLargestTextKeepsSelectedMetricAndControlsReadable() {
@@ -127,7 +137,35 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(pause.isHittable)
         attachScreenshot("large text paused")
         save.tap()
+        leaveSavedSession(app)
         XCTAssertTrue(sailing.waitForExistence(timeout: 20))
+    }
+
+    /// At the largest text size, "Not for navigation" sits on the map above the panel instead
+    /// of covering the session's date (design review #6), and the date fits in two lines.
+    func testLargestTextSessionDetailKeepsHeaderClear() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+            "-app.appearance", "light",
+        ])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sport.'")).firstMatch
+            .waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
+        sleep(3)  // a few fixes, so the session has a route and a map
+        endSession(app)
+
+        let header = element("session.header", in: app)
+        XCTAssertTrue(header.waitForExistence(timeout: 30), "Save didn't open the session")
+        let label = element("label.notForNavigation", in: app)
+        XCTAssertTrue(label.waitForExistence(timeout: 10))
+        let handle = element("session.panel.handle", in: app)
+        XCTAssertFalse(label.frame.intersects(header.frame), "label \(label.frame) covers header \(header.frame)")
+        XCTAssertLessThanOrEqual(label.frame.maxY, handle.frame.minY + 1, "the label isn't above the panel")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(label.frame))
+        attachScreenshot("largest text session detail")
     }
 
     /// SwiftUI can report a scroll view child as hittable while the pinned controls cover it.

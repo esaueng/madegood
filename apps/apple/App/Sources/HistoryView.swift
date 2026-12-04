@@ -15,6 +15,25 @@ struct HistoryView: View {
 
     private var isFiltered: Bool { sport != nil || dates != .all }
 
+    /// The units for totals over `items`: the filtered sport's, or else the units most of
+    /// those sessions show on their own cards, so a month of one sailing session reads in
+    /// nautical miles above its card. The totals card and each month header use this rule.
+    private func display(for items: [SessionLibrary.Item]) -> LiveDisplay {
+        if let sport { return UserSettings.display(for: sport) }
+        let sports = items.compactMap { $0.summary?.sport ?? $0.entry.meta?.sport }
+        return Self.sharedDisplay(sports: sports, display: UserSettings.display(for:))
+    }
+
+    /// The display of the distance unit most of `sports` (newest first) use; on a tie, the
+    /// newest session's. With no sessions, kayak's, as before.
+    static func sharedDisplay(sports: [Sport], display: (Sport) -> LiveDisplay) -> LiveDisplay {
+        let displays = sports.map(display)
+        var counts: [DistanceUnit: Int] = [:]
+        for shown in displays { counts[shown.distance, default: 0] += 1 }
+        let most = counts.values.max() ?? 0
+        return displays.first { counts[$0.distance] == most } ?? display(.kayak)
+    }
+
     private func delete(_ item: SessionLibrary.Item) {
         do {
             try library.delete(item)
@@ -25,8 +44,7 @@ struct HistoryView: View {
 
     var body: some View {
         let shown = filteredItems(on: .now)
-        // Keep mixed-sport totals in the established History unit (the kayak preference).
-        let display = UserSettings.display(for: sport ?? .kayak)
+        let totalsDisplay = display(for: shown)
         NavigationStack {
             List {
                 Section {
@@ -42,7 +60,7 @@ struct HistoryView: View {
                     }
                     .cardRow()
                     if !shown.isEmpty {
-                        HistorySummaryCard(items: shown, display: display)
+                        HistorySummaryCard(items: shown, display: totalsDisplay)
                             .cardRow()
                     }
                 }
@@ -65,7 +83,7 @@ struct HistoryView: View {
                                 }
                         }
                     } header: {
-                        MonthHeader(title: month.title, items: month.items, display: display)
+                        MonthHeader(title: month.title, items: month.items, display: display(for: month.items))
                     }
                 }
                 if !library.deleted.isEmpty {

@@ -89,6 +89,9 @@ struct AnchorAlarmView: View {
                             select: { selectedPoint = $0 }
                         )
                         .frame(height: 220)
+                        // On the map, as on the other maps: a footer below the list could sit
+                        // under the tab bar.
+                        .overlay(alignment: .bottomLeading) { NotForNavigationLabel().allowsHitTesting(false) }
                         .listRowInsets(EdgeInsets())
                         if anchorWatch.watch == nil {
                             Button("Use current position", systemImage: "location") {
@@ -100,9 +103,7 @@ struct AnchorAlarmView: View {
                         }
                     } footer: {
                         if anchorWatch.watch == nil {
-                            Text("Tap the map to adjust the anchor point. Not for navigation.")
-                        } else {
-                            Text("Not for navigation.")
+                            Text("Tap the map to adjust the anchor point.")
                         }
                     }
                 }

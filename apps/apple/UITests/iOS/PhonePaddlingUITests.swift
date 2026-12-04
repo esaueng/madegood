@@ -35,6 +35,7 @@ final class PhonePaddlingUITests: XCTestCase {
         attachScreenshot("paddling live")
 
         endSession(app)
+        leaveSavedSession(app)
         XCTAssertTrue(start.waitForExistence(timeout: 20))
     }
 

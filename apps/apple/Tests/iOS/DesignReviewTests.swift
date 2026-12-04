@@ -1,0 +1,56 @@
+import SwiftUI
+import WaterKit
+import XCTest
+
+@testable import MadeGood
+
+/// Unit checks for the iPhone fixes from the 1.0.0 design review.
+@MainActor
+final class DesignReviewTests: XCTestCase {
+    private func luminance(_ color: Color, dark: Bool) -> Double {
+        var environment = EnvironmentValues()
+        environment.colorScheme = dark ? .dark : .light
+        let resolved = color.resolve(in: environment)
+        return 0.2126 * Double(resolved.linearRed) + 0.7152 * Double(resolved.linearGreen)
+            + 0.0722 * Double(resolved.linearBlue)
+    }
+
+    private func contrast(_ a: Color, _ b: Color, dark: Bool) -> Double {
+        let (la, lb) = (luminance(a, dark: dark), luminance(b, dark: dark))
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
+
+    /// #3: the MOB card's white text holds 4.5:1 in Light and Dark; system red did not.
+    func testManOverboardRedHoldsSmallTextContrast() {
+        for dark in [false, true] {
+            let ratio = contrast(.white, Theme.manOverboard, dark: dark)
+            XCTAssertGreaterThanOrEqual(ratio, 4.5, "dark: \(dark), \(ratio):1")
+        }
+        XCTAssertLessThan(contrast(.white, Color(UIColor.systemRed), dark: false), 4.5)
+    }
+
+    /// #8: until the user changes the setting, the button shows for the boat sports only.
+    func testManOverboardButtonDefaultsToBoatSports() {
+        for sport in Sport.allCases {
+            let expected = sport == .sailing || sport == .motorboating
+            XCTAssertEqual(UserSettings.showsManOverboardButton(choice: nil, sport: sport), expected, "\(sport)")
+            XCTAssertTrue(UserSettings.showsManOverboardButton(choice: true, sport: sport))
+            XCTAssertFalse(UserSettings.showsManOverboardButton(choice: false, sport: sport))
+        }
+        XCTAssertFalse(UserSettings.showsManOverboardButton(choice: nil, sport: nil))
+        XCTAssertTrue(UserSettings.showsManOverboardButton(choice: true, sport: nil))
+    }
+
+    /// #9: History totals use the unit most of their sessions use, the newest on a tie.
+    func testHistoryTotalsUseTheMostCommonUnit() {
+        let display: (Sport) -> LiveDisplay = LiveDisplay.standard(for:)
+        let nautical = LiveDisplay.standard(for: .sailing).distance
+        let metric = LiveDisplay.standard(for: .kayak).distance
+        XCTAssertNotEqual(nautical, metric)
+        XCTAssertEqual(HistoryView.sharedDisplay(sports: [.sailing], display: display).distance, nautical)
+        XCTAssertEqual(
+            HistoryView.sharedDisplay(sports: [.kayak, .sailing, .windsurfing], display: display).distance, nautical)
+        XCTAssertEqual(HistoryView.sharedDisplay(sports: [.kayak, .sailing], display: display).distance, metric)
+        XCTAssertEqual(HistoryView.sharedDisplay(sports: [], display: display).distance, metric)
+    }
+}
