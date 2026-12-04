@@ -197,9 +197,30 @@ struct LiveRun {
             walking.add(PaddlingActivity.Step(t: t, knownAt: t))
             t += 0.55
         }
-        // The last knock at most, as a missed strike before the first step. Before: 0, the
-        // first knock.
-        #expect(walking.walkingSince(at: t - 0.55) == 44)
+        // Not even the last knock, a missed strike's gap before the first step. Before: 0,
+        // the first knock.
+        #expect(walking.walkingSince(at: t - 0.55) == 45)
+    }
+
+    /// Strikes that keep a run going over missed strikes (gaps of 0.44, 1.00, 0.70 and
+    /// 1.00 s in turn, the knocks and jolts of paddling) are not steps leading into a walk
+    /// either.
+    @Test func aWalkIsNotDatedBackOverMissedStrikes() {
+        var walking = WalkingRhythm(rules: PaddlingActivity.Rules())
+        let gaps = [0.44, 1.00, 0.70, 1.00]
+        var t = 0.0
+        for index in 0..<64 {
+            walking.add(PaddlingActivity.Step(t: t, knownAt: t))
+            t += gaps[index % gaps.count]
+        }
+        #expect(walking.walkingSince(at: t) == nil)
+        let regular = t
+        for _ in 0..<8 {
+            walking.add(PaddlingActivity.Step(t: t, knownAt: t))
+            t += 0.55
+        }
+        // Before: 30 s earlier, the run's first strike within the look-back.
+        #expect(walking.walkingSince(at: t - 0.55) == regular)
     }
 
     /// However long the uneven steps or irregular strikes before a walk go on, it is dated

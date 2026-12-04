@@ -201,10 +201,8 @@ import Testing
             }, motion: scene.motion)
         let selection = try SessionSelection(session: session)
         let portage = try #require(selection.replay.portageIntervals.first)
-        // At most the last knock, taken for a missed strike before the first step, and the
-        // fix before it. Before: dated back over the knocks to 14 s, leaving out 34 s of
-        // paddling.
-        #expect(portage.lowerBound >= landed - 2.5, "\(portage), landed \(landed)")
+        // Before: dated back over the knocks to 14 s, leaving out 34 s of paddling.
+        #expect(portage.lowerBound >= landed - 1.5, "\(portage), landed \(landed)")
         #expect(abs(selection.replay.metrics.movingTime - (landed + 164 - launched)) <= 5)
     }
 

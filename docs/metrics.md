@@ -235,7 +235,7 @@ jolt up the arm, which paddling does not.
 | Step | Definition |
 |---|---|
 | Foot strike | Vertical user acceleration (along gravity), averaged into 40 ms bins and high-passed at 4 Hz; a strike is the top of a jolt above 1.2 m/s², at least 0.3 s after the previous one |
-| Walking | 8 strikes in a row 0.42–0.71 s apart (1.4–2.4 steps per second; one missed strike, a double interval, does not break the run, but two in a row do), each of the last 7 intervals within 25 % of their median; it begins at the first of the strikes leading into it with no gap over 0.75 s (the slowest step, 0.71 s, plus one 40 ms bin), uneven ones included, but at most 30 s (as far as a resume on a stroke rhythm) before the first of the 8 strikes that first made the run regular. Jolts further apart, such as the paddle knocking the boat once a second, are not dated into the walk |
+| Walking | 8 strikes in a row 0.42–0.71 s apart (1.4–2.4 steps per second; one missed strike, a double interval, does not break the run, but two in a row do), each of the last 7 intervals within 25 % of their median; it begins at the first of the strikes leading into the 8 strikes that first made the run regular with no gap over 0.75 s (the slowest step, 0.71 s, plus one 40 ms bin), uneven ones included, but at most 30 s (as far as a resume on a stroke rhythm) before them. Longer gaps, a missed strike's included, are never bridged, so jolts such as the paddle knocking the boat once a second are not dated into the walk |
 | Confirmed | At a fix with Doppler speed 0.5–2.5 m/s while walking, and not manually paused |
 | Ends | At the first fix more than two longest step intervals (1.4 s) after the last strike, plus the evidence delay |
 

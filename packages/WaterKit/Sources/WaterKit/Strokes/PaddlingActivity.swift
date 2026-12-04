@@ -409,12 +409,13 @@ struct WalkingRhythm: Sendable {
     /// Whether the run's last interval was a missed strike.
     private var missed = false
     /// The first strike of the strikes leading up to now with no gap longer than a step,
-    /// even uneven ones: a walk confirmed later is dated back to it (at most
-    /// `walkingLookback` before `regularSince`).
+    /// even uneven ones.
     private var strideStart: Double?
     private var lastStrike: Double?
-    /// The first of the strikes that first made the current run regular.
-    private var regularSince: Double?
+    /// Where the current run's walk begins, set when the run first becomes regular: the
+    /// first of the strikes leading into its regular strikes over gaps a step could make
+    /// (never over a missed strike or a longer gap), at most `walkingLookback` before them.
+    private var walkStart: Double?
 
     init(rules: PaddlingActivity.Rules) { self.rules = rules }
 
@@ -444,13 +445,17 @@ struct WalkingRhythm: Sendable {
                 run.removeAll()
                 intervals.removeAll()
                 missed = false
-                regularSince = nil
+                walkStart = nil
             }
         }
         run.append(step.t)
         if intervals.count > 32 { intervals.removeFirst(intervals.count - 32) }
-        if regularSince == nil, isRegular {
-            regularSince = run[max(0, run.count - rules.walkingSteps)]
+        if walkStart == nil, isRegular {
+            let regular = run[max(0, run.count - rules.walkingSteps)]
+            // The chain of step gaps reaches back past the regular strikes only when it is
+            // unbroken up to now; the run's own first strike may lie across a missed strike.
+            let leadIn = strideStart.map { min($0, regular) } ?? regular
+            walkStart = max(leadIn, regular - rules.walkingLookback)
         }
     }
 
@@ -469,15 +474,15 @@ struct WalkingRhythm: Sendable {
         missed = false
         strideStart = nil
         lastStrike = nil
-        regularSince = nil
+        walkStart = nil
     }
 
     /// The first strike of the walk going on at `t` (with the uneven steps that led into it,
     /// back at most `walkingLookback` before its regular strikes), or nil when there is none.
     func walkingSince(at t: Double) -> Double? {
-        guard isRegular, let last = run.last, let first = run.first, let regularSince else { return nil }
+        guard isRegular, let last = run.last, let walkStart else { return nil }
         guard t - last <= rules.walkingTimeoutSteps * longest + rules.evidenceDelay else { return nil }
-        return max(min(first, strideStart ?? first), regularSince - rules.walkingLookback)
+        return walkStart
     }
 }
 
