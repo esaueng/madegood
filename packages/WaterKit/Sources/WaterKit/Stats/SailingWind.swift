@@ -108,9 +108,17 @@ public struct CourseHistogram: Sendable, Hashable {
     static let rivalShare = 0.85
     /// Axes explaining at least this share of the leader's time can win on turn votes.
     static let votingShare = 0.5
-    /// A prior prefers axes within this many degrees of it to those merely within
-    /// `WindEstimate.priorAgreement`.
-    static let priorPreference = 30.0
+    /// The weight of an axis at `WindEstimate.priorAgreement` from a prior; it falls
+    /// linearly from 1 at the prior.
+    static let minimumPriorWeight = 0.01
+
+    /// How an axis competes: explained time × (votes + 1).
+    static func score(_ time: Double, votes: Int) -> Double { time * Double(votes + 1) }
+
+    /// Turns (directions, `SailingTurn.through`) within `turnAgreement` of an axis.
+    static func votes(for axis: Double, turns: [Double]) -> Int {
+        turns.count { axisDifference($0, axis) <= turnAgreement }
+    }
     /// Axes closer than this are the same axis, degrees.
     static let sameAxis = 10.0
     /// A turn (`SailingTurn`) votes for an axis within this many degrees of its
@@ -143,10 +151,11 @@ public struct CourseHistogram: Sendable, Hashable {
     /// 70–110° apart is a candidate axis, and legs on its other end that fit a beat or
     /// a run support it. Tacks and gybes vote for the axis they turned across, and the
     /// axis with the most explained time × (votes + 1) wins, at a lower confidence when
-    /// the courses fit another axis about as well. A prior (degrees true: a forecast, or the user's direction) within
-    /// `WindEstimate.priorAgreement` of one end of an axis keeps only such axes
-    /// (those within `priorPreference` if any) and picks that end; otherwise the two legs are assumed upwind and the side is left
-    /// unresolved. Nil until two legs have enough time.
+    /// the courses fit another axis about as well. A prior (degrees true: a forecast, or
+    /// the user's direction) within `WindEstimate.priorAgreement` of one end of an axis
+    /// keeps only such axes, weighs their time by how close they are, and picks that end;
+    /// otherwise the two legs are assumed upwind and the side is left unresolved. Nil
+    /// until two legs have enough time.
     public func windEstimate(prior: Double? = nil) -> WindEstimate? {
         windEstimate(prior: prior, legAngles: Self.legAngleRange)
     }
@@ -197,7 +206,7 @@ public struct CourseHistogram: Sendable, Hashable {
                         explained += legs[leg].time
                     }
                 }
-                let votes = turns.count { Self.axisDifference($0, bisector) <= Self.turnAgreement }
+                let votes = Self.votes(for: bisector, turns: turns)
                 candidates.append(
                     Candidate(
                         first: a.course, second: b.course, separation: abs(separation), bisector: bisector,
@@ -209,35 +218,46 @@ public struct CourseHistogram: Sendable, Hashable {
 
         var pool = candidates
         var side = WindEstimate.Side.unresolved
+        // Without a prior every axis weighs the same; with one, an axis's time is
+        // weighed by how well it matches: 1 at the prior, falling linearly to
+        // `minimumPriorWeight` at `priorAgreement`.
+        var priorWeight: (Candidate) -> Double = { _ in 1 }
         if let prior, prior.isFinite {
-            // Axes near the prior first: a forecast 55° off still agrees, but one that
-            // matches is better evidence.
-            let near = candidates.filter { Self.axisDifference(prior, $0.bisector) <= Self.priorPreference }
-            let agreeing =
-                near.isEmpty
-                ? candidates.filter { Self.axisDifference(prior, $0.bisector) <= WindEstimate.priorAgreement } : near
+            let agreeing = candidates.filter {
+                Self.axisDifference(prior, $0.bisector) <= WindEstimate.priorAgreement
+            }
             if agreeing.isEmpty {
                 side = .priorInconclusive(GPSFilter.normalize(prior))
             } else {
                 pool = agreeing
                 side = .resolvedByPrior
+                priorWeight = {
+                    max(
+                        Self.minimumPriorWeight,
+                        1 - Self.axisDifference(prior, $0.bisector) / WindEstimate.priorAgreement)
+                }
             }
         }
-        pool.sort { ($0.explained, $0.pairTime, -$0.order) > ($1.explained, $1.pairTime, -$1.order) }
+        func weighted(_ candidate: Candidate) -> Double { candidate.explained * priorWeight(candidate) }
+        pool.sort { (weighted($0), $0.pairTime, -$0.order) > (weighted($1), $1.pairTime, -$1.order) }
         let leader = pool[0]
         // The courses can fit more than one axis (a beat and a run 90° apart do). Tacks
         // and gybes turn across the wind's axis, with a speed dip; bear-aways and
         // round-ups at marks rarely dip, so they rarely vote. An axis's score is its
         // explained time × (votes + 1), among axes explaining at least `votingShare`
         // of the leader's time.
-        let contenders = pool.filter { $0.explained >= Self.votingShare * leader.explained }
-        func score(_ candidate: Candidate) -> Double { candidate.explained * Double(candidate.votes + 1) }
+        let contenders = pool.filter { weighted($0) >= Self.votingShare * weighted(leader) }
         var chosen = leader
-        for contender in contenders where score(contender) > score(chosen) { chosen = contender }
+        for contender in contenders
+        where Self.score(weighted(contender), votes: contender.votes)
+            > Self.score(weighted(chosen), votes: chosen.votes)
+        {
+            chosen = contender
+        }
         let others = contenders.filter { Self.axisDifference($0.bisector, chosen.bisector) > Self.sameAxis }
         var ambiguity = 1.0
-        if chosen.explained < leader.explained
-            || others.contains(where: { $0.explained >= Self.rivalShare * chosen.explained })
+        if weighted(chosen) < weighted(leader)
+            || others.contains(where: { weighted($0) >= Self.rivalShare * weighted(chosen) })
         {
             // The turns, not the courses, chose: say so in the confidence.
             let otherVotes = others.map(\.votes).max() ?? 0
@@ -410,7 +430,9 @@ public struct SailingWindTrace: Sendable, Hashable {
     public let points: [Point]
     private let offsets: [Double]
 
-    /// `supportedAxes` are the course histogram's candidate axes (`WindEstimate`).
+    /// `supportedAxes` are the course histogram's candidate axes (`WindEstimate`), for
+    /// an estimated start only: a dipping mark rounding between two sustained legs looks
+    /// like a lone tack in another wind, and a direction the user entered overrules it.
     init(anchor: Double, turns: [SailingTurn] = [], supportedAxes: [Double] = []) {
         self.anchor = anchor
         var samples: [(t: Double, offset: Double)] = []
@@ -543,7 +565,9 @@ extension SessionSelection {
             downwindVMG: nil, pointingAngle: nil, starboard: SailingTackTotals(), port: SailingTackTotals(),
             axisVMG: nil, axisAngle: nil)
         guard track.sport == .sailing, let wind else { return analysis }
-        let trace = SailingWindTrace(anchor: wind, turns: turns, supportedAxes: estimate?.candidateAxes ?? [])
+        // A direction the user entered moves only for shifts two turns confirm.
+        let trace = SailingWindTrace(
+            anchor: wind, turns: turns, supportedAxes: validUser == nil ? estimate?.candidateAxes ?? [] : [])
         analysis.windTrace = trace
         analysis.maneuvers = SailingManeuverDetector.detect(
             in: runs, wind: trace.fromDegrees(at:), rules: analysis.windResolved ? .resolvedSailing : .sailing)
@@ -681,7 +705,9 @@ struct SailingTracker: Sendable {
     /// The wind may drift this far before the stored maneuvers are rescanned, degrees.
     static let rescanWindChange = 10.0
     /// A different axis replaces the shown one only after winning this many refreshes in
-    /// a row by `axisSwitchMargin` of leg time, so two near-equal axes cannot alternate.
+    /// a row by `axisSwitchMargin`, of leg time or, with more than twice the shown
+    /// axis's turn votes, of score (leg time × (votes + 1)), so two near-equal axes
+    /// cannot alternate.
     static let axisSwitchRefreshes = 6
     static let axisSwitchMargin = 1.1
     /// Full rescans run at most this often while live (the stop always runs one), s.
@@ -803,7 +829,21 @@ struct SailingTracker: Sendable {
             pendingAxis = nil
             return
         }
-        guard legTime(candidate, as: candidate) >= Self.axisSwitchMargin * legTime(current, as: candidate) else {
+        // More time on its legs, or a clear majority of the turns (more than twice the
+        // shown axis's votes) with a better score: one turn more on one of two near-equal
+        // axes must not flip them back and forth.
+        let directions = turns.map(\.through)
+        let votes = (
+            candidate: CourseHistogram.votes(for: candidate.fromDegrees, turns: directions),
+            current: CourseHistogram.votes(for: current.fromDegrees, turns: directions)
+        )
+        let time = (candidate: legTime(candidate, as: candidate), current: legTime(current, as: candidate))
+        let wins =
+            time.candidate >= Self.axisSwitchMargin * time.current
+            || (votes.candidate > 2 * votes.current
+                && CourseHistogram.score(time.candidate, votes: votes.candidate)
+                    >= Self.axisSwitchMargin * CourseHistogram.score(time.current, votes: votes.current))
+        guard wins else {
             pendingAxis = nil
             return
         }

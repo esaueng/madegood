@@ -373,8 +373,9 @@ The legs fix the wind's axis, not its side: two legs 90° apart are as consisten
 beating as with gybing downwind. A prior picks the side, the Apple Weather direction when
 the user has fetched it (or the user's own direction), but only when it lies within 60°
 of one end of an axis (and so at least 120° from the other). With such a prior only
-the axes it agrees with are candidates, those within 30° of it if there are any, so
-it also chooses between axes the courses cannot tell apart. A forecast further from both ends of every axis is inconclusive and
+the axes it agrees with are candidates, and each one's time is weighed by how close it
+is (1 at the prior, falling linearly to 0.01 at 60°), so it also chooses between axes
+the courses cannot tell apart without overruling much stronger track evidence. A forecast further from both ends of every axis is inconclusive and
 decides nothing. Without a side (no prior, or an inconclusive one) the estimate is
 reported as an axis, and the analysis uses the pair's bisector (as if the two legs
 were upwind) only to find axis crossings: the apps then never say upwind or downwind,
@@ -406,12 +407,14 @@ gybe. Starting from the entered or estimated direction:
 | Rule | Value |
 |---|---|
 | Sample | Each turn's direction as an offset from the starting axis (either end), ignored beyond 70° (most likely a mark rounding) |
-| Confirmed | A sample within ±10° of the starting axis counts; otherwise it needs a neighbouring sample (the turn before or after) within 15°, or a candidate axis of the course histogram (two sustained legs, step 2 above) within 15°. A lone sample with neither is ignored, and so is an oscillation that swings back each tack |
+| Confirmed | A sample within ±10° of the starting axis counts; otherwise it needs a neighbouring sample (the turn before or after) within 15°, or, when the start is the estimate (not a direction the user entered), a candidate axis of the course histogram (two sustained legs, step 2 above) within 15°. A lone sample with neither is ignored, and so is an oscillation that swings back each tack unless sustained legs back each swing |
 | Regime | Consecutive confirmed samples within 15° of each other |
 | Local offset | The median of the confirmed sample and up to two confirmed samples either side in the same regime; within ±10° it is taken as no shift |
 | Between turns | The offset is interpolated linearly in time; before the first and after the last confirmed turn it is held |
 
-Maneuvers, VMG and the tack totals use the local wind. The session's direction stays
+Maneuvers, VMG and the tack totals use the local wind. A limit: without a direction
+the user entered, a mark rounding with a speed dip between two sustained legs looks
+like a lone tack in another wind and is counted as one. The session's direction stays
 the one shown (the estimate, or the user's). When a shift is found during a leg, the
 interpolation spreads it between the turns either side, an approximation. Shift tracking
 has been checked on synthetic persistent and oscillating shifts only; how it behaves
@@ -452,7 +455,9 @@ turns in the observations since a minute before the previous scan, re-estimate t
 wind (without a prior, so only its axis is known) and its shifts, and look for
 maneuvers in the same observations. The kept axis follows the estimate while it stays
 within 10°; a different axis replaces it only after winning six refreshes in a row with
-at least 10 % more time on its legs, so two near-equal axes cannot alternate (a first
+at least 10 % more time on its legs, or with more than twice the shown axis's turn
+votes and a score (time on its legs × (votes + 1)) at least 10 % higher, so two
+near-equal axes cannot alternate (a first
 estimate from 1.0 m/s courses replaces a light-air one at once). Every observation is
 rescanned when the wind has moved more than 10° since the last rescan (at the turns,
 or the starting direction), at most once every 5 minutes. When the session stops, the

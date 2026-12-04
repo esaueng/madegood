@@ -398,6 +398,54 @@ import Testing
         #expect(abs(GPSFilter.signedDifference(from: 55, to: far.fromDegrees)) < 1)
     }
 
+    // MARK: Independent re-check regressions
+
+    /// Re-check 1: a mark rounding 015°→105° with a dip, between 45 s legs, confirmed
+    /// itself as a 060° shift through the histogram's 060° axis and counted as a tack,
+    /// although the user entered 000°.
+    @Test func aDippingRoundingDoesNotShiftAUserWind() throws {
+        let track = ProbeTrack([
+            .leg(315, 2.5, 90), .turn(315, 405, 2.5, label: .tack), .leg(45, 2.5, 45), .leg(45, 2.5, 20, to: 15),
+            .leg(15, 2.5, 45), .turn(15, 105, 2.5), .leg(105, 2.5, 45),
+        ])
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis(windFromDegreesTrue: 0)
+        track.expectMatches(analysis.maneuvers)
+        #expect(analysis.windTrace?.points.isEmpty == true)
+    }
+
+    /// Re-check 2: live switched axes on leg time alone, so a tack's vote that chose the
+    /// 000° axis after the session could not move the live 097.5° axis before the stop.
+    @Test func liveFollowsATackThatOutvotesTheLegTime() throws {
+        let track = ProbeTrack([
+            .leg(45, 2.5, 600), .leg(45, 2.5, 15, to: 150), .leg(150, 3.5, 400), .leg(150, 3.5, 15, to: 250),
+            .leg(250, 3, 300), .leg(250, 3, 20, to: 45), .leg(45, 2.5, 60), .turn(45, -45, 2.5, label: .tack),
+            .leg(315, 2.5, 300),
+        ])
+        let analysis = try SessionSelection(session: track.session()).sailingAnalysis()
+        #expect(analysis.estimate.map { CourseHistogram.axisDifference($0.fromDegrees, 0) <= 10 } == true)
+        track.expectMatches(analysis.maneuvers, checkTypes: false)
+        var engine = SessionEngine(sport: .sailing)
+        engine.ingest(.event(SessionEvent(t: 0, type: .start)))
+        for fix in track.fixes { engine.ingest(.gps(fix)) }
+        // Before the stop.
+        let live = try #require(engine.snapshot.sailing)
+        #expect(live.wind.map { CourseHistogram.axisDifference($0.fromDegrees, 0) <= 10 } == true)
+        #expect(live.maneuverCount == 1)
+    }
+
+    /// Re-check 3: a 30° forecast cutoff dropped the axis 1,200 s of legs back for a
+    /// 70 s pair that matched a forecast of 000°.
+    @Test func aPriorDoesNotOverruleMuchStrongerLegs() throws {
+        var histogram = CourseHistogram()
+        for (course, seconds) in [(315.0, 35.0), (45, 35), (355, 600), (85, 600)] {
+            histogram.add(course: course, seconds: seconds)
+        }
+        let estimate = try #require(histogram.windEstimate(prior: 0))
+        #expect(estimate.side == .resolvedByPrior)
+        #expect(abs(GPSFilter.signedDifference(from: 40, to: estimate.fromDegrees)) < 1, "\(estimate.fromDegrees)")
+        #expect(estimate.axisConfidence > 0.5)
+    }
+
     // MARK: Live and session detail agree
 
     @Test func liveAndSessionDetailAgreeOnEveryReviewTrack() throws {
