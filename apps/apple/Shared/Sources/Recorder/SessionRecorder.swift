@@ -103,6 +103,8 @@ final class SessionRecorder {
     private var heldFixes = FixHold<Held>()
     /// Unix time of the session start; engine times are seconds since it.
     private var startUnix = 0.0
+    /// The stop's time on the engine's clock while `stop()` runs, nil otherwise.
+    private var stoppedAt: Double?
     /// How many of the engine's generated events are already in events.ndjson.
     private var writtenGeneratedEvents = 0
 
@@ -258,6 +260,7 @@ final class SessionRecorder {
         liveSession = sessionId
         heldFixes = FixHold()
         startUnix = clock.startUnix
+        stoppedAt = nil
         writtenGeneratedEvents = 0
         metrics = engine?.snapshot
         let liveStrokes = sport.isPaddling ? LiveStrokes(sport: sport, clock: clock) : nil
@@ -557,8 +560,9 @@ final class SessionRecorder {
     }
 
     private func ingestHeartRate(_ line: RawFormat.HRLine, session: UUID) {
-        guard session == liveSession else { return }
-        ingest(.hr(HRSample(t: (line.mono ?? line.ts) - startUnix, bpm: line.bpm)))
+        let t = (line.mono ?? line.ts) - startUnix
+        guard session == liveSession, RecorderStop.acceptsHeartRate(at: t, stoppedAt: stoppedAt) else { return }
+        ingest(.hr(HRSample(t: t, bpm: line.bpm)))
     }
 
     /// Feeds the engine, stores any events it generated, and publishes the new metrics.
@@ -601,11 +605,15 @@ final class SessionRecorder {
         metrics = published(snapshot)
         // HealthKit follows the engine's pause state at the sample's time, not the held tap
         // `published` shows: a pause held behind fixes reaches it when the engine reads it,
-        // dated to the tap, so the Health route's pauses are the session's. Taps that
-        // `stop()` releases still reach it; the stop itself (the engine is then finished)
-        // never resumes it.
-        if isRecording || state == .stopping, !snapshot.isFinished {
-            workout?.updatePause(snapshot.pauseState, at: sample.t)
+        // so the Health route's pauses are dated to the tap (HealthKit's own pause, to when
+        // it is issued). Taps that `stop()` releases reach the route only; the stop itself
+        // never resumes the workout.
+        switch RecorderStop.workoutPauseUpdate(
+            isRecording: isRecording, isStopping: state == .stopping, engineFinished: snapshot.isFinished)
+        {
+        case .none: break
+        case .routeOnly: workout?.updatePause(snapshot.pauseState, at: sample.t, pausesSession: false)
+        case .sessionAndRoute: workout?.updatePause(snapshot.pauseState, at: sample.t)
         }
         checkDistanceAlert()
         #if os(iOS)
@@ -747,6 +755,7 @@ final class SessionRecorder {
         guard isRecording, let stopped = monotonicClock?.readNow() else { return }
         let stoppingSport: Sport? = if case .recording(_, _, let sport) = state { sport } else { nil }
         state = .stopping
+        stoppedAt = stopped.mono - startUnix
         let endedAt = Date(timeIntervalSince1970: stopped.unix)
 
         for loop in loops { loop.cancel() }
@@ -760,19 +769,22 @@ final class SessionRecorder {
         await stoppedLocation?.value
         // Samples already in flight at `motion.stop()` reach the detector before its last bin
         // closes, as they reach the saved recording session detail reads, and before the
-        // held fixes go to the engine with the stop.
+        // held fixes go to the engine.
         await motion?.drain()
-        // Before the workout stops: the held fixes and the taps queued behind them reach the
-        // engine (and HealthKit's manual pauses), and their route points the workout, so the
-        // automatic pauses it reads, and the route it saves, are the session's.
-        releaseFixes(force: true)
-        ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop)))
+        // The held fixes and the taps behind them reach the engine (and the route's pauses)
+        // before the workout reads the automatic pauses and saves the route; the engine reads
+        // the stop only after HealthKit's collection has ended, so heart rate it delivers
+        // meanwhile still counts (`RecorderStop.run`).
         let saveWorkout = stoppingSport.map(UserSettings.savesWorkout) ?? false
-        savedToHealth =
-            await workout?.stop(
-                at: endedAt, endMono: stopped.mono, save: saveWorkout,
-                automaticPauses: saveWorkout ? engine?.autoPausedIntervals ?? [] : []
-            ) ?? false
+        let stoppingWorkout = workout
+        savedToHealth = await RecorderStop.run(
+            releaseHeld: { releaseFixes(force: true) },
+            automaticPauses: { saveWorkout ? engine?.autoPausedIntervals ?? [] : [] },
+            stopWorkout: { automaticPauses in
+                await stoppingWorkout?.stop(
+                    at: endedAt, endMono: stopped.mono, save: saveWorkout, automaticPauses: automaticPauses) ?? false
+            },
+            ingestStop: { ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop))) })
         #if os(iOS)
             backgroundActivity?.invalidate()
             backgroundActivity = nil
@@ -827,6 +839,7 @@ final class SessionRecorder {
         engine = nil
         liveStrokes = nil
         liveSession = nil
+        stoppedAt = nil
         monotonicClock = nil
         distanceAlertTracker = nil
         distanceAlert = nil

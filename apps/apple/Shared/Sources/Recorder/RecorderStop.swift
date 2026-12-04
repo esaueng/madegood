@@ -1,0 +1,53 @@
+import WaterKit
+
+/// How `SessionRecorder` hands the end of a recording to the engine and to the HealthKit
+/// workout (docs/metrics.md "Apple Health"), apart from the sensors so the order can be
+/// tested.
+enum RecorderStop {
+    /// What the HealthKit workout's manual pauses follow for a sample the engine has read.
+    enum WorkoutPauseUpdate: Equatable {
+        /// Nothing: not recording, or the engine has read the stop.
+        case none
+        /// The Health route's pause intervals, dated to the sample. While stopping, a
+        /// `session.pause()` or `session.resume()` would be dated when it is issued, after
+        /// the workout's end, so a pause or resume `stop()` releases from behind held fixes
+        /// leaves HealthKit's own pause state as it was until the end.
+        case routeOnly
+        /// The route's pause intervals, and HealthKit's session (dated when issued).
+        case sessionAndRoute
+    }
+
+    static func workoutPauseUpdate(isRecording: Bool, isStopping: Bool, engineFinished: Bool) -> WorkoutPauseUpdate {
+        guard !engineFinished else { return .none }
+        if isRecording { return .sessionAndRoute }
+        return isStopping ? .routeOnly : .none
+    }
+
+    /// Whether a heart-rate reading at `t` reaches the engine, with the recording stopped at
+    /// `stoppedAt` (nil while recording; both on the engine's clock). Session detail counts
+    /// a reading at the stop time (it replays it before the stop), and none after.
+    static func acceptsHeartRate(at t: Double, stoppedAt: Double?) -> Bool {
+        stoppedAt.map { t <= $0 } ?? true
+    }
+
+    /// The end of a recording, in order; returns `stopWorkout`'s result.
+    /// 1. `releaseHeld`: the fixes held for motion, and the taps behind them, reach the
+    ///    engine (and the route the workout saves).
+    /// 2. `automaticPauses`: the engine's automatic pauses, for the route, read before the
+    ///    stop: one still open stays open (no upper bound), so a fix at the stop time inside
+    ///    it stays out of the route.
+    /// 3. `stopWorkout`: ends HealthKit's collection; heart-rate readings it delivers
+    ///    meanwhile still reach the engine, as they reach the recording.
+    /// 4. `ingestStop`: the engine reads the stop and finishes.
+    @MainActor
+    static func run(
+        releaseHeld: () -> Void, automaticPauses: () -> [ClosedRange<Double>],
+        stopWorkout: ([ClosedRange<Double>]) async -> Bool, ingestStop: () -> Void
+    ) async -> Bool {
+        releaseHeld()
+        let pauses = automaticPauses()
+        let saved = await stopWorkout(pauses)
+        ingestStop()
+        return saved
+    }
+}

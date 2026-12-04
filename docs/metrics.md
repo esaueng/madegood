@@ -169,7 +169,8 @@ The delay makes live and session detail agree: live, the watch and iPhone hand t
 engine what the detector has found before each fix; session detail hands the replay the
 whole recording's evidence, and the engine uses each item at the same fix. Motion that
 runs up to 1 s behind GPS live still gives the same result, and the recorder holds a fix
-back (up to 3 s) until the motion has been analyzed to within 1 s of it, with any pause,
+back until the motion has been analyzed to within 1 s of it (once held 3 s, it goes at the
+next fix or the next once-a-second check, so up to about 4 s), with any pause,
 resume, lap or mark after it waiting behind it (the controls show a held pause or resume
 at once), so a late motion callback does too. Motion
 more than 3 s late, or a man-overboard press (which marks the latest fix at once), can
@@ -265,10 +266,16 @@ live heart-rate readings until resume. Automatic pauses and detected transport k
 HealthKit running so the live builder remains available for heart-rate readings.
 HealthKit's duration and energy can therefore include automatic pauses. The saved
 Health route excludes manual pauses and the backdated automatic intervals. A pause or
-resume held behind GPS fixes (paddling, up to 3 s, see "Moving time and auto-pause")
-reaches HealthKit when the engine reads it, dated to the tap, and fixes still held at the
-stop reach the engine before the workout reads its pauses. Changes made to the recording
-after saving do not update Health.
+resume held behind GPS fixes (paddling, see "Moving time and auto-pause") reaches
+HealthKit when the engine reads it, up to about 4 s after the tap: the route's pause
+starts or ends at the tap, but HealthKit dates its own pause or resume, and so its
+duration and energy, when it gets it. At the stop, the fixes and taps still held reach
+the engine and the route first; a pause or resume among them changes only the route,
+and HealthKit stays paused or running until the workout ends at the stop. The workout
+then reads the automatic pauses before the engine reads the stop, so one still open
+leaves the rest of the route out, and heart rate HealthKit delivers while the workout
+ends still counts, up to the stop time. Changes made to the recording after saving do
+not update Health.
 
 ## Session replay
 

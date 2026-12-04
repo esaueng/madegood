@@ -157,11 +157,16 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         return (session, builder)
     }
 
+    /// Follows the engine's pause state at `time` (the engine's clock): the route's pause
+    /// intervals always, and with `pausesSession` HealthKit's session too, whose pause and
+    /// resume are dated when they are issued (`RecorderStop.WorkoutPauseUpdate`).
     @MainActor
-    func updatePause(_ pause: LiveMetrics.PauseState, at time: Double) {
+    func updatePause(_ pause: LiveMetrics.PauseState, at time: Double, pausesSession: Bool = true) {
         guard let session = state.withLock({ $0.session }) else { return }
         recording.withLock {
-            $0?.pause.update(pause, at: time, pause: session.pause, resume: session.resume)
+            $0?.pause.update(
+                pause, at: time, pause: { if pausesSession { session.pause() } },
+                resume: { if pausesSession { session.resume() } })
         }
     }
 
