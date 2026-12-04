@@ -98,7 +98,9 @@ export const CLEARED_DERIVED = {
   startGeohash: null,
   previewJson: null,
   previewRequestedAt: null,
+  previewRequestToken: null,
   postprocessClaimedAt: null,
+  postprocessClaimToken: null,
   ...PUBLIC_FIELDS,
 } as const;
 
@@ -285,8 +287,8 @@ export async function processSession(
   if (!attachedKey) return "skipped_stale";
   const key: string = attachedKey;
   const current = and(holding, eq(sessions.trackKey, key));
-  // This delivery's claim (its time), and whether the final write released it.
-  let claim: number | null = null;
+  // This delivery's claim token, and whether the final write released it.
+  let claim: string | null = null;
   let released = false;
   try {
     return await processClaimed();
@@ -295,8 +297,8 @@ export async function processSession(
       // Best effort: let the next delivery in at once rather than after the claim expires.
       await db
         .update(sessions)
-        .set({ postprocessClaimedAt: null })
-        .where(and(eq(sessions.id, msg.sessionId), eq(sessions.postprocessClaimedAt, claim)))
+        .set({ postprocessClaimedAt: null, postprocessClaimToken: null })
+        .where(and(eq(sessions.id, msg.sessionId), eq(sessions.postprocessClaimToken, claim)))
         .catch((error: unknown) => logFailure("postprocess_retry", error));
     }
   }
@@ -331,11 +333,12 @@ export async function processSession(
     await deps.hooks?.beforeClaim?.();
 
     // Claim the track before reading it, so a duplicate delivery does not repeat the work.
-    // The claim time is this delivery's token: only a write or release holding it lands.
+    // The claim expires by its time; only a write or release holding its random token lands.
     const now = Date.now();
+    const token = crypto.randomUUID();
     const [claimed] = await db
       .update(sessions)
-      .set({ postprocessClaimedAt: now })
+      .set({ postprocessClaimedAt: now, postprocessClaimToken: token })
       .where(
         and(
           current,
@@ -347,7 +350,7 @@ export async function processSession(
       )
       .returning({ id: sessions.id });
     if (!claimed) throw new Claimed("another delivery is processing this track");
-    claim = now;
+    claim = token;
 
     for (let attempt = 0; ; attempt++) {
       // Read again under the claim: another delivery may have finished since the check above.
@@ -406,12 +409,13 @@ export async function processSession(
           } satisfies PreviewRecord),
           publicZonesVersion: owner.version,
           postprocessClaimedAt: null,
+          postprocessClaimToken: null,
         })
         .where(
           and(
             current,
             zonesStillAt(msg.userId, owner.version),
-            eq(sessions.postprocessClaimedAt, claim),
+            eq(sessions.postprocessClaimToken, claim),
           ),
         )
         .returning({ id: sessions.id });
@@ -421,10 +425,10 @@ export async function processSession(
       }
       // This claim expired and another delivery took it over: leave the work to that one.
       const [held] = await db
-        .select({ claimedAt: sessions.postprocessClaimedAt })
+        .select({ token: sessions.postprocessClaimToken })
         .from(sessions)
         .where(current);
-      if (held && held.claimedAt !== claim) {
+      if (held && held.token !== claim) {
         released = true;
         throw new Claimed("the claim expired and another delivery took over");
       }
@@ -500,12 +504,14 @@ export async function queuePreviewBackfill(
   if (behind.length === 0) return 0;
 
   const db = drizzle(env.DB);
+  // This request's marks: the time is for the cooldown, the random token says whose they are.
+  const token = crypto.randomUUID();
   const marked = new Set<string>();
   for (let i = 0; i < behind.length; i += BACKFILL_CHUNK) {
     const chunk = behind.slice(i, i + BACKFILL_CHUNK);
     const rowsMarked = await db
       .update(sessions)
-      .set({ previewRequestedAt: now })
+      .set({ previewRequestedAt: now, previewRequestToken: token })
       .where(
         and(
           inArray(
@@ -536,11 +542,11 @@ export async function queuePreviewBackfill(
       for (let i = 0; i < ids.length; i += BACKFILL_CHUNK) {
         await db
           .update(sessions)
-          .set({ previewRequestedAt: null })
+          .set({ previewRequestedAt: null, previewRequestToken: null })
           .where(
             and(
               inArray(sessions.id, ids.slice(i, i + BACKFILL_CHUNK)),
-              eq(sessions.previewRequestedAt, now),
+              eq(sessions.previewRequestToken, token),
             ),
           );
       }
@@ -660,7 +666,11 @@ export async function processInline(env: ProcessEnv, messages: PostprocessMessag
   for (const message of messages) {
     try {
       if (message.kind === "user") {
-        await processUserInline(env, message.userId);
+        const [user] = await db
+          .select({ version: users.zonesVersion })
+          .from(users)
+          .where(and(eq(users.id, message.userId), isNull(users.deletedAt)));
+        if (user) await refreshUserInline(env, message.userId, user.version);
       } else {
         await processSession(env, message);
       }
@@ -669,19 +679,23 @@ export async function processInline(env: ProcessEnv, messages: PostprocessMessag
       if (!(error instanceof Claimed)) logFailure("postprocess_inline_failed", error);
     }
   }
+}
 
-  /**
-   * A zone change without a queue: every session processed on its own, so one that another
-   * delivery holds (or that fails) never stops the rest. If any is left behind, the zone
-   * change is marked not queued again (users.zones_queued_version), so the scheduled sweep
-   * or the next upload tries the user again; sessions done by then are skipped.
-   */
-  async function processUserInline(env: ProcessEnv, userId: string) {
-    const [user] = await db
-      .select({ version: users.zonesVersion })
-      .from(users)
-      .where(and(eq(users.id, userId), isNull(users.deletedAt)));
-    if (!user) return;
+/**
+ * A zone change without a queue: reprocesses up to INLINE_USER_LIMIT sessions whose public
+ * data is behind, each on its own, so one that another delivery holds (or that fails) never
+ * stops the rest. Only when every one succeeded does it mark zone change `version` queued
+ * (users.zones_queued_version, forward only, so an older refresh never moves a newer mark).
+ * Anything else, a failed query included, leaves the change unmarked, and the scheduled
+ * sweep or the next upload tries again; sessions done by then are skipped. Never throws.
+ */
+export async function refreshUserInline(
+  env: ProcessEnv,
+  userId: string,
+  version: number,
+): Promise<boolean> {
+  const db = drizzle(env.DB);
+  try {
     const page = await staleSessions(db, userId, undefined, INLINE_USER_LIMIT);
     let left = 0;
     for (const row of page) {
@@ -692,12 +706,15 @@ export async function processInline(env: ProcessEnv, messages: PostprocessMessag
         if (!(error instanceof Claimed)) logFailure("postprocess_inline_failed", error);
       }
     }
-    if (left > 0) {
-      await db
-        .update(users)
-        .set({ zonesQueuedVersion: sql`min(${users.zonesQueuedVersion}, ${user.version - 1})` })
-        .where(eq(users.id, userId));
-    }
+    if (left > 0) return false;
+    await db
+      .update(users)
+      .set({ zonesQueuedVersion: version })
+      .where(and(eq(users.id, userId), lt(users.zonesQueuedVersion, version)));
+    return true;
+  } catch (error) {
+    logFailure("postprocess_inline_failed", error);
+    return false;
   }
 }
 
@@ -717,21 +734,17 @@ export async function ensureUserRequeued(
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)));
   if (!user || user.queued >= user.version) return false;
-  // Only forward: a later zone change keeps the marker behind its own version.
-  const mark = () =>
-    db
-      .update(users)
-      .set({ zonesQueuedVersion: user.version })
-      .where(and(eq(users.id, userId), lt(users.zonesQueuedVersion, user.version)));
-  if (env.POSTPROCESS) {
-    await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
-    await mark();
-  } else {
-    // Inline, mark first: processing that leaves a session behind lowers the marker again
-    // (processInline), and must not be overwritten by this mark landing after it.
-    await mark();
-    await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
+  if (!env.POSTPROCESS) {
+    // Inline: the refresh marks the change itself, once every session went through.
+    ctx.waitUntil(refreshUserInline(env, userId, user.version));
+    return true;
   }
+  await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
+  // Only forward: a later zone change keeps the marker behind its own version.
+  await db
+    .update(users)
+    .set({ zonesQueuedVersion: user.version })
+    .where(and(eq(users.id, userId), lt(users.zonesQueuedVersion, user.version)));
   return true;
 }
 

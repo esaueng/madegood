@@ -185,11 +185,15 @@ export const sessions = sqliteTable(
     previewJson: text("preview_json"),
     /** When a session list last queued this session for a preview, epoch ms (cooldown). */
     previewRequestedAt: timestamp("preview_requested_at"),
+    /** The random token of the list request that set preview_requested_at. */
+    previewRequestToken: text("preview_request_token"),
     /**
      * When a post-processing delivery claimed this track, epoch ms. Another delivery of the
      * same track waits (retries) while the claim is younger than POSTPROCESS_CLAIM_MS.
      */
     postprocessClaimedAt: timestamp("postprocess_claimed_at"),
+    /** The random token of the delivery holding the claim; writes and releases check it. */
+    postprocessClaimToken: text("postprocess_claim_token"),
     createdAt: timestamp("created_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     updatedAt: timestamp("updated_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     deletedAt: timestamp("deleted_at"),

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f2813978-0106-4236-8a25-0b6324b8e383",
+  "id": "4fe1134d-2bd1-4694-aded-8752a0548de7",
   "prevId": "fe24b161-ef7a-4173-a369-93f724c1a9ca",
   "tables": {
     "export_jobs": {
@@ -776,9 +776,23 @@
           "notNull": false,
           "autoincrement": false
         },
+        "preview_request_token": {
+          "name": "preview_request_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "postprocess_claimed_at": {
           "name": "postprocess_claimed_at",
           "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "postprocess_claim_token": {
+          "name": "postprocess_claim_token",
+          "type": "text",
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false

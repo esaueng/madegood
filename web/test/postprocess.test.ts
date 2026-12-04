@@ -17,6 +17,7 @@ import {
   processMessage,
   processSession,
   queuePreviewBackfill,
+  refreshUserInline,
   retryDelaySeconds,
   type SessionMessage,
   sweepPendingZoneChanges,
@@ -1037,7 +1038,7 @@ describe("route previews", { timeout: 30_000 }, () => {
         afterDerive: async () => {
           await db
             .update(sessions)
-            .set({ postprocessClaimedAt: successor })
+            .set({ postprocessClaimedAt: successor, postprocessClaimToken: "successor" })
             .where(eq(sessions.id, id));
         },
       },
@@ -1045,6 +1046,7 @@ describe("route previews", { timeout: 30_000 }, () => {
     await expect(stalled).rejects.toBeInstanceOf(Claimed);
     const r = await row(id);
     expect(r.postprocessClaimedAt).toBe(successor);
+    expect(r.postprocessClaimToken).toBe("successor");
     expect(parsePreviewRecord(r.previewJson)).toBeNull();
   });
 
@@ -1060,7 +1062,7 @@ describe("route previews", { timeout: 30_000 }, () => {
           // Another request marks `other` meanwhile (as after a cooldown); its mark stays.
           await db
             .update(sessions)
-            .set({ previewRequestedAt: now + 5 })
+            .set({ previewRequestedAt: now + 5, previewRequestToken: "another request" })
             .where(eq(sessions.id, other));
           throw new Error("queue unavailable");
         }),
@@ -1072,10 +1074,78 @@ describe("route previews", { timeout: 30_000 }, () => {
     );
     expect((await row(id)).previewRequestedAt).toBeNull();
     expect((await row(other)).previewRequestedAt).toBe(now + 5);
+    expect((await row(other)).previewRequestToken).toBe("another request");
     const sendBatch = vi.fn(async () => {});
     const queued = { ...env, POSTPROCESS: { sendBatch, send: vi.fn() } as unknown as Queue };
     expect(await queuePreviewBackfill(queued, await readable([id]), now + 10)).toBe(1);
   });
+
+  /** The app without a queue binding, as on previews and self-hosted copies without Queues. */
+  const noQueueRequest = (path: string, init: RequestInit, db: D1Database = env.DB) => {
+    const ctx = createExecutionContext();
+    const response = createApp().request(
+      `/api${path}`,
+      init,
+      {
+        DB: db,
+        TRACKS: env.TRACKS,
+        JWT_SIGNING_KEY: env.JWT_SIGNING_KEY,
+        APPLE_AUDIENCES: env.APPLE_AUDIENCES,
+      },
+      ctx,
+    );
+    return { ctx, response };
+  };
+  const noQueueZone = async (token: string, db?: D1Database) => {
+    // Far from the routes, so only the zones version matters.
+    const { ctx, response } = noQueueRequest(
+      "/me/privacy-zones",
+      json("POST", { lat: 10, lon: 10, radiusM: 100 }, token),
+      db,
+    );
+    expect((await response).status).toBe(201);
+    await waitOnExecutionContext(ctx);
+  };
+  /** A D1 binding whose statements matching `pattern` fail, as an outage would. */
+  const failing = (pattern: RegExp): D1Database =>
+    new Proxy(env.DB, {
+      get(target, property) {
+        if (property === "prepare") {
+          return (query: string) => {
+            if (pattern.test(query)) throw new Error("D1 is unavailable");
+            return target.prepare(query);
+          };
+        }
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  const STALE_QUERY = /"track_etag" from "sessions" inner join "users"/;
+  const REQUEUE_LOOKUP = /select "zones_version", "zones_queued_version" from "users"/;
+  const INLINE_LOOKUP = /^select "zones_version" from "users"/;
+  const zoneState = async (userId: string) => {
+    const [state] = await drizzle(env.DB)
+      .select({ version: users.zonesVersion, queued: users.zonesQueuedVersion })
+      .from(users)
+      .where(eq(users.id, userId));
+    if (!state) throw new Error("no user");
+    return state;
+  };
+  /** A gate a test opens to let a blocked delivery go on. */
+  const gate = () => {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { open, opened };
+  };
+  const untilClaimed = async (id: string) => {
+    const deadline = Date.now() + 10_000;
+    while ((await row(id)).postprocessClaimToken === null) {
+      if (Date.now() > deadline) throw new Error("never claimed");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
 
   it("refreshes a user's other sessions inline when one is claimed, and leaves it to the sweep", async () => {
     const owner = await signIn();
@@ -1086,47 +1156,176 @@ describe("route previews", { timeout: 30_000 }, () => {
       await waitUntilProcessed(owner.accessToken, id, hasPreview);
       ids.push(id);
     }
-    // The zone refresh goes in ID order; a preview backfill holds the first session.
-    const [busy, ...rest] = [...ids].sort();
-    const db = drizzle(env.DB);
-    const [user] = await db
-      .select({ version: users.zonesVersion })
-      .from(users)
-      .where(eq(users.id, owner.user.id));
-    const version = (user?.version ?? 0) + 1;
-    // A zone change, marked as queued, as PATCHing zones without a queue leaves it.
-    await db
-      .update(users)
-      .set({ zonesVersion: version, zonesQueuedVersion: version })
-      .where(eq(users.id, owner.user.id));
-    await db
-      .update(sessions)
-      .set({ postprocessClaimedAt: Date.now() })
-      .where(eq(sessions.id, busy as string));
-    const noQueue = { DB: env.DB, TRACKS: env.TRACKS };
-    await processInline(noQueue, [{ v: 1, kind: "user", userId: owner.user.id }]);
-    for (const id of rest) expect((await row(id)).publicZonesVersion).toBe(version);
-    expect((await row(busy as string)).publicZonesVersion).not.toBe(version);
-    const marker = async () =>
-      (
-        await db
-          .select({ queued: users.zonesQueuedVersion })
-          .from(users)
-          .where(eq(users.id, owner.user.id))
-      )[0]?.queued;
-    // Not marked done, so the sweep tries again.
-    expect(await marker()).toBe(version - 1);
+    // The zone refresh goes in ID order; a preview backfill delivery holds the first.
+    const [busy, ...rest] = [...ids].sort() as [string, ...string[]];
+    await clearPreviews(busy);
+    const held = gate();
+    const backfill = processSession(env, await messageFor(busy), {
+      hooks: { afterDerive: () => held.opened },
+    });
+    await untilClaimed(busy);
 
-    // The backfill delivery went away; its claim expires and the sweep finishes the work.
-    await db
-      .update(sessions)
-      .set({ postprocessClaimedAt: Date.now() - POSTPROCESS_CLAIM_MS - 1 })
-      .where(eq(sessions.id, busy as string));
+    await noQueueZone(owner.accessToken);
+    const { version } = await zoneState(owner.user.id);
+    for (const id of rest) expect((await row(id)).publicZonesVersion).toBe(version);
+    expect((await row(busy)).publicZonesVersion).not.toBe(version);
+    // Not marked queued, so the sweep tries again.
+    expect((await zoneState(owner.user.id)).queued).toBeLessThan(version);
+
+    // The backfill notices the zones changed under it and recomputes at the new version.
+    held.open();
+    expect(await backfill).toBe("processed");
+    expect((await row(busy)).publicZonesVersion).toBe(version);
+    const ctx = createExecutionContext();
+    expect(
+      await sweepPendingZoneChanges({ DB: env.DB, TRACKS: env.TRACKS }, ctx),
+    ).toBeGreaterThanOrEqual(1);
+    await waitOnExecutionContext(ctx);
+    expect((await zoneState(owner.user.id)).queued).toBe(version);
+  });
+
+  it("leaves a zone change for the sweep when its inline refresh cannot even start", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, route(10)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    const noQueue = { DB: env.DB, TRACKS: env.TRACKS };
+
+    // The stale-session query fails during the zone change's own refresh.
+    await noQueueZone(owner.accessToken, failing(STALE_QUERY));
+    const { version } = await zoneState(owner.user.id);
+    expect((await zoneState(owner.user.id)).queued).toBeLessThan(version);
+    expect((await row(id)).publicZonesVersion).not.toBe(version);
+
+    // The sweep's user lookup fails: nothing is marked.
+    const lookupDown = createExecutionContext();
+    await sweepPendingZoneChanges({ ...noQueue, DB: failing(REQUEUE_LOOKUP) }, lookupDown);
+    await waitOnExecutionContext(lookupDown);
+    expect((await zoneState(owner.user.id)).queued).toBeLessThan(version);
+
+    // An inline user message whose lookup fails: nothing is marked either.
+    await processInline({ ...noQueue, DB: failing(INLINE_LOOKUP) }, [
+      { v: 1, kind: "user", userId: owner.user.id },
+    ]);
+    expect((await zoneState(owner.user.id)).queued).toBeLessThan(version);
+
+    // The next sweep goes through.
     const ctx = createExecutionContext();
     expect(await sweepPendingZoneChanges(noQueue, ctx)).toBeGreaterThanOrEqual(1);
     await waitOnExecutionContext(ctx);
-    expect((await row(busy as string)).publicZonesVersion).toBe(version);
-    expect(await marker()).toBe(version);
+    expect((await row(id)).publicZonesVersion).toBe(version);
+    expect((await zoneState(owner.user.id)).queued).toBe(version);
+  });
+
+  it("never lets an older inline refresh that finishes late move a newer mark back", async () => {
+    const owner = await signIn();
+    const id = crypto.randomUUID();
+    await upload(owner, id, track(id, route(10)));
+    await waitUntilProcessed(owner.accessToken, id, hasPreview);
+    await noQueueZone(owner.accessToken);
+    const older = (await zoneState(owner.user.id)).version;
+    await noQueueZone(owner.accessToken);
+    const newer = await zoneState(owner.user.id);
+    expect(newer.queued).toBe(newer.version);
+    // A third change whose refresh fails leaves the session behind (and unmarked).
+    await noQueueZone(owner.accessToken, failing(STALE_QUERY));
+    expect((await zoneState(owner.user.id)).queued).toBe(newer.version);
+
+    // The refresh of the older change finishes now, failing on the session…
+    const broken = {
+      get: async () => {
+        throw new Error("R2 is unavailable");
+      },
+    } as unknown as R2Bucket;
+    expect(await refreshUserInline({ DB: env.DB, TRACKS: broken }, owner.user.id, older)).toBe(
+      false,
+    );
+    expect((await zoneState(owner.user.id)).queued).toBe(newer.version);
+    // …or succeeding: either way the newer mark stays.
+    expect(await refreshUserInline({ DB: env.DB, TRACKS: env.TRACKS }, owner.user.id, older)).toBe(
+      true,
+    );
+    expect((await zoneState(owner.user.id)).queued).toBe(newer.version);
+  });
+
+  it("never lets a stale delivery release a claim taken in the same millisecond", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const first = await messageFor(id);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    try {
+      const db = drizzle(env.DB);
+      const held = gate();
+      let successor: Promise<unknown> | undefined;
+      const stale = await processSession(env, first, {
+        hooks: {
+          afterDerive: async () => {
+            if (successor) return;
+            // The track is replaced (clearing A's claim), and B claims the new one at the
+            // same millisecond A claimed the old.
+            const bytes = await gzip(JSON.stringify(track(id, route(12))));
+            const key = trackKey(userPrefix(owner.user.id), id, 0);
+            await storeTrack(db, env.TRACKS, {
+              id,
+              userId: owner.user.id,
+              revision: 0,
+              key,
+              bytes,
+            });
+            successor = processSession(env, await messageFor(id), {
+              hooks: { afterDerive: () => held.opened },
+            });
+            await untilClaimed(id);
+          },
+        },
+      });
+      expect(stale).toBe("skipped_stale");
+      const r = await row(id);
+      expect(r.postprocessClaimedAt).toBe(now);
+      expect(r.postprocessClaimToken).not.toBeNull();
+      held.open();
+      expect(await successor).toBe("processed");
+      expect((await row(id)).postprocessClaimToken).toBeNull();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("never lets a failed request clear a mark another one set in the same millisecond", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const listed = await readable([id]);
+    const now = Date.now();
+    const sendBatch = vi.fn(async () => {});
+    const ok = { ...env, POSTPROCESS: { sendBatch, send: vi.fn() } as unknown as Queue };
+    const failingQueue = {
+      ...env,
+      POSTPROCESS: {
+        sendBatch: vi.fn(async () => {
+          // The track is replaced (clearing this request's mark), and another request that
+          // listed the session marks it at the same millisecond.
+          const bytes = await gzip(JSON.stringify(track(id, route(12))));
+          const key = trackKey(userPrefix(owner.user.id), id, 0);
+          await storeTrack(drizzle(env.DB), env.TRACKS, {
+            id,
+            userId: owner.user.id,
+            revision: 0,
+            key,
+            bytes,
+          });
+          expect(await queuePreviewBackfill(ok, listed, now)).toBe(1);
+          throw new Error("queue unavailable");
+        }),
+        send: vi.fn(),
+      } as unknown as Queue,
+    };
+    await expect(queuePreviewBackfill(failingQueue, listed, now)).rejects.toThrow(
+      "queue unavailable",
+    );
+    const r = await row(id);
+    expect(r.previewRequestedAt).toBe(now);
+    expect(r.previewRequestToken).not.toBeNull();
   });
 
   it("marks tracks without a usable route as done, with no preview to backfill", async () => {
