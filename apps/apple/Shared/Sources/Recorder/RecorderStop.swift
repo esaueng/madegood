@@ -76,3 +76,28 @@ final class DeliveryInbox<Line: Sendable>: Sendable {
         }
     }
 }
+
+/// Hands each line to all its destinations (say, the recording and the engine's inbox) under
+/// one lock, until `close()`: a line being sent when `close()` is called reaches them all
+/// before `close()` returns, and a later one none of them.
+final class DeliveryGate<Line: Sendable>: Sendable {
+    private let deliver: Mutex<(@Sendable (Line) -> Void)?>
+
+    init(_ deliver: @escaping @Sendable (Line) -> Void) {
+        self.deliver = Mutex(deliver)
+    }
+
+    /// Whether `line` was delivered (false once closed).
+    @discardableResult
+    func send(_ line: Line) -> Bool {
+        deliver.withLock { deliver in
+            guard let deliver else { return false }
+            deliver(line)
+            return true
+        }
+    }
+
+    func close() {
+        deliver.withLock { $0 = nil }
+    }
+}

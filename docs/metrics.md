@@ -275,8 +275,9 @@ the engine and the route first; a pause or resume among them changes only the ro
 and HealthKit stays paused or running until the workout ends at the stop. The workout
 then reads the automatic pauses before the engine reads the stop, so one still open
 leaves the rest of the route out, and heart rate HealthKit delivers while the workout
-ends still counts, up to the stop time. Changes made to the recording after saving do
-not update Health.
+ends still counts, up to the stop time; a reading delivered after it has ended is left
+out of the recording too, so the finish summary and session detail read the same
+readings. Changes made to the recording after saving do not update Health.
 
 ## Session replay
 

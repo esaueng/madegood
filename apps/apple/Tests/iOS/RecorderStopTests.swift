@@ -130,20 +130,20 @@ final class RecorderStopTests: XCTestCase {
 
     /// Second re-check: a fix stamped before the stop reached the main actor while the
     /// workout was ending, after the forced release, and the hold kept it for motion. The
-    /// stop then queued behind it, and the engine never finished.
-    func testAFixHeldWhileTheWorkoutEndsReachesTheEngineBeforeTheStop() async {
+    /// stop then queued behind it, and the engine never finished. Third re-check: the test
+    /// now also has a fix whose hop never runs, read from the inbox.
+    func testAFixDeliveredWhileTheWorkoutEndsReachesTheEngineBeforeTheStop() async {
         let fixes = Self.fixes(seconds: 100) { _ in 2 }
-        let late = GPSFix(
-            t: 99.9, latitude: 10, longitude: fixes[99].longitude + 1.8 / 109_640, horizontalAccuracy: 5, speed: 2,
-            course: 90)
         let stop = SessionEvent(t: 100, type: .stop)
         var engine = SessionEngine(sport: .kayak)
-        for fix in fixes.prefix(100) { engine.ingest(.gps(fix)) }
+        for fix in fixes.prefix(99) { engine.ingest(.gps(fix)) }
         enum Held {
             case fix(GPSFix)
             case event(SessionEvent)
         }
         var hold = FixHold<Held>()
+        let inbox = DeliveryInbox<GPSFix>()
+        // Motion is analyzed to 98 s, so the hold keeps fixes after 99 s until forced.
         func release(force: Bool) {
             for item in hold.release(motionTime: 98, now: 100, force: force) {
                 switch item {
@@ -152,14 +152,25 @@ final class RecorderStopTests: XCTestCase {
                 }
             }
         }
+        // As `SessionRecorder.ingestDeliveredFixes`.
+        func ingestDelivered() {
+            for fix in inbox.take() {
+                hold.hold(.fix(fix), at: fix.t)
+                release(force: false)
+            }
+        }
 
         _ = await RecorderStop.run(
-            releaseHeld: { release(force: true) },
+            releaseHeld: {
+                ingestDelivered()
+                release(force: true)
+            },
             automaticPauses: { engine.autoPausedIntervals },
             stopWorkout: { _ in
-                // Its hop runs now: motion is analyzed to 98 s, so the hold keeps it.
-                hold.hold(.fix(late), at: late.t)
-                release(force: false)
+                // The 99 s fix's hop runs now, and the hold keeps it; the 100 s fix's never does.
+                inbox.post(fixes[99])
+                ingestDelivered()
+                inbox.post(fixes[100])
                 return true
             },
             ingestDelivered: {},
@@ -169,13 +180,52 @@ final class RecorderStopTests: XCTestCase {
             })
 
         let detail = SessionReplay(
-            track: Track(
-                sessionId: UUID(), sport: .kayak, startedAt: Date(), gps: Array(fixes.prefix(100)) + [late],
-                events: [stop]))
+            track: Track(sessionId: UUID(), sport: .kayak, startedAt: Date(), gps: fixes, events: [stop]))
         XCTAssertTrue(hold.isEmpty)
         XCTAssertTrue(engine.snapshot.isFinished)
+        XCTAssertEqual(detail.metrics.acceptedFixes, fixes.count)
         XCTAssertEqual(engine.snapshot.acceptedFixes, detail.metrics.acceptedFixes)
         XCTAssertEqual(engine.snapshot.distance, detail.metrics.distance, accuracy: 1e-9)
+    }
+
+    /// Third re-check: the workout's delegate wrote a reading and then posted it to the inbox,
+    /// so a stop that read the inbox in between, while the delegate was suspended, missed a
+    /// reading the recording kept. The gate closes only after a send in progress has done both.
+    func testClosingTheHeartRateGateWaitsForAReadingBeingDelivered() {
+        let written = DeliveryInbox<Int>()
+        let inbox = DeliveryInbox<Int>()
+        let wrote = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let sent = DispatchSemaphore(value: 0)
+        let closed = DispatchSemaphore(value: 0)
+        let gate = DeliveryGate<Int> { line in
+            written.post(line)
+            wrote.signal()
+            // The delegate is suspended between the recording and the inbox.
+            proceed.wait()
+            inbox.post(line)
+        }
+        DispatchQueue.global().async {
+            gate.send(170)
+            sent.signal()
+        }
+        wrote.wait()
+        DispatchQueue.global().async {
+            gate.close()
+            closed.signal()
+        }
+        let closedEarly = closed.wait(timeout: .now() + 0.2) == .success
+        XCTAssertFalse(closedEarly)
+        proceed.signal()
+        if !closedEarly { closed.wait() }
+        // What the stop reads once the workout has stopped is what the recording has.
+        XCTAssertEqual(inbox.take(), [170])
+        XCTAssertEqual(written.take(), [170])
+        sent.wait()
+        // A reading after the close goes nowhere.
+        XCTAssertFalse(gate.send(180))
+        XCTAssertEqual(written.take(), [])
+        XCTAssertEqual(inbox.take(), [])
     }
 
     func testFixesAndHeartRateAfterTheStopAreLeftOut() {
