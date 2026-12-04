@@ -72,8 +72,8 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     }
 
     /// The longest wrist cycle at each gap, s: as `longestCycle(sport:)`, over the labelled
-    /// cycles near it (up to `nearbyCycles` each side, not across an excluded segment or a
-    /// cycle over `longestCyclePeriod`). The detector follows the cadence as it goes, so a
+    /// cycles next to it (up to `nearbyCycles` each side of the cycles that hold the gap, not
+    /// across an excluded segment or a cycle over `longestCyclePeriod`). The detector follows the cadence as it goes, so a
     /// slow bout after a fast one gets its own limit.
     func longestCycles(sport: Sport) -> [Double] {
         let gaps = gaps
@@ -86,11 +86,12 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
                 && !(index...last).contains { crossesExcluded($0) }
         }
         return gaps.indices.map { gap in
-            // The cycles that hold this gap (one for canoe and SUP, up to two for kayak),
-            // then the paddling cycles next to them each way, up to the first that is not.
-            let own = (sport == .kayak ? [gap - 1, gap] : [gap]).filter { cycles.indices.contains($0) }
-            guard let low = own.first, let high = own.last else { return Self.maxCyclePeriod }
-            var nearby = own.filter { paddling[$0] }.map { cycles[$0] }
+            // The paddling cycles next to the ones that hold this gap (one for canoe and SUP,
+            // two for kayak), each way up to the first that is not paddling. Not the gap's
+            // own cycles: a short stop would raise its own limit.
+            let low = sport == .kayak ? gap - 1 : gap
+            let high = gap
+            var nearby: [Double] = []
             for (from, step) in [(low - 1, -1), (high + 1, 1)] {
                 var index = from
                 while cycles.indices.contains(index), abs(index - from) < Self.nearbyCycles, paddling[index] {

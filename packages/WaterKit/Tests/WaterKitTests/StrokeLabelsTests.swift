@@ -67,6 +67,17 @@ import Testing
         #expect(abs(try #require(kayak.strokeRate(sport: .kayak)) - 60 * 27 / 33.5) < 1e-9)
     }
 
+    /// Re-check of that fix: a gap's own cycles fed its limit, so a 5 s kayak stop (cycles of
+    /// 7.1 s either side of it, against 3 s around them) raised its limit to 8.1 s and
+    /// counted as paddling: 38.03 spm. Only the cycles next to the gap's own count now.
+    @Test func aShortStopDoesNotRaiseItsOwnLimit() throws {
+        let labels = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 1.5, count: 41) + [70, 70.9, 73, 78, 80.1, 81].map { .init(t: $0) },
+            excluded: [.init(start: 65, end: 68)])
+        // 60 s over 40 intervals, then two bouts of 3 s over 2.
+        #expect(abs(try #require(labels.strokeRate(sport: .kayak)) - 40) < 1e-9)
+    }
+
     /// Review of #177: kayak blades 0.9 s and 2.1 s apart (a 3 s cycle, 40 spm) were split
     /// at every 2.1 s gap, every bout had two strokes, and the rate came out nil, which
     /// dropped the rate check. Bouts now split per wrist cycle.

@@ -204,10 +204,10 @@ import Testing
             ], sampleRate: sampleRate)
     }
 
-    /// A rest keeps the cadence: the bout after it starts on the slow band. The rest's
-    /// autocorrelation starts afresh and is not read while the axis window is quiet: as it
-    /// decayed, a multiple of the cycle outlived the cycle (8 s for a kayak's 2 s cycle) and
-    /// the bout after the rest started on that.
+    /// A rest keeps the cadence: the bout after it starts on the slow band. The
+    /// autocorrelation starts afresh when the rest begins: as the bout before it decayed, a
+    /// multiple of the cycle outlived the cycle (8 s for a kayak's 2 s cycle) and the bout
+    /// after the rest started on that.
     @Test(arguments: [(Sport.kayak, 22.0), (.canoe, 11.0), (.kayak, 60.0)], [100.0, 50.0])
     func aRestKeepsTheCadence(paddling: (Sport, Double), sampleRate: Double) {
         let (sport, rate) = paddling
@@ -217,6 +217,26 @@ import Testing
                 .init(duration: 150, strokeRate: rate), .init(duration: 30, strokeRate: 0),
                 .init(duration: 150, strokeRate: rate),
             ], sampleRate: sampleRate)
+    }
+
+    /// Re-check of the rest rule: a gentle slow stroke after a rest stayed below the quiet
+    /// threshold on the 0.3 Hz band, and the rest blocked the cadence that would move the
+    /// band down: 0 of 15 canoe strokes at 100 Hz. The cadence is now estimated through a
+    /// rest (its autocorrelation only starts afresh there). The signal is barely above the
+    /// noise, and the first stroke after the rest may be lost: 13–14 of 15 (#178 at dee64ab
+    /// found 0–4).
+    @Test(arguments: [100.0, 50.0], [UInt64(1), 2, 6])
+    func aGentleSlowStrokeAfterARestCounts(sampleRate: Double, seed: UInt64) {
+        var simulator = PaddleMotionSimulator(
+            sport: .canoe, segments: [.init(duration: 30, strokeRate: 0), .init(duration: 90, strokeRate: 10)])
+        simulator.rotationAmplitude = 0.3
+        simulator.accelerationAmplitude = 0.75
+        simulator.seed = seed
+        let output = simulator.generate()
+        let motion = sampleRate == 50 ? StrokeRateInvarianceTests.decimated(output.samples) : output.samples
+        let found = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles.count
+        let truth = output.cycleTimes.count
+        #expect(found >= truth - 2 && found <= truth + 1, "\(found) cycles of \(truth)")
     }
 
     /// Each paddling segment of `segments` counts within ±3 % of its cycles (at least one).

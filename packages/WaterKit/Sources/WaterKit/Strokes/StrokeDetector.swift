@@ -210,9 +210,9 @@ public struct StrokeDetector: LiveAnalyzer {
     /// `cadenceChange` away from the current one is taken only when two estimates in a row
     /// agree on it.
     private var lastCadenceEstimate: Double?
-    /// The last axis window was too quiet for an axis (a rest). The cadence holds then: as
-    /// the autocorrelation of a rest decays, a multiple of the cycle outlives the cycle, and
-    /// the next bout would start on it.
+    /// The last axis window was too quiet for an axis (a rest). The autocorrelation starts
+    /// afresh when a rest begins: as the bout before it decays, a multiple of the cycle
+    /// outlives the cycle, and the next bout would start on it.
     private var resting = false
     /// The lowest band's recent pairs of bins (the cadence's steps), and their running
     /// autocorrelation by lag (in steps).
@@ -623,11 +623,7 @@ public struct StrokeDetector: LiveAnalyzer {
             // A lag needs a second of products before it counts.
             let step = Double(Self.cadenceBins) * config.binInterval
             let reliable = correlationCounts.lastIndex { Double($0) * step >= 1 } ?? 0
-            if resting {
-                lastCadenceEstimate = nil
-            } else {
-                estimateCadence(lags: min(lags, reliable))
-            }
+            estimateCadence(lags: min(lags, reliable))
         }
     }
 
@@ -919,9 +915,9 @@ public struct StrokeDetector: LiveAnalyzer {
             axis = nil
             if !resting {
                 // A rest begins: the autocorrelation starts afresh, as after a gap, and
-                // fills with the rest while the cadence holds. Kept, the bout before it
-                // lasted longest at the longest lags, and the next bout started on one of
-                // them (8 s for a 2 s cycle).
+                // fills with the rest while the cadence holds (noise has no peak to take).
+                // Kept, the bout before it lasted longest at the longest lags, and the next
+                // bout started on one of them (8 s for a 2 s cycle).
                 resting = true
                 restartCadence()
             }
