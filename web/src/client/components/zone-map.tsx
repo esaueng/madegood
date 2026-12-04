@@ -1,8 +1,9 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import MapGL, { Layer, NavigationControl, Source } from "react-map-gl/maplibre";
 import type { PrivacyZone } from "@/lib/api";
+import { isMapUnavailableError, MAP_UNAVAILABLE_MESSAGE } from "@/lib/map-support";
 import { mapStyle } from "./session/track-map";
 
 /** A circle as a 64-sided polygon (spherical approximation; ample for display). */
@@ -29,6 +30,7 @@ export default function ZoneMap({
   onPick: (lat: number, lon: number) => void;
 }) {
   const style = useMemo(() => mapStyle(false), []);
+  const [unavailable, setUnavailable] = useState(false);
   const shapes = useMemo(
     () => ({
       type: "FeatureCollection" as const,
@@ -44,10 +46,24 @@ export default function ZoneMap({
     [zones, draft],
   );
   const first = zones[0];
+  if (unavailable) {
+    return (
+      <div className="flex h-80 items-center justify-center rounded-xl border p-6 text-center text-sm text-muted-foreground sm:h-96">
+        <p role="status">
+          {MAP_UNAVAILABLE_MESSAGE} Privacy zones are placed on the map, so add them from a browser
+          that shows it. Your saved zones still apply.
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="relative h-80 overflow-hidden rounded-xl border sm:h-96">
       <MapGL
         workerUrl={workerUrl}
+        onError={(event) => {
+          if (isMapUnavailableError(event.error)) setUnavailable(true);
+          else console.error(event.error);
+        }}
         initialViewState={
           first
             ? { latitude: first.lat, longitude: first.lon, zoom: 12 }
