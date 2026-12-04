@@ -326,6 +326,24 @@ import Testing
         #expect(departure?.at == 300)
     }
 
+    /// Re-check of #217: a fix making way at the timeout, still inside the wake radius,
+    /// starts the next wake so the hold counts from it.
+    @Test func aFixMakingWayAtTheTimeoutStartsTheNextWake() {
+        var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
+        #expect(detector.ingest(fix(0, speed: 1.2)) == nil)  // A sheer wakes the detector.
+        for t in stride(from: 30.0, to: 300, by: 30) { #expect(detector.ingest(fix(t, speed: 0.3)) == nil) }
+        var departure: (confirmedAt: Double, at: Double)?
+        for t in stride(from: 300.0, through: 361, by: 1) {
+            let speed = t == 361 ? 0.4 : 1.5
+            if case .departed(let at, _) = detector.ingest(fix(t, east: 70 + 1.5 * (t - 300), speed: speed)) {
+                departure = (t, at)
+                break
+            }
+        }
+        #expect(departure?.confirmedAt == 360)
+        #expect(departure?.at == 300)
+    }
+
     /// Re-check of #217: a reported stationary pause is not time spent making way.
     @Test func aStationaryPauseRestartsTheDepartureRun() {
         var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))

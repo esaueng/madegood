@@ -142,13 +142,13 @@ public struct VoyageDepartureDetector: Sendable {
     private mutating func departing(_ departure: Departure, _ fix: VoyagePosition, afterSilence: Bool) -> Event? {
         if fix.timestamp - departure.since >= config.departureTimeout {
             let moved = clearance(fix, from: departure.mooring.center) > config.wakeRadius
-            if !moved {
+            if isFast(fix) || (moved && fix.speed != nil && !isSlow(fix)) {
+                // Making way, or away from the mooring and still moving below
+                // `underwayAbove`: wake again from here, measured from the same mooring.
+                state = .departing(Departure(mooring: departure.mooring, fix: fix, fast: isFast(fix)))
+            } else if !moved {
                 // A false alarm, such as a sheer at anchor.
                 state = .moored(departure.mooring)
-            } else if fix.speed != nil, !isSlow(fix) {
-                // Away from the mooring and still moving, even below `underwayAbove`:
-                // wake again from here, measured from the same mooring.
-                state = .departing(Departure(mooring: departure.mooring, fix: fix, fast: isFast(fix)))
             } else {
                 // The boat dragged or moved to a new spot and stopped there.
                 state = .moored(Mean(fix))
