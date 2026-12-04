@@ -535,8 +535,9 @@ public struct SpeedCategoryTracker: Sendable {
         var low = max(turn.steadyStart, t[0], anchor?.t ?? -.infinity)
         if total - span.upperBound > d[0] { low = max(low, time(reaching: total - span.upperBound)) }
         let high = min(turn.end, time(reaching: total - span.lowerBound))
-        // The start must lie on the run before the turn: the turn itself starts the next run.
-        // After a GPS gap or re-anchor at the turn nothing of the run before may be left.
+        // The start lies on the run before the turn, up to the turn itself (the limit of
+        // starts just before it). After a GPS gap or re-anchor at the turn, nothing of that
+        // run is left to start from, and there is no alpha.
         guard low <= high, low < turn.end else { return }
 
         // Positions on a local flat projection around the end fix: within millimetres of
@@ -593,7 +594,7 @@ public struct SpeedCategoryTracker: Sendable {
                 candidates.append(LinearSpeed.root(near.lowerBound, near.upperBound, g))
             }
         }
-        for s in candidates.sorted() where s < e && s < turn.end {
+        for s in candidates.sorted() where s < e {
             let speed = average(s)
             if Self.improves(speed, on: alpha500) { alpha500 = SpeedBest(speed: speed, range: s...e) }
         }
