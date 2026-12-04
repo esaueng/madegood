@@ -2,7 +2,7 @@
 // Recharts but put the tick labels in HTML (components/session/charts.tsx), so the labels
 // keep their size on phones; these pure functions give both the same numbers.
 
-import { MANEUVER_TYPES, type Track } from "./track";
+import { type Fix, MANEUVER_TYPES, type Track } from "./track";
 
 /** A chart's plot height, px. */
 export const CHART_PLOT_HEIGHT = 150;
@@ -49,35 +49,79 @@ export function resolveDomain(
   return high > low ? [low, high] : [low - 1, low + 1];
 }
 
-/** A 1, 2, 2.5 or 5 × 10ⁿ step that splits `range` into at most `maxSteps` steps. */
+const MULTIPLIERS = [1, 2, 2.5, 5] as const;
+/** The largest finite nice step (5 × 10³⁰⁷); steps never grow past it. */
+const MAX_STEP = 5e307;
+
+/**
+ * A 1, 2, 2.5 or 5 × 10ⁿ step that splits `range` into at most `maxSteps` steps. The
+ * comparison is relative, so it works the same for a range of 1e-12 as of 1e12.
+ */
 export function niceStep(range: number, maxSteps: number): number {
-  if (!(range > 0)) return 1;
+  if (!(range > 0) || !Number.isFinite(range)) return 1;
   const raw = range / Math.max(1, maxSteps);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  for (const m of [1, 2, 2.5, 5, 10]) {
-    if (m * power >= raw - 1e-9) return m * power;
+  const exponent = Math.floor(Math.log10(raw));
+  for (const e of [exponent, exponent + 1]) {
+    for (const m of MULTIPLIERS) {
+      const step = m * 10 ** e;
+      if (step >= raw * (1 - 1e-9)) return Math.min(step, MAX_STEP);
+    }
   }
-  return 10 * power;
+  return MAX_STEP;
 }
 
-/** Multiples of the finest nice step that gives at most `maxTicks` ticks inside [low, high]. */
+/** The next nice step strictly above `step` (2 after 1, 2.5 after 2, 10 after 5). */
+export function nextNiceStep(step: number): number {
+  if (!(step > 0) || !Number.isFinite(step)) return 1;
+  const exponent = Math.floor(Math.log10(step));
+  for (const e of [exponent, exponent + 1]) {
+    for (const m of MULTIPLIERS) {
+      const next = m * 10 ** e;
+      if (next > step * (1 + 1e-9)) return Math.min(next, MAX_STEP);
+    }
+  }
+  return MAX_STEP;
+}
+
+/**
+ * Multiples of the finest nice step that gives at most `maxTicks` ticks inside [low, high].
+ * Steps grow strictly (each at least 1.25 × the last), and both loops are capped, so it
+ * always ends.
+ */
 export function valueTicks(low: number, high: number, maxTicks = 5): number[] {
-  let step = niceStep(high - low, maxTicks * 2);
+  if (!Number.isFinite(low) || !Number.isFinite(high) || !(high > low)) {
+    return Number.isFinite(low) ? [low] : [];
+  }
   const inside = (s: number) => Math.floor(high / s + 1e-9) - Math.ceil(low / s - 1e-9) + 1;
-  while (inside(step) > maxTicks) step = niceStep(step * 1.01, 1);
+  let step = niceStep(high - low, maxTicks * 2);
+  for (let i = 0; i < 64 && step < MAX_STEP && inside(step) > maxTicks; i++) {
+    step = nextNiceStep(step);
+  }
   const ticks: number[] = [];
-  for (let v = Math.ceil(low / step - 1e-9) * step; v <= high + 1e-9; v += step) {
-    ticks.push(Number(v.toFixed(6)));
+  const first = Math.ceil(low / step - 1e-9);
+  for (let k = 0; k < maxTicks; k++) {
+    const v = (first + k) * step;
+    if (!(v <= high + step * 1e-9) || !Number.isFinite(v)) break;
+    ticks.push(Number(v.toPrecision(12)));
   }
   return ticks;
 }
 
+/**
+ * The speed axis's top, in display units: at least MIN_SPEED_AXIS, so a near-still track
+ * (a mooring, a drifting buoy) still draws on a readable axis.
+ */
+export const MIN_SPEED_AXIS = 1;
+
 /** Speed starts at 0 and ends on a nice tick at or above the fastest value. */
 export function speedDomain(values: readonly (number | null)[]): [number, number] {
-  const max = Math.max(0, ...values.filter((v): v is number => v !== null && Number.isFinite(v)));
-  if (max <= 0) return [0, 1];
+  let max = MIN_SPEED_AXIS;
+  for (const v of values) {
+    if (v !== null && Number.isFinite(v) && v > max) max = v;
+  }
   const step = niceStep(max, 4);
-  return [0, Math.ceil(max / step - 1e-9) * step];
+  const top = Math.ceil(max / step - 1e-9) * step;
+  return [0, Number.isFinite(top) && top >= max ? top : max];
 }
 
 /** "7.5", "10", "142.5": as many decimals as the step needs. */
@@ -126,3 +170,20 @@ export const heartRateRange = (bpm: readonly number[]) => resolveDomain(HEART_RA
 /** Times of the track's tacks and gybes, for the speed chart's ticks. */
 export const maneuverTimes = (track: Pick<Track, "events">) =>
   track.events.filter((e) => MANEUVER_TYPES.has(e.type)).map((e) => e.t);
+
+/**
+ * Which charts a track draws: speed needs at least one fix with a Doppler speed inside a
+ * segment (what speedSeries plots), heart rate at least two readings. The page sizes its
+ * placeholders from this, so it reserves room only for charts that will appear.
+ */
+export function chartsFor(track: Pick<Track, "fixes" | "segments" | "hr">): {
+  speed: boolean;
+  heartRate: boolean;
+} {
+  const speed = track.segments.some(([from, to]) => {
+    for (let i = from; i < to; i++)
+      if ((track.fixes[i] as Fix | undefined)?.spd != null) return true;
+    return false;
+  });
+  return { speed, heartRate: track.hr.length > 1 };
+}

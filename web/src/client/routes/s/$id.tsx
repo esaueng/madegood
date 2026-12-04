@@ -21,7 +21,7 @@ import {
   type Visibility,
 } from "@/lib/api";
 import { useMe } from "@/lib/auth";
-import { CHART_BLOCK_HEIGHT } from "@/lib/chart-scale";
+import { CHART_BLOCK_HEIGHT, chartsFor } from "@/lib/chart-scale";
 import {
   formatDate,
   formatDistance,
@@ -235,8 +235,11 @@ function TrackedSession({
   );
 }
 
-const chartCount = (track: Track) =>
-  (track.fixes.length > 0 ? 1 : 0) + (track.hr.length > 1 ? 1 : 0);
+/** How many charts the track draws (lib/chart-scale's chartsFor), for their placeholders. */
+const chartCount = (track: Track) => {
+  const shown = chartsFor(track);
+  return Number(shown.speed) + Number(shown.heartRate);
+};
 
 function ChartPlaceholders({ count }: { count: number }) {
   return (

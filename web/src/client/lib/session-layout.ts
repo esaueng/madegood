@@ -50,7 +50,8 @@ export function mapPadding(layout: SessionLayout): MapPadding {
   }
 }
 
-const QUERIES = {
+/** The media queries behind the layouts, matching the CSS's `min-[900px]` and `min-[1100px]`. */
+export const QUERIES = {
   panel: `(min-width: ${PANEL_MIN_WIDTH}px)`,
   split: `(min-width: ${SPLIT_MIN_WIDTH}px)`,
 } as const;
@@ -84,3 +85,27 @@ function subscribe(onChange: () => void): () => void {
 /** The current layout, following the same breakpoints as the CSS. */
 export const useSessionLayout = (): SessionLayout =>
   useSyncExternalStore(subscribe, currentLayout, () => "panel");
+
+/** A keydown target such as `document`, typed without the DOM library. */
+export type KeyTarget = {
+  addEventListener(type: "keydown", listener: (event: KeyEventLike) => void): void;
+  removeEventListener(type: "keydown", listener: (event: KeyEventLike) => void): void;
+};
+type KeyEventLike = { key?: string; defaultPrevented?: boolean };
+
+/** The page's document, or null outside a browser. */
+export const documentTarget = (): KeyTarget | null =>
+  (globalThis as { document?: KeyTarget }).document ?? null;
+
+/**
+ * Calls `onEscape` for every Escape pressed on `target` that nothing else handled (a menu that
+ * closes on Escape calls preventDefault or stops it first). Returns the cleanup.
+ */
+export function listenForEscape(target: KeyTarget | null, onEscape: () => void): () => void {
+  if (!target) return () => {};
+  const listener = (event: KeyEventLike) => {
+    if (event.key === "Escape" && !event.defaultPrevented) onEscape();
+  };
+  target.addEventListener("keydown", listener);
+  return () => target.removeEventListener("keydown", listener);
+}

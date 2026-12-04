@@ -16,6 +16,7 @@ import type { Units } from "@/lib/api";
 import {
   CHART_BLOCK_HEIGHT,
   CHART_PLOT_HEIGHT,
+  chartsFor,
   fraction,
   heartRateRange,
   maneuverTimes,
@@ -223,9 +224,10 @@ export default function SessionCharts({
   );
   const hrRange = useMemo(() => heartRateRange(hr.map((p) => p.value)), [hr]);
   const unit = speedUnit(units);
+  const shown = useMemo(() => chartsFor(track), [track]);
   return (
     <div className="grid gap-4">
-      {speed.length > 0 && (
+      {shown.speed && speed.length > 0 && (
         <SeriesChart
           title="Speed"
           unit={unit}
@@ -241,7 +243,7 @@ export default function SessionCharts({
           endT={track.endT}
         />
       )}
-      {hr.length > 1 && hrRange && (
+      {shown.heartRate && hrRange && (
         <SeriesChart
           title="Heart rate"
           unit="bpm"

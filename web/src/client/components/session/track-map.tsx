@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import MapGL, { Layer, type MapRef, Marker, Source } from "react-map-gl/maplibre";
 import type { Units } from "@/lib/domain";
 import { isMapUnavailableError } from "@/lib/map-support";
+import { isUserMove, RouteRefit } from "@/lib/route-refit";
 import type { MapPadding } from "@/lib/session-layout";
 import { bounds, type Fix, type SpeedRange, speedLines, type Track } from "@/lib/track";
 import { SPEED_SCALE, SPEED_UNKNOWN_COLOR, trackSourceOptions } from "./colors";
@@ -84,23 +85,52 @@ export default function TrackMap({
   const start = track.fixes[0];
   const end = track.fixes.at(-1);
 
-  // Refit when the layout changes (a window resized across a breakpoint); the first fit is
-  // the initial view state's.
-  const fitted = useRef(padding);
+  // Refit the route when the container changes size: across a breakpoint (new padding) or
+  // within one (a resized window). Debounced, and never once the person has panned or zoomed.
+  const latest = useRef({ box, padding });
+  latest.current = { box, padding };
+  const refit = useMemo(
+    () =>
+      new RouteRefit(() => {
+        const { box: b, padding: p } = latest.current;
+        if (b) map.current?.fitBounds(b, { padding: p, maxZoom: 16, duration: 0 });
+      }),
+    [],
+  );
+  const observer = useRef<ResizeObserver | null>(null);
+  useEffect(
+    () => () => {
+      observer.current?.disconnect();
+      refit.dispose();
+    },
+    [refit],
+  );
+  // The first fit is the initial view state's; later padding changes ask for a refit.
+  const fittedPadding = useRef(padding);
   useEffect(() => {
-    if (!box || fitted.current === padding) return;
-    const previous = fitted.current;
-    fitted.current = padding;
+    const previous = fittedPadding.current;
+    fittedPadding.current = padding;
     if (
-      previous.top === padding.top &&
-      previous.right === padding.right &&
-      previous.bottom === padding.bottom &&
-      previous.left === padding.left
+      previous.top !== padding.top ||
+      previous.right !== padding.right ||
+      previous.bottom !== padding.bottom ||
+      previous.left !== padding.left
     ) {
-      return;
+      refit.request();
     }
-    map.current?.fitBounds(box, { padding, maxZoom: 16, duration: 0 });
-  }, [box, padding]);
+  }, [padding, refit]);
+  const watchSize = () => {
+    const container = map.current?.getContainer();
+    if (!container || observer.current || typeof ResizeObserver === "undefined") return;
+    let size = `${container.clientWidth}x${container.clientHeight}`;
+    observer.current = new ResizeObserver(() => {
+      const next = `${container.clientWidth}x${container.clientHeight}`;
+      if (next === size) return;
+      size = next;
+      refit.request();
+    });
+    observer.current.observe(container);
+  };
 
   if (!box) return null;
   return (
@@ -114,6 +144,10 @@ export default function TrackMap({
             else console.error(event.error);
           }}
           initialViewState={{ bounds: box, fitBoundsOptions: { padding, maxZoom: 16 } }}
+          onLoad={watchSize}
+          onMoveStart={(event) => {
+            if (isUserMove(event)) refit.markUserMoved();
+          }}
           mapStyle={style}
           style={{ position: "absolute", inset: 0 }}
           attributionControl={{ compact: true }}
@@ -159,8 +193,14 @@ export default function TrackMap({
       }
       controls={
         <MapControls
-          onZoomIn={() => map.current?.zoomIn()}
-          onZoomOut={() => map.current?.zoomOut()}
+          onZoomIn={() => {
+            refit.markUserMoved();
+            map.current?.zoomIn();
+          }}
+          onZoomOut={() => {
+            refit.markUserMoved();
+            map.current?.zoomOut();
+          }}
           seamarks={seamarks}
           onSeamarksChange={setSeamarks}
         />

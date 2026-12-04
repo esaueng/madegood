@@ -16,10 +16,13 @@ import {
   type SportSession,
 } from "../src/client/components/session/sport-section";
 import {
+  chartsFor,
   fraction,
   HEART_RATE_DOMAIN,
   heartRateRange,
+  MIN_SPEED_AXIS,
   maneuverTimes,
+  nextNiceStep,
   niceStep,
   resolveDomain,
   speedDomain,
@@ -27,13 +30,18 @@ import {
   timeTicks,
   valueTicks,
 } from "../src/client/lib/chart-scale";
-import type { Sport } from "../src/client/lib/domain";
+import type { Sport, Units } from "../src/client/lib/domain";
+import { toSpeed } from "../src/client/lib/format";
 import { MAP_UNAVAILABLE_MESSAGE } from "../src/client/lib/map-support";
+import { isUserMove, RouteRefit } from "../src/client/lib/route-refit";
 import {
+  type KeyTarget,
+  listenForEscape,
   mapPadding,
   PANEL_INSET,
   PANEL_MIN_WIDTH,
   PANEL_WIDTH,
+  QUERIES,
   SPLIT_MIN_WIDTH,
   sessionLayoutFor,
 } from "../src/client/lib/session-layout";
@@ -368,5 +376,209 @@ describe("sport section", () => {
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 3, 2])).toBe(2.5);
     expect(median([])).toBeNull();
+  });
+});
+
+// Review of #238 (blocking): a near-still track made the step loop spin forever.
+describe("chart scales terminate for any speed", () => {
+  const units: Units[] = ["nautical", "metric", "imperial"];
+  const maxima = [
+    1e-9,
+    0,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    0.3,
+    37,
+    1e9,
+    1e300,
+    Number.MAX_VALUE,
+  ];
+
+  it("gives every top speed in every unit a finite axis of at least one unit", () => {
+    for (const unit of units) {
+      for (const mps of maxima) {
+        const value = toSpeed(mps, unit);
+        const [low, high] = speedDomain([value, null]);
+        expect(low).toBe(0);
+        expect(Number.isFinite(high)).toBe(true);
+        expect(high).toBeGreaterThanOrEqual(MIN_SPEED_AXIS);
+        if (Number.isFinite(value)) expect(high).toBeGreaterThanOrEqual(value);
+        const ticks = valueTicks(low, high);
+        expect(ticks.length).toBeGreaterThanOrEqual(1);
+        expect(ticks.length).toBeLessThanOrEqual(5);
+        expect(ticks.every(Number.isFinite)).toBe(true);
+      }
+    }
+    expect(speedDomain([1e-9 * (3600 / 1852)])).toEqual([0, 1]);
+  });
+
+  it("ends on degenerate and extreme ranges", () => {
+    expect(valueTicks(0, 1e-10).length).toBeLessThanOrEqual(5);
+    expect(valueTicks(0, 1e-320).length).toBeLessThanOrEqual(5);
+    expect(valueTicks(0, Number.MAX_VALUE).length).toBeLessThanOrEqual(5);
+    expect(valueTicks(4, 4)).toEqual([4]);
+    expect(valueTicks(5, 4)).toEqual([5]);
+    expect(valueTicks(Number.NaN, 4)).toEqual([]);
+    expect(valueTicks(0, Number.POSITIVE_INFINITY)).toEqual([0]);
+  });
+
+  it("grows the step strictly, by a relative margin at any scale", () => {
+    for (const step of [1e-10, 1e-10 * 1.01, 1, 2, 2.5, 5, 7, 1e12]) {
+      expect(nextNiceStep(step)).toBeGreaterThan(step * 1.2);
+    }
+    expect(niceStep(1e-10, 1)).toBeCloseTo(1e-10, 20);
+    expect(niceStep(1.01e-10, 1)).toBeCloseTo(2e-10, 20);
+    expect(niceStep(Number.NaN, 4)).toBe(1);
+  });
+});
+
+// Review of #238 (blocking): at exactly 899 px the handle showed but the sheet didn't expand.
+describe("sheet breakpoint boundaries", () => {
+  it("puts 899 px in the sheet and 900, 1099 and 1100 px in the wider layouts", () => {
+    expect(sessionLayoutFor(899)).toBe("sheet");
+    expect(sessionLayoutFor(900)).toBe("split");
+    expect(sessionLayoutFor(1099)).toBe("split");
+    expect(sessionLayoutFor(1100)).toBe("panel");
+    expect(QUERIES).toEqual({
+      panel: `(min-width: ${PANEL_MIN_WIDTH}px)`,
+      split: `(min-width: ${SPLIT_MIN_WIDTH}px)`,
+    });
+  });
+
+  it("uses complementary CSS boundaries for the handle and the expanded sheet", () => {
+    // Tailwind v4: min-[900px] is width >= 900px and max-[900px] is width < 900px.
+    const source = render(
+      createElement(SessionDetailLayout, { map: createElement("div") }, createElement("section")),
+    );
+    expect(source).toContain(`min-[${SPLIT_MIN_WIDTH}px]:hidden`);
+    const layoutModule = Object.values(
+      import.meta.glob("../src/client/components/session/detail-layout.tsx", {
+        query: "?raw",
+        import: "default",
+        eager: true,
+      }),
+    )[0] as string;
+    const maxBreakpoints = new Set([...layoutModule.matchAll(/max-\[(\d+)px\]/g)].map((m) => m[1]));
+    const minBreakpoints = new Set([...layoutModule.matchAll(/min-\[(\d+)px\]/g)].map((m) => m[1]));
+    expect([...maxBreakpoints]).toEqual([String(SPLIT_MIN_WIDTH)]);
+    expect([...minBreakpoints].sort()).toEqual([String(PANEL_MIN_WIDTH), String(SPLIT_MIN_WIDTH)]);
+  });
+});
+
+// Review of #238: Escape stopped collapsing the sheet once focus left it.
+describe("sheet Escape", () => {
+  function fakeDocument() {
+    const listeners = new Set<(event: { key?: string; defaultPrevented?: boolean }) => void>();
+    const target: KeyTarget = {
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+    };
+    const press = (key: string, defaultPrevented = false) => {
+      for (const listener of listeners) listener({ key, defaultPrevented });
+    };
+    return { target, press, listeners };
+  }
+
+  it("collapses on Escape anywhere in the document until cleaned up", () => {
+    const doc = fakeDocument();
+    let collapsed = 0;
+    const stop = listenForEscape(doc.target, () => collapsed++);
+    doc.press("Tab");
+    doc.press("Escape", true); // a menu handled it
+    expect(collapsed).toBe(0);
+    doc.press("Escape");
+    expect(collapsed).toBe(1);
+    stop();
+    expect(doc.listeners.size).toBe(0);
+    doc.press("Escape");
+    expect(collapsed).toBe(1);
+  });
+
+  it("does nothing outside a browser", () => {
+    expect(() => listenForEscape(null, () => {})()).not.toThrow();
+  });
+});
+
+// Review of #238: a resize within one layout could leave the route clipped.
+describe("route refit", () => {
+  function fakeTimers() {
+    let next = 1;
+    const pending = new Map<number, () => void>();
+    return {
+      timers: {
+        setTimeout: (callback: () => void) => {
+          const id = next++;
+          pending.set(id, callback);
+          return id;
+        },
+        clearTimeout: (id: unknown) => pending.delete(id as number),
+      },
+      flush: () => {
+        for (const [id, callback] of [...pending]) {
+          pending.delete(id);
+          callback();
+        }
+      },
+      pending,
+    };
+  }
+
+  it("refits once after a burst of resizes", () => {
+    const t = fakeTimers();
+    let fits = 0;
+    const refit = new RouteRefit(() => fits++, 150, t.timers);
+    refit.request();
+    refit.request();
+    refit.request();
+    expect(t.pending.size).toBe(1);
+    t.flush();
+    expect(fits).toBe(1);
+  });
+
+  it("never refits after the person pans or zooms", () => {
+    const t = fakeTimers();
+    let fits = 0;
+    const refit = new RouteRefit(() => fits++, 150, t.timers);
+    refit.request();
+    refit.markUserMoved();
+    expect(t.pending.size).toBe(0);
+    refit.request();
+    t.flush();
+    expect(fits).toBe(0);
+    expect(refit.userMoved).toBe(true);
+  });
+
+  it("tells the person's moves from the map's own fits", () => {
+    expect(isUserMove({ originalEvent: {} })).toBe(true);
+    expect(isUserMove({})).toBe(false);
+    expect(isUserMove({ originalEvent: undefined })).toBe(false);
+  });
+});
+
+// Review of #238: a track with fixes but no Doppler speeds reserved a speed chart.
+describe("chart placeholders", () => {
+  const fix = (t: number, spd: number | null) => ({ t, lat: 0, lon: 0, spd });
+
+  it("counts only the charts that will draw", () => {
+    const noSpeeds = {
+      fixes: [fix(0, null), fix(1, null)],
+      segments: [[0, 2]] as [number, number][],
+      hr: [],
+    };
+    expect(chartsFor(noSpeeds)).toEqual({ speed: false, heartRate: false });
+    const oneSpeed = { ...noSpeeds, fixes: [fix(0, null), fix(1, 2.5)] };
+    expect(chartsFor(oneSpeed).speed).toBe(true);
+    expect(chartsFor({ ...noSpeeds, hr: [{ t: 0, bpm: 100 }] }).heartRate).toBe(false);
+    expect(
+      chartsFor({
+        ...noSpeeds,
+        hr: [
+          { t: 0, bpm: 100 },
+          { t: 5, bpm: 104 },
+        ],
+      }).heartRate,
+    ).toBe(true);
+    // A speed outside every segment isn't plotted.
+    expect(chartsFor({ ...oneSpeed, segments: [[0, 1]] }).speed).toBe(false);
   });
 });

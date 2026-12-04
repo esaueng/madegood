@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useSessionLayout } from "@/lib/session-layout";
+import { documentTarget, listenForEscape, useSessionLayout } from "@/lib/session-layout";
 import { cn } from "@/lib/utils";
 
 // The three layouts of lib/session-layout.ts, in CSS. The panel comes first in the document
@@ -23,9 +23,14 @@ const PANEL = cn(
   "min-[1100px]:absolute min-[1100px]:top-4 min-[1100px]:bottom-4 min-[1100px]:left-4 min-[1100px]:min-h-0 min-[1100px]:w-[420px] min-[1100px]:overflow-y-auto min-[1100px]:overscroll-contain min-[1100px]:rounded-panel min-[1100px]:border min-[1100px]:bg-panel min-[1100px]:shadow-card min-[1100px]:backdrop-blur-xl",
 );
 
-/** The phone sheet pulled up over the map: it fills the screen below the top bar. */
+/**
+ * The phone sheet pulled up over the map: it fills the screen below the top bar. Tailwind's
+ * `max-[900px]` is `width < 900px`, the exact complement of `min-[900px]` (`width >= 900px`)
+ * and of SPLIT_MIN_WIDTH in lib/session-layout.ts, so the handle, the expanded sheet and the
+ * script's layout always agree.
+ */
 const PANEL_EXPANDED =
-  "max-[899px]:fixed max-[899px]:inset-x-0 max-[899px]:top-[60px] max-[899px]:bottom-0 max-[899px]:z-30 max-[899px]:mt-0 max-[899px]:overflow-y-auto max-[899px]:overscroll-contain max-[899px]:rounded-none max-[899px]:bg-card";
+  "max-[900px]:fixed max-[900px]:inset-x-0 max-[900px]:top-[60px] max-[900px]:bottom-0 max-[900px]:z-30 max-[900px]:mt-0 max-[900px]:overflow-y-auto max-[900px]:overscroll-contain max-[900px]:rounded-none max-[900px]:bg-card";
 
 const MAP = cn(
   "relative order-first h-[52vh] min-h-80",
@@ -50,10 +55,20 @@ export function SessionDetailLayout({
   const [expanded, setExpanded] = useState(false);
   const handle = useRef<HTMLButtonElement>(null);
   const layout = useSessionLayout();
+  const sheetExpanded = expanded && layout === "sheet";
   // The sheet exists on phones only; a window widened past it leaves the expanded state.
   useEffect(() => {
     if (layout !== "sheet") setExpanded(false);
   }, [layout]);
+  // Escape collapses the expanded sheet wherever focus is (it may have moved on to the
+  // footer), returning focus to the handle.
+  useEffect(() => {
+    if (!sheetExpanded) return;
+    return listenForEscape(documentTarget(), () => {
+      setExpanded(false);
+      (handle.current as { focus(): void } | null)?.focus();
+    });
+  }, [sheetExpanded]);
 
   if (map === null) {
     return (
@@ -75,16 +90,7 @@ export function SessionDetailLayout({
   };
   return (
     <div className={ROOT} data-session-layout="">
-      <aside
-        aria-label="Session details"
-        className={cn(PANEL, expanded && PANEL_EXPANDED)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape" && expanded) {
-            event.stopPropagation();
-            collapse();
-          }
-        }}
-      >
+      <aside aria-label="Session details" className={cn(PANEL, expanded && PANEL_EXPANDED)}>
         <button
           ref={handle}
           type="button"
@@ -98,7 +104,7 @@ export function SessionDetailLayout({
         </button>
         {children}
       </aside>
-      <div className={MAP} inert={expanded || undefined} data-session-map="">
+      <div className={MAP} inert={sheetExpanded || undefined} data-session-map="">
         {map}
       </div>
     </div>
