@@ -285,10 +285,37 @@ import Testing
             #expect(detector.ingest(fix(t, east: min(2 * t, 154), speed: 2, course: 90)) == nil)
         }
         #expect(detector.ingest(fix(301, east: 158, speed: 2, course: 90)) == nil)
-        // Still making way, so it wakes again from here, with the mooring moved here.
+        // Still making way, so it wakes again from here, measured from the same berth.
         #expect(detector.phase == .departing)
         let mooring = try #require(detector.mooring)
-        #expect(distance(from: mooring, toEast: 158, north: 0) < 1)
+        #expect(distance(from: mooring, toEast: 0, north: 0) < 1)
+        // Re-check of #217: the fresh wake still confirms a real departure.
+        var departure: (confirmedAt: Double, at: Double)?
+        for t in stride(from: 302.0, through: 400, by: 1) {
+            if case .departed(let at, _) = detector.ingest(fix(t, east: 158 + 2 * (t - 301), speed: 2, course: 90)) {
+                departure = (t, at)
+                break
+            }
+        }
+        #expect(departure?.confirmedAt == 361)
+        #expect(departure?.at == 301)
+    }
+
+    /// Re-check of #217: a reported stationary pause is not time spent making way.
+    @Test func aStationaryPauseRestartsTheDepartureRun() {
+        var detector = Detector.moored(at: VoyageMooring(latitude: 0, longitude: 0))
+        #expect(detector.ingest(fix(0, east: 154, speed: 1.5)) == nil)
+        // Stopped for 90 s, then moving again: the run restarts at t=90.
+        var confirmedAt: Double?
+        for t in stride(from: 90.0, through: 200, by: 1) {
+            let position = fix(t, east: 156 + 1.5 * (t - 90), speed: 1.5)
+            if case .departed(let at, _) = detector.ingest(position, stationaryBefore: t == 90) {
+                #expect(at == 0)
+                confirmedAt = t
+                break
+            }
+        }
+        #expect(confirmedAt == 150)
     }
 
     // MARK: Sampling policy
