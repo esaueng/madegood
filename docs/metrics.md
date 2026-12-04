@@ -802,10 +802,11 @@ re-alert when it can still be safely cancelled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
 AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
-The app times the calls on the monotonic clock, from before it reads the wall clock and
-the alarm's state: it does not cancel if more than 10 s of the margin has gone by, and if
-the cancel finished within a second of the alarm's due time or later (iOS suspended the
-app between the calls), the
+The app times the calls on the monotonic clock, from before it reads the alarm's state,
+and reads the wall clock after the state and again after the cancel: it does not cancel
+if more than 10 s of the margin has gone by, and if the cancel finished within a second
+of the alarm's due time or later, by either clock (iOS suspended the app between the
+calls, or the wall clock was corrected forward, which moves a fixed alarm), the
 alarm may have started ringing, so the app sounds it again at once (the GPS backup due
 in 1 s, or the drift alarm) while the anchor watch is armed. Stop then works as above.
 
@@ -836,11 +837,13 @@ fix needs a known accuracy). Otherwise it is **approximate**: the screens, the L
 Activity and the watch say so, with how long before or after the press the fix was
 measured, and an approximate pin from a cached fix never takes the guidance target from
 a mark made from a real fix. For 30 s after the press, a later fix can replace an approximate pin only when it
-was measured no more than 10 s after the press and nearer the press than the current
-pin, or is an exact pin replacing one that was approximate only for its poor accuracy:
-the pin moves toward the moment of the press, never to where the boat went afterwards.
-When the watch moves a pin the iPhone has taken from it, a later snapshot of the same
-recording moves the iPhone's copy too.
+was measured no more than 10 s after the press and nearer the press in time than the
+current pin, whatever its accuracy (at 10 m/s, a 5 m fix from 8 s after the press is
+farther from the person than a 30 m fix from 1 s before it): the pin moves toward the
+moment of the press, never to where the boat went afterwards. When the watch moves a pin
+the iPhone has taken from it, a later snapshot of the same recording moves the iPhone's
+copy too, only if the move follows the same rule; an older watch app's move to a later
+fix is ignored.
 
 Guidance needs a fix at most 10 s old. Distance is great-circle and the bearing initial
 true. The arrow turns with the course over ground only at 0.5 m/s or faster with a

@@ -363,8 +363,9 @@ final class ManOverboard {
 
     /// Moves an approximate pin to a fix measured nearer the press, and no later than
     /// `freshFor` after it: toward the moment of the press, never to where the boat is
-    /// later. A fix good enough to mark the press exactly replaces a pin that is only
-    /// approximate because of its accuracy.
+    /// later. Accuracy never outweighs time: at 10 m/s, a 5 m fix from 8 s after the
+    /// press is ~80 m from where the person went in, farther than a 30 m fix from 1 s
+    /// before it.
     private func refine(with position: Position) {
         let now = ProcessInfo.processInfo.systemUptime
         refining = refining.filter { now - $0.value.pressUptime < Self.refineWindow }
@@ -376,12 +377,7 @@ final class ManOverboard {
                 continue
             }
             let offset = position.measuredUptime - refinement.pressUptime
-            guard offset <= Self.freshFor else { continue }
-            // Nearer the press in time; or an exact fix over a pin that is only
-            // approximate because its accuracy was poor.
-            let pinInaccurate = updated[index].positionAccuracy.map { $0 > Self.maxPinAccuracy } ?? false
-            let nearer = abs(offset) < abs(refinement.pinOffset)
-            guard nearer || (pinInaccurate && Self.isExactPin(position, offset: offset)) else { continue }
+            guard Self.isRefinement(offset: offset, of: refinement.pinOffset) else { continue }
             var refined = Self.makeMark(
                 from: position, markedAt: updated[index].markedAt, uptime: refinement.pressUptime)
             refined.id = id
@@ -718,14 +714,20 @@ final class ManOverboard {
             // A legacy ID (derived from values) only counts within its own recording.
             let takenBefore = adopted.contains { $0.markID == id && (mark.id != nil || $0.sessionID == sessionID) }
             // A held mark adopted from this recording follows a later snapshot that moved
-            // its pin. Only marks with a real ID: a legacy ID changes with the position.
+            // its pin, if the move is a refinement by this app's rule (an older watch app
+            // moved pins to later fixes). Only marks with a real ID: a legacy ID changes
+            // with the position.
             if mark.id != nil, clearedIDs.contains(id) == false,
                 let record = adopted.first(where: { $0.markID == id && $0.sessionID == sessionID }),
                 sequence > record.sequence,
                 let current = held.first(where: { $0.identity == id }), current.origin == .watch,
                 !Self.samePin(current, mark)
             {
-                update.refresh.append(mark)
+                if mark.markedAt == current.markedAt,
+                    Self.isRefinement(offset: mark.positionOffset, of: current.positionOffset)
+                {
+                    update.refresh.append(mark)
+                }
                 continue
             }
             if heldIDs.contains(id) || takenBefore { continue }
@@ -734,6 +736,13 @@ final class ManOverboard {
             update.adopt.append(mark)
         }
         return update
+    }
+
+    /// Whether a fix measured `offset` from the press may replace a pin measured
+    /// `pinOffset` from it: no later than `freshFor` after the press, and nearer it in
+    /// time. Toward the moment of the press, never to where the boat went later.
+    nonisolated static func isRefinement(offset: TimeInterval, of pinOffset: TimeInterval) -> Bool {
+        offset <= freshFor && abs(offset) < abs(pinOffset)
     }
 
     /// Whether two copies of a mark pin the same fix (origin and recording aside).

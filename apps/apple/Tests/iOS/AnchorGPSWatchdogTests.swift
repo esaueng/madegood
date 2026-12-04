@@ -761,7 +761,8 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var monotonic = 500.0
         var cancelled = false
         let late = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
+            deadline: wall.addingTimeInterval(11), checkedAt: monotonic, monotonicNow: { monotonic },
+            wallClock: { wall },
             cancel: {
                 monotonic += 12
                 cancelled = true
@@ -770,12 +771,14 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(late, .cancelledLate)
 
         let prompt = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
+            deadline: wall.addingTimeInterval(11), checkedAt: monotonic, monotonicNow: { monotonic },
+            wallClock: { wall },
             cancel: {})
         XCTAssertEqual(prompt, .cancelled)
         var touched = false
         let tooClose = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(10), wallNow: wall, checkedAt: monotonic, monotonicNow: { monotonic },
+            deadline: wall.addingTimeInterval(10), checkedAt: monotonic, monotonicNow: { monotonic },
+            wallClock: { wall },
             cancel: { touched = true })
         XCTAssertEqual(tooClose, .notCancelled)
         XCTAssertFalse(touched)
@@ -788,10 +791,27 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         let checkedAt = 500.0
         var touched = false
         let result = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), wallNow: wall, checkedAt: checkedAt,
-            monotonicNow: { checkedAt + 12 }, cancel: { touched = true })
+            deadline: wall.addingTimeInterval(11), checkedAt: checkedAt,
+            monotonicNow: { checkedAt + 12 }, wallClock: { wall }, cancel: { touched = true })
         XCTAssertEqual(result, .notCancelled)
         XCTAssertFalse(touched)
+    }
+
+    /// Review re-check: AlarmKit fires by the wall clock. A forward clock correction of
+    /// 98 s while the app was suspended 3 s in the cancel of an alarm 100 s from due
+    /// puts the cancel past the deadline; the monotonic clock alone misses it.
+    func testAForwardClockCorrectionDuringTheCancelIsReportedLate() {
+        let wall = Date(timeIntervalSince1970: 10_000)
+        var now = wall
+        var monotonic = 500.0
+        let result = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(100), checkedAt: monotonic, monotonicNow: { monotonic },
+            wallClock: { now },
+            cancel: {
+                now = now.addingTimeInterval(98 + 3)
+                monotonic += 3
+            })
+        XCTAssertEqual(result, .cancelledLate)
     }
 
     /// Review finding 3: when the old backup's cancel lands late (it may already have
