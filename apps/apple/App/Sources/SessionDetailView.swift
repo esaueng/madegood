@@ -246,6 +246,8 @@ struct SessionDetailView: View {
                         .foregroundStyle(Color.accentColor)
                         .accessibilityHidden(true)
                 }
+                // The whole tile, not just its text, takes the tap with the plain style.
+                .contentShape(.rect)
             }
             // Plain, so the tile keeps its own colors: a borderless button tinted the
             // caption and value with the accent.

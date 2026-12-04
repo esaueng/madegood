@@ -86,6 +86,14 @@ struct ContentView: View {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()
                 }
             }
+            // `-demoWatchMirrorAfter <seconds>`: the watch session starts later, so a test can
+            // have a session open on Record when it arrives.
+            .task {
+                let delay = UserDefaults.standard.double(forKey: "demoWatchMirrorAfter")
+                guard delay > 0 else { return }
+                try? await Task.sleep(for: .seconds(delay))
+                WatchWorkoutMirror.shared.seedDemoIfRequested()
+            }
         #endif
     }
 
@@ -206,6 +214,11 @@ private struct RecordView: View {
         .id(showsManOverboardInline)
         // The stack starts over with it, so a session open on top never hides the mark.
         .onChange(of: showsManOverboardInline) { path = [] }
+        // Likewise for a countdown, recording or watch session that starts while a session
+        // is open (from Shortcuts or the watch): it takes the tab.
+        .onChange(of: controller.isBusy) { _, busy in
+            if busy { path = [] }
+        }
         // Save opens the new session: its map and stats, as the watch shows a summary.
         .onChange(of: savedSession) { _, folder in
             guard let folder else { return }

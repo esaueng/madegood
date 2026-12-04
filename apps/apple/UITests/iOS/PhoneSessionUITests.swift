@@ -141,6 +141,20 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(sailing.waitForExistence(timeout: 20))
     }
 
+    /// A watch session that starts while a session is open on Record takes the tab: the
+    /// open session doesn't stay on top of it (review of the Save → detail change).
+    func testWatchSessionReplacesAnOpenSession() {
+        let app = launchDemoHistory(extraArguments: ["-demoWatchMirror", "-demoWatchMirrorAfter", "15"])
+        let recent = app.buttons.matching(identifier: "recent.session").firstMatch
+        XCTAssertTrue(recent.waitForExistence(timeout: 15))
+        scrollTo(recent, in: app)
+        recent.tap()
+        XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 10))
+        let watchStatus = element("status.watchWorkout", in: app)
+        XCTAssertTrue(watchStatus.waitForExistence(timeout: 30), "the open session hid the watch session")
+        XCTAssertFalse(element("session.panel", in: app).exists)
+    }
+
     /// At the largest text size, "Not for navigation" sits on the map above the panel instead
     /// of covering the session's date (design review #6), and the date fits in two lines.
     func testLargestTextSessionDetailKeepsHeaderClear() {
