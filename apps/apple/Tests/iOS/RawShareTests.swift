@@ -55,7 +55,7 @@ final class RawShareTests: XCTestCase {
         let names = try FileManager.default.contentsOfDirectory(atPath: prepared.path).sorted()
         XCTAssertEqual(names, ["meta.json", "motion.ndjson.gz"])
         XCTAssertFalse(try allText(in: prepared).contains("uptime"))
-        XCTAssertEqual(try RawSessionReader.readMeta(folder: prepared).version, RawFormat.version)
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: prepared).version, 3)
     }
 
     func testPreparedRecordingsAreCachedPerRevision() async throws {
@@ -130,7 +130,7 @@ final class RawShareTests: XCTestCase {
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: cache.path)) ?? [], [])
         try good.write(to: motion)
         let prepared = try await ZipExport.preparedRecording(folder: folder, root: cache)
-        XCTAssertEqual(try RawSessionReader.readMeta(folder: prepared).version, RawFormat.version)
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: prepared).version, 3)
     }
 
     /// Finding 5: the cache entry names the raw format version it was converted to.
@@ -217,7 +217,7 @@ final class RawShareTests: XCTestCase {
         XCTAssertFalse(RecordingTransfer.mayDeliver(folder: folder, toPhoneReading: phone))
         try RawFormat.encodeMeta(meta()).write(to: metaURL)
         XCTAssertFalse(RecordingTransfer.mayDeliver(folder: folder, toPhoneReading: phone))
-        XCTAssertTrue(RecordingTransfer.mayDeliver(folder: folder, toPhoneReading: [1, 2, 3]))
+        XCTAssertTrue(RecordingTransfer.mayDeliver(folder: folder, toPhoneReading: [1, 2, 3, 4]))
         // The versions the phone reads go.
         var v2 = meta()
         v2.version = 2
@@ -234,7 +234,7 @@ final class RawShareTests: XCTestCase {
                 try RawFormat.V1.encodeMeta(meta(), clock: .init(unix: start, uptime: 1))))
         XCTAssertTrue(RecordingTransfer.acknowledgesMeta(Data(#"{"format":"madegood-raw","version":3}"#.utf8)))
         XCTAssertTrue(RecordingTransfer.acknowledgesMeta(Data(#"{"format":"madegood-raw","version":2}"#.utf8)))
-        XCTAssertFalse(RecordingTransfer.acknowledgesMeta(Data(#"{"format":"madegood-raw","version":4}"#.utf8)))
+        XCTAssertFalse(RecordingTransfer.acknowledgesMeta(Data(#"{"format":"madegood-raw","version":5}"#.utf8)))
         XCTAssertFalse(RecordingTransfer.acknowledgesMeta(Data(#"{"format":"gpx","version":2}"#.utf8)))
         XCTAssertFalse(RecordingTransfer.acknowledgesMeta(Data("garbage".utf8)))
     }
