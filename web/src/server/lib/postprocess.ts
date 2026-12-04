@@ -231,7 +231,11 @@ export const publicIsCurrent = (
 
 export type ProcessDeps = {
   /** Test hooks that force interleavings. */
-  hooks?: { afterDerive?: () => Promise<void> };
+  hooks?: {
+    /** After a delivery found the work not done, before it claims the track. */
+    beforeClaim?: () => Promise<void>;
+    afterDerive?: () => Promise<void>;
+  };
 };
 
 type ProcessEnv = Pick<Env, "DB" | "TRACKS"> & { POSTPROCESS?: Queue<PostprocessMessage> };
@@ -297,49 +301,61 @@ export async function processSession(
     }
   }
 
-  async function processClaimed(): Promise<Outcome> {
-    for (let attempt = 0; ; attempt++) {
-      const [row] = await db
-        .select({
-          processedEtag: sessions.processedEtag,
-          publicZonesVersion: sessions.publicZonesVersion,
-          previewJson: sessions.previewJson,
-        })
-        .from(sessions)
-        .where(current);
-      if (!row) return "skipped_stale";
-      const owner = await loadZones(db, msg.userId);
-      if (!owner) return "skipped_stale";
-      // Done only when processed from this track, public data is at the current zones, and
-      // the previews are this version's, of this track, at these zones.
-      if (
-        row.processedEtag === msg.etag &&
-        publicIsCurrent(row, owner.version) &&
-        previewIsCurrent(parsePreviewRecord(row.previewJson), msg.etag, owner.version)
-      ) {
-        return "skipped_done";
-      }
-      if (attempt >= ZONE_RACE_ATTEMPTS) throw new RetryLater("privacy zones keep changing");
+  /** The owner's zones and whether this track's derived data is complete, or null if stale. */
+  async function readState() {
+    const [row] = await db
+      .select({
+        processedEtag: sessions.processedEtag,
+        publicZonesVersion: sessions.publicZonesVersion,
+        previewJson: sessions.previewJson,
+      })
+      .from(sessions)
+      .where(current);
+    if (!row) return null;
+    const owner = await loadZones(db, msg.userId);
+    if (!owner) return null;
+    // Done only when processed from this track, public data is at the current zones, and
+    // the previews are this version's, of this track, at these zones.
+    const done =
+      row.processedEtag === msg.etag &&
+      publicIsCurrent(row, owner.version) &&
+      previewIsCurrent(parsePreviewRecord(row.previewJson), msg.etag, owner.version);
+    return { owner, done };
+  }
 
-      // Claim the track before reading it, so a duplicate delivery does not repeat the work.
-      if (claim === null) {
-        const now = Date.now();
-        const [claimed] = await db
-          .update(sessions)
-          .set({ postprocessClaimedAt: now })
-          .where(
-            and(
-              current,
-              or(
-                isNull(sessions.postprocessClaimedAt),
-                lte(sessions.postprocessClaimedAt, now - POSTPROCESS_CLAIM_MS),
-              ),
-            ),
-          )
-          .returning({ id: sessions.id });
-        if (!claimed) throw new Claimed("another delivery is processing this track");
-        claim = now;
-      }
+  async function processClaimed(): Promise<Outcome> {
+    // A duplicate that finds the work done exits without claiming anything.
+    const before = await readState();
+    if (!before) return "skipped_stale";
+    if (before.done) return "skipped_done";
+    await deps.hooks?.beforeClaim?.();
+
+    // Claim the track before reading it, so a duplicate delivery does not repeat the work.
+    // The claim time is this delivery's token: only a write or release holding it lands.
+    const now = Date.now();
+    const [claimed] = await db
+      .update(sessions)
+      .set({ postprocessClaimedAt: now })
+      .where(
+        and(
+          current,
+          or(
+            isNull(sessions.postprocessClaimedAt),
+            lte(sessions.postprocessClaimedAt, now - POSTPROCESS_CLAIM_MS),
+          ),
+        ),
+      )
+      .returning({ id: sessions.id });
+    if (!claimed) throw new Claimed("another delivery is processing this track");
+    claim = now;
+
+    for (let attempt = 0; ; attempt++) {
+      // Read again under the claim: another delivery may have finished since the check above.
+      const state = await readState();
+      if (!state) return "skipped_stale";
+      if (state.done) return "skipped_done";
+      const owner = state.owner;
+      if (attempt >= ZONE_RACE_ATTEMPTS) throw new RetryLater("privacy zones keep changing");
 
       const object = await env.TRACKS.get(key);
       // Replaced or deleted since; the newer upload has its own message.
@@ -391,11 +407,26 @@ export async function processSession(
           publicZonesVersion: owner.version,
           postprocessClaimedAt: null,
         })
-        .where(and(current, zonesStillAt(msg.userId, owner.version)))
+        .where(
+          and(
+            current,
+            zonesStillAt(msg.userId, owner.version),
+            eq(sessions.postprocessClaimedAt, claim),
+          ),
+        )
         .returning({ id: sessions.id });
       if (written) {
         released = true;
         return status === "done" ? "processed" : status;
+      }
+      // This claim expired and another delivery took it over: leave the work to that one.
+      const [held] = await db
+        .select({ claimedAt: sessions.postprocessClaimedAt })
+        .from(sessions)
+        .where(current);
+      if (held && held.claimedAt !== claim) {
+        released = true;
+        throw new Claimed("the claim expired and another delivery took over");
       }
       // Either the track changed (the next read returns stale) or the zones did: go again.
     }
@@ -497,7 +528,24 @@ export async function queuePreviewBackfill(
     );
   if (messages.length === 0) return 0;
   if (env.POSTPROCESS) {
-    await env.POSTPROCESS.sendBatch(messages.map((body) => ({ body })));
+    try {
+      await env.POSTPROCESS.sendBatch(messages.map((body) => ({ body })));
+    } catch (error) {
+      // Not queued: clear this request's marks, so the next list request tries again.
+      const ids = messages.map((m) => m.sessionId);
+      for (let i = 0; i < ids.length; i += BACKFILL_CHUNK) {
+        await db
+          .update(sessions)
+          .set({ previewRequestedAt: null })
+          .where(
+            and(
+              inArray(sessions.id, ids.slice(i, i + BACKFILL_CHUNK)),
+              eq(sessions.previewRequestedAt, now),
+            ),
+          );
+      }
+      throw error;
+    }
   } else {
     await processInline(env, messages);
   }
@@ -612,14 +660,43 @@ export async function processInline(env: ProcessEnv, messages: PostprocessMessag
   for (const message of messages) {
     try {
       if (message.kind === "user") {
-        const page = await staleSessions(db, message.userId, undefined, INLINE_USER_LIMIT);
-        for (const row of page) await processSession(env, sessionMessage(message.userId, row));
+        await processUserInline(env, message.userId);
       } else {
         await processSession(env, message);
       }
     } catch (error) {
       // A concurrent delivery holds the claim and does the work.
       if (!(error instanceof Claimed)) logFailure("postprocess_inline_failed", error);
+    }
+  }
+
+  /**
+   * A zone change without a queue: every session processed on its own, so one that another
+   * delivery holds (or that fails) never stops the rest. If any is left behind, the zone
+   * change is marked not queued again (users.zones_queued_version), so the scheduled sweep
+   * or the next upload tries the user again; sessions done by then are skipped.
+   */
+  async function processUserInline(env: ProcessEnv, userId: string) {
+    const [user] = await db
+      .select({ version: users.zonesVersion })
+      .from(users)
+      .where(and(eq(users.id, userId), isNull(users.deletedAt)));
+    if (!user) return;
+    const page = await staleSessions(db, userId, undefined, INLINE_USER_LIMIT);
+    let left = 0;
+    for (const row of page) {
+      try {
+        await processSession(env, sessionMessage(userId, row));
+      } catch (error) {
+        left += 1;
+        if (!(error instanceof Claimed)) logFailure("postprocess_inline_failed", error);
+      }
+    }
+    if (left > 0) {
+      await db
+        .update(users)
+        .set({ zonesQueuedVersion: sql`min(${users.zonesQueuedVersion}, ${user.version - 1})` })
+        .where(eq(users.id, userId));
     }
   }
 }
@@ -640,12 +717,21 @@ export async function ensureUserRequeued(
     .from(users)
     .where(and(eq(users.id, userId), isNull(users.deletedAt)));
   if (!user || user.queued >= user.version) return false;
-  await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
   // Only forward: a later zone change keeps the marker behind its own version.
-  await db
-    .update(users)
-    .set({ zonesQueuedVersion: user.version })
-    .where(and(eq(users.id, userId), lt(users.zonesQueuedVersion, user.version)));
+  const mark = () =>
+    db
+      .update(users)
+      .set({ zonesQueuedVersion: user.version })
+      .where(and(eq(users.id, userId), lt(users.zonesQueuedVersion, user.version)));
+  if (env.POSTPROCESS) {
+    await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
+    await mark();
+  } else {
+    // Inline, mark first: processing that leaves a session behind lowers the marker again
+    // (processInline), and must not be overwritten by this mark landing after it.
+    await mark();
+    await enqueuePostprocess(env, ctx, [{ v: 1, kind: "user", userId }]);
+  }
   return true;
 }
 

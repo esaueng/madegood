@@ -1006,6 +1006,129 @@ describe("route previews", { timeout: 30_000 }, () => {
     expect(await processSession(env, await messageFor(id))).toBe("processed");
   });
 
+  it("re-reads under the claim, so a delivery that checked before another finished stops", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const message = await messageFor(id);
+    const { gets, tracks } = countingTracks();
+    // B finds the work not done; A then processes and releases before B claims.
+    const outcome = await processSession({ ...env, TRACKS: tracks }, message, {
+      hooks: {
+        beforeClaim: async () => {
+          expect(await processSession({ ...env, TRACKS: tracks }, message)).toBe("processed");
+        },
+      },
+    });
+    expect(outcome).toBe("skipped_done");
+    expect(gets.count).toBe(1);
+    expect((await row(id)).postprocessClaimedAt).toBeNull();
+  });
+
+  it("never lets a delivery whose claim expired write over or release its successor's", async () => {
+    const owner = await signIn();
+    const id = await behindSession(owner);
+    const message = await messageFor(id);
+    // A successor claims only once this delivery's claim has expired, so later than it.
+    const successor = Date.now() + POSTPROCESS_CLAIM_MS + 1000;
+    const db = drizzle(env.DB);
+    // A stalls past its claim; B takes the session over before A writes.
+    const stalled = processSession(env, message, {
+      hooks: {
+        afterDerive: async () => {
+          await db
+            .update(sessions)
+            .set({ postprocessClaimedAt: successor })
+            .where(eq(sessions.id, id));
+        },
+      },
+    });
+    await expect(stalled).rejects.toBeInstanceOf(Claimed);
+    const r = await row(id);
+    expect(r.postprocessClaimedAt).toBe(successor);
+    expect(parsePreviewRecord(r.previewJson)).toBeNull();
+  });
+
+  it("clears its cooldown marks when the queue rejects the batch", async () => {
+    const owner = await signIn();
+    const [id, other] = [await behindSession(owner), await behindSession(owner)];
+    const now = Date.now();
+    const db = drizzle(env.DB);
+    const failing = {
+      ...env,
+      POSTPROCESS: {
+        sendBatch: vi.fn(async () => {
+          // Another request marks `other` meanwhile (as after a cooldown); its mark stays.
+          await db
+            .update(sessions)
+            .set({ previewRequestedAt: now + 5 })
+            .where(eq(sessions.id, other));
+          throw new Error("queue unavailable");
+        }),
+        send: vi.fn(),
+      } as unknown as Queue,
+    };
+    await expect(queuePreviewBackfill(failing, await readable([id, other]), now)).rejects.toThrow(
+      "queue unavailable",
+    );
+    expect((await row(id)).previewRequestedAt).toBeNull();
+    expect((await row(other)).previewRequestedAt).toBe(now + 5);
+    const sendBatch = vi.fn(async () => {});
+    const queued = { ...env, POSTPROCESS: { sendBatch, send: vi.fn() } as unknown as Queue };
+    expect(await queuePreviewBackfill(queued, await readable([id]), now + 10)).toBe(1);
+  });
+
+  it("refreshes a user's other sessions inline when one is claimed, and leaves it to the sweep", async () => {
+    const owner = await signIn();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const id = crypto.randomUUID();
+      await upload(owner, id, track(id, route(10)));
+      await waitUntilProcessed(owner.accessToken, id, hasPreview);
+      ids.push(id);
+    }
+    // The zone refresh goes in ID order; a preview backfill holds the first session.
+    const [busy, ...rest] = [...ids].sort();
+    const db = drizzle(env.DB);
+    const [user] = await db
+      .select({ version: users.zonesVersion })
+      .from(users)
+      .where(eq(users.id, owner.user.id));
+    const version = (user?.version ?? 0) + 1;
+    // A zone change, marked as queued, as PATCHing zones without a queue leaves it.
+    await db
+      .update(users)
+      .set({ zonesVersion: version, zonesQueuedVersion: version })
+      .where(eq(users.id, owner.user.id));
+    await db
+      .update(sessions)
+      .set({ postprocessClaimedAt: Date.now() })
+      .where(eq(sessions.id, busy as string));
+    const noQueue = { DB: env.DB, TRACKS: env.TRACKS };
+    await processInline(noQueue, [{ v: 1, kind: "user", userId: owner.user.id }]);
+    for (const id of rest) expect((await row(id)).publicZonesVersion).toBe(version);
+    expect((await row(busy as string)).publicZonesVersion).not.toBe(version);
+    const marker = async () =>
+      (
+        await db
+          .select({ queued: users.zonesQueuedVersion })
+          .from(users)
+          .where(eq(users.id, owner.user.id))
+      )[0]?.queued;
+    // Not marked done, so the sweep tries again.
+    expect(await marker()).toBe(version - 1);
+
+    // The backfill delivery went away; its claim expires and the sweep finishes the work.
+    await db
+      .update(sessions)
+      .set({ postprocessClaimedAt: Date.now() - POSTPROCESS_CLAIM_MS - 1 })
+      .where(eq(sessions.id, busy as string));
+    const ctx = createExecutionContext();
+    expect(await sweepPendingZoneChanges(noQueue, ctx)).toBeGreaterThanOrEqual(1);
+    await waitOnExecutionContext(ctx);
+    expect((await row(busy as string)).publicZonesVersion).toBe(version);
+    expect(await marker()).toBe(version);
+  });
+
   it("marks tracks without a usable route as done, with no preview to backfill", async () => {
     const owner = await signIn();
     const id = crypto.randomUUID();

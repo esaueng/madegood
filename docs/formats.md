@@ -425,9 +425,13 @@ Worker after a rollback, say) can make a stale one current again. A session is a
 `preview` until its track is processed, when the track has no line to draw, and while its
 record is behind. Listing such a session queues it for processing again, at most once
 every 10 minutes per session (`preview_requested_at`, set by a conditional update), so
-previews fill in without a separate migration. A delivery claims the session
-(`postprocess_claimed_at`, for up to a minute) before reading its track, so duplicate
-deliveries retry instead of repeating the work.
+previews fill in without a separate migration; if the queue rejects the batch, the marks
+are cleared so the next list tries again. A delivery claims the session
+(`postprocess_claimed_at`, for up to a minute) and checks again under the claim before
+reading its track, so duplicate deliveries retry instead of repeating the work; only the
+current holder of the claim may write or release it. Without a queue, a zone refresh that
+finds a session claimed processes the others and leaves the zone change marked unqueued, so
+the scheduled sweep finishes it.
 
 Changing the encoding, the binning or the meaning of a field bumps `v` and
 `ROUTE_PREVIEW_VERSION`; listing then recomputes stored previews at the new version.
