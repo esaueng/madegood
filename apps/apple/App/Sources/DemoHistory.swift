@@ -10,7 +10,8 @@ enum DemoHistory {
     static func seedIfRequested() {
         #if DEBUG
             let arguments = ProcessInfo.processInfo.arguments
-            let now = Date().timeIntervalSince1970
+            // Dates count from DemoClock's pinned day, so screenshots never show the run date.
+            let now = DemoClock.now.timeIntervalSince1970
             let day = 86_400.0
             if arguments.contains("-demoMoments") {
                 seedMoments(start: now - day)
@@ -20,7 +21,7 @@ enum DemoHistory {
             // screenshots show a plausible time of day rather than whenever the test ran.
             func morning(daysAgo days: Int) -> Double {
                 let calendar = Calendar.current
-                let date = calendar.date(byAdding: .day, value: -days, to: Date())!
+                let date = calendar.date(byAdding: .day, value: -days, to: DemoClock.now)!
                 return calendar.date(bySettingHour: 10, minute: 30, second: 0, of: date)!.timeIntervalSince1970
             }
             seed(

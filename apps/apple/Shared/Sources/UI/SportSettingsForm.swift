@@ -221,11 +221,11 @@ enum ShortNumber {
 
 /// "4.20 nm · Tue": the last session of a sport, for its start card.
 enum LastSessionText {
-    static func text(distance: Double, date: Date, unit: DistanceUnit, now: Date = Date()) -> String {
+    static func text(distance: Double, date: Date, unit: DistanceUnit, now: Date = DemoClock.now) -> String {
         "\(unit.display(distance).text) · \(day(date, now: now))"
     }
 
-    static func day(_ date: Date, now: Date = Date()) -> String {
+    static func day(_ date: Date, now: Date = DemoClock.now) -> String {
         let calendar = Calendar.current
         if calendar.isDate(date, inSameDayAs: now) { return "Today" }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
