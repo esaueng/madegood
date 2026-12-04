@@ -116,9 +116,20 @@ public struct AnchorGPSLoss: Sendable {
             generation: generation, deadline: now + Self.timeout, preservesExistingAlarm: false)
     }
 
+    /// Makes the backup due now, after an automatic cancel may have silenced it as it
+    /// started ringing (`AnchorGPSWatchdog`): the next alarm sounds about a second later
+    /// and Stop snoozes it as usual. Does nothing while disarmed.
+    public mutating func alertNow(at now: Double) {
+        guard request != nil else { return }
+        armedAt = now
+        lastRenewal = nil
+        request = Request(generation: generation, deadline: now, preservesExistingAlarm: false)
+    }
+
     /// The first usable fix near the circle resets the deadline. Allow one
-    /// renewal interval of slack so coalesced fixes get the full timeout. Clearly
-    /// outside fixes leave the fallback due while drift is being confirmed.
+    /// renewal interval of slack so coalesced fixes get the full timeout. Only fixes
+    /// that place the boat within the radius renew it: clearly outside fixes, and fixes
+    /// beyond the radius whose accuracy crosses it, leave the fallback due.
     public mutating func recordFix(at time: Double, assessment: AnchorAlarm.FixAssessment) {
         guard assessment == .withinOrUncertain, let armedAt, time >= armedAt,
             lastRenewal.map({ time - $0 >= Self.renewalInterval }) ?? true

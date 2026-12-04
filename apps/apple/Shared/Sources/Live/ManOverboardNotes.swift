@@ -4,18 +4,22 @@ import Foundation
 /// position, shared by the watch and phone screens.
 enum ManOverboardNotes {
     /// Why the marked position may not be where MOB was pressed, or nil when it is a
-    /// fresh fix from the moment of the press.
+    /// fresh fix from the moment of the press. An approximate pin always says so.
     static func markQuality(_ mark: ManOverboard.Mark) -> String? {
-        if mark.isApproximate == true {
-            return "Approximate mark — \(Formatting.duration(mark.positionAge)) old"
-        }
         // Both times come from the device that marked, so they compare on one clock.
-        let after = mark.positionAt.timeIntervalSince(mark.markedAt)
+        let after = mark.positionOffset
+        if mark.isApproximatePin {
+            if after > 1 {
+                return "Approximate mark — position from \(Formatting.duration(after)) after MOB was pressed"
+            }
+            let before = max(mark.positionAge, -after)
+            if before > ManOverboard.freshFor || mark.isApproximate == true {
+                return "Approximate mark — position from \(Formatting.duration(before)) before MOB was pressed"
+            }
+            return "Approximate mark — GPS accuracy was poor"
+        }
         if after > 1 {
             return "Position from \(Formatting.duration(after)) after MOB was pressed"
-        }
-        if mark.isFromStalePosition {
-            return "Marked from a position \(Formatting.duration(mark.positionAge)) old"
         }
         return nil
     }

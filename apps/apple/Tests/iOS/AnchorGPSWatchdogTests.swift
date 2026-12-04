@@ -754,6 +754,153 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(Set(system.pending.keys), [original])
     }
 
+    /// Review finding 3: AlarmKit has no atomic check-and-cancel. A cancel checked 11 s
+    /// before the alarm was due, then delayed 12 s by iOS, measures as late.
+    func testACancelThatLandsAfterTheDeadlineIsReportedLate() throws {
+        let wall = Date(timeIntervalSince1970: 10_000)
+        var monotonic = 500.0
+        var cancelled = false
+        let late = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(11), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall },
+            cancel: {
+                monotonic += 12
+                cancelled = true
+            })
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(late, .cancelledLate)
+
+        let prompt = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(11), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: {})
+        XCTAssertEqual(prompt, .cancelled)
+        var touched = false
+        let tooClose = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(10), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: { touched = true })
+        XCTAssertEqual(tooClose, .notCancelled)
+        XCTAssertFalse(touched)
+    }
+
+    /// Review re-check: a 12 s suspension while AlarmKit's state was read, with the
+    /// alarm 11 s from due, leaves the alarm alone, whether the wall clock ran on or was
+    /// corrected back by the same 12 s (re-check 3) so only the monotonic clock shows it.
+    func testASuspensionBeforeTheGuardIsMeasured() {
+        let checked = Date(timeIntervalSince1970: 10_000)
+        for wallAtGuard in [checked.addingTimeInterval(12), checked] {
+            var touched = false
+            let result = guardedAnchorCancel(
+                deadline: checked.addingTimeInterval(11), checkedAt: (500, checked), monotonicNow: { 512 },
+                wallClock: { wallAtGuard }, cancel: { touched = true })
+            XCTAssertEqual(result, .notCancelled, "wall clock at the guard: \(wallAtGuard)")
+            XCTAssertFalse(touched)
+        }
+    }
+
+    /// Review re-check 2: time spent reading AlarmKit's state counts once. An alarm 25 s
+    /// out with an 8 s state read still has 17 s, so the obsolete alarm is cancelled; one
+    /// 30 s out with an 8 s read and a 13 s cancel finishes 9 s early, so it is not late.
+    func testTimeBeforeTheGuardIsNotCountedTwice() {
+        let checked = Date(timeIntervalSince1970: 10_000)
+        var wall = checked.addingTimeInterval(8)
+        var monotonic = 508.0
+        let cancelled = guardedAnchorCancel(
+            deadline: checked.addingTimeInterval(25), checkedAt: (500, checked), monotonicNow: { monotonic },
+            wallClock: { wall }, cancel: {})
+        XCTAssertEqual(cancelled, .cancelled)
+
+        let slow = guardedAnchorCancel(
+            deadline: checked.addingTimeInterval(30), checkedAt: (500, checked), monotonicNow: { monotonic },
+            wallClock: { wall },
+            cancel: {
+                wall = wall.addingTimeInterval(13)
+                monotonic += 13
+            })
+        XCTAssertEqual(slow, .cancelled)
+    }
+
+    /// Review re-check: AlarmKit fires by the wall clock. A forward clock correction of
+    /// 98 s while the app was suspended 3 s in the cancel of an alarm 100 s from due
+    /// puts the cancel past the deadline; the monotonic clock alone misses it.
+    func testAForwardClockCorrectionDuringTheCancelIsReportedLate() {
+        let wall = Date(timeIntervalSince1970: 10_000)
+        var now = wall
+        var monotonic = 500.0
+        let result = guardedAnchorCancel(
+            deadline: wall.addingTimeInterval(100), checkedAt: (monotonic, wall), monotonicNow: { monotonic },
+            wallClock: { now },
+            cancel: {
+                now = now.addingTimeInterval(98 + 3)
+                monotonic += 3
+            })
+        XCTAssertEqual(result, .cancelledLate)
+    }
+
+    /// Review re-check 4: the wall clock corrected forward 89 s during the state read
+    /// (the alarm 11 s from due at the guard), the app suspended 12 s in the cancel while
+    /// the alarm started ringing, then the wall clock corrected back 11 s. Measured from
+    /// the guard's own reading, the cancel landed 2 s after the alarm was due.
+    func testOpposingClockCorrectionsAroundTheCancelAreReportedLate() {
+        var wall = Date(timeIntervalSince1970: 10_089)
+        var monotonic = 501.0
+        let result = guardedAnchorCancel(
+            deadline: Date(timeIntervalSince1970: 10_100), checkedAt: (500, Date(timeIntervalSince1970: 10_000)),
+            monotonicNow: { monotonic }, wallClock: { wall },
+            cancel: {
+                monotonic = 514
+                wall = Date(timeIntervalSince1970: 10_090)
+            })
+        XCTAssertEqual(result, .cancelledLate)
+    }
+
+    /// Review finding 3: when the old backup's cancel lands late (it may already have
+    /// been ringing), the watchdog sounds the backup again at once instead of leaving it
+    /// silenced; Stop then snoozes it as usual.
+    func testALateCancelDuringRenewalSoundsTheBackupAgain() async throws {
+        let system = FakeAlarms()
+        let watchdog = system.makeWatchdog()
+        let initial = expectation(description: "initial watchdog installed")
+        system.onSchedule = { _ in initial.fulfill() }
+        watchdog.start()
+        await waitFor(initial)
+        let original = try XCTUnwrap(system.pending.keys.first)
+        let originalDeadline = try XCTUnwrap(system.pending[original])
+        system.cancelLate = [original]
+
+        system.advance(by: 20)
+        let realert = expectation(description: "backup sounded again after the late cancel")
+        realert.assertForOverFulfill = false
+        system.onSchedule = { attempt in
+            if attempt == 3 { realert.fulfill() }
+        }
+        watchdog.renew(fixAge: 0, assessment: .withinOrUncertain)
+        await waitFor(realert)
+
+        XCTAssertTrue(system.cancelAttempts.contains(original))
+        // The freed slot may carry the new alarm; the original deadline is gone.
+        XCTAssertFalse(system.pending.values.contains(originalDeadline))
+        let last = try XCTUnwrap(system.attempts.last)
+        XCTAssertEqual(last.deadline.timeIntervalSince(system.wallTime), 1, accuracy: 0.5)
+    }
+
+    func testALateCancelAfterDisarmDoesNotSoundAgain() async throws {
+        let system = FakeAlarms()
+        let watchdog = system.makeWatchdog()
+        let initial = expectation(description: "initial watchdog installed")
+        system.onSchedule = { _ in initial.fulfill() }
+        watchdog.start()
+        await waitFor(initial)
+        let original = try XCTUnwrap(system.pending.keys.first)
+        system.cancelLate = [original]
+        system.onSchedule = nil
+
+        system.advance(by: 20)
+        watchdog.stop()
+        XCTAssertTrue(system.pending.isEmpty)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(system.attempts.count, 1)
+    }
+
     func testDriftSnoozeReprojectsAfterRollbackAndOverlappingFix() async throws {
         let system = FakeAlarms()
         let suite = "AnchorDriftAlarmTests.\(UUID())"
@@ -807,6 +954,45 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertTrue(system.pending.isEmpty)
     }
 
+    /// Review finding 3, drift side: a confidently inside fix cancels the snoozed drift
+    /// re-alert; if that cancel lands late, the drift alarm sounds again rather than
+    /// being silenced as it started ringing.
+    func testALateDriftCancelSoundsTheDriftAlarmAgain() async throws {
+        let system = FakeAlarms()
+        let suite = "AnchorDriftAlarmTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saved = Data("""
+            {"point":{"latitude":0,"longitude":0},"radius":10,
+             "confirmedOutside":true,"alertPending":true}
+            """.utf8)
+        defaults.set(saved, forKey: "anchorWatch.configuration")
+        system.sounding = [AnchorWatch.soundID]
+        let gpsWatchdog = FakeAlarms().makeWatchdog()
+        let watch = AnchorWatch(
+            system: system.driver, clock: { .init(uptime: system.uptime, wallTime: system.wallTime) },
+            defaults: defaults, gpsWatchdog: gpsWatchdog)
+
+        let snoozed = expectation(description: "user Stop installed a drift snooze")
+        system.onSchedule = { _ in snoozed.fulfill() }
+        watch.stopDriftAlarm()
+        await waitFor(snoozed)
+        let snooze = try XCTUnwrap(system.pending.keys.first)
+        let snoozeDeadline = try XCTUnwrap(system.pending[snooze])
+        system.cancelLate = [snooze]
+
+        system.advance(by: 20)
+        let again = expectation(description: "drift alarm sounded again")
+        system.onSchedule = { _ in again.fulfill() }
+        watch.ingest(point: try XCTUnwrap(AnchorAlarm.Point(latitude: 0, longitude: 0)), accuracy: 5, measuredAt: .now)
+        XCTAssertEqual(watch.watch?.isDrifting, false)
+        await waitFor(again)
+        XCTAssertTrue(system.cancelAttempts.contains(snooze))
+        XCTAssertFalse(system.pending.values.contains(snoozeDeadline))
+        let last = try XCTUnwrap(system.attempts.last)
+        XCTAssertEqual(last.deadline.timeIntervalSince(system.wallTime), 2, accuracy: 0.5)
+    }
+
     private func captureInterruptedInstall(
         in original: FakeAlarms, defaults: UserDefaults, install: () -> Void
     ) async throws -> FakeAlarms {
@@ -853,6 +1039,8 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var snapshotFailures = 0
         var stoppedByApp: Set<UUID> = []
         var cancelAttempts: Set<UUID> = []
+        /// Cancels of these alarms report that iOS ran them too late (`cancelledLate`).
+        var cancelLate: Set<UUID> = []
         var onSnapshot: (() -> Void)?
         var onSchedule: ((Int) -> Void)?
         var onRemove: ((UUID) -> Void)?
@@ -912,7 +1100,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
                 },
                 cancelPending: { id in
                     self.cancelAttempts.insert(id)
-                    guard self.pending[id] != nil else { return false }
+                    guard self.pending[id] != nil else { return .notCancelled }
                     if self.removeFailures > 0 {
                         self.removeFailures -= 1
                         self.failedRemovals += 1
@@ -921,7 +1109,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
                     }
                     self.pending.removeValue(forKey: id)
                     self.onRemove?(id)
-                    return true
+                    return self.cancelLate.contains(id) ? .cancelledLate : .cancelled
                 },
                 stopSounding: { id in
                     guard self.sounding.remove(id) != nil else { return false }

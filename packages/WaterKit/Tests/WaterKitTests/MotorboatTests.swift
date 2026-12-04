@@ -91,6 +91,110 @@ private func run(_ sport: Sport, _ samples: [Sample], autoPause: Bool? = nil) ->
         #expect(FuelModel(burnRate: 10, idleBurnRate: -1).estimate(m) == nil)
         // Engine time can never exceed moving time in the estimate.
         #expect(model.estimate(underWayTime: 100, movingTime: 50)?.idleTime == 0)
+        // Idle time is floored at 0 (docs/metrics.md "Fuel"), so it never subtracts fuel.
+        #expect(abs((model.estimate(underWayTime: 100, movingTime: 50)?.litres ?? 0) - 1) < 1e-9)
+        // So is time without speed when engine time already fills the moving time.
+        #expect(model.estimate(underWayTime: 100, movingTime: 50, noSpeedTime: 10)?.noSpeedTime == 0)
+        #expect(abs((model.estimate(underWayTime: 100, movingTime: 50, noSpeedTime: 10)?.litres ?? 0) - 1) < 1e-9)
+    }
+
+    /// Review regression: a run whose fixes carry positions but no Doppler speed logged
+    /// 10 minutes of moving time and no fuel at all (0 L/h idle), because both ends
+    /// without speed counted as idle.
+    @Test func missingDopplerIsNotChargedAsIdle() throws {
+        let fixes = motorFixes(0...600) { _ in 10 }.map { fix in
+            var fix = fix
+            fix.speed = nil
+            return fix
+        }
+        let m = run(.motorboating, fixes.map(Sample.gps))
+        #expect(m.movingTime == 600)
+        #expect(m.underWayTime == 0)
+        #expect(m.noSpeedTime == 600)
+        let estimate = try #require(FuelModel(burnRate: 24).estimate(m))
+        #expect(estimate.noSpeedTime == 600)
+        #expect(estimate.idleTime == 0)
+        #expect(abs(estimate.litres - 4) < 1e-9)  // 10 min at 24 L/h
+
+        // One end with a speed still classifies the interval, so only the gap is unknown.
+        var partial = Self.trip
+        for index in 50..<60 { partial[index].speed = nil }
+        let mixed = run(.motorboating, partial.map(Sample.gps))
+        #expect(mixed.noSpeedTime == 9)
+        #expect(mixed.underWayTime == 140 - 9)
+        #expect(mixed.underWayTime + mixed.noSpeedTime <= mixed.movingTime)
+    }
+
+    /// A reading less accurate than the trusted-speed limit is unknown for speeds
+    /// (docs/metrics.md "GPS cleaning"), so it cannot make an interval idle either: it is
+    /// time without speed, as a missing reading is, and fuel charges it at the higher rate.
+    @Test func untrustedDopplerIsTimeWithoutSpeed() throws {
+        var untrusted = Self.trip
+        for index in 50..<60 {
+            untrusted[index].speed = 0.3  // a poor reading claiming the boat was idling
+            untrusted[index].speedAccuracy = 10
+        }
+        let m = run(.motorboating, untrusted.map(Sample.gps))
+        #expect(m.movingTime == 199)
+        #expect(m.noSpeedTime == 9)
+        #expect(m.underWayTime == 140 - 9)
+        let estimate = try #require(FuelModel(burnRate: 36).estimate(m))
+        #expect(estimate.noSpeedTime == 9)
+        #expect(abs(estimate.litres - 1.4) < 1e-9)  // 140 s at 36 L/h, none charged as idle
+    }
+
+    /// Time without speed and GPS gaps: a bridged gap has trusted under-way speeds at both
+    /// ends, so it is engine time; a gap that is not bridged, including one whose ends have
+    /// only untrusted readings, is not moving time and adds no time without speed or fuel.
+    @Test func gapsAreNeverTimeWithoutSpeed() throws {
+        let bridged = run(.motorboating, Self.trip.filter { $0.t < 50 || $0.t >= 90 }.map(Sample.gps))
+        #expect(bridged.underWayTime == 140)
+        #expect(bridged.noSpeedTime == 0)
+
+        var untrustedEnds = Self.trip.filter { $0.t < 50 || $0.t >= 90 }
+        for index in untrustedEnds.indices where untrustedEnds[index].t == 49 || untrustedEnds[index].t == 90 {
+            untrustedEnds[index].speedAccuracy = 10
+        }
+        let unknown = run(.motorboating, untrustedEnds.map(Sample.gps))
+        #expect(unknown.movingTime == 199 - 41)
+        #expect(unknown.noSpeedTime == 0)
+        #expect(unknown.underWayTime == 140 - 41)
+        let estimate = try #require(FuelModel(burnRate: 36).estimate(unknown))
+        #expect(abs(estimate.litres - 36 * (140 - 41) / 3600) < 1e-9)
+    }
+
+    @Test func unknownSpeedTimeIsChargedAtTheHigherRateAndBoundedByMovingTime() throws {
+        let model = FuelModel(burnRate: 24, idleBurnRate: 2)
+        let estimate = try #require(model.estimate(underWayTime: 1800, movingTime: 3600, noSpeedTime: 600))
+        #expect(estimate.engineTime == 1800)
+        #expect(estimate.noSpeedTime == 600)
+        #expect(estimate.idleTime == 1200)
+        #expect(abs(estimate.litres - (12 + 4 + 2 * 1200 / 3600)) < 1e-9)
+        // With idle burning more than under way (valid settings), unknown time is charged
+        // at the idle rate: the higher one, as docs/metrics.md "Motorboating" says.
+        let idleHigher = try #require(
+            FuelModel(burnRate: 6, idleBurnRate: 12).estimate(underWayTime: 0, movingTime: 600, noSpeedTime: 600))
+        #expect(abs(idleHigher.litres - 2) < 1e-9)
+        // Unknown time never pushes the estimate past moving time.
+        #expect(model.estimate(underWayTime: 50, movingTime: 60, noSpeedTime: 30)?.noSpeedTime == 10)
+        #expect(model.estimate(underWayTime: 0, movingTime: 60, noSpeedTime: .nan) == nil)
+    }
+
+    @Test func noSpeedTimeFollowsAutoPauseRollbackAndManualPause() {
+        // Speedless fixes while moving, then a stop long enough to auto-pause.
+        let fixes = motorFixes(0...99) { t in t < 40 ? 3 : 0 }.map { fix in
+            var fix = fix
+            if fix.t >= 10 && fix.t < 20 { fix.speed = nil }
+            return fix
+        }
+        let m = run(.motorboating, fixes.map(Sample.gps), autoPause: true)
+        #expect(m.noSpeedTime == 9)
+        #expect(m.underWayTime + m.noSpeedTime <= m.movingTime)
+
+        var paused = fixes.map(Sample.gps)
+        paused.append(.event(SessionEvent(t: 5.5, type: .pause)))
+        paused.append(.event(SessionEvent(t: 25.5, type: .resume)))
+        #expect(run(.motorboating, paused, autoPause: false).noSpeedTime == 0)
     }
 
     @Test func nauticalLogAddsTripsInOrder() {

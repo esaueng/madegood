@@ -16,10 +16,16 @@ import WaterKit
 final class ManOverboard {
     static let shared = ManOverboard(defaults: .standard)
 
-    /// A position is current for this long, s. Older ones are shown as stale.
+    /// A position is current for this long, s. Older ones are shown as stale. A fix
+    /// measured this close to a press (either side) marks the moment of the press.
     nonisolated static let freshFor: TimeInterval = 10
-    /// Course is used for the arrow only at or above this speed, m/s.
+    /// A pin from a fix less accurate than this, m, is shown as approximate (the limit
+    /// this object's own updates accept).
+    nonisolated static let maxPinAccuracy: Double = 25
+    /// Course is used for the arrow only at or above this speed, m/s, and only when its
+    /// reported accuracy is this good or better, degrees.
     nonisolated static let minSpeedForCourse = 0.5
+    nonisolated static let maxCourseAccuracy = 30.0
     /// How many cleared and adopted mark records the phone remembers.
     nonisolated static let memoryLimit = 50
     /// The most marks kept at once. A mark beyond it is refused, never evicting another.
@@ -27,11 +33,13 @@ final class ManOverboard {
     /// A press still waiting for a fix after this long marks the last known position, s.
     nonisolated static let fallbackAfter: TimeInterval = 15
     /// The last known position is used for that only when this recent, s, and this
-    /// accurate, m.
+    /// accurate, m. A press marks at once only from a position this recent and accurate.
     nonisolated static let fallbackMaxAge: TimeInterval = 120
     nonisolated static let fallbackMaxAccuracy: Double = 50
-    /// A fresh fix this soon after the press replaces an approximate mark's position, s.
-    nonisolated static let refineWindow: TimeInterval = 120
+    /// How long after a press an approximate pin keeps listening for a fix measured
+    /// nearer the press (one delivered late), s. Only fixes measured no later than
+    /// `freshFor` after the press can move it: never to where the boat went afterwards.
+    nonisolated static let refineWindow: TimeInterval = 30
     /// Marks pressed this close together count as simultaneous when choosing the target;
     /// this device's own mark wins then, s.
     nonisolated static let targetTieWindow: TimeInterval = 5
@@ -61,10 +69,14 @@ final class ManOverboard {
         /// Marked from a cached last known position after no fix arrived: shown as
         /// approximate, and never the target over a mark from a real fix.
         var isApproximate: Bool?
+        /// The marked fix's horizontal accuracy, m, when known. Nil in marks from builds
+        /// before it was kept.
+        var positionAccuracy: Double?
 
         init(
             id: UUID? = UUID(), latitude: Double, longitude: Double, markedAt: Date, positionAt: Date,
-            positionAge: TimeInterval, origin: Origin? = nil, recordingID: UUID? = nil, isApproximate: Bool? = nil
+            positionAge: TimeInterval, origin: Origin? = nil, recordingID: UUID? = nil, isApproximate: Bool? = nil,
+            positionAccuracy: Double? = nil
         ) {
             self.id = id
             self.latitude = latitude
@@ -75,6 +87,7 @@ final class ManOverboard {
             self.origin = origin
             self.recordingID = recordingID
             self.isApproximate = isApproximate
+            self.positionAccuracy = positionAccuracy
         }
 
         /// `id`, or for a mark without one, an ID derived from its exact stored values
@@ -103,6 +116,17 @@ final class ManOverboard {
 
         /// Whether the marked position was older than a fresh one when MOB was pressed.
         var isFromStalePosition: Bool { positionAge > ManOverboard.freshFor }
+
+        /// How far from the press the marked fix was measured, s: negative before it.
+        var positionOffset: TimeInterval { positionAt.timeIntervalSince(markedAt) }
+
+        /// The pin is not a good fix from the moment of the press: from a cached position,
+        /// measured more than `freshFor` before or after the press, or too inaccurate.
+        /// The screens say so.
+        var isApproximatePin: Bool {
+            isApproximate == true || isFromStalePosition || positionOffset > ManOverboard.freshFor
+                || (positionAccuracy.map { $0 > ManOverboard.maxPinAccuracy } ?? false)
+        }
     }
 
     struct Position: Equatable, Sendable {
@@ -113,6 +137,8 @@ final class ManOverboard {
         /// Doppler speed, m/s, and course over ground, degrees true, when known.
         var speed: Double?
         var course: Double?
+        /// The course's reported accuracy, degrees, when known.
+        var courseAccuracy: Double?
         /// `ProcessInfo.systemUptime` when the position arrived.
         var receivedUptime: TimeInterval
         /// How old the fix already was when it arrived, s: the wall clock at arrival minus
@@ -123,7 +149,7 @@ final class ManOverboard {
 
         init(
             latitude: Double, longitude: Double, at: Date, speed: Double? = nil, course: Double? = nil,
-            accuracy: Double? = nil, receivedAt: Date = Date(),
+            courseAccuracy: Double? = nil, accuracy: Double? = nil, receivedAt: Date = Date(),
             receivedUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
         ) {
             self.latitude = latitude
@@ -131,6 +157,7 @@ final class ManOverboard {
             self.at = at
             self.speed = speed
             self.course = course
+            self.courseAccuracy = courseAccuracy
             self.accuracy = accuracy
             self.receivedUptime = receivedUptime
             ageAtReceipt = max(0, receivedAt.timeIntervalSince(at))
@@ -141,6 +168,9 @@ final class ManOverboard {
         func age(atUptime uptime: TimeInterval) -> TimeInterval {
             ageAtReceipt + max(0, uptime - receivedUptime)
         }
+
+        /// When the fix was measured, on the monotonic clock.
+        var measuredUptime: TimeInterval { receivedUptime - ageAtReceipt }
     }
 
     struct Guidance: Equatable, Sendable {
@@ -184,9 +214,12 @@ final class ManOverboard {
     /// What the phone does with the watch's marks in one mirrored snapshot.
     struct MirrorUpdate: Equatable {
         var adopt: [Mark] = []
+        /// Adopted watch marks whose pin the watch has since moved (an approximate pin
+        /// refined toward the press), from a later snapshot of the same recording.
+        var refresh: [Mark] = []
         /// IDs of adopted watch marks the watch has explicitly cleared.
         var clear: [UUID] = []
-        var isEmpty: Bool { adopt.isEmpty && clear.isEmpty }
+        var isEmpty: Bool { adopt.isEmpty && refresh.isEmpty && clear.isEmpty }
     }
 
     /// The outcome of a MOB press.
@@ -236,9 +269,21 @@ final class ManOverboard {
     private var ownUpdateOwners: Set<String> = []
     private var cleared: [Cleared]
     private var adopted: [Adopted]
+    /// Approximate pins on this device that a fix measured nearer the press may still
+    /// replace, by mark ID: the press on the monotonic clock, and how far from it the
+    /// pinned fix was, s (signed). In memory only; a relaunch keeps the pin as it is.
+    private var refining: [UUID: Refinement] = [:]
+    private var refinementEnd: Task<Void, Never>?
+    /// The waiting press on the monotonic clock (`awaitingFixSince` after a relaunch).
+    private var awaitingUptime: TimeInterval?
     /// The last known position when a waiting press times out; CoreLocation's cached fix
     /// by default. Tests replace it.
     var lastKnownPosition: @MainActor () -> Position? = { ManOverboard.cachedSystemPosition() }
+
+    private struct Refinement {
+        var pressUptime: TimeInterval
+        var pinOffset: TimeInterval
+    }
 
     /// The guidance target: a mark picked with "Steer to this", else the newest by press
     /// time (`targetIndex`), so a delayed older mark never takes over on arrival.
@@ -277,58 +322,99 @@ final class ManOverboard {
     }
 
     /// Fed by the recorder with every accepted fix, and by this object's own updates. A
-    /// press waiting for a position marks the first one, as its own mark; a fresh fix soon
-    /// after an approximate mark replaces its position.
+    /// press waiting for a position marks the first one, as its own mark; a fix measured
+    /// nearer a press than an approximate pin replaces it (`refine`).
     func update(_ position: Position) {
         self.position = position
-        if let pressedAt = awaitingFixSince {
-            resolveAwaiting(pressedAt: pressedAt, with: position)
-        } else {
-            refineApproximate(with: position)
-        }
+        refine(with: position)
+        if let pressedAt = awaitingFixSince { resolveAwaiting(pressedAt: pressedAt, with: position) }
     }
 
-    private func resolveAwaiting(pressedAt: Date, with position: Position, approximate: Bool = false) {
-        var mark = Self.makeMark(from: position, markedAt: pressedAt, uptime: ProcessInfo.processInfo.systemUptime)
-        if approximate { mark.isApproximate = true }
+    private func resolveAwaiting(pressedAt: Date, with position: Position, cached: Bool = false) {
+        let pressUptime = awaitingUptime ?? Self.uptime(of: pressedAt)
+        let mark = Self.makeMark(from: position, markedAt: pressedAt, uptime: pressUptime, cached: cached)
         guard add(mark) else { return }
         setAwaiting(nil)
         fallback?.cancel()
         fallback = nil
         Haptics.play(.manOverboard)
-        // An approximate mark keeps updates running for the fix that refines it.
-        if ownUpdateOwners.isEmpty && !approximate { stopOwnUpdates() }
+        startRefining(mark, pressUptime: pressUptime)
+        stopOwnUpdatesIfIdle()
     }
 
-    /// Replaces an approximate mark's position with the first fresh fix within
-    /// `refineWindow` of its press.
-    private func refineApproximate(with position: Position) {
-        let uptime = ProcessInfo.processInfo.systemUptime
-        guard Self.isFresh(position, atUptime: uptime),
-            let index = marks.firstIndex(where: {
-                $0.isApproximate == true && $0.origin == nil
-                    && position.at.timeIntervalSince($0.markedAt) <= Self.refineWindow
-            })
-        else { return }
-        var refined = Self.makeMark(from: position, markedAt: marks[index].markedAt, uptime: uptime)
-        refined.id = marks[index].id
+    /// Lets a fix measured nearer the press replace an approximate pin, for
+    /// `refineWindow` after the press.
+    private func startRefining(_ mark: Mark, pressUptime: TimeInterval) {
+        guard mark.isApproximatePin, let id = mark.id else { return }
+        refining[id] = Refinement(pressUptime: pressUptime, pinOffset: mark.positionOffset)
+        startOwnUpdates()
+        refinementEnd?.cancel()
+        refinementEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.refineWindow))
+            guard !Task.isCancelled else { return }
+            self?.endRefinement()
+        }
+    }
+
+    private func endRefinement(atUptime now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        refining = refining.filter { now - $0.value.pressUptime < Self.refineWindow }
+        stopOwnUpdatesIfIdle()
+    }
+
+    /// Moves an approximate pin to a fix measured nearer the press, and no later than
+    /// `freshFor` after it: toward the moment of the press, never to where the boat is
+    /// later. Accuracy never outweighs time: at 10 m/s, a 5 m fix from 8 s after the
+    /// press is ~80 m from where the person went in, farther than a 30 m fix from 1 s
+    /// before it.
+    private func refine(with position: Position) {
+        let now = ProcessInfo.processInfo.systemUptime
+        refining = refining.filter { now - $0.value.pressUptime < Self.refineWindow }
+        guard !refining.isEmpty, Self.isUsableForPin(position) else { return }
         var updated = marks
-        updated[index] = refined
-        setMarks(updated)
+        for (id, refinement) in refining {
+            guard let index = updated.firstIndex(where: { $0.id == id }) else {
+                refining[id] = nil
+                continue
+            }
+            let offset = position.measuredUptime - refinement.pressUptime
+            guard Self.isRefinement(offset: offset, of: refinement.pinOffset) else { continue }
+            var refined = Self.makeMark(
+                from: position, markedAt: updated[index].markedAt, uptime: refinement.pressUptime)
+            refined.id = id
+            updated[index] = refined
+            refining[id] =
+                refined.isApproximatePin ? Refinement(pressUptime: refinement.pressUptime, pinOffset: offset) : nil
+        }
+        if updated != marks { setMarks(updated) }
+        stopOwnUpdatesIfIdle()
     }
 
-    /// Marks the latest known position, even a stale one (the screen then says how old it
-    /// is). Returns nil when no position has ever been seen.
+    /// Marks the position nearest the press in time, from the latest known position and
+    /// CoreLocation's cached fix, if one is recent and accurate enough
+    /// (`isUsableAtPress`). Returns nil to wait for a fix instead.
     func markNow(at now: Date = Date()) -> Mark? {
-        guard let position else { return nil }
-        let mark = Self.makeMark(from: position, markedAt: now, uptime: ProcessInfo.processInfo.systemUptime)
+        let pressUptime = Self.uptime(of: now)
+        let candidates: [(position: Position, cached: Bool)] =
+            [position.map { ($0, false) }, lastKnownPosition().map { ($0, true) }]
+            .compactMap { $0 }
+            .filter { Self.isUsableAtPress($0.position, pressUptime: pressUptime) }
+        // Nearest the press; a tie keeps this device's own fix over the cached one.
+        guard
+            let best = candidates.min(by: {
+                abs($0.position.measuredUptime - pressUptime) < abs($1.position.measuredUptime - pressUptime)
+            })
+        else { return nil }
+        let mark = Self.makeMark(from: best.position, markedAt: now, uptime: pressUptime, cached: best.cached)
         guard add(mark) else { return nil }
+        startRefining(mark, pressUptime: pressUptime)
         return mark
     }
 
-    /// A MOB press: marks the latest position, or with none yet, waits for the first fix
-    /// (from a session or this object's own location updates) and marks that, falling
-    /// back to the last known position after `fallbackAfter`.
+    /// A MOB press: marks the position nearest the press (an approximate pin, shown as
+    /// such, when that is not a good fix from the moment of the press), or with none
+    /// recent enough, waits for the first fix (from a session or this object's own
+    /// location updates) and marks that, falling back to the last known position after
+    /// `fallbackAfter`.
     func press(at now: Date = Date()) -> MarkResult {
         refreshLocationIssue()
         guard marks.count < Self.markLimit else {
@@ -339,6 +425,7 @@ final class ManOverboard {
         pinnedTargetID = nil
         if let mark = markNow(at: now) { return .marked(mark) }
         setAwaiting(now)
+        awaitingUptime = Self.uptime(of: now)
         startOwnUpdates()
         scheduleFallback()
         return .awaitingFix
@@ -351,16 +438,40 @@ final class ManOverboard {
     func resolveAwaitingWithLastKnown() -> Bool {
         let uptime = ProcessInfo.processInfo.systemUptime
         guard let pressedAt = awaitingFixSince,
-            let last = [position, lastKnownPosition()].compactMap({ $0 })
-                .first(where: { Self.isUsableFallback($0, atUptime: uptime) })
+            let last = [position.map { ($0, false) }, lastKnownPosition().map { ($0, true) }]
+                .compactMap({ $0 })
+                .filter({ Self.isUsableFallback($0.0, atUptime: uptime) })
+                .min(by: { $0.0.age(atUptime: uptime) < $1.0.age(atUptime: uptime) })
         else { return false }
-        resolveAwaiting(pressedAt: pressedAt, with: last, approximate: true)
+        resolveAwaiting(pressedAt: pressedAt, with: last.0, cached: last.1)
         return true
     }
 
     nonisolated static func isUsableFallback(_ position: Position, atUptime uptime: TimeInterval) -> Bool {
         guard let accuracy = position.accuracy, accuracy >= 0, accuracy <= fallbackMaxAccuracy else { return false }
         return position.age(atUptime: uptime) <= fallbackMaxAge
+    }
+
+    /// A position a press marks at once: no older than `fallbackMaxAge` at the press, and
+    /// no less accurate than `fallbackMaxAccuracy` when its accuracy is known.
+    nonisolated static func isUsableAtPress(_ position: Position, pressUptime: TimeInterval) -> Bool {
+        isUsableForPin(position) && pressUptime - position.measuredUptime <= fallbackMaxAge
+    }
+
+    nonisolated static func isUsableForPin(_ position: Position) -> Bool {
+        position.accuracy.map { $0 >= 0 && $0 <= fallbackMaxAccuracy } ?? true
+    }
+
+    /// A fix measured within `freshFor` of the press and at least `maxPinAccuracy` accurate
+    /// (or of unknown accuracy, as a recording's filtered fixes may be).
+    nonisolated static func isExactPin(_ position: Position, offset: TimeInterval) -> Bool {
+        abs(offset) <= freshFor && (position.accuracy.map { $0 >= 0 && $0 <= maxPinAccuracy } ?? true)
+    }
+
+    /// A press time on the monotonic clock: now, less how long ago it was by the wall
+    /// clock (a press restored after a relaunch).
+    private static func uptime(of date: Date) -> TimeInterval {
+        ProcessInfo.processInfo.systemUptime - max(0, Date().timeIntervalSince(date))
     }
 
     private func scheduleFallback() {
@@ -372,10 +483,19 @@ final class ManOverboard {
         }
     }
 
-    nonisolated static func makeMark(from position: Position, markedAt: Date, uptime: TimeInterval) -> Mark {
-        Mark(
-            latitude: position.latitude, longitude: position.longitude, markedAt: markedAt, positionAt: position.at,
-            positionAge: position.age(atUptime: uptime))
+    /// The mark for a press at `markedAt` (`uptime` on the monotonic clock) from a fix.
+    /// The fix's time is kept as its offset from the press on the monotonic clock, so a
+    /// change to the wall clock cannot move it to the other side of the press. A cached
+    /// fix is approximate unless it would be an exact pin anyway (fresh and accurate).
+    nonisolated static func makeMark(
+        from position: Position, markedAt: Date, uptime: TimeInterval, cached: Bool = false
+    ) -> Mark {
+        let offset = position.measuredUptime - uptime
+        let approximate = cached && !(position.accuracy != nil && isExactPin(position, offset: offset))
+        return Mark(
+            latitude: position.latitude, longitude: position.longitude, markedAt: markedAt,
+            positionAt: markedAt.addingTimeInterval(offset), positionAge: max(0, -offset),
+            isApproximate: approximate ? true : nil, positionAccuracy: position.accuracy)
     }
 
     /// Clears the guidance target, or with no mark, cancels a waiting press. The next
@@ -416,6 +536,8 @@ final class ManOverboard {
         if !isActive {
             stopOwnUpdates()
             ownUpdateOwners.removeAll()
+        } else {
+            stopOwnUpdatesIfIdle()
         }
     }
 
@@ -457,6 +579,7 @@ final class ManOverboard {
         guard let mark = marks.first(where: { $0.identity == markID }) else { return }
         remember(Cleared(markID: markID, recordingID: mark.id == nil ? mark.recordingID : nil))
         if pinnedTargetID == markID { pinnedTargetID = nil }
+        refining[markID] = nil
         setMarks(marks.filter { $0.identity != markID })
     }
 
@@ -509,12 +632,16 @@ final class ManOverboard {
     }
 
     /// Distance, bearing and arrow from a position to the mark, whatever the position's age.
+    /// The arrow follows the course only while moving with a course reported accurate to
+    /// `maxCourseAccuracy`; otherwise it points from true north.
     nonisolated static func guidance(from position: Position, to mark: Mark) -> Guidance {
         let distance = Geo.distance(
             lat1: position.latitude, lon1: position.longitude, lat2: mark.latitude, lon2: mark.longitude)
         let bearing = Geo.bearing(
             lat1: position.latitude, lon1: position.longitude, lat2: mark.latitude, lon2: mark.longitude)
-        if let course = position.course, let speed = position.speed, speed >= minSpeedForCourse {
+        if let course = position.course, let speed = position.speed, speed >= minSpeedForCourse,
+            let courseAccuracy = position.courseAccuracy, courseAccuracy >= 0, courseAccuracy <= maxCourseAccuracy
+        {
             return Guidance(distance: distance, bearing: bearing, arrow: bearing - course, isCourseRelative: true)
         }
         return Guidance(distance: distance, bearing: bearing, arrow: bearing, isCourseRelative: false)
@@ -534,6 +661,16 @@ final class ManOverboard {
             held: marks, adopted: adopted, cleared: cleared)
         guard !update.isEmpty else { return false }
         for id in update.clear { remove(id) }
+        for mark in update.refresh {
+            guard let index = marks.firstIndex(where: { $0.identity == mark.identity }) else { continue }
+            var refreshed = mark
+            refreshed.origin = .watch
+            refreshed.recordingID = sessionID
+            var updated = marks
+            updated[index] = refreshed
+            setMarks(updated)
+            rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
+        }
         var adoptedAny = false
         for mark in update.adopt {
             var taken = mark
@@ -576,12 +713,43 @@ final class ManOverboard {
             let id = mark.identity
             // A legacy ID (derived from values) only counts within its own recording.
             let takenBefore = adopted.contains { $0.markID == id && (mark.id != nil || $0.sessionID == sessionID) }
+            // A held mark adopted from this recording follows a later snapshot that moved
+            // its pin, if the move is a refinement by this app's rule (an older watch app
+            // moved pins to later fixes). Only marks with a real ID: a legacy ID changes
+            // with the position.
+            if mark.id != nil, clearedIDs.contains(id) == false,
+                let record = adopted.first(where: { $0.markID == id && $0.sessionID == sessionID }),
+                sequence > record.sequence,
+                let current = held.first(where: { $0.identity == id }), current.origin == .watch,
+                !Self.samePin(current, mark)
+            {
+                if mark.markedAt == current.markedAt,
+                    Self.isRefinement(offset: mark.positionOffset, of: current.positionOffset)
+                {
+                    update.refresh.append(mark)
+                }
+                continue
+            }
             if heldIDs.contains(id) || takenBefore { continue }
             if cleared.contains(where: { $0.matches(mark, recording: sessionID) }) { continue }
             if clearedIDs.contains(id) { continue }
             update.adopt.append(mark)
         }
         return update
+    }
+
+    /// Whether a fix measured `offset` from the press may replace a pin measured
+    /// `pinOffset` from it: no later than `freshFor` after the press, and nearer it in
+    /// time. Toward the moment of the press, never to where the boat went later.
+    nonisolated static func isRefinement(offset: TimeInterval, of pinOffset: TimeInterval) -> Bool {
+        offset <= freshFor && abs(offset) < abs(pinOffset)
+    }
+
+    /// Whether two copies of a mark pin the same fix (origin and recording aside).
+    nonisolated static func samePin(_ a: Mark, _ b: Mark) -> Bool {
+        a.latitude == b.latitude && a.longitude == b.longitude && a.positionAt == b.positionAt
+            && a.positionAge == b.positionAge && a.isApproximate == b.isApproximate
+            && a.positionAccuracy == b.positionAccuracy
     }
 
     // MARK: Own location updates
@@ -591,7 +759,17 @@ final class ManOverboard {
     /// appears does not stop them.
     func setOwnUpdates(_ wanted: Bool, owner: String) {
         if wanted { ownUpdateOwners.insert(owner) } else { ownUpdateOwners.remove(owner) }
-        if ownUpdateOwners.isEmpty && awaitingFixSince == nil { stopOwnUpdates() } else { startOwnUpdates() }
+        if ownUpdateOwners.isEmpty && awaitingFixSince == nil && refining.isEmpty {
+            stopOwnUpdates()
+        } else {
+            startOwnUpdates()
+        }
+    }
+
+    /// Stops own updates once nothing needs them: no screen asked, no press is waiting
+    /// and no approximate pin can still be refined.
+    private func stopOwnUpdatesIfIdle() {
+        if ownUpdateOwners.isEmpty && awaitingFixSince == nil && refining.isEmpty { stopOwnUpdates() }
     }
 
     /// Location updates for guidance, or for a press waiting for a position, when no
@@ -628,6 +806,7 @@ final class ManOverboard {
                             latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
                             at: location.timestamp, speed: location.speed >= 0 ? location.speed : nil,
                             course: location.course >= 0 ? location.course : nil,
+                            courseAccuracy: location.courseAccuracy >= 0 ? location.courseAccuracy : nil,
                             accuracy: location.horizontalAccuracy))
                 }
             } catch {
@@ -725,6 +904,7 @@ final class ManOverboard {
 
     private func setAwaiting(_ date: Date?) {
         awaitingFixSince = date
+        if date == nil { awaitingUptime = nil }
         if let date {
             defaults.set(date, forKey: Key.awaitingSince)
         } else {

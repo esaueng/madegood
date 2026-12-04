@@ -42,4 +42,33 @@ final class MotorboatStatsTests: XCTestCase {
         let logA = NauticalLog(savedTrip: NauticalLog.Trip(startedAt: 36_000, distance: 1852), all: saved)
         XCTAssertEqual(logA.total, 1852)
     }
+
+    /// Review regression: time with no Doppler speed was charged at the idle rate; the
+    /// estimate now charges it at the higher burn rate and the screens say how much.
+    func testTheFuelNoteNamesTimeWithoutSpeed() throws {
+        let model = FuelModel(burnRate: 24, idleBurnRate: 2)
+        let estimate = try XCTUnwrap(model.estimate(underWayTime: 0, movingTime: 600, noSpeedTime: 600))
+        XCTAssertEqual(estimate.litres, 4, accuracy: 1e-9)
+        XCTAssertEqual(
+            MotorboatStats.noSpeedNote(estimate), "Includes 10 min without GPS speed, counted at the higher burn rate.")
+        XCTAssertNil(MotorboatStats.noSpeedNote(model.estimate(underWayTime: 600, movingTime: 600)))
+        XCTAssertNil(MotorboatStats.noSpeedNote(nil))
+    }
+
+    /// Older watch builds send no time-without-speed; it decodes as nil.
+    func testLiveReadingsCarryTimeWithoutSpeed() throws {
+        var engine = SessionEngine(sport: .motorboating)
+        for second in 0...4 {
+            let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: Double(second) * 5)
+            let fix = GPSFix(t: Double(second), latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5)
+            engine.ingest(.gps(fix))
+        }
+        let readings = LiveReadings(engine.snapshot)
+        XCTAssertEqual(readings.noSpeedTime, 4)
+        var json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(readings)) as? [String: Any])
+        json.removeValue(forKey: "noSpeedTime")
+        let old = try JSONDecoder().decode(LiveReadings.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.noSpeedTime)
+    }
 }

@@ -47,6 +47,14 @@ enum MotorboatStats {
         return unit.display(estimate.litres).text
     }
 
+    /// Says how much of the estimate had no GPS speed to tell running from idling, when
+    /// any did. That time is charged at the higher of the two burn rates.
+    static func noSpeedNote(_ estimate: FuelEstimate?) -> String? {
+        guard let estimate, estimate.noSpeedTime >= 1 else { return nil }
+        let time = Formatting.duration(estimate.noSpeedTime)
+        return "Includes \(time) without GPS speed, counted at the higher burn rate."
+    }
+
     static func burnRateText(_ model: FuelModel, unit: VolumeUnit) -> String {
         let rate = { (litres: Double) in
             ShortNumber.text((unit.fromLitres(litres) * 10).rounded() / 10)
@@ -68,7 +76,8 @@ struct MotorboatLiveCard: View {
         let settings = store[.motorboating]
         let log = NauticalLog(trip: readings.distance, saved: savedTrips)
         let estimate = readings.underWayTime.flatMap {
-            settings.fuelModel?.estimate(underWayTime: $0, movingTime: readings.movingTime)
+            settings.fuelModel?.estimate(
+                underWayTime: $0, movingTime: readings.movingTime, noSpeedTime: readings.noSpeedTime ?? 0)
         }
         VStack(alignment: .leading, spacing: 12) {
             Label("Trip log", systemImage: "fuelpump")
@@ -96,6 +105,12 @@ struct MotorboatLiveCard: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            if let note = MotorboatStats.noSpeedNote(estimate) {
+                Text(note)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("motor.noSpeed")
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -141,6 +156,7 @@ struct MotorboatDetailSection: View {
             if let model = settings.fuelModel {
                 Text(
                     "Fuel is an estimate from \(MotorboatStats.burnRateText(model, unit: settings.fuelUnit)), not a measurement. Engine time counts moving time at \(display.speed(SessionEngine.underWaySpeed)) or faster."
+                        + (MotorboatStats.noSpeedNote(estimate).map { " " + $0 } ?? "")
                 )
             } else {
                 Text(

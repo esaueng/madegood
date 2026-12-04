@@ -7,6 +7,9 @@ public struct AnchorAlarm: Sendable {
     // Treat optimistic GPS estimates as at least this uncertain near the boundary.
     private static let minimumOutsideAccuracy = 5.0
     public static let confirmationFixCount = 3
+    /// Outside evidence lapses when the next confidently outside fix comes more than this
+    /// long after the previous one, s: three fixes minutes apart are not persistent drift.
+    public static let evidenceGap = 60.0
     public static let snoozeDuration = 120.0
     public static let radiusRange = 10.0...500.0
 
@@ -27,8 +30,31 @@ public struct AnchorAlarm: Sendable {
         public let bearing: Double?
     }
 
+    /// Where one usable fix puts the boat, given its accuracy. The alarm decides with
+    /// this, and the swing gauge shows the same value, so the two never disagree.
+    public enum Placement: Equatable, Sendable {
+        /// The whole accuracy circle is inside the radius: distance + accuracy < radius.
+        case inside
+        /// The accuracy circle crosses the radius and the fix itself is within it.
+        case edgeInside
+        /// The accuracy circle crosses the radius and the fix itself is beyond it, but
+        /// not confidently outside.
+        case edgeOutside
+        /// Confidently outside: distance − max(accuracy, 5 m) > radius.
+        case outside
+    }
+
     public enum FixAssessment: Equatable, Sendable {
-        case unusable, withinOrUncertain, outside, driftConfirmed
+        case unusable
+        /// Inside, or crossing the boundary with the fix within the radius while no fix
+        /// since the last confidently inside one was beyond it. Renews the GPS backup.
+        case withinOrUncertain
+        /// Crossing the boundary with the fix beyond the radius, or within it after one
+        /// that was beyond it with no confidently inside fix since. Keeps the drift
+        /// evidence but does not renew the GPS backup, so sustained ambiguity sounds it.
+        case uncertainBeyondRadius
+        case outside
+        case driftConfirmed
     }
 
     public let anchor: Point
@@ -37,6 +63,9 @@ public struct AnchorAlarm: Sendable {
 
     private var lastFixTime: Double?
     private var outsideCount = 0
+    private var lastOutsideTime: Double?
+    /// A fix beyond the radius (edge or outside) since the last confidently inside one.
+    private var beyondSinceInside = false
 
     public init?(anchor: Point, radius: Double, confirmedOutside: Bool = false) {
         guard Self.radiusRange.contains(radius),
@@ -59,7 +88,20 @@ public struct AnchorAlarm: Sendable {
     }
 
     public func isClearlyOutside(at boat: Point, accuracy: Double) -> Bool {
-        reading(at: boat).distance - max(accuracy, Self.minimumOutsideAccuracy) > radius
+        Self.placement(distance: reading(at: boat).distance, accuracy: accuracy, radius: radius) == .outside
+    }
+
+    /// Where a fix with this accuracy places the boat. Nil when the accuracy is unknown,
+    /// negative or worse than `maximumAccuracy`: such a fix cannot place the boat.
+    public func placement(at boat: Point, accuracy: Double?) -> Placement? {
+        guard let accuracy, (0...Self.maximumAccuracy).contains(accuracy) else { return nil }
+        return Self.placement(distance: reading(at: boat).distance, accuracy: accuracy, radius: radius)
+    }
+
+    public static func placement(distance: Double, accuracy: Double, radius: Double) -> Placement {
+        if distance - max(accuracy, minimumOutsideAccuracy) > radius { return .outside }
+        if distance + accuracy < radius { return .inside }
+        return distance <= radius ? .edgeInside : .edgeOutside
     }
 
     /// Returns true when a run first confirms drift.
@@ -68,26 +110,38 @@ public struct AnchorAlarm: Sendable {
         assess(fix) == .driftConfirmed
     }
 
-    /// A confidently inside fix clears drift and outside evidence. Uncertain
-    /// and unusable fixes leave the evidence intact, including across GPS gaps.
+    /// A confidently inside fix clears drift and outside evidence. Fixes crossing the
+    /// boundary and unusable fixes leave the evidence intact; it lapses when confidently
+    /// outside fixes are more than `evidenceGap` apart.
     public mutating func assess(_ fix: GPSFix) -> FixAssessment {
         guard fix.t.isFinite, lastFixTime.map({ fix.t > $0 }) ?? true,
             let boat = Point(latitude: fix.latitude, longitude: fix.longitude),
-            let accuracy = fix.horizontalAccuracy, (0...Self.maximumAccuracy).contains(accuracy)
+            let placement = placement(at: boat, accuracy: fix.horizontalAccuracy)
         else { return .unusable }
         lastFixTime = fix.t
-        let distance = reading(at: boat).distance
-        guard distance - max(accuracy, Self.minimumOutsideAccuracy) > radius else {
-            if distance + accuracy < radius {
-                isDrifting = false
-                outsideCount = 0
-            }
+        switch placement {
+        case .inside:
+            isDrifting = false
+            outsideCount = 0
+            lastOutsideTime = nil
+            beyondSinceInside = false
             return .withinOrUncertain
+        case .edgeInside:
+            // Fixes alternating either side of the radius (39 m and 44 m ±10 m at 40 m)
+            // must not keep the backup quiet while none can confirm drift.
+            return beyondSinceInside ? .uncertainBeyondRadius : .withinOrUncertain
+        case .edgeOutside:
+            beyondSinceInside = true
+            return .uncertainBeyondRadius
+        case .outside:
+            beyondSinceInside = true
+            guard !isDrifting else { return .outside }
+            if let last = lastOutsideTime, fix.t - last > Self.evidenceGap { outsideCount = 0 }
+            lastOutsideTime = fix.t
+            outsideCount += 1
+            isDrifting = outsideCount == Self.confirmationFixCount
+            return isDrifting ? .driftConfirmed : .outside
         }
-        guard !isDrifting else { return .outside }
-        outsideCount += 1
-        isDrifting = outsideCount == Self.confirmationFixCount
-        return isDrifting ? .driftConfirmed : .outside
     }
 
     public func snoozeDeadline(afterStopAt time: Double) -> Double? {

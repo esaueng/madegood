@@ -39,6 +39,10 @@ public struct LiveMetrics: Sendable, Hashable {
     /// Moving time spent under way: intervals whose Doppler speed is at least
     /// `SessionEngine.underWaySpeed`, s. Motorboating reports it as engine time.
     public var underWayTime: Double = 0
+    /// Moving time made of intervals with no trusted Doppler speed at either end, s: neither
+    /// under way nor idle as far as the engine can tell. Part of `movingTime`, never of
+    /// `underWayTime`.
+    public var noSpeedTime: Double = 0
     /// Mean Doppler speed over the last few seconds, m/s.
     public var speed: Double?
     /// Distance over moving time, m/s.
@@ -134,12 +138,14 @@ public struct SessionEngine: LiveAnalyzer {
         var underWayTime = 0.0
         /// Fixes observed in the hold so far.
         var fixes = 0
+        var noSpeedTime = 0.0
     }
     private struct LapStart {
         var since: Double
         var movingTime: Double
         var distance: Double
         var underWayTime = 0.0
+        var noSpeedTime = 0.0
         /// Distance at the last manual lap (or the start), where auto-laps count from.
         var autoLapOrigin: Double
     }
@@ -147,11 +153,12 @@ public struct SessionEngine: LiveAnalyzer {
     struct MovementInterval: Sendable {
         let elapsedRange: ClosedRange<Double>
         let distance: Double
-        let underWay: Bool
+        /// At or above `underWaySpeed`; nil when neither fix had a Doppler speed.
+        let underWay: Bool?
         /// Time between the originating fixes, even if this interval is clipped at a lap.
         let sourceDuration: Double
 
-        init(elapsedRange: ClosedRange<Double>, distance: Double, underWay: Bool, sourceDuration: Double? = nil) {
+        init(elapsedRange: ClosedRange<Double>, distance: Double, underWay: Bool?, sourceDuration: Double? = nil) {
             self.elapsedRange = elapsedRange
             self.distance = distance
             self.underWay = underWay
@@ -170,6 +177,7 @@ public struct SessionEngine: LiveAnalyzer {
         var movingTime: Double
         var distance: Double
         var underWayTime: Double
+        var noSpeedTime: Double
         var best2s: WindowBest?
         var best10s: WindowBest?
         var heartRateSum: Double
@@ -185,6 +193,7 @@ public struct SessionEngine: LiveAnalyzer {
     private var movingTime = 0.0
     private var distance = 0.0
     private var underWayTime = 0.0
+    private var noSpeedTime = 0.0
     private var lastAccepted: GPSFix?
     /// The trusted Doppler speed of `lastAccepted` (`GPSFilter.Config.trustedSpeed(of:)`).
     private var lastSpeed: Double?
@@ -287,6 +296,7 @@ public struct SessionEngine: LiveAnalyzer {
         }
         lapStart = LapStart(
             since: interval.upperBound, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
+            noSpeedTime: noSpeedTime,
             autoLapOrigin: distance)
         autoLapsSinceManual = 0
         retainedSpanStart = interval.upperBound
@@ -337,6 +347,7 @@ public struct SessionEngine: LiveAnalyzer {
     public var snapshot: LiveMetrics {
         LiveMetrics(
             elapsed: latestTime, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
+            noSpeedTime: noSpeedTime,
             speed: currentSpeed, averageSpeed: movingTime > 0 ? distance / movingTime : nil,
             maxSpeed2s: best2s?.mean, maxSpeed10s: best10s?.mean,
             maxSpeed2sRange: best2s?.range, maxSpeed10sRange: best10s?.range, course: course,
@@ -476,7 +487,8 @@ public struct SessionEngine: LiveAnalyzer {
         /// Time and distance credited, s and m.
         var dt: Double
         var step: Double
-        var underWay: Bool
+        /// At or above `underWaySpeed`; nil when neither end had a trusted Doppler speed.
+        var underWay: Bool?
         /// Short enough, and not to a re-anchor, for auto-pause holds to count it.
         var observed: Bool
         /// The fix it starts at has a trusted speed, so an auto-resume may date back to it.
@@ -522,11 +534,13 @@ public struct SessionEngine: LiveAnalyzer {
             case (nil, let b?): b
             case (nil, nil): nil
             }
+        // Without a trusted speed at either end, whether the boat was under way is unknown
+        // (`noSpeedTime`), even if an untrusted reading still bounds the step.
+        let underWay: Bool? = intervalSpeed.map { (mean: Double) -> Bool in mean >= Self.underWaySpeed }
         // Without any Doppler reading there is nothing to bound the step with.
         let step = fastest.map { min(chord, $0 * dt) } ?? chord
         return Interval(
-            dt: dt, step: step, underWay: (intervalSpeed ?? 0) >= Self.underWaySpeed, observed: observed,
-            startSpeedKnown: previousSpeed != nil)
+            dt: dt, step: step, underWay: underWay, observed: observed, startSpeedKnown: previousSpeed != nil)
     }
 
     /// Adds one interval between accepted fixes to the totals and runs auto-pause.
@@ -544,7 +558,7 @@ public struct SessionEngine: LiveAnalyzer {
         case .moving:
             movingTime += dt
             distance += step
-            if underWay { underWayTime += dt }
+            if underWay == true { underWayTime += dt } else if underWay == nil { noSpeedTime += dt }
             if dt > 0 {
                 // Every credited interval splits at lap marks, a bridged gap included.
                 let movement = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
@@ -560,7 +574,10 @@ public struct SessionEngine: LiveAnalyzer {
             }
             if speed < config.pauseBelow {
                 let mark =
-                    slow ?? Mark(since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime)
+                    slow
+                    ?? Mark(
+                        since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
+                        noSpeedTime: noSpeedTime)
                 slow = mark
                 if t - mark.since >= config.pauseAfter {
                     // Date the pause back to when the boat slowed down, but not past the
@@ -569,11 +586,12 @@ public struct SessionEngine: LiveAnalyzer {
                         lapStart.since > mark.since
                         ? Mark(
                             since: lapStart.since, movingTime: lapStart.movingTime, distance: lapStart.distance,
-                            underWayTime: lapStart.underWayTime)
+                            underWayTime: lapStart.underWayTime, noSpeedTime: lapStart.noSpeedTime)
                         : mark
                     movingTime = mark.movingTime
                     distance = mark.distance
                     underWayTime = mark.underWayTime
+                    noSpeedTime = mark.noSpeedTime
                     rollBackMovement(to: mark.since)
                     mode = .autoPaused
                     slow = nil
@@ -595,7 +613,7 @@ public struct SessionEngine: LiveAnalyzer {
             if datesBack {
                 mark.movingTime += dt
                 mark.distance += step
-                if underWay { mark.underWayTime += dt }
+                if underWay == true { mark.underWayTime += dt } else if underWay == nil { mark.noSpeedTime += dt }
                 if dt > 0 {
                     pendingResumeIntervals.append(
                         MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay))
@@ -609,6 +627,7 @@ public struct SessionEngine: LiveAnalyzer {
                 movingTime += mark.movingTime
                 distance += mark.distance
                 underWayTime += mark.underWayTime
+                noSpeedTime += mark.noSpeedTime
                 for interval in pendingResumeIntervals { allocateAcrossLaps(interval) }
                 movementIntervals?.append(contentsOf: pendingResumeIntervals)
                 mode = .moving
@@ -667,7 +686,8 @@ public struct SessionEngine: LiveAnalyzer {
     private var checkpointNow: Checkpoint {
         Checkpoint(
             since: lastAccepted?.t ?? latestTime, movingTime: movingTime, distance: distance,
-            underWayTime: underWayTime, best2s: best2s, best10s: best10s, heartRateSum: heartRateSum,
+            underWayTime: underWayTime, noSpeedTime: noSpeedTime, best2s: best2s, best10s: best10s,
+            heartRateSum: heartRateSum,
             heartRateCount: heartRateCount, heartRateMax: heartRateMax)
     }
 
@@ -709,7 +729,8 @@ public struct SessionEngine: LiveAnalyzer {
             transportCheckpoint
             ?? Checkpoint(
                 since: lapStart.since, movingTime: lapStart.movingTime, distance: lapStart.distance,
-                underWayTime: lapStart.underWayTime, best2s: nil, best10s: nil, heartRateSum: 0, heartRateCount: 0,
+                underWayTime: lapStart.underWayTime, noSpeedTime: lapStart.noSpeedTime, best2s: nil, best10s: nil,
+                heartRateSum: 0, heartRateCount: 0,
                 heartRateMax: nil)
         if checkpoint.since < runStart - lookback,
             let bounded = transportHistory.first(where: { $0.since >= runStart - lookback })
@@ -720,14 +741,15 @@ public struct SessionEngine: LiveAnalyzer {
         let since = max(checkpoint.since, lapStart.since)
         let target =
             lapStart.since > checkpoint.since
-            ? (lapStart.movingTime, lapStart.distance, lapStart.underWayTime)
-            : (checkpoint.movingTime, checkpoint.distance, checkpoint.underWayTime)
+            ? (lapStart.movingTime, lapStart.distance, lapStart.underWayTime, lapStart.noSpeedTime)
+            : (checkpoint.movingTime, checkpoint.distance, checkpoint.underWayTime, checkpoint.noSpeedTime)
         // Whatever the mode now: a manual pause tapped in the vehicle before the leg was
         // confirmed must not keep the driving counted before it.
         let countedSince = movingTime > target.0 || distance > target.1
         movingTime = target.0
         distance = target.1
         underWayTime = target.2
+        noSpeedTime = target.3
         rollBackMovement(to: since)
         if countedSince || mode == .moving {
             // An auto-resume at or after the checkpoint was the vehicle setting off: the
@@ -868,7 +890,11 @@ public struct SessionEngine: LiveAnalyzer {
         lapStart.movingTime += beforeCurrent
         lapStart.distance += interval.distance(over: beforeCurrent)
         lapStart.autoLapOrigin += interval.distance(over: beforeCurrent)
-        if interval.underWay { lapStart.underWayTime += beforeCurrent }
+        if interval.underWay == true {
+            lapStart.underWayTime += beforeCurrent
+        } else if interval.underWay == nil {
+            lapStart.noSpeedTime += beforeCurrent
+        }
     }
 
     /// A rollback clamped to a lap boundary keeps the portion already credited to
@@ -892,6 +918,7 @@ public struct SessionEngine: LiveAnalyzer {
         if !isAuto { autoLapsSinceManual = 0 }
         lapStart = LapStart(
             since: t, movingTime: movingTime, distance: distance, underWayTime: underWayTime,
+            noSpeedTime: noSpeedTime,
             autoLapOrigin: isAuto ? lapStart.autoLapOrigin : distance)
         if isAuto { generatedEvents.append(SessionEvent(t: t, type: .lap, data: ["auto": true])) }
     }

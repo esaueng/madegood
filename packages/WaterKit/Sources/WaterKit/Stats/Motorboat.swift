@@ -5,7 +5,14 @@
 ///
 /// It is an estimate, not a measurement: real burn depends on load, trim, sea state and
 /// the engine, none of which the app can see. Show it labeled as an estimate.
+///
+/// Units: times are seconds (SI, as everywhere in the engine). Burn rates are litres per
+/// hour, the unit the user enters (or US gallons per hour, converted at the settings
+/// boundary) and the one settings store; `secondsPerHour` converts between the two, and
+/// the estimate is in litres (1 L = 0.001 m³), converted for display only.
 public struct FuelModel: Sendable, Hashable {
+    public static let secondsPerHour = 3600.0
+
     /// Burn while under way (at or above `SessionEngine.underWaySpeed`), litres per hour.
     public var burnRate: Double
     /// Burn during the rest of the moving time (idling, slow manoeuvring), litres per
@@ -24,17 +31,21 @@ public struct FuelModel: Sendable, Hashable {
 
     /// The estimate for a session's metrics, or nil when the rates are not valid.
     public func estimate(_ metrics: LiveMetrics) -> FuelEstimate? {
-        estimate(underWayTime: metrics.underWayTime, movingTime: metrics.movingTime)
+        estimate(underWayTime: metrics.underWayTime, movingTime: metrics.movingTime, noSpeedTime: metrics.noSpeedTime)
     }
 
-    /// The estimate for `underWayTime` out of `movingTime` (both s). The rest of the
-    /// moving time is idle time.
-    public func estimate(underWayTime: Double, movingTime: Double) -> FuelEstimate? {
-        guard isValid, underWayTime.isFinite, movingTime.isFinite else { return nil }
+    /// The estimate for `underWayTime` and `noSpeedTime` out of `movingTime` (all s). The
+    /// rest of the moving time is idle time. Time with no Doppler speed could be either,
+    /// so it is charged at the higher of the two rates: an estimate that cannot tell
+    /// should not run short.
+    public func estimate(underWayTime: Double, movingTime: Double, noSpeedTime: Double = 0) -> FuelEstimate? {
+        guard isValid, underWayTime.isFinite, movingTime.isFinite, noSpeedTime.isFinite else { return nil }
         let engine = max(0, underWayTime)
-        let idle = max(0, movingTime - engine)
-        let litres = (burnRate * engine + idleBurnRate * idle) / 3600
-        return FuelEstimate(litres: litres, engineTime: engine, idleTime: idle)
+        let unknown = max(0, min(noSpeedTime, movingTime - engine))
+        let idle = max(0, movingTime - engine - unknown)
+        let litres =
+            (burnRate * engine + idleBurnRate * idle + max(burnRate, idleBurnRate) * unknown) / Self.secondsPerHour
+        return FuelEstimate(litres: litres, engineTime: engine, idleTime: idle, noSpeedTime: unknown)
     }
 }
 
@@ -43,8 +54,10 @@ public struct FuelEstimate: Sendable, Hashable {
     public var litres: Double
     /// Time under way, s.
     public var engineTime: Double
-    /// Moving time not under way, s.
+    /// Moving time below the under-way speed, s.
     public var idleTime: Double
+    /// Moving time with no Doppler speed, charged at the higher of the two rates, s.
+    public var noSpeedTime: Double = 0
 }
 
 /// The nautical-mile log: this trip and the running total over motorboat trips.
