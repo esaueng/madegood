@@ -761,8 +761,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var monotonic = 500.0
         var cancelled = false
         let late = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), checkedAt: monotonic, monotonicNow: { monotonic },
-            wallClock: { wall },
+            deadline: wall.addingTimeInterval(11), monotonicNow: { monotonic }, wallClock: { wall },
             cancel: {
                 monotonic += 12
                 cancelled = true
@@ -771,30 +770,49 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(late, .cancelledLate)
 
         let prompt = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), checkedAt: monotonic, monotonicNow: { monotonic },
-            wallClock: { wall },
+            deadline: wall.addingTimeInterval(11), monotonicNow: { monotonic }, wallClock: { wall },
             cancel: {})
         XCTAssertEqual(prompt, .cancelled)
         var touched = false
         let tooClose = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(10), checkedAt: monotonic, monotonicNow: { monotonic },
-            wallClock: { wall },
+            deadline: wall.addingTimeInterval(10), monotonicNow: { monotonic }, wallClock: { wall },
             cancel: { touched = true })
         XCTAssertEqual(tooClose, .notCancelled)
         XCTAssertFalse(touched)
     }
 
-    /// Review re-check: a suspension after the clocks were read but before the guard
-    /// (12 s, with the alarm 11 s from due) is measured too, so the alarm is left alone.
+    /// Review re-check: a suspension while AlarmKit's state was read (the alarm 11 s
+    /// from due, then 12 s suspended) shows in the guard's own wall-clock reading, so the
+    /// alarm is left alone.
     func testASuspensionBeforeTheGuardIsMeasured() {
-        let wall = Date(timeIntervalSince1970: 10_000)
-        let checkedAt = 500.0
+        let stateReadAt = Date(timeIntervalSince1970: 10_000)
         var touched = false
         let result = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(11), checkedAt: checkedAt,
-            monotonicNow: { checkedAt + 12 }, wallClock: { wall }, cancel: { touched = true })
+            deadline: stateReadAt.addingTimeInterval(11), monotonicNow: { 512 },
+            wallClock: { stateReadAt.addingTimeInterval(12) }, cancel: { touched = true })
         XCTAssertEqual(result, .notCancelled)
         XCTAssertFalse(touched)
+    }
+
+    /// Review re-check 2: time spent reading AlarmKit's state counts once. An alarm 25 s
+    /// out with an 8 s state read still has 17 s, so the obsolete alarm is cancelled; one
+    /// 30 s out with an 8 s read and a 13 s cancel finishes 9 s early, so it is not late.
+    func testTimeBeforeTheGuardIsNotCountedTwice() {
+        let checkStarted = Date(timeIntervalSince1970: 10_000)
+        var wall = checkStarted.addingTimeInterval(8)
+        var monotonic = 508.0
+        let cancelled = guardedAnchorCancel(
+            deadline: checkStarted.addingTimeInterval(25), monotonicNow: { monotonic }, wallClock: { wall },
+            cancel: {})
+        XCTAssertEqual(cancelled, .cancelled)
+
+        let slow = guardedAnchorCancel(
+            deadline: checkStarted.addingTimeInterval(30), monotonicNow: { monotonic }, wallClock: { wall },
+            cancel: {
+                wall = wall.addingTimeInterval(13)
+                monotonic += 13
+            })
+        XCTAssertEqual(slow, .cancelled)
     }
 
     /// Review re-check: AlarmKit fires by the wall clock. A forward clock correction of
@@ -805,8 +823,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         var now = wall
         var monotonic = 500.0
         let result = guardedAnchorCancel(
-            deadline: wall.addingTimeInterval(100), checkedAt: monotonic, monotonicNow: { monotonic },
-            wallClock: { now },
+            deadline: wall.addingTimeInterval(100), monotonicNow: { monotonic }, wallClock: { now },
             cancel: {
                 now = now.addingTimeInterval(98 + 3)
                 monotonic += 3

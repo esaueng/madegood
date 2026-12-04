@@ -382,19 +382,17 @@ func canCancelPendingAnchorAlarm(deadline: Date, now: Date) -> Bool {
 /// Cancels a pending alarm due at `deadline` only while it is more than 10 s from due,
 /// and reports a cancel that may have removed an alarm that had started ringing: one
 /// that finished within a second of when the alarm was due or later, by the monotonic
-/// clock since `checkedAt` or by the wall clock read after it. AlarmKit fires a fixed
-/// alarm by the wall clock, so a forward clock correction during the cancel counts too.
-/// `checkedAt` must be read before the alarm's state, so a suspension anywhere after it
-/// is measured; the wall clock is read here, after the alarm's state.
+/// clock or by the wall clock. AlarmKit fires a fixed alarm by the wall clock, so a
+/// forward clock correction during the cancel counts too. Call it after reading the
+/// alarm's state: the margin is measured from its own wall-clock reading, so time spent
+/// (or suspended) before it is already counted, once.
 func guardedAnchorCancel(
-    deadline: Date, checkedAt: TimeInterval, monotonicNow: () -> TimeInterval, wallClock: () -> Date,
-    cancel: () throws -> Void
+    deadline: Date, monotonicNow: () -> TimeInterval, wallClock: () -> Date, cancel: () throws -> Void
 ) rethrows -> AnchorCancelResult {
+    let checkedAt = monotonicNow()
     let wallNow = wallClock()
     let remaining = deadline.timeIntervalSince(wallNow)
-    guard canCancelPendingAnchorAlarm(deadline: deadline, now: wallNow),
-        monotonicNow() - checkedAt < remaining - 10
-    else { return .notCancelled }
+    guard canCancelPendingAnchorAlarm(deadline: deadline, now: wallNow) else { return .notCancelled }
     try cancel()
     let lateByMonotonic = monotonicNow() - checkedAt >= remaining - 1
     let lateByWall = deadline.timeIntervalSince(wallClock()) < 1
@@ -405,17 +403,14 @@ func guardedAnchorCancel(
 @discardableResult
 func cancelPendingAnchorAlarm(id: UUID) throws -> AnchorCancelResult {
     let manager = AlarmManager.shared
-    let monotonic = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
-    // The monotonic clock before AlarmKit's state, so a suspension anywhere after this
-    // reading is counted; the wall clock after it (in the guard), so a clock correction
-    // before the guard is seen.
-    let checkedAt = monotonic()
+    // The guard reads both clocks after AlarmKit's state, so a suspension while reading
+    // the state shows in the wall-clock margin and one after it in either clock.
     guard let alarm = try manager.alarms.first(where: { $0.id == id }),
         alarm.state == .scheduled, case .fixed(let deadline) = alarm.schedule
     else { return .notCancelled }
     return try guardedAnchorCancel(
-        deadline: deadline, checkedAt: checkedAt, monotonicNow: monotonic, wallClock: { Date.now },
-        cancel: { try manager.cancel(id: id) })
+        deadline: deadline, monotonicNow: { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 },
+        wallClock: { Date.now }, cancel: { try manager.cancel(id: id) })
 }
 
 @MainActor
