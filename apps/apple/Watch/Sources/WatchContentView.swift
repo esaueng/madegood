@@ -1079,7 +1079,7 @@ struct ManOverboardPage: View {
                                 .foregroundStyle(.orange)
                                 .accessibilityIdentifier("mob.markQuality")
                         }
-                        Text("Marked \(mark.markedAt, style: .relative) ago")
+                        Text("Marked \(Formatting.duration(context.date.timeIntervalSince(mark.markedAt))) ago")
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("mob.markedAt")
                     }
