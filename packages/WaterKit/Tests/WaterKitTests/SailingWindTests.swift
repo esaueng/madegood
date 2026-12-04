@@ -309,7 +309,16 @@ import Testing
     /// Re-check regression: the app stored the engine and fed it through a copy
     /// (copy out, mutate, store back), so each fix copied the growing sailing history.
     /// `Optional<SessionEngine>.update` is what the recorder uses: over 8 h it never
-    /// copies the history, where the old pattern copied it on every fix.
+    /// copies the history, where the old pattern copied it on every fix. The copies are
+    /// counted, not timed: each one is a fast memcpy, too cheap against the rest of a
+    /// fix's work for a timing to tell the patterns apart reliably.
+    ///
+    /// Review regression: a fix's own cost must not grow with the session either (live
+    /// tack and gybe counts were recounted over every maneuver on every snapshot). That
+    /// is timed against itself, so machine load cancels out: the cheapest 500-fix chunk
+    /// of the last quarter of 8 h may cost at most twice the cheapest of the first, in
+    /// thread CPU time. Constant per-fix work gives about 1.3 (the wind refresh still
+    /// grows slowly with the turns), work growing with the history 2.7 or more.
     @Test func recorderMutationPatternStaysLinear() {
         final class Recorder {
             var engine: SessionEngine? = SessionEngine(sport: .sailing)
@@ -333,21 +342,74 @@ import Testing
         }
         let pattern: [Double] = [110, 125, 115, 130]
         let course = SyntheticCourse.beat(windFrom: 75, legs: (0..<60).flatMap { _ in pattern })
-        let recorder = Recorder(inPlace: true)
-        let elapsed = ContinuousClock().measure {
+        #expect(course.duration > 8 * 3600)
+        let chunk = 500
+        let quarter = course.fixes.count / 4
+        var early = Double.infinity
+        var late = Double.infinity
+        for run in 0..<2 {
+            let recorder = Recorder(inPlace: true)
             recorder.ingest(.event(SessionEvent(t: 0, type: .start)))
-            for fix in course.fixes { recorder.ingest(.gps(fix)) }
+            var start = 0
+            while start < course.fixes.count {
+                let end = min(start + chunk, course.fixes.count)
+                let before = threadCPUTime()
+                for fix in course.fixes[start..<end] { recorder.ingest(.gps(fix)) }
+                let cost = threadCPUTime() - before
+                if end - start == chunk, end <= quarter { early = min(early, cost) }
+                if end - start == chunk, start >= course.fixes.count - quarter { late = min(late, cost) }
+                start = end
+            }
+            if run == 0 {
+                #expect(recorder.engine?.sailingStorageCopies == 0)
+                #expect(recorder.metrics?.sailing?.maneuverCount ?? 0 >= course.labels.count - 1)
+            }
         }
-        #expect(elapsed < .seconds(10), "recorder pattern \(elapsed)")
-        #expect(recorder.engine?.sailingStorageCopies == 0)
-        #expect(recorder.metrics?.sailing?.maneuverCount ?? 0 >= course.labels.count - 1)
+        #expect(early > 0 && late < 2 * early, "per-fix CPU time, last quarter \(late) s, first \(early) s")
 
+        // The old pattern copies the history for every observation it adds.
         let old = Recorder(inPlace: false)
         old.ingest(.event(SessionEvent(t: 0, type: .start)))
         for fix in course.fixes.prefix(600) { old.ingest(.gps(fix)) }
         #expect(old.engine?.sailingStorageCopies ?? 0 > 500)
         var missing: SessionEngine?
         #expect(missing.update { $0.snapshot } == nil)
+    }
+
+    /// The trace returns early when every turn is within the deadband (the live tracker
+    /// rebuilds it every refresh). It must match the full construction exactly.
+    @Test func windTraceShortcutMatchesTheFullConstruction() {
+        var random: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func uniform() -> Double {
+            random = random &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(random >> 11) / Double(1 << 53)
+        }
+        var shortcuts = 0
+        var shifts = 0
+        for trial in 0..<400 {
+            let anchor = uniform() * 360
+            // Mostly within the deadband; some trials add shifts and turns off the axis.
+            let spread: Double = trial % 4 == 0 ? 90 : (trial % 4 == 1 ? 30 : 9.9)
+            let count = Int(uniform() * 12)
+            var turns: [SailingTurn] = []
+            for index in 0..<count {
+                let t = Double(index) * 120 + uniform() * 60
+                let through = GPSFilter.normalize(anchor + (uniform() * 2 - 1) * spread + (uniform() < 0.5 ? 0 : 180))
+                turns.append(SailingTurn(range: (t - 5)...(t + 5), through: through, t: t))
+            }
+            let axes: [Double] = trial % 3 == 0 ? [GPSFilter.normalize(anchor + 25)] : []
+            let trace = SailingWindTrace(anchor: anchor, turns: turns, supportedAxes: axes)
+            let reference = referenceTrace(anchor: anchor, turns: turns, supportedAxes: axes)
+            #expect(trace.points == reference.points, "trial \(trial)")
+            // And the interpolation between them (it uses the stored offsets).
+            for step in 0...60 {
+                let t = Double(step) * 25 - 100
+                #expect(trace.fromDegrees(at: t) == reference.fromDegrees(t), "trial \(trial) at \(t)")
+            }
+            if trace.points.isEmpty { shortcuts += 1 } else { shifts += 1 }
+        }
+        #expect(shortcuts > 100)
+        #expect(shifts > 50)
     }
 
     /// Re-check regression: with legs on 000°, 080° and 160°, the axes 040° and 120° are
@@ -477,4 +539,75 @@ struct SyntheticCourse {
         return RawSession(
             meta: meta, gps: fixes, events: [.init(t: 0, type: .start), .init(t: endTime, type: .stop)])
     }
+}
+
+/// CPU time used by the calling thread, s: unlike wall-clock time it leaves out time the
+/// thread waited for a core, so it barely moves with machine load.
+func threadCPUTime() -> Double {
+    var time = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+    return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9
+}
+
+/// `SailingWindTrace.init` and `fromDegrees(at:)` without the deadband shortcut (as they
+/// were before it), for `windTraceShortcutMatchesTheFullConstruction`.
+func referenceTrace(
+    anchor: Double, turns: [SailingTurn], supportedAxes: [Double]
+) -> (points: [SailingWindTrace.Point], fromDegrees: (Double) -> Double) {
+    var samples: [(t: Double, offset: Double)] = []
+    for turn in turns.sorted(by: { (a: SailingTurn, b: SailingTurn) -> Bool in a.t < b.t }) {
+        var offset = GPSFilter.signedDifference(from: anchor, to: turn.through)
+        if offset > 90 { offset -= 180 } else if offset <= -90 { offset += 180 }
+        if abs(offset) <= SailingWindTrace.maximumTurnOffset { samples.append((turn.t, offset)) }
+    }
+    var confirmed: [(t: Double, offset: Double)] = []
+    for i in samples.indices {
+        let offset = samples[i].offset
+        var counts = abs(offset) <= SailingWindTrace.deadband
+        for axis in supportedAxes
+        where CourseHistogram.axisDifference(anchor + offset, axis) <= SailingWindTrace.agreement {
+            counts = true
+        }
+        for j in [i - 1, i + 1]
+        where samples.indices.contains(j) && abs(samples[j].offset - offset) <= SailingWindTrace.agreement {
+            counts = true
+        }
+        if counts { confirmed.append(samples[i]) }
+    }
+    var regime = [Int](repeating: 0, count: confirmed.count)
+    for i in confirmed.indices.dropFirst() {
+        let joined = abs(confirmed[i].offset - confirmed[i - 1].offset) <= SailingWindTrace.agreement
+        regime[i] = regime[i - 1] + (joined ? 0 : 1)
+    }
+    var local: [(t: Double, offset: Double)] = []
+    for i in confirmed.indices {
+        let reach = SailingWindTrace.neighbours
+        let window = (max(0, i - reach)...min(confirmed.count - 1, i + reach))
+            .filter { (j: Int) -> Bool in regime[j] == regime[i] }
+        let sorted = window.map { (j: Int) -> Double in confirmed[j].offset }.sorted()
+        let median =
+            sorted.count % 2 == 1
+            ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+        local.append((confirmed[i].t, abs(median) <= SailingWindTrace.deadband ? 0 : median))
+    }
+    guard local.contains(where: { $0.offset != 0 }) else {
+        return ([], { (_: Double) -> Double in anchor })
+    }
+    let points = local.map { (sample: (t: Double, offset: Double)) -> SailingWindTrace.Point in
+        SailingWindTrace.Point(t: sample.t, fromDegrees: GPSFilter.normalize(anchor + sample.offset))
+    }
+    let fromDegrees = { (t: Double) -> Double in
+        guard let first = points.first, let last = points.last else { return anchor }
+        if t <= first.t { return first.fromDegrees }
+        if t >= last.t { return last.fromDegrees }
+        var low = 0
+        var high = points.count - 1
+        while high - low > 1 {
+            let middle = (low + high) / 2
+            if points[middle].t <= t { low = middle } else { high = middle }
+        }
+        let fraction = (t - points[low].t) / (points[high].t - points[low].t)
+        return GPSFilter.normalize(anchor + local[low].offset + (local[high].offset - local[low].offset) * fraction)
+    }
+    return (points, fromDegrees)
 }
