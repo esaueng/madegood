@@ -39,11 +39,13 @@ single units setting (nautical by default).
 
 | Rule | Default |
 |---|---|
+| Its time is before the session start (a cached fix delivered as recording begins) | — |
+| Live, its time is before a manual pause or resume the engine has already received (a fix delivered late): whether it was paused is unknown, so it counts for nothing, though the filter still tracks its position so the next fixes are judged against it. Replay sees samples in time order | — |
 | Its time is not finite, or not after the last accepted fix | — |
 | Latitude or longitude is missing or out of range | — |
 | Horizontal accuracy is missing or worse than the limit | 25 m |
 | Doppler speed is above the limit | 50 m/s (about 97 kn) |
-| Doppler speed changed faster than the limit since the last accepted fix | 8 m/s² |
+| Trusted Doppler speed (below) changed faster than the limit since the last accepted fix | 8 m/s² |
 | The position moved further than the Doppler speed allows | see below |
 
 **Jumps.** The step from the last accepted fix may be at most
@@ -55,6 +57,21 @@ next usable fix is accepted as a new anchor. The step to an anchor counts toward
 neither distance nor moving time, so a relocation (or a bad first fix) cannot add a
 phantom leg.
 
+**Trusted Doppler.** An accepted fix's Doppler speed is used for metrics only when it is
+finite, not negative and its reported speed accuracy is no worse than 2 m/s (about
+3.9 kn). A reading without a speed accuracy is used, as older recordings have none.
+Otherwise the live engine treats the speed as unknown (auto-pause, under-way time, gap
+bridging, current and max speeds, speedsurfing categories, live sailing), and the
+acceleration rule above skips it, so an untrusted reading cannot get a reliable fix
+rejected. The fix's position still counts, and its reading still bounds its step's
+distance (see "Distance"), as the best evidence there is. A single bad reading cannot set a best this way: in one review case a
+15 m/s reading at 10 m/s accuracy in a steady 8 m/s run made the 2 s best 11.5 m/s.
+
+**GPS gaps.** An interval between accepted fixes longer than 5 s, or one that ends at a
+re-anchor, is a GPS gap: nobody observed what the boat did in it. Auto-pause holds and
+max-speed windows never span one. Distance and moving time count one only when the
+Doppler evidence on both sides supports it (see "Distance").
+
 **Course over ground** is the receiver's Doppler course, smoothed with a circular
 exponential filter (time constant 3 s) so it does not jump across north. It is only
 updated at 0.5 m/s or faster, because course is meaningless when stopped.
@@ -62,8 +79,32 @@ updated at 0.5 m/s or faster, because course is meaningless when stopped.
 ## Distance
 
 The sum of great-circle steps between consecutive accepted fixes while the session
-is not paused (spherical Earth, about 0.5 % from WGS 84). Steps to an anchor fix are
-left out.
+is not paused (spherical Earth, about 0.5 % from WGS 84), each limited by Doppler:
+
+- **A step counts at most what the Doppler speed allows:** the faster of the two fixes'
+  Doppler readings (or the one known), trusted or not, times the time between them. Position jitter while
+  stopped therefore adds nothing: an hour at a berth with positions alternating ±3 m and
+  Doppler 0 used to log 21.6 km (11.7 nm) at a 6 m/s average, and now logs 0. Slow drift
+  counts at most its Doppler distance (0.2 m/s allows 0.2 m a second). The faster reading
+  rather than the mean bounds the step, so a real change of speed between two fixes is
+  not cut short. A step with no Doppler reading at either end has nothing to bound it and
+  counts in full.
+- **A GPS gap counts only when the boat was under way at both ends and moved all the
+  way:** both trusted speeds at least 1.0 m/s (the under-way speed), and the straight
+  line between the fixes no longer than the GPS filter's jump limit allows for them and
+  at least half of what the slower speed covers in the gap. Two moving ends only 4 m
+  apart after 6 minutes mean the boat stopped or turned back, so that gap is unknown. The gap's time then counts as moving time, and
+  its distance is the straight line between the fixes, limited as above: the least the
+  boat covered. A 6-minute outage in a 10 m/s run keeps its 3.6 km and 6 minutes instead
+  of losing them. A gap with a slow, stopped or unknown end, or a jump the speeds cannot
+  explain, or a line too short for continuous movement, is unknown: neither its time nor
+its distance counts. A boat that stops for part of a gap but still covers half the
+slower speed's distance in it is credited the whole gap; the 50 % share is a heuristic,
+not yet calibrated on recordings.
+
+Paddling splits and planing time use only observed intervals (5 s or shorter), so they
+leave bridged gaps out. Lap totals include a bridged gap, split at a lap mark inside it
+in proportion to time, like any other credited interval.
 
 ## Speed
 
@@ -72,20 +113,27 @@ changes, which on a wrist are dominated by noise.
 
 - **Current speed:** the mean Doppler speed of the accepted fixes in the last 3 s.
   It is blank when the newest fix with a speed is more than 5 s old.
-- **Average speed:** distance divided by moving time. `waterkit-replay` prints distance,
+- **Average speed:** distance divided by moving time. Distance never exceeds what the
+  Doppler speeds allow (see "Distance"), so position jitter cannot raise it. `waterkit-replay` prints distance,
   moving time and this average on its `Moving` line, as session detail shows them; its
   `Distance` and `Avg speed` lines are diagnostics over every accurate fix, pauses and
   vehicle legs included.
-- **Max speed (2 s, 10 s):** the best time-weighted mean of Doppler speed over a window
-  of exactly that length, treating speed as linear between fixes. A window may not
-  span a gap between fixes longer than itself. Windows end at each fix, live and after
-  the session, and only GPS-filtered fixes count; `waterkit-replay` shows the same
-  values. A single fix is never a max speed. Pauses do not stop the windows, but no
-  window includes a vehicle leg (see "Transport").
+- **Max speed (2 s, 10 s):** the best time-weighted mean of trusted Doppler speed over a
+  window of exactly that length, treating speed as linear between readings. A window
+  covers one run of readings: a GPS gap (more than 5 s between accepted fixes, or a
+  re-anchor), a manual pause or a vehicle leg (see "Transport") ends the run, and no
+  interval between readings in a window may be longer than the window itself either. A
+  missing or untrusted reading inside a run is interpolated across, as a missing fix is.
+  Windows end at each fix, live and after the session, and only GPS-filtered fixes count;
+  `waterkit-replay` shows the same values. A single fix is never a max speed. Auto-pauses
+  do not stop the windows; manual pauses do, as they stop distance and time, so a leg
+  the user paused (a trailer, a tow) cannot set a max speed. A fix stamped inside a pause
+  but delivered after its resume is left out by GPS cleaning (above).
 
 ## Moving time and auto-pause
 
-Moving time is the time between accepted fixes while the session is not paused.
+Moving time is the time between accepted fixes while the session is not paused, except
+GPS gaps that are not bridged (see "Distance"): their time is unknown and does not count.
 
 Auto-pause is on by default for kayak, canoe and SUP, and off for sailing,
 windsurfing and motorboating, where drifting and waiting for wind are part of the
@@ -147,9 +195,13 @@ ground) loses at most the 60 s before the run, the run itself and everything unt
 next drop below 0.8 m/s. A slow drive that stays below 8 m/s for more than 60 s after its
 last stop keeps that slow part, with a max speed under 8 m/s.
 
-Hold timers only run on observed fixes. After a re-anchor (a long GPS gap or recovery
-from rejected fixes) they start again, so an unobserved gap can neither pause nor
-resume a session. An auto-pause is never dated back past the start of the current lap,
+Hold timers only run on observed fixes. After a GPS gap (more than 5 s between fixes, a
+re-anchor or recovery from rejected fixes) or a fix without a trusted speed they start
+again, so an unobserved gap can neither pause nor resume a session: two slow fixes 11 s
+apart no longer confirm a 10 s pause. A resume also needs at least two fast fixes, so
+one fast fix after a 5 s interval does not satisfy the 3 s hold on its own, and it is
+dated back to the start of the interval only when that fix had a trusted speed; after an
+unknown speed the hold starts at the first fast fix. An auto-pause is never dated back past the start of the current lap,
 so closed laps keep their totals.
 
 **Apple Health.** Manual pauses pause the primary HealthKit workout and can interrupt
@@ -565,8 +617,13 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
   before it. Order uses the original recording start, so trimming never changes it.
 - **Engine time:** moving time made of intervals whose mean Doppler speed (the mean of
   the two fixes' speeds, or the one known) is at least 1.0 m/s (about 1.9 kn). It follows
-  the same pauses, auto-pause roll-backs and GPS anchors as moving time, so it never
+  the same pauses, auto-pause roll-backs and GPS gaps as moving time, so it never
   exceeds it. It is not stored in the session summary.
+- **Trailer and road legs** are not detected automatically. A speed limit like paddling's
+  "Transport" cannot tell a trailer at 20 m/s (39 kn) from a fast RIB, and a false
+  detection would erase the run and everything after it until the boat next stopped.
+  Pausing during the drive, or trimming it afterwards, leaves it out of the trip,
+  engine time, fuel and the max speeds.
 - **Fuel (estimate):** `burn under way × engine time + idle burn × (moving time −
   engine time)`, from rates the user enters in litres or US gallons per hour (stored as
   L/h; idle defaults to 0). Without an under-way rate there is no estimate. It is always
@@ -580,9 +637,11 @@ engine's accepted fixes, so the results match. Every category uses Doppler speed
 never position changes; position is used only for alpha's start-to-end check.
 
 Speed is linear between fixes, so Doppler distance over a span is the trapezoid
-integral of speed. Every span ends at a fix; its start is interpolated, between fixes
-if needed. A span never crosses an interval of more than 10 s between fixes (the
-2 s window: 2 s) or a removed interval. Exact ties keep the earlier span.
+integral of speed. Only trusted Doppler readings count (see "GPS cleaning"). Every span
+ends at a fix; its start is interpolated, between fixes if needed. A span never crosses
+a GPS gap (more than 5 s between fixes, or a re-anchor), a manual pause, a vehicle leg or
+a removed interval, nor an interval longer than its own window (the 2 s window: 2 s).
+Exact ties keep the earlier span.
 
 | Category | Definition |
 |---|---|
@@ -591,16 +650,16 @@ if needed. A span never crosses an interval of more than 10 s between fixes (the
 | 5 × 10 s | Mean of the five 10 s windows that do not overlap (they may touch; 1 µs of rounding counts as touching) with the highest total. Blank until five fit |
 | 100 m, 500 m, nautical mile | Distance over the shortest time to cover 100 m, 500 m or 1852 m of Doppler distance |
 | 1 hour | Doppler distance in the best 3600 s window, over 3600 s, including slow stretches |
-| Alpha 500 | The fastest 500 m span whose start position is within 50 m of the fix where it ends. The start position is interpolated between fixes, the short way round across the antimeridian. It may start at a GPS re-anchor, where position jumped, but not before it, even when the anchor fix has no speed (speed is then interpolated across it) |
+| Alpha 500 | The fastest 500 m span whose start position is within 50 m of the fix where it ends. The start position is interpolated between fixes, the short way round across the antimeridian. It may start at a GPS re-anchor, where position jumped, but not before it; when the anchor fix has no speed, at the first reading after it |
 
-Pauses do not stop the categories, as for the max speeds; GPS gaps do. `waterkit-replay`
-reports the same values, computed over the engine's accepted fixes.
+As for the max speeds, auto-pauses do not stop the categories; manual pauses and GPS
+gaps do. `waterkit-replay` reports the same values, computed over the engine's accepted fixes.
 
 **Planing time** estimates time above the user's Windsurfing → Planing speed
 setting (default 5 m/s, about 9.7 kn). The setting syncs between iPhone and Watch and
-is stored in m/s. Speed is linearly interpolated between consecutive accepted
-Doppler readings. A run must stay above the threshold for at least 3 s, and the
-whole run counts once it qualifies. The 3 s minimum filters out brief spikes
+is stored in m/s. Speed is linearly interpolated between consecutive accepted,
+trusted Doppler readings (see "GPS cleaning"). A run must stay above the threshold for
+at least 3 s, and the whole run counts once it qualifies. The 3 s minimum filters out brief spikes
 without a second speed threshold. Manual and auto-pauses, cuts, GPS re-anchors,
 gaps over 5 s, and fixes without usable speed break a run. The percentage is
 of active time with usable Doppler intervals, including observed time below
@@ -708,9 +767,13 @@ just started ringing.
 
 ## Session summary
 
-Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.5.0`,
+Track v1 stores the analysis as `summary`, with `analyzerVersion` (currently `1.8.0`,
 bumped whenever a definition on this page changes; 1.1.0 added the windsurf keys, 1.2.0
-left vehicle legs out of paddle sessions):
+left vehicle legs out of paddle sessions, 1.4.0 replayed with the recorded settings and
+split credited intervals at lap marks, 1.5.0 measured raw v4 elapsed time on the
+recording device's monotonic clock, 1.8.0 bounded distance by Doppler, bridged GPS
+gaps only when under way, ignored untrusted Doppler and pre-start fixes, and stopped speed
+windows at GPS gaps, re-anchors and manual pauses):
 
 | Key | Meaning |
 |---|---|

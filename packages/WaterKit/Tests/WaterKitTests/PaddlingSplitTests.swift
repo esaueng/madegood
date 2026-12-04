@@ -75,12 +75,14 @@ import Testing
         #expect(split.elapsedRange == 0...22)
         #expect(split.movingRanges == [0...6.5, 12...22])
         #expect(split.movingTime == 16.5)
-        #expect(abs(split.distance - 33) < 1e-6)
+        // The positions move 2 m every second, but 5 → 7 s has Doppler 0.2 m/s at both ends
+        // of each step, so those steps count 0.2 m a second (docs/metrics.md "Distance").
+        #expect(abs(split.distance - 30.3) < 1e-6)
         #expect(split.movingTime == replay.metrics.movingTime)
         #expect(abs(split.distance - replay.metrics.distance) < 1e-6)
     }
 
-    @Test func outagesAndReanchorsNeverEarnDistanceOrTime() throws {
+    @Test func outagesAndReanchorsNeverEarnSplitDistanceOrTime() throws {
         let rejected = [2.0, 2.2, 2.4, 2.6, 2.8].map { fix($0, metres: 200, accuracy: 100) }
         let fixes =
             [fix(0, metres: 0), fix(1, metres: 2)] + rejected + [
@@ -93,7 +95,13 @@ import Testing
         let split = try #require(replay.paddlingSplits.first)
 
         #expect(replay.metrics.rejectedFixes == 5)
-        #expect(replay.metrics.movingTime == 14)
+        // The session totals bridge a gap when the boat was under way (2 m/s) at both ends
+        // and the step is plausible (docs/metrics.md "Distance"): 4 → 10 s is a 6 s gap
+        // (12 m), and 11 → 50 s a re-anchor whose 144 m chord is more than 2 m/s covers, so
+        // it counts the Doppler bound (78 m). The 38 m jump in 2 s to the 3 s re-anchor is
+        // not plausible at 2 m/s and counts nothing. Splits leave every gap out.
+        #expect(replay.metrics.movingTime == 1 + 1 + 6 + 1 + 39 + 5)
+        #expect(abs(replay.metrics.distance - (2 + 2 + 12 + 2 + 78 + 10)) < 1e-6)
         #expect(split.elapsedRange == 0...55)
         #expect(split.movingRanges == [0...1, 3...4, 10...11, 50...55])
         #expect(split.movingTime == 8)

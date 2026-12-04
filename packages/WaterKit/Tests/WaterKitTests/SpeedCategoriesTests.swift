@@ -132,20 +132,23 @@ private func close(_ a: ClosedRange<Double>?, _ b: ClosedRange<Double>, _ tolera
             track: Track(sessionId: UUID(), sport: .windsurfing, startedAt: Date(timeIntervalSince1970: 0), gps: route))
         #expect(replay.metrics.rejectedFixes == 5)
         #expect(replay.metrics.speedCategories?.alpha500 == nil)
-        #expect(close(replay.metrics.speedCategories?.best500m?.speed, 10))
+        // No span crosses the re-anchor (docs/metrics.md "Speed"), and neither side has 500 m.
+        #expect(replay.metrics.speedCategories?.best500m == nil)
+        #expect(close(replay.metrics.speedCategories?.best100m?.speed, 10))
     }
 
     @Test func alphaMayStartAtASpeedlessAnchor() {
         // Re-check regression: 10 m/s out and back, fixes rejected at 5–9 s, a re-anchor at
-        // 10 s without Doppler. Bracketing Doppler gives 500 m from 10 s to 60 s, and the
-        // route is back at the anchor's position at 60 s, so 10–60 s is an alpha.
-        var route = fixes(0...60, speed: { _ in 10 }, position: { $0 <= 35 ? 10 * $0 : 700 - 10 * $0 })
+        // 10 s without Doppler. No span reaches back across the re-anchor (docs/metrics.md
+        // "Speed"), so the run starts at the first Doppler reading after it, 11 s; the route
+        // is back there at 61 s, 500 m later, so 11–61 s is an alpha.
+        var route = fixes(0...61, speed: { _ in 10 }, position: { $0 <= 36 ? 10 * $0 : 720 - 10 * $0 })
         for i in 5...9 { route[i].horizontalAccuracy = 80 }
         route[10].speed = nil
         let replay = SessionReplay(
             track: Track(sessionId: UUID(), sport: .windsurfing, startedAt: Date(timeIntervalSince1970: 0), gps: route))
         #expect(replay.metrics.rejectedFixes == 5)
-        #expect(close(replay.metrics.speedCategories?.alpha500?.range, 10...60))
+        #expect(close(replay.metrics.speedCategories?.alpha500?.range, 11...61))
         #expect(close(replay.metrics.speedCategories?.alpha500?.speed, 10))
     }
 

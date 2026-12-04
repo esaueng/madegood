@@ -202,8 +202,8 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         #expect(engine.snapshot.maxSpeed10s == nil)
         #expect(engine.snapshot.maxSpeed10sRange == nil)
 
-        // Both early gaps exceed 2 s but are within the 10 s window's gap limit.
-        engine.ingest(.gps(run.fix(10)))
+        // The early intervals exceed 2 s but are within the 10 s window's 5 s gap limit.
+        for t in [7.0, 10] { engine.ingest(.gps(run.fix(t))) }
         #expect(engine.snapshot.maxSpeed2sRange == nil)
         #expect(engine.snapshot.maxSpeed10s == 8)
         #expect(engine.snapshot.maxSpeed10sRange == 0...10)
@@ -218,9 +218,13 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
         #expect(engine.snapshot.maxSpeed2sRange == 50...52)
         #expect(engine.snapshot.maxSpeed10sRange == 0...10)
 
-        engine.ingest(.gps(run.fix(60)))
+        // A 6 s interval is a GPS gap: no window spans it, though it is shorter than 10 s.
+        for t in [58.0, 62] { engine.ingest(.gps(run.fix(t))) }
+        #expect(engine.snapshot.maxSpeed10sRange == 0...10)
+
+        for t in 63...68 { engine.ingest(.gps(run.fix(Double(t)))) }
         #expect(engine.snapshot.maxSpeed10s == 10)
-        #expect(engine.snapshot.maxSpeed10sRange == 50...60)
+        #expect(engine.snapshot.maxSpeed10sRange == 58...68)
     }
 
     @Test func overridingMaxSpeedClearsItsRange() {
@@ -368,7 +372,9 @@ private func approx(_ a: Double?, _ b: Double, tolerance: Double = 0.01) -> Bool
 
     @Test(arguments: [2.0, 10.0]) func irregularFixesKeepTheRangeOfTheDisplayedCausalBest(window: Double) {
         let scale = window / 2
-        let fixes = [(0.0, 2.0), (1, 6), (2.5, 0)].map { time, speed in
+        // 1.75 lies on the line from (1, 6) to (2.5, 0), so it keeps the profile while
+        // keeping the 10 s case's intervals within the 5 s gap limit.
+        let fixes = [(0.0, 2.0), (1, 6), (1.75, 3), (2.5, 0)].map { time, speed in
             GPSFix(t: time * scale, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: speed)
         }
         let recording = track(fixes, sport: .windsurfing)

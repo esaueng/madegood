@@ -26,8 +26,20 @@ public struct GPSFilter: Sendable {
         public var courseTimeConstant: Double = 3
         /// Course is only updated at or above this speed; below it, course is noise, m/s.
         public var minSpeedForCourse: Double = 0.5
+        /// A Doppler reading whose reported speed accuracy is worse than this is not used
+        /// for any metric, m/s (about 3.9 kn). The fix itself (its position) still counts.
+        /// A reading without a speed accuracy is used, as recorders before it was stored had none.
+        public var maxSpeedAccuracy: Double = 2
 
         public init() {}
+
+        /// The fix's Doppler speed if it can be used for metrics: finite, not negative,
+        /// and with a speed accuracy no worse than `maxSpeedAccuracy`. Nil otherwise.
+        public func trustedSpeed(of fix: GPSFix) -> Double? {
+            guard let speed = fix.speed, speed.isFinite, speed >= 0 else { return nil }
+            if let accuracy = fix.speedAccuracy, !(accuracy.isFinite && accuracy <= maxSpeedAccuracy) { return nil }
+            return speed
+        }
     }
 
     public enum Rejection: String, Sendable, Hashable, Codable {
@@ -45,6 +57,8 @@ public struct GPSFilter: Sendable {
         public var fix: GPSFix
         /// Smoothed course over ground, degrees true; nil until the boat has moved.
         public var course: Double?
+        /// The Doppler speed metrics may use (`Config.trustedSpeed(of:)`), m/s.
+        public var speed: Double?
         /// True when this fix starts a new anchor (first fix, long gap, or recovery
         /// after rejections). The step from the previous accepted fix is not trustworthy
         /// and must not count toward distance or moving time.
@@ -82,7 +96,11 @@ public struct GPSFilter: Sendable {
             return accept(fix, speed: speed, anchor: true)
         }
         let lastSpeed = last.speed.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        if let speed, let lastSpeed, abs(speed - lastSpeed) / dt > config.maxAcceleration {
+        // Only trusted readings can show an implausible change: an untrusted one, on either
+        // side, must not get a reliable fix rejected.
+        if let trusted = config.trustedSpeed(of: fix), let lastTrusted = config.trustedSpeed(of: last),
+            abs(trusted - lastTrusted) / dt > config.maxAcceleration
+        {
             return reject(.implausibleAcceleration)
         }
         let step = Geo.distance(
@@ -113,7 +131,7 @@ public struct GPSFilter: Sendable {
         }
         last = fix
         consecutiveRejections = 0
-        return .accepted(Accepted(fix: fix, course: course, isAnchor: anchor))
+        return .accepted(Accepted(fix: fix, course: course, speed: config.trustedSpeed(of: fix), isAnchor: anchor))
     }
 
     /// Shortest signed angle from `a` to `b`, degrees in (-180, 180].

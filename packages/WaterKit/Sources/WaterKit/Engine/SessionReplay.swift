@@ -119,7 +119,13 @@ public struct SessionReplay: Sendable {
         paddlingSplits = track.sport.isPaddling ? PaddlingSplit.makeSplits(from: movement) : []
         windsurfPlaning =
             track.sport == .windsurfing
-            ? WindsurfAnalysis.Planing(fixes: fixes, intervals: intervals, threshold: profile.planingSpeedThreshold)
+            ? WindsurfAnalysis.Planing(
+                fixes: fixes.map { fix in
+                    // Planing uses only trusted Doppler readings, as the engine's speeds do.
+                    var fix = fix
+                    fix.speed = engine.filter.config.trustedSpeed(of: fix)
+                    return fix
+                }, intervals: intervals, threshold: profile.planingSpeedThreshold)
             : nil
     }
 
@@ -179,7 +185,7 @@ public struct SessionReplay: Sendable {
     /// Version of the analysis that produced `summary` and the generated events. Bump it
     /// when a metric definition in docs/metrics.md changes, so stored tracks can be
     /// re-analyzed.
-    public static let analyzerVersion = "1.5.0"
+    public static let analyzerVersion = "1.8.0"
 
     /// The session summary stored in track v1 (`summary`, docs/metrics.md "Session
     /// summary"). Values are SI; absent values are left out.
