@@ -360,8 +360,8 @@ them from the detector and writes a local page to review them.
 Session detail's Moments section lists tacks and gybes. It starts from a
 wind-from direction (degrees clockwise from true north): the one the user enters, or
 else the track's own estimate (below), moved by persistent shifts the turns show
-(below, "Wind shifts"). Without either, it asks for a direction. The user's direction
-is used only in the open detail view.
+(below, "Wind shifts"). Without either, it asks for a direction. An entered direction is
+saved with the session and used for its saved and uploaded track.
 
 With a direction, replay looks for a sustained course change across the wind axis with
 a Doppler speed dip. An upwind crossing is a tack and a downwind crossing is a gybe;

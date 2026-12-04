@@ -428,7 +428,9 @@ function SailingStats({ summary, units }: { summary: Session["summary"]; units: 
   if (!summary || wind === null) return null;
   const resolved = summary.windResolved === true;
   const direction = Math.round(wind) % 360;
-  const windText = resolved ? `${direction}°` : `${direction}° / ${(direction + 180) % 360}°`;
+  const windText = resolved
+    ? `${direction}° true`
+    : `${direction}° / ${(direction + 180) % 360}° true`;
   const source = summary.windSource === "user" ? "entered" : "estimated";
   const speedStats = resolved
     ? ([
