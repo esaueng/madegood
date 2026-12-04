@@ -536,8 +536,8 @@ public struct SpeedCategoryTracker: Sendable {
         if total - span.upperBound > d[0] { low = max(low, time(reaching: total - span.upperBound)) }
         let high = min(turn.end, time(reaching: total - span.lowerBound))
         // The start lies on the run before the turn, up to the turn itself (the limit of
-        // starts just before it). After a GPS gap or re-anchor at the turn, nothing of that
-        // run is left to start from, and there is no alpha.
+        // starts just before it that also qualify). After a GPS gap or re-anchor at the
+        // turn, nothing of that run is left to start from, and there is no alpha.
         guard low <= high, low < turn.end else { return }
 
         // Positions on a local flat projection around the end fix: within millimetres of
@@ -585,6 +585,9 @@ public struct SpeedCategoryTracker: Sendable {
             } else if qc > 0 {
                 continue
             }
+            // A start at the turn counts only as the limit of starts just before it, so some
+            // of them must be within 50 m too.
+            guard near.lowerBound < turn.end else { continue }
             candidates += [near.lowerBound, near.upperBound]
             // The average rises while the speed at the start is below it; with speed rising
             // along the segment it peaks where they are equal.
