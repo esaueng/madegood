@@ -88,7 +88,8 @@ public struct StrokeAnalysis: Sendable, Hashable {
             builder.ingest(sample)
             last = sample
         }
-        // Close the last bin, so a cycle that ended in it is not lost.
+        // Close the last bin, so a cycle that ended in it is not lost, and settle an axis
+        // still waiting for a full window.
         if let last { builder.finish(after: last) }
         for event in pauses[next...] { builder.ingest(event) }
         let detector = builder.detector
@@ -147,15 +148,6 @@ public struct StrokeAnalysis: Sendable, Hashable {
         return detect(motion: motion, sport: sport, events: pauseEvents, config: config) {
             session.meta.version >= 4 ? $0 : clock.fromMono($0 + origin)
         }
-    }
-
-    /// A copy of the last motion sample in the middle of the next 40 ms bin: fed to the
-    /// detector at the end, it closes the last bin. Adding one bin width to the time could
-    /// land in the same bin by rounding (8.0 s + 0.04 s gives bin 200, not 201).
-    public static func closingSample(after last: MotionSample, binInterval: Double) -> MotionSample {
-        var closing = last
-        closing.t = ((last.t / binInterval).rounded(.down) + 1.5) * binInterval
-        return closing
     }
 
     /// Strokes in `cycles` outside every `excluded` interval, counted the way session detail

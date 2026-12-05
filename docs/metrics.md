@@ -164,7 +164,7 @@ rhythm (`PaddlingActivity`, built from the same detector as "Strokes"):
 |---|---|
 | Steady stroke rhythm | At least 3 counted wrist cycles in a row (see "Strokes"; cycles the swell gate leaves out do not count), the last two periods within 0.6–1.6× the median of the last six, and the last cycle no older than min(4 s, 2.5 periods) plus one period |
 | No pause while it lasts | A slow fix does not start or continue the 10 s pause hold. Once the rhythm stops, the hold runs from the first slow fix after its last cycle, and a pause is dated back there. A GPS gap or a fix without a trusted speed starts the hold again, as for any hold (see below) |
-| Resume on it | A rhythm while auto-paused resumes the session at once, whatever the speed, dated back to the start of the interval (between fixes) in which its first cycle fell, at most 30 s back and never before the pause, the current lap or an earlier run of fast fixes. It is never dated back into or across a GPS gap, whose time is unknown: with a gap since the rhythm began (in it or after it), it resumes at the first fix after the last gap |
+| Resume on it | A rhythm while auto-paused resumes the session at once, whatever the speed, dated back to the start of the interval (between fixes) in which its first cycle fell, at most 30 s back and never before the pause, the current lap or an earlier run of fast fixes. It is never dated back into or across a GPS gap, whose time is unknown: with a gap since the rhythm began (in it or after it), it resumes at the first fix after the last gap. A rhythm whose periods left the 0.6–1.6× range for a few cycles without stopping (a sudden change to a pace more than 1.6 times slower) can let the pause hold run out; when it is steady again it began before the pause, so the resume is dated back to the pause itself, leaving a pause and resume at the same time and no time paused |
 | Evidence delay | A cycle (or foot strike, see "Portage") is used at the first fix at least 1 s after the detector confirmed it |
 
 The delay makes live and session detail agree: live, the watch and iPhone hand the
@@ -177,11 +177,18 @@ its timestamp, it goes at the next fix or the next once-a-second check, so up to
 resume, lap or mark after it waiting behind it (the controls show a held pause or resume
 at once), so a late motion callback does too. Motion
 more than 3 s late, or a man-overboard press (which marks the latest fix at once), can
-still change the live result. Without motion (an older
+still change the live result. At the stop the recorder ends the motion first, closing
+the detectors' last bins and settling an axis still waiting for a full window, and only
+then releases the fixes still held, so what that finds (strokes in a stretch shorter than
+the axis window, a last foot strike) reaches the engine at the same fix as in session
+detail; motion that ended more than 3 s before the stop is the case above. Without motion (an older
 iPhone recording, or motion unavailable) moving time follows GPS alone, as do sailing,
 windsurfing and motorboating. Strokes still count only in moving time, so with this rule
 strokes below the pause speed count. The rhythm thresholds are those of the live stroke
-rate; they are set on synthetic motion and are provisional until real slow-river and
+rate, except that the rhythm's 4 s limit does not grow with the cadence as the rate's
+does ("Strokes"): for paddling slower than a 1.6 s cycle the rhythm ends 4 s plus one
+period after the last cycle, sooner than the rate blanks, but still after the next cycle
+is due. They are set on synthetic motion and are provisional until real slow-river and
 rough-water recordings confirm them. History and uploads read the evidence from a cache
 the iPhone keeps beside the trims (never in the recording folder), so the motion stream
 is read once per recording and analyzer version.
@@ -238,7 +245,7 @@ jolt up the arm, which paddling does not.
 
 | Step | Definition |
 |---|---|
-| Foot strike | Vertical user acceleration (along gravity), averaged into 40 ms bins and high-passed at 4 Hz; a strike is the top of a jolt above 1.2 m/s², at least 0.3 s after the previous one |
+| Foot strike | Vertical user acceleration (along gravity), averaged into 40 ms bins and high-passed at 4 Hz; a strike is the top of a jolt above 1.2 m/s², at least 0.3 s after the previous one. The last bin closes at the end of the motion, as the stroke detector's does, so a strike in it counts |
 | Walking | 8 strikes in a row 0.42–0.71 s apart (1.4–2.4 steps per second; one missed strike, a double interval, does not break the run, but two in a row do), each of the last 7 intervals within 25 % of their median; it begins at the first of the strikes leading into the 8 strikes that first made the run regular with no gap over 0.75 s (the slowest step, 0.71 s, plus one 40 ms bin), uneven ones included, but at most 30 s (as far as a resume on a stroke rhythm) before them. Longer gaps, a missed strike's included, are never bridged, so jolts such as the paddle knocking the boat once a second are not dated into the walk |
 | Confirmed | At a fix with Doppler speed 0.5–2.5 m/s while walking, and not manually paused |
 | Ends | At the first fix more than two longest step intervals (1.4 s) after the last strike, plus the evidence delay |
@@ -340,17 +347,24 @@ so post-session strokes need the raw recording.
 |---|---|
 | Resampling | Samples are averaged into 40 ms bins (25 Hz), whatever the sensor rate. When the time between two samples is at most 0.2 s, any empty bins are interpolated between the bins either side (never held at the last value); a longer gap restarts the filters, the main axis and the rate |
 | Signal | Rotation rate (rad/s) and user acceleration divided by 4 m/s² per rad/s, six channels |
-| Band-pass | 0.3–3 Hz per channel (second-order Butterworth high-pass and low-pass) |
-| Main axis | First principal component of the filtered channels over the last 3 s, refreshed every 0.5 s: the eigenvector with the largest eigenvalue of their covariance, by the Jacobi method, so a change of movement plane is always found; the previous axis only keeps the sign. After a restart the axis is found afresh and detection runs over the bins that waited for it. PLAN §5 suggests 5 s; 3 s follows a side switch within about a stroke |
+| Band-pass | 0.3–3 Hz per channel (second-order Butterworth high-pass and low-pass). Slower paddling lowers the low edge with the cadence (below): the highest of 0.3, 0.2, 0.135 and 0.09 Hz that is at most 0.75 / the cadence, so the cycle's fundamental sits at least 1.33 times above it. It moves only when the cadence asks for an edge more than 10 % past the current one, so a cadence near a boundary does not switch back and forth. All four bands run all the time, so a change of edge has no filter transient. At 0.3 Hz a 4 s cycle's fundamental lost more than its second harmonic, and where the cycle's two halves were of similar size the second counted as a cycle of its own |
+| Cadence | The wrist cycle's period, from the autocorrelation of the lowest band: pairs of bins averaged (12.5 Hz), and for each lag up to 8 s the sum over the six channels of x(t) · x(t − lag), which does not depend on the axis, its sign or the watch's orientation. Each lag is averaged with a time constant of 1.5 lags (at least 2 s), evenly over its first products, and divided by the energy averaged the same way, so a faster cadence shows within seconds and a slow one is still averaged over more than a cycle. Every second, the cadence is the first peak from 0.4 s on that is at least 0.8 of the highest, when the highest is at least 0.3, refined with a parabola; a lag counts once it has a second of products, and a peak only once the lags reach 2.2 times its period (or 8 s), since early on half of a slow cycle is the only peak there is. A cycle's second half is weaker in the autocorrelation than the whole cycle, so the first strong peak is the cycle. A cadence more than 15 % from the current one is taken when two estimates in a row agree on it. The cadence stays through rests and sensor gaps. When the axis window goes quiet (below) the autocorrelation starts afresh, as after a gap: kept, the bout before the quiet stretch lasted longest at the longest lags, and the next bout started on one of them (8 s for a kayak's 2 s cycle). While the lowest band is quiet too over 8 s (a rest), no cadence is read, so rocking at rest cannot set it; when only the current band is quiet it is read, since a gentle slow stroke can be quiet on a band picked for a faster cadence. A sudden change to a much slower pace (three times or more, as from 60 to 10 spm, or slower after a rest than before it) splits or misses its first cycles until the cadence follows, about 12 s for a 6 s cycle. Canoe 30 spm, a 4 s rest, then 10 spm can count 1 to 5 of the first five cycles after the rest, depending on the seed and sample rate, as before 1.12.0 |
+| Main axis | First principal component of the filtered channels over the last 3 s (for slower paddling 1.25 cadences, to the nearest 0.5 s, up to 10 s: an axis fitted to less than a cycle turns within it, and each turn could move the peak to the other lobe), refreshed every 0.5 s: the eigenvector with the largest eigenvalue of their covariance, by the Jacobi method, so a change of movement plane is always found. A window whose RMS along that axis is below 0.15 (the cycle threshold's floor is 0.25) is too quiet to hold a stroke, and its axis would follow noise: there is no axis until movement returns, checked on every bin. A lobe still waiting for its negative swing when the window goes quiet ends there as a cycle. When movement returns a new axis is fitted to it, and detection runs over the window's bins that waited for it, so the first stroke after a rest counts and is projected the same way at any sample rate. The first axis waits for a full window and, at the start of the motion, for the cadence too (up to 10 s of bins), so slow strokes are not split on the 0.3 Hz band before the cadence moves it; detection then runs over every bin it waited for. A restart or the end of the motion may come first: then it is found from what there is, if the samples since the start or the restart span at least 1 s (first to last sample, whatever the bins' alignment). After a restart the axis is found afresh, and detection runs over the bins that waited for it. PLAN §5 suggests 5 s; 3 s follows a side switch within about a stroke |
+| Axis sign | The sign decides which lobe of the wrist cycle is the peak (the other one is a few hundred ms away), so it follows the signal: the projection's long-run skewness is positive. The second and third moments of the six filtered channels are averaged, evenly after a start or restart and then with a 60 s time constant, and each axis's skewness is read from them, so it depends on the axis and the motion, not on the steps the estimates took. A first axis, or one more than about 45° (cosine 0.7) from the axis whose sign was last decided, takes the sign of its skewness. Otherwise it keeps that axis's sign unless the skewness falls below −0.05, which flips it. At the start of the motion the moments leave out the first 0.75 s (the 0.3 Hz high-pass's time constant), the filters' start-up transient: on a nearly symmetric stroke (canoe at 80–100 spm) it could decide the first sign, which the moments flipped a second later, and the peak that moved to the earlier lobe fell within the minimum gap of the last one, so a cycle was lost or added (53 of 768 simulated canoe runs at 20–100 spm, all at 80–100 spm; none since). Not after a gap: there the first sign comes from the window right after it, and without those bins it lost cycles after short gaps (canoe at 80 spm with 0.5 s missing: 4 of the next 5). Third moments grow with the cube of the amplitude, so much stronger motion before (carrying the boat with a big arm swing, or much harder paddling) held the sign for minutes after it, and gentle strokes after a carry were counted on their smaller lobe. When the axis window's movement (RMS over the six channels) has been more than 3 times weaker than the moments' at every axis estimate for a whole axis window, the moments restart from the window's bins, and the axis takes the sign of their skewness (a sign decision). An interval between peaks either side of a sign decision (a turned axis, a flip, or a new axis after a quiet window) is not a period; every decision since the last peak counts, not only the latest. "Either side" is measured from where the previous cycle's lobe rose (that bin included), not its peak: a lobe that rose on the decision's bin, or straddles it, can have its peak a bin after the decision without being on the new lobe. Where the stroke is nearly symmetric (its skewness near zero) and the watch turns, which lobe is the stroke is ambiguous, and recordings of the same paddling (another sample rate or bin phase) can settle on lobes 0.5–1 s apart. That moves stroke times; the count, rate and side don't depend on it, beyond one cycle added or dropped where the lobe changes, and the interval across that change is not a period |
 | Cycle | A positive lobe of the projected signal above max(0.25, 0.5 × running RMS (3 s time constant)), ended by a swing below −0.3 × that threshold. The peak time is refined with a parabola through the top three bins |
-| Minimum gap | Peaks closer than max(0.33 s, 0.45 × median recent period) are one cycle |
+| Minimum gap | Peaks closer than max(0.33 s, 0.45 × the median recent period, or the cadence when shorter) are one cycle. After a change to faster paddling the cadence follows within seconds, while the periods change only as cycles count |
 | Swell gate | A cycle counts only when its lobe is at least 35 % of the median lobe of the last 30 counted cycles. Until 6 have counted, and once none has for 5 minutes, every cycle counts |
-| Strokes | Kayak: two per wrist cycle (left and right). Canoe and SUP: one |
+| Strokes | Kayak: two per wrist cycle (left and right). Canoe and SUP: one. The wrist cycle is the unit: a kayak blade is not detected on its own, so a cycle paddled on one side only (a run of sweep strokes on one side to turn) still counts as two strokes |
 
 **Stroke rate (SPM).** From the last six cycle periods: the mean, leaving out periods
 below 0.6× or above 1.6× their median (a missed or split cycle). An interval longer
-than 4 s is a pause and does not count. Live, the rate needs three cycles in a row and
-blanks once the last cycle is older than min(4 s, 2.5 periods) plus one period. After
+than 4 s, or than 1.6 cadences when that is longer (up to 10 s), is a pause and does not
+count. When the cadence changes by more than 15 %, periods outside 0.6–1.6 times the new
+cadence are left out, so the rate blanks until the new pace has two periods instead of
+showing the old one. Live, the rate needs three cycles in a row and blanks once the last cycle is older
+than min(that limit, 2.5 periods) plus one period. A fixed 4 s left kayak below 30 spm
+(and canoe and SUP below 15) without a rate, and the average just above it read 1–3 spm
+high, because only the shorter periods counted. After
 the session, the rate over time uses up to four periods per point, and the average is
 strokes in counted periods over their total time.
 
@@ -376,11 +390,36 @@ for at most 5 minutes, and swell during a longer drift counts again. The 35 % an
 **Distance per stroke.** Distance (moving, as above) over the strokes in moving time. Shown in metres
 with one decimal, or feet with statute-mile units.
 
-**Sides (canoe, SUP).** Each cycle's mean gravity direction in the device frame. A cycle
-more than 40° from the current side's direction is a candidate; three candidates in a
-row, each within 30° of their mean, confirm a switch, and those cycles move to the new
-side. Side 0 is the side paddled first: the watch cannot tell left from right. Side
-balance is the share of strokes on side 0.
+**Sides (canoe, SUP).** Each cycle's mean gravity direction in the device frame (from the
+end of the cycle before). The detector remembers up to four paddling orientations, each
+with its side, and a cycle takes the side of the nearest one. The first cycle's direction
+is side 0. A cycle nearer an orientation of the other side, or more than 40° from every
+remembered orientation, is a candidate; three candidates in a row, each within 30° of
+their mean, confirm a switch, and those cycles move to the new side. If their mean is
+within 40° of a remembered orientation, they take its side; otherwise it is a new
+orientation, on the other side from the orientation paddled for the most cycles, and the
+orientation used longest ago is forgotten beyond four. An orientation on the other side
+from the current one that was paddled for fewer than 10 cycles is forgotten once 10 cycles
+have passed without it. A cycle without a gravity direction breaks a run of candidates. A
+cycle on an orientation moves it toward the cycle by 0.2 of the way at 0°, falling
+linearly to nothing at 40°. Side 0 is the side paddled first:
+the watch cannot tell left from right. Side balance is the share of strokes on side 0.
+
+Before 1.12.0 the side toggled at every confirmed switch, against one direction for the
+current side that followed every cycle within 40° by 0.2 of the way. Labels are relative,
+so one marginal decision (a stretch 40.0° from that direction at one sample rate and
+39.9° at another) taken at one rate and not the other swapped every label after it. Now
+such a decision changes the labels of the stretch it concerns, and paddling in an
+orientation seen before gets that orientation's side again. A new orientation's side does
+not depend on the side of the stretch just before it, and a brief marginal orientation is
+forgotten once 10 cycles pass without it. This narrows how far a marginal decision reaches
+but does not remove it: paddling that comes back near a marginal orientation within those
+10 cycles still takes its side, and with three or more orientations far apart (no two-side
+labelling fits) which one is "paddled most" can itself hinge on a marginal stretch. Because a cycle's gravity is
+averaged from the end of the cycle before, the first stroke after a real switch mixes both
+orientations and may stay on the old side. On synthetic switches the switch is counted
+live by the fourth stroke on the new side, and after the session every stroke from the
+second on is on it.
 
 **Pauses.** A manual pause stops stroke counting, like all other accounting: a stroke
 whose time (a cycle's peak, or kayak's inferred second stroke) falls in [pause, resume)
@@ -438,13 +477,75 @@ summary.
 within ±3 %, rate within ±2 SPM) are checked in `StrokeDetectorTests` against
 `PaddleMotionSimulator`: synthetic wrist motion with noise, harmonics, per-cycle
 amplitude and period jitter, pauses, rate changes, side switches, sensor gaps and 50 or
-100 Hz sampling. Labeled real sessions still have to confirm them:
+100 Hz sampling. `SlowPaddlingStrokeTests` covers wrist cycles of 4–6 s (kayak 20–30
+spm, canoe and SUP 10–15) at 50 and 100 Hz, with the cycle's halves of similar size
+(second harmonic 0.7 and 1.0 of the fundamental) as well as the default 0.35, and a
+change from slow to fast paddling and back, a rest between bouts, and a sudden slow-down
+(the live rate never shows the old pace). On a wider synthetic grid (kayak 18–140 spm,
+canoe 9–90, SUP 10–30, harmonics 0.35, 0.7 and 1.0, five seeds, both rates) every run
+counts within 2.2 % and the average and live rates are within 1 spm. Before 1.12.0, at 0.3 Hz and a 3 s
+axis window with a 4 s pause, those slow cycles counted up to twice and had no rate.
+Labeled real sessions still have to confirm them:
 `FixtureAccuracyTests.labeledPaddlingRecordingsMeetStrokeThresholds` scores every
 labeled paddling fixture on session detail's path (its selection, with strokes in moving
 time only), and is skipped while none is in the fixture set. Labels list every stroke a
 person confirmed and the stretches that are not paddling; the count and rate are derived
 from them (fixtures/README.md, "How to label a session"). `scripts/label-strokes` drafts
 them from the detector and writes a local page to review them.
+
+**Known limits.** Rules that fixed the cases below in the cycle rule lost strokes
+elsewhere (a stroke with a short, gentle recovery, a completed stroke where the samples
+stop, alternating strong and weak strokes), so the cycle rule stays as above and these are
+known. `StrokeWaveformSweepTests` holds the first three and the late start as known
+issues on exactly the cases they fail, at 50 and 100 Hz, so a change that fixes or widens
+one shows.
+
+- A single wrist cycle between rests that starts and ends in the phase of its larger
+  lobe (the irregular movements of a stop) counts twice, about 1.8 s apart: that lobe is
+  cut in two, one part at each end, and the last part counts too. In an auto-paused stop
+  this does not reach the strokes the app shows, which count in moving time only; the
+  detector's own total, which nothing shows, has them twice. In moving time they would
+  count twice.
+- Where a recording stops after such a cycle, it counts once only when it stops 0.1–2.6 s
+  after the stroke: stopped at the stroke or before (up to about 0.3 s after the lobe's
+  peak, which comes first), the lobe has not swung back and counts none; stopped 2.7 s
+  or more after it, twice, as above.
+- A J-stroke's pry that swings the signal below the hysteresis level between it and the
+  drive counts as a stroke of its own, and once one has, the short periods it made keep
+  the next ones in. On synthetic canoe strokes (pry 40–70 % of the drive, 0.3–0.6 s after
+  it, drive pulses σ 0.1 and 0.12 s) that happens only at 30 and 40 spm with the pry 0.45
+  or 0.6 s after the drive: 28 of those 48 cases count extra strokes, up to twice as many
+  (a pry of 0.65 of the drive 0.52 s after it at 30 spm: 20 strokes for 10 at 100 Hz, 12
+  at 50 Hz). Every drive still counts, and the swell gate keeps or leaves out the pry by
+  its own rule. At 20 spm, or with the pry 0.3 s after the drive, every stroke counts once.
+- A jump of more than twice the pace can merge the first one or two faster strokes into
+  one cycle before the cadence follows: SUP 20 to 50 spm counts 90 of 92 at 100 Hz and 91
+  of 93 at 50 Hz.
+- On a nearly symmetric stroke, a recording that starts a fraction of a second before or
+  during the first stroke can gain or lose a stroke at the start: where it starts moves the
+  first decision of the axis's sign. In a synthetic late-start sweep (canoe at 80, 95 and
+  100 spm, starting 0–1 s into the paddling in 0.05 s steps, 16 seeds, 50 and 100 Hz),
+  386 of 2016 runs are off, almost all by one stroke (95 spm, 50 Hz, started 0.28 s in: 93
+  of 94; 100 spm with a weak second harmonic, 100 Hz: 99 of 100).
+- Quiet before paddling can add one or two strokes: the filters' start-up settling starts
+  with the first sensor data, not the first stroke. On synthetic canoe strokes at 80 spm
+  after 12 s of quiet, 5 of 16 runs count 81 or 82 strokes for 80.
+
+**Sample rate.** The detector finds the same strokes at 50 Hz as at 100 Hz:
+`StrokeRateInvarianceTests` decimates and time-shifts synthetic paddling (with rests,
+side switches and heavy noise) and checks that the strokes agree, and the fixture checks
+also run on every 100 Hz paddling fixture decimated to 50 Hz. When the watch turns on the
+wrist the two rates may pick different lobes of a nearly symmetric stroke (see "Axis
+sign"), so there the tests compare what the user sees: the count within 3 cycles or 1 %,
+the average rate within 1 spm, and the side of at least 98 % of the strokes. A stretch
+whose orientation is on the edge of a side switch may be a switch at one rate and not the
+other; `StrokeSideTests` checks that only that stretch's sides differ. Before 1.12.0
+the axis kept the sign of the first axis, which was arbitrary: in a real kayak recording
+decimated to 50 Hz, only 17–40 % of the cycles stayed within 40 ms, the rest on the
+other lobe about 450 ms away, and strokes in moving time differed by up to 1.4 %. Now
+about 97 % stay within 40 ms, and strokes in moving time are within 0.11 % and the
+average rate within 0.05 spm of the 100 Hz figures. The recorder samples motion at 50 Hz
+since.
 
 ## Sailing maneuvers
 
@@ -1008,7 +1109,7 @@ approximate. A press still waiting for a fix stores no position.
 ## Session summary
 
 Track v1 stores the analysis as `summary`, with `analyzerVersion`, bumped whenever a
-definition on this page changes. The current version is `1.9.0`. Versions are compared
+definition on this page changes. The current version is `1.12.0`. Versions are compared
 only for equality, so they need not be consecutive or increasing. In the order they
 landed:
 
@@ -1024,6 +1125,15 @@ landed:
   to the run definitions.
 - 1.9.0 made paddling moving time follow the stroke rhythm and leave out portages, and
   took heart-rate average and max over moving time only.
+- 1.12.0 set the stroke axis's sign from the signal, gave each canoe or SUP stroke the side
+  of the nearest paddling orientation instead of toggling it, and made the stroke band,
+  axis window and the longest interval that counts as a period follow the cadence. The
+  swell gate and the stroke rhythm for moving time (1.9.0) read the cycles this detector
+  finds, so they follow these changes: slow paddling makes a rhythm, and an interval
+  across a sign decision, like any interval that is not a period, restarts it. With
+  1.9.0's swell gate it also decides the sign again after much stronger motion such as
+  a carry (gentle strokes after it were on their smaller lobe, where the gate left some
+  out).
 
 The summary's keys:
 

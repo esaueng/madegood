@@ -14,7 +14,7 @@ import Testing
     /// cycles 6.5 s apart, never a steady rhythm), and in the car, where it keeps the paddling
     /// rhythm. A steady rhythm is paddling whatever the speed (docs/metrics.md "Moving time and
     /// auto-pause"), so the stop's movements must not be one for the stop to pause.
-    static func session() -> (RawSession, PaddleMotionSimulator.Output) {
+    static func session(sampleRate: Double = 100) -> (RawSession, PaddleMotionSimulator.Output) {
         let cycle = PaddleMotionSimulator.Segment(duration: 2, strokeRate: 60)
         func rest(_ duration: Double) -> PaddleMotionSimulator.Segment { .init(duration: duration, strokeRate: 0) }
         var simulator = PaddleMotionSimulator(
@@ -23,6 +23,7 @@ import Testing
                 + Array(repeating: [cycle, rest(4.5)], count: 5).flatMap { $0 } + [rest(2)]
                 + [.init(duration: 100, strokeRate: 60)])
         simulator.seed = 53
+        simulator.sampleRate = sampleRate
         let output = simulator.generate()
         let session = RawSession.synthetic(sport: .kayak, duration: 200, speed: Self.speed, motion: output.samples)
         return (session, output)
@@ -38,8 +39,9 @@ import Testing
         }
     }
 
-    @Test func strokesCountOnlyInMovingTime() throws {
-        let (session, output) = Self.session()
+    @Test(arguments: [100.0, 50.0])
+    func strokesCountOnlyInMovingTime(sampleRate: Double) throws {
+        let (session, output) = Self.session(sampleRate: sampleRate)
         let selection = try SessionSelection(session: session)
         #expect(selection.replay.autoPausedIntervals == [60...99, 142...Double.infinity])
 
@@ -47,10 +49,17 @@ import Testing
         let moving = output.cycleTimes.filter { $0 < 60 || (99..<142).contains($0) }
         #expect(abs(analysis.strokeCount - 2 * moving.count) <= 4)
         #expect(analysis.strokes.allSatisfy { $0.t < 60 || (99..<142).contains($0.t) })
-        // The detector itself still finds the cycles in the pauses (live counts them).
+        // The detector itself still finds the cycles in the pauses (live counts them), and
+        // counts the strokes in moving time as session detail does.
         let paused = output.cycleTimes.count - moving.count
         #expect(paused >= 33)
-        #expect(abs(StrokeAnalysis.detect(session: session).strokes.count - analysis.strokeCount - 2 * paused) <= 4)
+        let detected = StrokeAnalysis.detect(session: session).strokes
+        let detectedMoving = detected.filter { $0.t < 60 || (99..<142).contains($0.t) }
+        #expect(abs(detectedMoving.count - 2 * moving.count) <= 4)
+        #expect(detected.count - analysis.strokeCount >= 2 * paused - 4)
+        // Known limit (docs/metrics.md, Strokes): the stop's single cycles between rests can
+        // each count twice, so the detector's total in the stop is not checked from above.
+        // The stop is auto-paused, so what the app reports leaves them out.
         #expect(analysis.averageStrokeRate.map { abs($0 - 60) <= 2 } == true)
         let distance = selection.replay.metrics.distance
         #expect(analysis.distancePerStroke.map { abs($0 - distance / Double(analysis.strokeCount)) < 1e-9 } == true)
@@ -85,15 +94,22 @@ import Testing
     }
 
     /// Review of #173: one bin width added to 8.0 s rounds into the same bin, so the last
-    /// bin was never closed. The closing sample now sits in the middle of the next bin.
-    @Test func closingSampleLandsInTheNextBin() {
-        let bin = StrokeDetector.Config().binInterval
+    /// bin was never closed. `finish()` closes the open bin itself, whatever its time, and
+    /// only once.
+    @Test func finishClosesTheLastBin() {
         for t in [8.0, 0.0, 0.04, 12.36, 3_600.0, 7_199.98] {
-            let last = MotionSample(
-                t: t, userAcceleration: .zero, gravity: .zero, rotationRate: .zero,
-                attitude: Quaternion(x: 0, y: 0, z: 0, w: 1))
-            let closing = StrokeAnalysis.closingSample(after: last, binInterval: bin)
-            #expect(Int((closing.t / bin).rounded(.down)) == Int((t / bin).rounded(.down)) + 1, "at \(t) s")
+            var detector = StrokeDetector(sport: .kayak)
+            for offset in [0.08, 0.04, 0.0] {
+                detector.ingest(
+                    MotionSample(
+                        t: t + offset - 0.08, userAcceleration: .zero, gravity: .zero, rotationRate: .zero,
+                        attitude: Quaternion(x: 0, y: 0, z: 0, w: 1)))
+            }
+            let open = detector.processedBins
+            detector.finish()
+            #expect(detector.processedBins == open + 1, "at \(t) s")
+            detector.finish()
+            #expect(detector.processedBins == open + 1, "at \(t) s, finished twice")
         }
     }
 

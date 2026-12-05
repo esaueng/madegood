@@ -65,8 +65,9 @@ final class LiveStrokes: Sendable {
         state.withLock { $0.builder.ingest(event) }
     }
 
-    /// Closes the last motion bin at the end of the session, as session detail does, so a
-    /// stroke confirmed in it counts.
+    /// Ends the motion as session detail does: closes the last bin, so a stroke confirmed in
+    /// it counts, and settles an axis still waiting for a full window, so strokes in a
+    /// session shorter than that count too.
     func finish() {
         state.withLock { state in
             guard let last = state.lastSample else { return }

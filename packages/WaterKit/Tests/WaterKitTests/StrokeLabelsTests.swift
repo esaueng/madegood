@@ -23,12 +23,68 @@ import Testing
     }
 
     @Test func pausesSplitBoutsPerSport() throws {
-        // 3 s between strokes is a pause for kayak (2 s per stroke) but paddling for canoe.
-        let labels = StrokeLabels(strokes: Self.strokes(from: 0, every: 3, count: 10))
-        #expect(labels.strokeRate(sport: .kayak) == nil)
-        #expect(try #require(labels.strokeRate(sport: .canoe)) == 20)
+        // 3 s between strokes after paddling at a stroke a second is a pause for kayak (a 6 s
+        // cycle against 2 s) but paddling for canoe (3 s against 1 s, under the 4 s floor).
+        let labels = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 1, count: 21) + Self.strokes(from: 23, every: 3, count: 2)
+                + Self.strokes(from: 30, every: 1, count: 21))
+        #expect(try #require(labels.strokeRate(sport: .kayak)) == 60)
+        #expect(abs(try #require(labels.strokeRate(sport: .canoe)) - 60 * 43 / 50) < 1e-9)
         // Two strokes are not a bout.
         #expect(StrokeLabels(strokes: Self.strokes(from: 0, every: 1, count: 2)).strokeRate(sport: .kayak) == nil)
+    }
+
+    /// The review of the paddling metrics (F6): kayak below 30 spm (a wrist cycle over 4 s)
+    /// had no rate in the truth or in session detail. The longest cycle follows the
+    /// cadence, as the detector's does.
+    @Test func slowPaddlingIsOneBout() throws {
+        let kayak = StrokeLabels(strokes: Self.strokes(from: 0, every: 3, count: 40))
+        #expect(abs(kayak.longestCycle(sport: .kayak) - 9.6) < 1e-9)
+        #expect(abs(try #require(kayak.strokeRate(sport: .kayak)) - 20) < 1e-9)
+        let canoe = StrokeLabels(strokes: Self.strokes(from: 0, every: 6, count: 20))
+        #expect(abs(canoe.longestCycle(sport: .canoe) - 9.6) < 1e-9)
+        #expect(abs(try #require(canoe.strokeRate(sport: .canoe)) - 10) < 1e-9)
+        // A stop still splits: 12 s is more than 1.6 cycles (and than 10 s).
+        let stopped = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 6, count: 10) + Self.strokes(from: 66, every: 6, count: 10))
+        #expect(abs(try #require(stopped.strokeRate(sport: .canoe)) - 10) < 1e-9)
+        // At usual cadences the floor is 4 s, as before.
+        #expect(StrokeLabels(strokes: Self.strokes(from: 0, every: 1, count: 30)).longestCycle(sport: .kayak) == 4)
+    }
+
+    /// Review of the slow-paddling fix: a slow bout after a faster one took the limit of the
+    /// whole recording's median (4 s), so each of its intervals was a pause and the rate
+    /// was the fast bout's alone (60 spm). Each gap now takes the cadence near it.
+    @Test func aSlowBoutAfterAFastOneKeepsItsRate() throws {
+        let canoe = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 1, count: 10) + Self.strokes(from: 30, every: 6, count: 5),
+            excluded: [.init(start: 12, end: 28)])
+        // 9 s over 9 intervals, then 24 s over 4.
+        #expect(abs(try #require(canoe.strokeRate(sport: .canoe)) - 60 * 13 / 33) < 1e-9)
+        let kayak = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 0.5, count: 20) + Self.strokes(from: 30, every: 3, count: 9))
+        // The 20.5 s stop splits; 9.5 s over 19 intervals, then 24 s over 8.
+        #expect(abs(try #require(kayak.strokeRate(sport: .kayak)) - 60 * 27 / 33.5) < 1e-9)
+    }
+
+    /// Re-check of that fix: a gap's own cycles fed its limit, so a 5 s kayak stop (cycles of
+    /// 7.1 s either side of it, against 3 s around them) raised its limit to 8.1 s and
+    /// counted as paddling: 38.03 spm. Only the cycles next to the gap's own count now.
+    @Test func aShortBoutKeepsItsOwnCycles() throws {
+        // Re-check of the neighbour rule: with no cycle next to a gap's own, its limit fell
+        // to 4 s and a steady 20 spm kayak bout split into pairs (no rate).
+        for count in [3, 4] {
+            let labels = StrokeLabels(strokes: Self.strokes(from: 0, every: 3, count: count))
+            #expect(abs(try #require(labels.strokeRate(sport: .kayak)) - 20) < 1e-9)
+        }
+    }
+
+    @Test func aShortStopDoesNotRaiseItsOwnLimit() throws {
+        let labels = StrokeLabels(
+            strokes: Self.strokes(from: 0, every: 1.5, count: 41) + [70, 70.9, 73, 78, 80.1, 81].map { .init(t: $0) },
+            excluded: [.init(start: 65, end: 68)])
+        // 60 s over 40 intervals, then two bouts of 3 s over 2.
+        #expect(abs(try #require(labels.strokeRate(sport: .kayak)) - 40) < 1e-9)
     }
 
     /// Review of #177: kayak blades 0.9 s and 2.1 s apart (a 3 s cycle, 40 spm) were split
@@ -39,15 +95,16 @@ import Testing
         for index in 1..<41 { times.append(times[index - 1] + (index.isMultiple(of: 2) ? 2.1 : 0.9)) }
         let labels = StrokeLabels(strokes: times.map { StrokeLabels.Stroke(t: $0) })
         #expect(abs(try #require(labels.strokeRate(sport: .kayak)) - 40) < 1e-9)
-        // A real stop still splits: 5 s after a stroke is more than a 4 s cycle.
+        // A real stop still splits: 5 s after a stroke is more than the longest cycle,
+        // 1.6 × the 3 s cycle.
         let stopped = StrokeLabels(strokes: (times + times.map { $0 + times.last! + 5 }).map { .init(t: $0) })
         #expect(abs(try #require(stopped.strokeRate(sport: .kayak)) - 40) < 1e-9)
         // Re-check of #177: a 3.25 s stop after a 0.5 s gap made a 3.75 s cycle and was
         // counted as paddling (46.45 spm). Both bouts are 60 spm.
         let short = StrokeLabels(strokes: [0, 1.5, 2, 5.25, 6.75, 7.25, 8.75, 9.25].map { .init(t: $0) })
         #expect(abs(try #require(short.strokeRate(sport: .kayak)) - 60) < 1e-9)
-        // Canoe and SUP: only a gap over 4 s is a pause.
-        let canoe = StrokeLabels(strokes: [0, 3.5, 7, 10.5, 15, 18.5, 22].map { .init(t: $0) })
+        // Canoe and SUP: only a gap over the longest cycle (1.6 × 3.5 s) is a pause.
+        let canoe = StrokeLabels(strokes: [0, 3.5, 7, 10.5, 16.5, 20, 23.5].map { .init(t: $0) })
         #expect(abs(try #require(canoe.strokeRate(sport: .canoe)) - 60 / 3.5) < 1e-9)
     }
 

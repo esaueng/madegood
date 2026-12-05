@@ -4,7 +4,7 @@ import HealthKit
 import Observation
 import WaterKit
 
-/// Records a raw session (docs/formats.md) on whichever device runs it: GPS, 100 Hz
+/// Records a raw session (docs/formats.md) on whichever device runs it: GPS, 50 Hz
 /// device motion, heart rate, heading, clock anchors, and manual events. GPS and heart
 /// rate also feed WaterKit's `SessionEngine` for the live metrics on screen.
 @MainActor
@@ -26,7 +26,9 @@ final class SessionRecorder {
         var dropped = 0
     }
 
-    static let motionRate = 100.0
+    /// Device motion, Hz. Stroke detection averages motion into 40 ms bins and finds the
+    /// same cycles at 50 Hz as at 100 Hz (docs/metrics.md "Strokes"), at half the samples.
+    static let motionRate = 50.0
     static let flushInterval: Duration = .seconds(5)
     static let clockAnchorInterval: Duration = .seconds(60)
 
@@ -793,13 +795,15 @@ final class SessionRecorder {
         // closes, as they reach the saved recording session detail reads, and before the
         // held fixes go to the engine.
         await motion?.drain()
-        // The held fixes and the taps behind them reach the engine (and the route's pauses)
-        // before the workout reads the automatic pauses and saves the route; the engine reads
+        // The motion's last bins close and the held fixes and the taps behind them reach the
+        // engine (and the route's pauses) before the workout reads the automatic pauses and
+        // saves the route; the engine reads
         // the stop only after HealthKit's collection has ended and what it delivered, and any
         // fix still held, has reached the engine (`RecorderStop.run`).
         let saveWorkout = stoppingSport.map(UserSettings.savesWorkout) ?? false
         let stoppingWorkout = workout
         savedToHealth = await RecorderStop.run(
+            finishMotion: { liveStrokes?.finish() },
             releaseHeld: {
                 if let liveSession { ingestDeliveredFixes(session: liveSession) }
                 releaseFixes(force: true)
@@ -818,7 +822,6 @@ final class SessionRecorder {
         serviceSession?.invalidate()
         serviceSession = nil
 
-        liveStrokes?.finish()
         updateStrokes()
         writers[.events]?.append(RawFormat.EventLine(ts: stopped.unix, mono: stopped.mono, type: .stop))
         #if os(iOS)
