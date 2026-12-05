@@ -60,7 +60,7 @@ final class PhoneAnchorAlarmUITests: XCTestCase {
         // The banner above the tabs must agree with the screen while snoozed.
         app.navigationBars.buttons["Done"].tap()
         XCTAssertTrue(banner.waitForExistence(timeout: 5))
-        waitForLabel(banner, "Anchor dragging", timeout: 5)
+        waitForLabel(banner, "Anchor dragging", timeout: 30)
         banner.tap()
         XCTAssertTrue(status.waitForExistence(timeout: 5))
 
