@@ -256,8 +256,13 @@ import Testing
     /// the detections.
     static let shapeLatency = 0.05
 
-    /// Detections against a J-stroke's own drive times (`truth`) and pry times (each drive
-    /// plus `delay`), within `shapeLatency`.
+    /// A counted pry is within this of its own time (the drive's plus the pry's delay), s:
+    /// measured within 17 ms over the J-strokes the pry splits, at 100 and 50 Hz. Tighter than
+    /// `shapeLatency`, so a cycle 40 ms or more from the pry is not taken for it.
+    static let pryLatency = 0.03
+
+    /// Detections against a J-stroke's own drive times (`truth`, within `shapeLatency`) and
+    /// pry times (each drive plus `delay`, within `pryLatency`).
     struct DrivesAndPrys {
         /// Drives in the window with no cycle within `shapeLatency`.
         var missed: [Double]
@@ -275,19 +280,21 @@ import Testing
         let truth = all.filter { (t: Double) -> Bool in window.contains(t) }
         let region = (window.lowerBound - shapeLatency)..<(window.upperBound + shapeLatency)
         let found = cycles.filter { (t: Double) -> Bool in region.contains(t) }
-        func near(_ t: Double, _ times: [Double]) -> Bool { times.contains { abs($0 - t) < shapeLatency } }
+        func near(_ t: Double, _ times: [Double], within latency: Double = shapeLatency) -> Bool {
+            times.contains { abs($0 - t) < latency }
+        }
         let extras = found.filter { (t: Double) -> Bool in !near(t, all) }
         return DrivesAndPrys(
             missed: truth.filter { (t: Double) -> Bool in !near(t, found) },
             missedInDetail: truth.filter { (t: Double) -> Bool in !near(t, detail) },
             extras: extras,
-            notPrys: extras.filter { (t: Double) -> Bool in !near(t, all.map { $0 + delay }) },
+            notPrys: extras.filter { (t: Double) -> Bool in !near(t, all.map { $0 + delay }, within: pryLatency) },
             drives: truth.count)
     }
 
     /// A J-stroke whose pry counts (`jStrokePry`): only the pry is the known issue. Every
     /// drive still counts, in the detector and in session detail; every extra cycle is a pry
-    /// (within `shapeLatency` of the drive's time plus `delay`), at most one per drive; and
+    /// (within `pryLatency` of the drive's time plus `delay`), at most one per drive; and
     /// session detail is exactly the detector's cycles through the swell gate's rule (it keeps
     /// prys of 55 % of the drive or more, and leaves out those of 40 %).
     static func expectDrivesWithPrys(
@@ -326,6 +333,21 @@ import Testing
         let counted = Self.drivesAndPrys(cycles: both, detail: drives, truth: drives, delay: 0.45, window: 10..<57)
         #expect(counted.missed.isEmpty && counted.missedInDetail.isEmpty && counted.notPrys.isEmpty)
         #expect(counted.extras.count == inWindow.count)
+    }
+
+    /// Re-check of 4972231: the pry check took `shapeLatency` (50 ms), so cycles 40 ms after
+    /// each pry passed as prys. With `pryLatency` (30 ms) cycles 490 ms after the drive are not
+    /// the prys expected at 450 ms; 470 ms still is.
+    @Test func latePrysAreNotPrys() {
+        let drives = stride(from: 0.3, to: 60, by: 2.0).map { $0 }
+        let inWindow = drives.filter { (t: Double) -> Bool in (10.0..<57).contains(t) }
+        let late = drives.flatMap { (t: Double) -> [Double] in [t, t + 0.49] }
+        let outcome = Self.drivesAndPrys(cycles: late, detail: drives, truth: drives, delay: 0.45, window: 10..<57)
+        #expect(outcome.missed.isEmpty && outcome.missedInDetail.isEmpty)
+        #expect(outcome.notPrys == inWindow.map { $0 + 0.49 })
+        let close = drives.flatMap { (t: Double) -> [Double] in [t, t + 0.47] }
+        let near = Self.drivesAndPrys(cycles: close, detail: drives, truth: drives, delay: 0.45, window: 10..<57)
+        #expect(near.notPrys.isEmpty && near.extras.count == inWindow.count)
     }
 
     /// The re-check's J-stroke: 30 spm, pulse σ 0.12 s, a pry of 0.65 of the drive 0.52 s
