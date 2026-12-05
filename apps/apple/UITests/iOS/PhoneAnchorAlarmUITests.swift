@@ -52,7 +52,11 @@ final class PhoneAnchorAlarmUITests: XCTestCase {
         let stop = app.buttons["anchor.stopDrift"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         stop.tap()
-        waitForLabel(status, "Armed", timeout: 5)
+        // Stop snoozes the alarm; it does not clear drift. The demo boat is still outside
+        // the circle, so the screen keeps saying so until a confidently inside fix
+        // (docs/metrics.md "Anchor alarm").
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Anchor dragging")
 
         let disarm = app.buttons["anchor.disarm"]
         scrollTo(disarm, in: app)
