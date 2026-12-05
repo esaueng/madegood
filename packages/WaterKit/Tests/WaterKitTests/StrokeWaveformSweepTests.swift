@@ -85,6 +85,53 @@ import Testing
         }
     }
 
+    static let lateStart =
+        "Known limit (docs/metrics.md, Strokes): on a nearly symmetric stroke, where the recording starts before or during the first stroke can gain or lose one stroke at the start"
+
+    /// Re-check of 4972231 (owner decision: keep the detector): a late start on a nearly
+    /// symmetric canoe stroke loses one stroke. Repro A: 95 spm, 50 Hz, seed 13, the samples
+    /// before 0.28421 s dropped and the rest shifted to start at 0 (the cut is after the first
+    /// cycle's peak, so 94 cycles remain), counts 93. Repro B: 100 spm, 100 Hz, seed 14,
+    /// harmonic 0.03, 60 s then 5 s of rest, counts 99 of 100. Pinned exactly, in the detector
+    /// and in session detail, so a change that fixes or widens either shows.
+    @Test(arguments: [0, 1])
+    func aLateStartCanLoseAStroke(repro: Int) {
+        var simulator = PaddleMotionSimulator(
+            sport: .canoe,
+            segments: repro == 0
+                ? [.init(duration: 60, strokeRate: 95)]
+                : [.init(duration: 60, strokeRate: 100), .init(duration: 5, strokeRate: 0)])
+        simulator.seed = repro == 0 ? 13 : 14
+        simulator.sampleRate = repro == 0 ? 50 : 100
+        if repro == 1 { simulator.harmonic = 0.03 }
+        let output = simulator.generate()
+        // Repro B runs on the samples as generated: its first sample is at −0.8 ms (timing
+        // jitter), and without that one sample it counts 100 of 100.
+        let start = repro == 0 ? 0.28421 : -Double.infinity
+        let motion =
+            repro == 0
+            ? output.samples.filter { (sample: MotionSample) -> Bool in sample.t >= start }
+                .map { (sample: MotionSample) -> MotionSample in
+                    var shifted = sample
+                    shifted.t -= start
+                    return shifted
+                }
+            : output.samples
+        let truth = output.cycleTimes.filter { (t: Double) -> Bool in t >= start }.count
+        let detected = StrokeRateInvarianceTests.detectorCycles(motion, sport: .canoe)
+        let detail = StrokeAnalysis.detect(motion: motion, sport: .canoe).cycles
+        let label =
+            repro == 0
+            ? "repro A (95 spm, 50 Hz, seed 13)" : "repro B (100 spm, 100 Hz, seed 14, harmonic 0.03)"
+        #expect(truth == (repro == 0 ? 94 : 100), "\(label): cycles in the recording")
+        #expect(detected.count == truth - 1, "\(label): \(detected.count) of \(truth)")
+        #expect(detail.count == truth - 1, "\(label): session detail \(detail.count) of \(truth)")
+        withKnownIssue(Comment(rawValue: Self.lateStart)) {
+            #expect(detected.count == truth, "\(label): \(detected.count) of \(truth)")
+            #expect(detail.count == truth, "\(label): session detail \(detail.count) of \(truth)")
+        }
+    }
+
     /// The cycles after a sensor gap (`gap` missing from a canoe session at `strokeRate`):
     /// `after`, every cycle found from the gap's end (no samples before it can make one);
     /// `found`, those from the gap's end to 0.5 s before the end of the session, each true

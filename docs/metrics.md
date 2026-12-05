@@ -496,8 +496,9 @@ them from the detector and writes a local page to review them.
 **Known limits.** Rules that fixed the cases below in the cycle rule lost strokes
 elsewhere (a stroke with a short, gentle recovery, a completed stroke where the samples
 stop, alternating strong and weak strokes), so the cycle rule stays as above and these are
-known. `StrokeWaveformSweepTests` holds the first three as known issues on exactly the
-cases they fail, at 50 and 100 Hz, so a change that fixes or widens one shows.
+known. `StrokeWaveformSweepTests` holds the first three and the late start as known
+issues on exactly the cases they fail, at 50 and 100 Hz, so a change that fixes or widens
+one shows.
 
 - A single wrist cycle between rests that starts and ends in the phase of its larger
   lobe (the irregular movements of a stop) counts twice, about 1.8 s apart: that lobe is
@@ -520,6 +521,15 @@ cases they fail, at 50 and 100 Hz, so a change that fixes or widens one shows.
 - A jump of more than twice the pace can merge the first one or two faster strokes into
   one cycle before the cadence follows: SUP 20 to 50 spm counts 90 of 92 at 100 Hz and 91
   of 93 at 50 Hz.
+- On a nearly symmetric stroke, a recording that starts a fraction of a second before or
+  during the first stroke can gain or lose a stroke at the start: where it starts moves the
+  first decision of the axis's sign. In a synthetic late-start sweep (canoe at 80, 95 and
+  100 spm, starting 0–1 s into the paddling in 0.05 s steps, 16 seeds, 50 and 100 Hz),
+  386 of 2016 runs are off, almost all by one stroke (95 spm, 50 Hz, started 0.28 s in: 93
+  of 94; 100 spm with a weak second harmonic, 100 Hz: 99 of 100).
+- Quiet before paddling can add one or two strokes: the filters' start-up settling starts
+  with the first sensor data, not the first stroke. On synthetic canoe strokes at 80 spm
+  after 12 s of quiet, 5 of 16 runs count 81 or 82 strokes for 80.
 
 **Sample rate.** The detector finds the same strokes at 50 Hz as at 100 Hz:
 `StrokeRateInvarianceTests` decimates and time-shifts synthetic paddling (with rests,
