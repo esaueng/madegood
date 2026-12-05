@@ -707,6 +707,9 @@
             "format": "date-time",
             "description": "Last GPS fix, once processed; as for `trackStartedAt`."
           },
+          "preview": {
+            "$ref": "#/components/schemas/RoutePreview"
+          },
           "wind": {
             "$ref": "#/components/schemas/SessionWind"
           },
@@ -777,6 +780,53 @@
           "east"
         ],
         "description": "The track's bounding box, null until processed. The owner gets the whole track's; everyone else the box of what the shared track shows (privacy zones cut out)."
+      },
+      "RoutePreview": {
+        "type": "object",
+        "properties": {
+          "v": {
+            "type": "integer",
+            "description": "Route preview format version. Ignore a preview with a version you do not know."
+          },
+          "polyline": {
+            "type": "string",
+            "description": "Google encoded polyline (precision 5: 1e-5 degrees, latitude then longitude) of every point, run after run; at most 128 points. Latitudes stay within Web Mercator's \u00b185.0511\u00b0. Draw longitude differences the short way round across \u00b1180\u00b0."
+          },
+          "bins": {
+            "type": "string",
+            "description": "One character per point: the speed bin `0` (slowest) to `4` (fastest) of the stretch from the previous point to this one, or `-` without a Doppler speed. Color the line into a point with its bin."
+          },
+          "breaks": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Ascending indices of points that start a new run (never 0): draw no line from the point before. Runs break where the session map's segments do: privacy gaps, replay segment changes, or without a replay projection time gaps over 5 s and resumes after a pause."
+          },
+          "speedLowMps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Where bin 0 starts: the 5th percentile Doppler speed, m/s. Null without speeds."
+          },
+          "speedHighMps": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Where bin 4 ends: the 97th percentile Doppler speed, m/s. Bins split the range into equal steps; a range with no width puts every speed in bin 2."
+          }
+        },
+        "required": [
+          "v",
+          "polyline",
+          "bins",
+          "breaks",
+          "speedLowMps",
+          "speedHighMps"
+        ],
+        "description": "A simplified, speed-binned outline of the track for thumbnails (docs/formats.md, \"Route preview v1\"); not for navigation. On a session it is absent until the track has been processed with one, and when there is nothing to draw; listing a session processed before previews existed queues one. The owner gets the whole track's; everyone else one built from the shared track (privacy zones cut out)."
       },
       "SessionWind": {
         "type": [

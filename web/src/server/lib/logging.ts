@@ -10,6 +10,8 @@ const levels = {
   og_image_failed: "error",
   postprocess_inline_failed: "warn",
   postprocess_message_invalid: "warn",
+  postprocess_preview_backfill_failed: "warn",
+  postprocess_preview_failed: "error",
   postprocess_queue_failed: "error",
   postprocess_retry: "error",
   postprocess_zone_change_queue_failed: "warn",
