@@ -46,7 +46,7 @@ export const POLICY_SECTIONS = [
  * The date this policy last changed in substance, as the maintainers publish it (for example
  * "1 December 2026"). While it is null, "Last updated" points to the policy's history instead.
  */
-export const POLICY_LAST_UPDATED: string | null = null;
+export const POLICY_LAST_UPDATED: string | null = "5 December 2026";
 
 /**
  * Whether sharing is available on this server (GET /api/config `sharing`): `undefined` until
