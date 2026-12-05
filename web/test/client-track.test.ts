@@ -4,10 +4,13 @@ import {
   type Fix,
   fixIndexAt,
   parseTrack,
+  percentile,
   positionAt,
+  SPEED_BINS,
   segmentsOf,
+  speedBin,
   speedLines,
-  speedScaleMax,
+  speedScaleRange,
   speedSeries,
   thin,
   trackForViewer,
@@ -157,14 +160,60 @@ describe("speedLines", () => {
       },
       events: [],
     });
-    const max = speedScaleMax(track.fixes);
-    expect(max).toBe(4);
-    const lines = speedLines(track, max);
+    const lines = speedLines(track, { low: 1, high: 4 });
+    // Pairs at 1 m/s are the slowest bin; the 1 → 4 pair averages 2.5 m/s, half way up.
     expect(lines.features.map((f) => [f.properties.bin, f.geometry.coordinates.length])).toEqual([
-      [2, 3],
-      [5, 2],
+      [0, 3],
       [2, 2],
+      [0, 2],
     ]);
+  });
+
+  it("draws every pair as unknown without any speeds", () => {
+    const track = parseTrack({
+      v: 1,
+      gps: { t: [0, 1, 2], lat: [0, 0.00001, 0.00002], lon: [0, 0, 0] },
+    });
+    expect(speedScaleRange(track.fixes)).toBeNull();
+    expect(speedLines(track, null).features.map((f) => f.properties.bin)).toEqual([-1]);
+  });
+});
+
+describe("speed scale", () => {
+  it("has the app's five steps", () => {
+    expect(SPEED_BINS).toBe(5);
+  });
+
+  it("spans the 5th to the 97th percentile, so a spike or a stop doesn't wash it out", () => {
+    // 0 … 99 m/s, one fix each: the 5th percentile is 4.95 → index 4, the 97th index 96.
+    const fixes = Array.from({ length: 100 }, (_, i) => fix(i, i));
+    expect(speedScaleRange(fixes)).toEqual({ low: 4, high: 96 });
+    // Unknown speeds are left out, not counted as zero.
+    expect(speedScaleRange([...fixes, fix(100, null), fix(101, null)])).toEqual({
+      low: 4,
+      high: 96,
+    });
+    // A single spike in a steady session changes nothing.
+    const steady = [...Array.from({ length: 99 }, (_, i) => fix(i, 3)), fix(99, 40)];
+    expect(speedScaleRange(steady)).toEqual({ low: 3, high: 3 });
+  });
+
+  it("bins each speed into one of five steps, clamped at both ends", () => {
+    const range = { low: 2, high: 7 };
+    expect([0, 2, 2.99, 3, 4.5, 6.99, 7, 30].map((s) => speedBin(s, range))).toEqual([
+      0, 0, 0, 1, 2, 4, 4, 4,
+    ]);
+  });
+
+  it("puts a session at one steady speed in the middle step, as the app does", () => {
+    expect(speedBin(3, { low: 3, high: 3 })).toBe(2);
+  });
+
+  it("takes the nearest rank below", () => {
+    expect(percentile([], 0.5)).toBeNull();
+    expect(percentile([5], 0.97)).toBe(5);
+    expect(percentile([1, 2, 3, 4], 0.5)).toBe(2);
+    expect(percentile([1, 2, 3, 4], 1)).toBe(4);
   });
 });
 

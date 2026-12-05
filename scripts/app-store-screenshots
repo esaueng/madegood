@@ -140,6 +140,7 @@ def prepare(udid: str, device: Device) -> None:
     else:
         # watchOS simulators refuse status bar overrides, so the watch clock shows the
         # time of the run. Run the script at a tidy time (10:09 is Apple's) if it matters.
+        # Dates are not affected: demo runs pin them to a made-up day (DemoClock.swift).
         print("  note: watchOS has no status bar override; the watch clock shows the current time")
         return
     result = simctl(*status, check=False)

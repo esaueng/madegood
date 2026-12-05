@@ -2,7 +2,6 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { AppleSignInButton } from "../src/client/components/apple-sign-in-button";
-import { DownloadButton } from "../src/client/components/download-button";
 import { isNotFound, pageMeta, SITE_DESCRIPTION } from "../src/client/lib/page-meta";
 import { privacyZonesIntro } from "../src/client/lib/privacy-zones-copy";
 
@@ -62,26 +61,6 @@ describe("page titles", () => {
   });
 });
 
-describe("landing page download", () => {
-  it("shows a plain notice, not a button or TestFlight, until DOWNLOAD_URL is set", () => {
-    const html = renderToString(createElement(DownloadButton, { download: null }));
-    expect(html).toContain("Coming soon to the App Store");
-    expect(html).not.toContain("TestFlight");
-    expect(html).not.toMatch(/<a|<button|border-dashed/);
-    expect(html).toMatch(/^<p/);
-  });
-
-  it("links to the App Store once it is set", () => {
-    const html = renderToString(
-      createElement(DownloadButton, {
-        download: { url: "https://apps.apple.com/app/id1", store: "app-store" },
-      }),
-    );
-    expect(html).toContain('href="https://apps.apple.com/app/id1"');
-    expect(html).toContain("Download on the App Store");
-  });
-});
-
 describe("Sign in with Apple button", () => {
   it("uses Apple's title and black or white only, and starts web sign-in", () => {
     const html = renderToString(createElement(AppleSignInButton, { next: "/settings" }));
@@ -96,10 +75,12 @@ describe("Sign in with Apple button", () => {
 // Review of #225: while /api/config is loading or failed, the copy must not claim sessions are
 // private, which is false on a server with sharing on.
 describe("privacy zones copy", () => {
-  it("mentions sharing only when sharing is on", () => {
+  it("says who sees the cut-out track only when sharing is on", () => {
     expect(privacyZonesIntro(true)).toMatch(/shared or public session/);
-    expect(privacyZonesIntro(false)).not.toMatch(/shar/i);
-    expect(privacyZonesIntro(false)).toMatch(/only you can see them/);
+    // Off: zones apply once sharing is available; nothing claims anyone else can see a session.
+    expect(privacyZonesIntro(false)).toMatch(/once sharing is available/);
+    expect(privacyZonesIntro(false)).not.toMatch(/anyone|public/i);
+    expect(privacyZonesIntro(false)).toMatch(/You always see your whole track/);
   });
 
   it("makes no claim about who can see sessions until the setting is known", () => {

@@ -153,22 +153,26 @@ final class HistoryFiltersUITests: XCTestCase {
     }
 }
 
-/// Regression test from the PR #26 review: History kept showing summaries computed with
-/// the old auto-pause setting after it changed.
+/// History follows the auto-pause setting a session was recorded with, not the current one
+/// (docs/metrics.md "Session replay"). Before that, the PR #26 review found History showing
+/// summaries computed with an old setting after it changed; now a change must not touch them.
 final class HistorySettingsUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
-    func testAutoPauseChangeUpdatesHistory() {
-        // The demo kayak session (35 min) has a 2 min stop: auto-pause on gives 33:01
-        // moving, off gives the full 35:00. The setting is changed in the app, as a user
-        // would (a launch argument would pin it).
+    func testAutoPauseChangeKeepsSavedHistory() {
+        // The demo kayak session (35 min) has a 2 min stop and no recorded settings, so it
+        // uses the kayak defaults: auto-pause on. Its wrist motion keeps a stroke rhythm
+        // until about 909 s, 9 s past the GPS stop at 900 s, so the pause is dated to the
+        // first slow fix after the last cycle (docs/metrics.md "Moving time and
+        // auto-pause"): 910 s + 1081 s = 33:11 moving, not 35:00. The setting is changed in
+        // the app, as a user would (a launch argument would pin it).
         let app = launchDemoHistory()
-        setKayakAutoPause(true, app)
-        expectHistory(showing: "33:01", app)
+        expectHistory(showing: "33:11", app)
         setKayakAutoPause(false, app)
-        expectHistory(showing: "35:00", app)
+        expectHistory(showing: "33:11", app)
+        XCTAssertFalse(app.staticTexts["35:00"].exists, "History reanalyzed with the new setting")
         setKayakAutoPause(true, app)
     }
 

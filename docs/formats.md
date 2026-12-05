@@ -364,6 +364,79 @@ track v1:
 - `summary` holds the API's allowed fields for other viewers. Allowed sailing fields
   from the track take precedence over the metadata summary.
 
+### Route preview v1
+
+Session responses from the API (`GET /api/sessions` and the other routes that return a
+`Session`) carry an optional `preview`: a simplified, speed-binned outline of the track,
+so a session list can draw thumbnails without downloading tracks. The server computes it
+when it post-processes an uploaded track (`web/src/server/lib/route-preview.ts`); it is
+never uploaded or stored on a device.
+
+```json
+"preview": {
+  "v": 1,
+  "polyline": "??gE?gEgEgEoK?oK",
+  "bins": "0124-",
+  "breaks": [3],
+  "speedLowMps": 1.2,
+  "speedHighMps": 5.9
+}
+```
+
+This one has five points, (0, 0), (0.001, 0), (0.002, 0.001), (0.003, 0.003) and
+(0.003, 0.005) as (lat, lon), in two runs: no line joins the third point to the fourth,
+and the last stretch has no speed.
+
+| Field | Notes |
+|---|---|
+| `v` | `1`. A reader ignores a preview with a version it does not know and falls back as if there were none. |
+| `polyline` | [Google encoded polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm), precision 5 (1e-5°, latitude then longitude), of every point in time order, run after run. At most 128 points; at least 64 when the route has that many fixes, fewer when it is simple. Latitudes never exceed Web Mercator's ±85.0511°: one that would round past it is rounded toward the equator. |
+| `bins` | One character per point. `0`–`4` is the speed bin of the stretch from the previous point (exclusive) to this one (inclusive): the mean Doppler speed of those fixes (`replaySpd` when the track has a replay projection, otherwise `spd`; speeds above 50 m/s count as unknown). A run's first point has its own fix's bin. `-` means no speed is known for that stretch. Color the line into a point with its bin. |
+| `breaks` | Ascending indices of points that start a new run, never `0`. Draw no line from the point before. Runs are the session map's segments: they break at privacy gaps and, with a replay projection, where `replaySegment` changes; without one, where fixes are more than 5 s apart and at the first fix after a `resume` that follows a `pause`. Every run has at least two points. |
+| `speedLowMps`, `speedHighMps` | The 5th and 97th percentile Doppler speeds of the fixes the preview was built from, m/s, rounded to 0.01; null without speeds. The bins split this range into five equal steps, clamping speeds outside it. A range with no width puts every speed in bin `2`. |
+
+How it is built:
+
+- The input is the track as the viewer would get it: for the owner, every valid fix; for
+  everyone else, the [shared copy](#shared-copies) with the privacy zones cut out (and
+  fixes beyond Web Mercator's latitude limit left out, for both).
+- Each run is simplified with Douglas–Peucker in a local metre frame (longitude the short
+  way round), taking the farthest point first across all runs until 128 points or until no
+  point is farther than 0.1 % of the route's extent (at least 1 m) from the line. Below 64
+  points, the stretch with the most skipped fixes is split in the middle, so straight runs
+  still show speed changes. Runs of one fix are dropped; when the runs' ends alone exceed
+  128 points, the longest runs are kept.
+- For everyone but the owner, the simplified, rounded points are checked again, at the
+  exact coordinates the polyline carries: no point within a privacy zone, and a break
+  wherever the straight line between two kept points might pass through one (the same
+  test as `privacyGap`). Simplification and rounding never draw what the shared track
+  hides, and since no point lies beyond the map's latitude limit, maps draw the points
+  where they were checked.
+- Longitudes stay in [-180, 180]; readers take differences the short way round across
+  ±180°.
+
+The owner's preview and everyone else's are stored together in one record
+(`sessions.preview_json`) with the track ETag, the owner's zones version and the
+`ROUTE_PREVIEW_VERSION` they were computed with. A preview is served only while the
+record belongs to the session's current, processed track; the shared one only while it
+was also cut at the owner's current zones version. A zone change hides it until the
+session is reprocessed, and no writer that does not know about previews (an older
+Worker after a rollback, say) can make a stale one current again. A session is absent a
+`preview` until its track is processed, when the track has no line to draw, and while its
+record is behind. Listing such a session queues it for processing again, at most once
+every 10 minutes per session (`preview_requested_at`, set by a conditional update), so
+previews fill in without a separate migration; if the queue rejects the batch, the
+request clears its own marks (by their random token) so the next list tries again. A
+delivery claims the session (`postprocess_claimed_at`, for up to a minute, with a random
+token) and checks again under the claim before reading its track, so duplicate deliveries
+retry instead of repeating the work; only the holder of the token may write or release.
+Without a queue, a zone change is marked queued only once its inline refresh got through
+every session it took on; a refresh that finds a session claimed, or fails, leaves the
+change for the scheduled sweep.
+
+Changing the encoding, the binning or the meaning of a field bumps `v` and
+`ROUTE_PREVIEW_VERSION`; listing then recomputes stored previews at the new version.
+
 ---
 
 ## GPX export

@@ -3,6 +3,8 @@ import { useEffect } from "react";
 import { questionId, SupportPage } from "@/components/support-page";
 
 export const Route = createFileRoute("/support")({
+  // The header band runs edge to edge; the page centers its own text.
+  staticData: { layout: "bleed" },
   component: Support,
 });
 

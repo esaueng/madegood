@@ -1,12 +1,14 @@
+import type { Sport, Units } from "./domain";
+import type { RoutePreview } from "./route-preview";
 import { sessionHint } from "./session-cookie";
 
 // The website talks to the same API as the apps. It authenticates with HttpOnly cookies
 // set by /api/auth/web/*, which page scripts never see; on a 401 it rotates them once
 // through /api/auth/web/refresh and retries.
 
-export type Units = "metric" | "imperial" | "nautical";
+export type { Sport, Units } from "./domain";
+
 export type Visibility = "private" | "unlisted" | "public";
-export type Sport = "sailing" | "windsurfing" | "motorboating" | "kayak" | "canoe" | "sup";
 
 export type Me = {
   id: string;
@@ -45,6 +47,12 @@ export type Session = {
   bounds: { south: number; west: number; north: number; east: number } | null;
   trackStartedAt: string | null;
   trackEndedAt: string | null;
+  /**
+   * Route preview v1 (docs/formats.md) for list thumbnails. Optional: servers without
+   * previews leave it out, and a session has none until its track is processed. Read it with
+   * lib/route-preview's parseRoutePreview, which ignores versions it doesn't know.
+   */
+  preview?: RoutePreview | null;
   /** Modelled wind, for public and unlisted sessions only. */
   wind: {
     source: "weatherkit";

@@ -175,6 +175,25 @@ export const sessions = sqliteTable(
     publicTrackEndedAt: timestamp("public_track_ended_at"),
     /** users.zones_version the public_* columns were computed with; null when not computed. */
     publicZonesVersion: integer("public_zones_version"),
+    /**
+     * Route previews (lib/route-preview.ts, docs/formats.md "Route preview v1"): one JSON
+     * record holding the owner's preview, everyone else's (zones cut), and the track ETag,
+     * users.zones_version and ROUTE_PREVIEW_VERSION they were computed with (PreviewRecord
+     * in lib/postprocess.ts). Readers check those against the row, so a writer that does
+     * not know about previews can never make a stale one current again.
+     */
+    previewJson: text("preview_json"),
+    /** When a session list last queued this session for a preview, epoch ms (cooldown). */
+    previewRequestedAt: timestamp("preview_requested_at"),
+    /** The random token of the list request that set preview_requested_at. */
+    previewRequestToken: text("preview_request_token"),
+    /**
+     * When a post-processing delivery claimed this track, epoch ms. Another delivery of the
+     * same track waits (retries) while the claim is younger than POSTPROCESS_CLAIM_MS.
+     */
+    postprocessClaimedAt: timestamp("postprocess_claimed_at"),
+    /** The random token of the delivery holding the claim; writes and releases check it. */
+    postprocessClaimToken: text("postprocess_claim_token"),
     createdAt: timestamp("created_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     updatedAt: timestamp("updated_at").notNull().default(sql`(unixepoch('subsec') * 1000)`),
     deletedAt: timestamp("deleted_at"),

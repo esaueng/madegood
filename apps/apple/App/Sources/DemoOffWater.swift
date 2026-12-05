@@ -34,7 +34,7 @@ enum DemoOffWater {
             let folder = RecordingStore.folder(for: sessionID)
             guard !FileManager.default.fileExists(atPath: folder.path) else { return }
             let duration = 280.0
-            let start = Date().timeIntervalSince1970
+            let start = DemoClock.now.timeIntervalSince1970
             let meta = RawFormat.Meta(
                 sessionId: sessionID, sport: .kayak, startedAt: start, endedAt: start + duration,
                 device: RawFormat.Device(kind: "phone", model: "Synthetic Boundary Demo", os: "iOS"),
