@@ -8,7 +8,15 @@ import PackageDescription
     // without this an archive asks for a signing certificate for each package target.
     let packageSettings = PackageSettings(
         productTypes: [:],
-        baseSettings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"])
+        baseSettings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"]),
+        targetSettings: [
+            // WaterKit is optimized in Debug too. Unoptimized, its stroke detection ran about
+            // 40 times slower than in Release (6.5 s against 0.15 s for the 35 min demo kayak
+            // on a Mac), so the Debug builds that UI tests and development run showed History's
+            // metrics far later than users see them. Release is unchanged; preconditions still
+            // run. MadeGoodTests' WaterKitBuildTests checks it.
+            "WaterKit": .settings(base: ["SWIFT_OPTIMIZATION_LEVEL": "-O"])
+        ]
     )
 #endif
 
