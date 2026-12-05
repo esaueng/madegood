@@ -39,7 +39,7 @@ struct AnchorAlarmView: View {
                         AnchorSwingGauge(
                             distance: reading?.distance, accuracy: position?.accuracy,
                             placement: anchorWatch.placement,
-                            isDragging: anchorWatch.isAlarming || anchorWatch.isDriftConfirmed,
+                            isDragging: anchorWatch.showsDragging,
                             radius: watch.radius, distanceText: length(reading?.distance, unit: unit),
                             radiusText: length(watch.radius, unit: unit))
                         LabeledContent("Bearing to anchor", value: bearing(reading?.bearing))
@@ -174,7 +174,7 @@ struct AnchorAlarmView: View {
     }
 
     private func status(position: AnchorWatch.Position?) -> some View {
-        let dragging = anchorWatch.isAlarming || anchorWatch.isDriftConfirmed
+        let dragging = anchorWatch.showsDragging
         return VStack(alignment: .leading, spacing: 8) {
             Label {
                 Text(dragging ? "Anchor dragging" : anchorWatch.watch == nil ? "Alarm off" : "Armed")

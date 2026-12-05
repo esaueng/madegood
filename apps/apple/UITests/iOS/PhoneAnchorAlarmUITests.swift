@@ -57,6 +57,12 @@ final class PhoneAnchorAlarmUITests: XCTestCase {
         // (docs/metrics.md "Anchor alarm").
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         XCTAssertEqual(status.label, "Anchor dragging")
+        // The banner above the tabs must agree with the screen while snoozed.
+        app.navigationBars.buttons["Done"].tap()
+        XCTAssertTrue(banner.waitForExistence(timeout: 5))
+        waitForLabel(banner, "Anchor dragging", timeout: 5)
+        banner.tap()
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
 
         let disarm = app.buttons["anchor.disarm"]
         scrollTo(disarm, in: app)

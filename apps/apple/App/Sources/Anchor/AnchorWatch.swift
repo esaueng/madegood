@@ -96,6 +96,9 @@ final class AnchorWatch: NSObject {
     /// Drift confirmed and not yet cleared by a confidently inside fix, whether or not
     /// the alarm is sounding (a Stop snoozes it, it does not clear drift).
     var isDriftConfirmed: Bool { watch?.isDrifting == true }
+    /// What every anchor status surface shows as "Anchor dragging": sounding, or
+    /// snoozed while drift is still confirmed.
+    var showsDragging: Bool { isAlarming || isDriftConfirmed }
     private(set) var locationBlocked = false
     private(set) var alarmPermissionDenied = false
     private(set) var alarmError = false

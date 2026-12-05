@@ -35,13 +35,13 @@ struct ContentView: View {
                 Button {
                     showingAnchorAlarm = true
                 } label: {
-                    Label(anchorStatus, systemImage: anchorWatch.isAlarming ? "exclamationmark.triangle.fill" : "scope")
+                    Label(anchorStatus, systemImage: anchorWatch.showsDragging ? "exclamationmark.triangle.fill" : "scope")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(anchorWatch.isAlarming ? Color.red : Color.accentColor)
+                .foregroundStyle(anchorWatch.showsDragging ? Color.red : Color.accentColor)
                 .background(.regularMaterial)
                 .accessibilityIdentifier("anchor.banner")
             }
@@ -121,7 +121,7 @@ struct ContentView: View {
     }
 
     private var anchorStatus: String {
-        if anchorWatch.isAlarming { return "Anchor dragging" }
+        if anchorWatch.showsDragging { return "Anchor dragging" }
         if anchorWatch.hasSoundingAlarm { return "Anchor alarm sounding" }
         if anchorWatch.gpsAlarmNeedsAttention { return "GPS backup alarm isn’t set" }
         if anchorWatch.locationBlocked || anchorWatch.alarmPermissionDenied {
