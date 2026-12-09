@@ -121,6 +121,8 @@ final class SessionRecorder {
     }
 
     private var distanceAlertTracker: DistanceAlert?
+    /// Spoken cues for this recording; nil when the sport has them off.
+    private var cues: SessionCues?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -282,6 +284,7 @@ final class SessionRecorder {
         distanceAlert = nil
         let settings = UserSettings.settings(for: sport)
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
+        cues = SessionCues(sport: sport, settings: settings)
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -470,7 +473,13 @@ final class SessionRecorder {
         counts.marks += 1
     }
 
-    func lap() { userEvent(.lap) }
+    func lap() {
+        guard isRecording else { return }
+        // The lap this press closes, before the engine moves on to the next.
+        let index = metrics?.currentLap.index ?? 1
+        userEvent(.lap)
+        cues?.lap(index: index, metrics: metrics, strokes: strokes)
+    }
 
     /// Records a man-overboard press (PLAN §5, `SessionController.markManOverboard`) as a
     /// `mob` event with the marked position, how old it was, when it was measured
@@ -650,6 +659,7 @@ final class SessionRecorder {
             let reached = distanceAlertTracker?.update(distance: distance)
         else { return }
         distanceAlert = DistanceAlertEvent(id: distanceAlertTracker?.count ?? 0, distance: reached)
+        cues?.distanceAlert(reached, metrics: metrics, strokes: strokes)
     }
 
     /// Moves the engine's clock to now, so elapsed time and a stale speed update even when
@@ -664,6 +674,7 @@ final class SessionRecorder {
                 return engine.snapshot
             })
         updateStrokes()
+        cues?.tick(metrics: metrics, strokes: strokes)
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -872,6 +883,7 @@ final class SessionRecorder {
         monotonicClock = nil
         distanceAlertTracker = nil
         distanceAlert = nil
+        cues = nil
         meta = nil
         self.folder = nil
         state = .idle

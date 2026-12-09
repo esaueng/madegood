@@ -56,6 +56,8 @@ struct SportSettingsForm: View {
                 #endif
             }
 
+            SpokenCuesSection(sport: sport)
+
             if sport == .windsurfing {
                 let unit = settings.resolvedSpeedUnit(for: sport)
                 Section {

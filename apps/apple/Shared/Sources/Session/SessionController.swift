@@ -154,6 +154,8 @@ final class SessionController {
         if recorder.isRecording, ManOverboard.shared.marks.count < ManOverboard.markLimit {
             recorder.releaseHeldFixes()
         }
+        // Man-overboard owns the audio: a spoken cue stops mid-sentence.
+        CueSpeaker.shared.stop()
         let result = ManOverboard.shared.press()
         // At the mark limit nothing was marked: ManOverboard has said so with a failure buzz.
         guard result != .full else { return result }
