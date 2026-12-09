@@ -43,6 +43,49 @@ final class CueSpeakerTests: XCTestCase {
         CueSpeaker(synthesizer: synthesizer, session: session, blockers: { [unowned self] _ in blockers })
     }
 
+    private final class HapticLog {
+        var events: [Haptics.Event] = []
+    }
+
+    /// Review regression (#270): a stop that confirms a pending turn also ends the run after
+    /// it, so two runs end on one fix. The newer one was dropped by the gate's 10 s gap; now
+    /// one haptic (the best one, as either run set a best) and one sentence naming both.
+    func testTwoRunsEndingOnOneFixAreOneSentenceAndTheLatestIsSaid() throws {
+        let speaker = makeSpeaker()
+        let haptics = HapticLog()
+        var settings = SportSettings.standard(for: .windsurfing)
+        settings.spokenCues.runCallouts = true
+        var cues = try XCTUnwrap(
+            SessionCues(
+                sport: .windsurfing, settings: settings, speaker: speaker, haptic: { haptics.events.append($0) }))
+
+        // 1 Hz along the equator; positions follow the Doppler speed.
+        let metresPerDegree = Geo.earthRadius * .pi / 180
+        var fixes: [GPSFix] = []
+        var x = 0.0
+        func add(_ speed: Double, course: Double, reportsCourse: Bool = true) {
+            if let previous = fixes.last?.speed { x += (course == 90 ? 1 : -1) * (previous + speed) / 2 }
+            fixes.append(
+                GPSFix(
+                    t: Double(fixes.count), latitude: 0, longitude: x / metresPerDegree, horizontalAccuracy: 5,
+                    speed: speed, course: reportsCourse ? course : nil))
+        }
+        for i in 0..<20 { add(min(8, 2 + 2 * Double(i)), course: 90) }  // run 1: east at 8 m/s
+        add(8, course: 270)  // 20 s: turning west, which the next reliable course would confirm
+        for _ in 0..<13 { add(9, course: 270, reportsCourse: false) }  // run 2: 9 m/s, no course
+        add(4, course: 270, reportsCourse: false)
+        add(0.5, course: 270)  // 35 s: the stop confirms the turn and ends run 2 too
+
+        var engine = SessionEngine(sport: .windsurfing)
+        for fix in fixes {
+            engine.ingest(.gps(fix))
+            cues.update(metrics: engine.snapshot)
+        }
+
+        XCTAssertEqual(haptics.events, [.runBest])
+        XCTAssertEqual(synthesizer.spoken, ["New best. Runs 1 and 2, best 17.5 knots. Ten second best 17.5."])
+    }
+
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {
         let speaker = makeSpeaker()
         XCTAssertTrue(speaker.speak("2 kilometres"))

@@ -660,6 +660,7 @@ final class SessionRecorder {
         }
         checkDistanceAlert()
         liveTargets?.observe(snapshot.pauseState)
+        if isRecording { cues?.update(metrics: snapshot) }
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif

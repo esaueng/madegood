@@ -19,6 +19,10 @@ struct SpokenCuesSection: View {
                 }
             }
             .accessibilityIdentifier("sportSettings.speakEvery")
+            if sport == .windsurfing {
+                Toggle("Run callouts", isOn: store.binding(sport, \.spokenCues.runCallouts))
+                    .accessibilityIdentifier("sportSettings.runCallouts")
+            }
         } header: {
             Text("Spoken cues")
         } footer: {
@@ -40,6 +44,13 @@ struct SpokenCuesSection: View {
             let route = "through AirPods or the speaker, even in Silent mode"
         #endif
         var text = "Says the \(says) \(route), alongside the tap."
+        if sport == .windsurfing {
+            let planing = settings.resolvedSpeedUnit(for: sport).display(settings.planingSpeedThreshold).text
+            text +=
+                " Run callouts tap at the end of each run that reaches your planing speed (\(planing))"
+                + " and say its top speed (best 2 s) and your 10 s best, with a different tap and"
+                + " \"New best\" when you beat one."
+        }
         if settings.spokenCues.onDistanceAlert, settings.distanceAlert == nil {
             text += " Set a distance alert above for distance alert cues."
         }

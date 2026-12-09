@@ -221,6 +221,12 @@ struct SpeedProfile: Sendable {
         v = points.map(\.1)
     }
 
+    /// Times in increasing order and their finite speeds, as many of each.
+    init(t: [Double], v: [Double]) {
+        self.t = t
+        self.v = v
+    }
+
     /// Mean speed over all intervals no longer than `maxGap`, s.
     func mean(maxGap: Double) -> Double? {
         var area = 0.0

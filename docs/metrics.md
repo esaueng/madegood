@@ -995,6 +995,45 @@ These are cues, not metrics, but they follow fixed rules:
   its Silent mode, and audio that follows it is also silenced while the phone is
   locked, so cues play in Silent mode too; the per-sport setting turns them off.
 
+- **Run callouts** (windsurfing, off by default; `SpokenCueSettings.runCallouts`,
+  `RunCallouts`): at the end of each run, a haptic and a sentence with the run's top
+  speed and the session's 10 s best as of the run's end, in the sport's speed unit: "Run
+  7, 24.8 knots. Ten second best 23.1." The runs are the speed categories' own (see
+  "Windsurf speed categories", "Runs"), found live by the same tracker session detail
+  replays, so a run ends at a stop (a fix under 1 m/s), or at a turn once the next
+  reliable course confirms it; a one-fix course spike, a GPS gap or a manual pause does
+  not end it. A turn's callout therefore comes at the next reliable course after the
+  turn (or the next stop).
+  - **Top speed** is the run's best 2 s, wholly inside the run, with the session max
+    speed's rules and arithmetic: the run that holds the session's best 2 s says exactly
+    that value.
+  - **Which runs.** A run is called out when it has a 10 s window inside it (as for
+    5 × 10 s) and its top reaches the Planing speed setting (default 5 m/s, about
+    9.7 kn), so getting going, slogging and a fall stay quiet. Called-out runs are
+    numbered from 1 in the session. The run still going when the session ends has no
+    callout.
+  - **Each run is judged on its own span.** A turn is confirmed a fix or more after it
+    (several, while the receiver reports no course), and the next run may set a best in
+    the meantime; that best is the next run's, never this one's. So a run is a new best
+    when its top beats the session's best 2 s from windows that ended by the run's
+    start, or when the session's best 10 s from windows that ended by the run's end beats
+    the one from windows that ended by its start. The "Ten second best" said is that
+    best as of the run's end. A 10 s window ending inside a run (one across the turn
+    before it included) is that run's, so each rise counts once. The first run called out
+    has no session best to beat. A new best plays a distinct haptic (watch: success
+    instead of notification; iPhone: a success notification instead of a medium tap) and
+    the sentence starts "New best." Bests from outside the session (`RunCalloutBests`,
+    for all-time records) also count when beaten; the apps pass none yet.
+  - **Runs ending together.** A stop that confirms a turn also ends the run after it, so
+    two runs can end on one fix. They get one haptic (the new-best one if either set a
+    best) and one sentence naming both, so the latest is never dropped: "New best. Runs 6
+    and 7, best 25.1 knots. Ten second best 23.4.", with the faster top and the 10 s best
+    as of the latest run's end.
+  - The haptic plays at every callout, like a lap's. The sentence follows the spoken
+    cue rules above: it is dropped within 10 s of another cue, and while a countdown,
+    man-overboard or anchor alarm owns the audio, or the watch speaker is under water
+    lock without headphones. It speaks while auto-paused, as laps do.
+
 ## Paddling targets
 
 Kayak, canoe and SUP can each set two optional target ranges (both off by default): a

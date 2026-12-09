@@ -20,6 +20,10 @@ enum Haptics {
         case manOverboard
         /// Over the start line at the gun (OCS).
         case overTheLine
+        /// A windsurfing run ended (run callouts).
+        case runEnd
+        /// A windsurfing run ended with a new best: distinct from `runEnd`.
+        case runBest
         /// The press did nothing it could confirm.
         case failure
         /// A paddling target: the live value fell below its range, rose above it, or came
@@ -35,8 +39,9 @@ enum Haptics {
             let type: WKHapticType =
                 switch event {
                 case .countdownStarted, .recordingStarted: .start
-                case .countdownMinute, .distanceAlert, .manOverboard: .notification
+                case .countdownMinute, .distanceAlert, .manOverboard, .runEnd: .notification
                 case .countdownSecond, .lap, .mark: .click
+                case .runBest: .success
                 case .sync: .directionUp
                 case .failure, .overTheLine: .failure
                 case .targetLow: .directionDown
@@ -46,8 +51,10 @@ enum Haptics {
             WKInterfaceDevice.current().play(type)
         #else
             switch event {
-            case .countdownStarted, .recordingStarted, .distanceAlert:
+            case .countdownStarted, .recordingStarted, .distanceAlert, .runBest:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
+            case .runEnd:
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             case .manOverboard:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             case .failure, .overTheLine:
