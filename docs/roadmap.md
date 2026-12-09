@@ -32,8 +32,9 @@ App Store work, which only the owner can do:
 6. App Store submission: a public TestFlight link, the App Store Connect listing and
    the remaining items in docs/app-store.md (Phase 4).
 
-Next for the sports already in the app: the [sport additions](#sport-additions), with the
-first wave in progress.
+Next for the sports already in the app: the [sport additions](#sport-additions). The
+first wave has merged: spoken cues, back to launch, paddling targets and windsurf run
+callouts.
 
 ## Phase 0: Foundations
 
@@ -163,14 +164,17 @@ windsurf and wing, motorboat), alongside Phases 5 and 6. Each row has an issue l
 and the later cues build on it. Anything shown as a bearing or route is labeled "not
 for navigation". Each feature documents its rules in docs/metrics.md.
 
-**First wave** (in progress): #247, #248, #250, then #260 on top of #247.
+**First wave** (merged): #247, #248 (display only), #250 and #260. The turnaround alert
+split from #248 into #273: it needs a time-home estimate that errs early and real
+recordings to calibrate it.
 
 | Sport | Addition | Status | Issue |
 |---|---|---|---|
-| All | Spoken cues for laps, distance alerts and a timed summary (AirPods or speaker) | 🟡 first wave | #247 |
-| All | Back to launch (bearing, distance, ETA) and a turnaround alert | 🟡 first wave | #248 |
+| All | Spoken cues for laps, distance alerts and a timed summary (AirPods or speaker) | ✅ #267 | #247 |
+| All | Back to launch: bearing, distance and time home | ✅ #268 | #248 |
+| All | Turnaround alert: turn back in time to reach launch | ⬜ | #273 |
 | All | Personal records across sessions, with a new-record alert | ⬜ | #249 |
-| Paddling | Stroke-rate and pace target ranges with out-of-range haptics | 🟡 first wave | #250 |
+| Paddling | Stroke-rate and pace target ranges with out-of-range haptics | ✅ #269 | #250 |
 | Paddling | Interval workouts (work / rest repeats) on top of the target ranges | ⬜ | #251 |
 | Canoe, SUP | Switch-sides reminder and side balance | ⬜ | #252 |
 | Paddling | Wind and current effect by heading, outbound vs return | ⬜ | #253 |
@@ -180,16 +184,17 @@ for navigation". Each feature documents its rules in docs/metrics.md.
 | Sailing | Start review: distance and speed at the gun, time to cross, OCS | ⬜ | #257 |
 | Sailing | Live lift and header against the mean wind | ⬜ | #258 |
 | Sailing | Target speeds from your own sessions (GPS-only polar) | ⬜ | #259 |
-| Windsurf | Spoken and haptic run callouts | ⬜ first wave, after #247 | #260 |
+| Windsurf | Spoken and haptic run callouts | ✅ #270 | #260 |
 | Windsurf | Alpha 500 helper | ⬜ | #261 |
 | Wing | Time on foil | ⬜ | #262 |
 | Motorboat | Fuel range and a low-fuel warning | ⬜ | #263 |
 | Motorboat | Speed limit alert | ⬜ | #264 |
 | Motorboat | Engine hours and service reminders | ⬜ | #265 |
 
-Suggested order after the first wave: records (#249) and the windward mark (#255), then
-the rest by sport. The accuracy checks with real recordings (Phases 0 and 2) still
-matter most for #250, #256 and #260, which rely on stroke, maneuver and run numbers.
+Suggested order now: records (#249) and the windward mark (#255), then the turnaround
+alert (#273) once real recordings can calibrate it, then the rest by sport. The accuracy
+checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #260 and
+#273, which rely on stroke, maneuver, run and speed numbers.
 
 ## Phase 5: Voyages
 
@@ -240,6 +245,11 @@ Outside the phase plan, open on `main`:
   (#243 builds WaterKit optimized in Debug as a stopgap).
 - #230: a manual pause can overtake a GPS fix still on its way to the recorder.
 - #242: flaky `ManOverboardTests` unit test.
+- #271: live and replay disagree on a fix stamped before a manual pause that arrives
+  after it.
+- #272: spoken cues activate the audio session on the main thread.
+- #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
+- #275: flaky iPhone Sync UI tests on `main` (an app crash, or a test with no result).
 - #240: sharing-on wording and demo-library sync gaps (self-hosted `SHARING=on`, Debug
   demo flags).
 
