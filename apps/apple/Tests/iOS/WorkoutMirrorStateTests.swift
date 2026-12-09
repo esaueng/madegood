@@ -33,11 +33,11 @@ final class WorkoutMirrorStateTests: XCTestCase {
         let latest = snapshot(UUID(), sequence: 1)
         state.receive(latest, from: connection, at: timestamp.addingTimeInterval(10))
         state.dismissIfStale(at: timestamp.addingTimeInterval(20))
-        XCTAssertEqual(state.connectedSnapshot, latest)
+        XCTAssertEqual(unstamped(state.connectedSnapshot), latest)
         state.dismissIfStale(at: timestamp.addingTimeInterval(25))
         XCTAssertFalse(state.isAttached)
         XCTAssertNil(state.connectedSnapshot)
-        XCTAssertEqual(state.lastConfirmed, latest)
+        XCTAssertEqual(unstamped(state.lastConfirmed), latest)
         state.stop(connection)
         XCTAssertNil(state.lastConfirmed)
     }
@@ -58,7 +58,7 @@ final class WorkoutMirrorStateTests: XCTestCase {
         unsupported.version += 1
         state.receive(unsupported, from: connection)
 
-        XCTAssertEqual(state.connectedSnapshot, latest)
+        XCTAssertEqual(unstamped(state.connectedSnapshot), latest)
         XCTAssertEqual(latest.age(at: latest.sentAt.addingTimeInterval(21)), 21)
     }
 
@@ -75,7 +75,7 @@ final class WorkoutMirrorStateTests: XCTestCase {
         state.disconnect(first)
         state.receive(snapshot(id, sequence: 11), from: first)
         XCTAssertNil(state.connectedSnapshot)
-        XCTAssertEqual(state.lastConfirmed, initial)
+        XCTAssertEqual(unstamped(state.lastConfirmed), initial)
 
         state.connect(second)
         state.receive(initial, from: second)
@@ -85,7 +85,7 @@ final class WorkoutMirrorStateTests: XCTestCase {
         state.disconnect(first)
         state.stop(first)
         state.receive(snapshot(id, sequence: 20), from: first)
-        XCTAssertEqual(state.connectedSnapshot, refreshed)
+        XCTAssertEqual(unstamped(state.connectedSnapshot), refreshed)
     }
 
     func testStoppedWorkoutCannotReturnAndLaterWorkoutCanStart() {
@@ -107,7 +107,7 @@ final class WorkoutMirrorStateTests: XCTestCase {
         let next = snapshot(UUID(), sequence: 1)
         state.receive(next, from: second)
         state.stop(first)
-        XCTAssertEqual(state.connectedSnapshot, next)
+        XCTAssertEqual(unstamped(state.connectedSnapshot), next)
         state.stop(second)
         XCTAssertNil(state.lastConfirmed)
     }
@@ -130,7 +130,62 @@ final class WorkoutMirrorStateTests: XCTestCase {
         state.connect(third)
         state.receive(snapshot(old.sessionID, sequence: 2), from: third)
         XCTAssertNil(state.connectedSnapshot)
-        XCTAssertEqual(state.lastConfirmed, latest)
+        XCTAssertEqual(unstamped(state.lastConfirmed), latest)
+    }
+
+    /// Re-check 5 regression (#268): the card stamped a snapshot's receipt when it first saw
+    /// it, so one accepted while the Record view was closed looked new when it opened. The
+    /// state stamps each accepted snapshot with its arrival on the monotonic clock, and the
+    /// stamp is never sent: the wire format is unchanged.
+    func testAcceptedSnapshotsCarryTheirReceipt() throws {
+        let source = NSObject()
+        let connection = ObjectIdentifier(source)
+        let id = UUID()
+        var state = WorkoutMirrorState()
+        state.connect(connection)
+        let arrived = ContinuousClock.now
+        state.receive(snapshot(id, sequence: 1), from: connection, receivedAt: arrived)
+        XCTAssertEqual(state.connectedSnapshot?.receivedAt, arrived)
+        // A rejected (duplicate) snapshot keeps the first one's receipt.
+        state.receive(snapshot(id, sequence: 1), from: connection, receivedAt: arrived.advanced(by: .seconds(5)))
+        XCTAssertEqual(state.connectedSnapshot?.receivedAt, arrived)
+        let later = arrived.advanced(by: .seconds(3))
+        state.receive(snapshot(id, sequence: 2), from: connection, receivedAt: later)
+        XCTAssertEqual(state.connectedSnapshot?.receivedAt, later)
+
+        let stamped = try XCTUnwrap(state.connectedSnapshot)
+        let data = try JSONEncoder().encode(stamped)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(object["receivedAt"])
+        XCTAssertNil(object["transit"])
+        let decoded = try JSONDecoder().decode(WorkoutMirrorSnapshot.self, from: data)
+        XCTAssertNil(decoded.receivedAt)
+        XCTAssertNil(decoded.transit)
+        XCTAssertEqual(decoded, unstamped(stamped))
+    }
+
+    /// Re-check 6 regression (#268): the transit time is read once, from the phone's wall
+    /// clock at acceptance less `sentAt`, never below 0 (a watch clock ahead).
+    func testAcceptedSnapshotsCarryTheirTransitTime() throws {
+        let source = NSObject()
+        let connection = ObjectIdentifier(source)
+        let id = UUID()
+        var state = WorkoutMirrorState()
+        state.connect(connection)
+        // `snapshot` sends at 100 s + elapsed by the watch's clock.
+        state.receive(snapshot(id, sequence: 1, elapsed: 900), from: connection, at: Date(timeIntervalSince1970: 1_015))
+        XCTAssertEqual(try XCTUnwrap(state.connectedSnapshot?.transit), 15, accuracy: 1e-9)
+        let ahead = snapshot(id, sequence: 2, elapsed: 930)
+        state.receive(ahead, from: connection, at: Date(timeIntervalSince1970: 1_020))
+        XCTAssertEqual(state.connectedSnapshot?.transit, 0)
+    }
+
+    /// A snapshot as the watch sent it, without this phone's receipt stamp.
+    private func unstamped(_ snapshot: WorkoutMirrorSnapshot?) -> WorkoutMirrorSnapshot? {
+        guard var snapshot else { return nil }
+        snapshot.receivedAt = nil
+        snapshot.transit = nil
+        return snapshot
     }
 
     private func snapshot(_ id: UUID, sequence: UInt64, elapsed: Double = 0) -> WorkoutMirrorSnapshot {

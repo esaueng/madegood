@@ -22,7 +22,13 @@ struct WorkoutMirrorState {
         lastActivityAt = now
     }
 
-    mutating func receive(_ snapshot: WorkoutMirrorSnapshot, from connection: ObjectIdentifier, at now: Date = .now) {
+    /// `receivedAt` stamps an accepted snapshot with its arrival on the phone's monotonic
+    /// clock, so its age counts from here, not from when a screen first shows it; `now`, the
+    /// phone's wall clock at acceptance, gives its transit time, read only here.
+    mutating func receive(
+        _ snapshot: WorkoutMirrorSnapshot, from connection: ObjectIdentifier, at now: Date = .now,
+        receivedAt: ContinuousClock.Instant = .now
+    ) {
         guard isAttached, self.connection == connection, snapshot.version == WorkoutMirrorSnapshot.currentVersion,
             !retiredSessions.contains(snapshot.sessionID)
         else { return }
@@ -37,7 +43,10 @@ struct WorkoutMirrorState {
             }
         }
 
-        lastConfirmed = snapshot
+        var accepted = snapshot
+        accepted.receivedAt = receivedAt
+        accepted.transit = max(0, now.timeIntervalSince(snapshot.sentAt))
+        lastConfirmed = accepted
         confirmed = true
         lastActivityAt = now
     }

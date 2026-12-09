@@ -28,8 +28,14 @@ struct LiveReadings: Codable, Equatable, Sendable {
     var speedCategories: SpeedCategoryReadings?
     /// Sailing only: wind estimate, VMG and maneuvers. Optional for older watch apps.
     var sailing: SailingReadings?
+    /// Bearing, distance and time back to launch while the fix is fresh. Optional for older
+    /// watch apps.
+    var backToLaunch: BackToLaunchReadings?
 
-    init(_ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil) {
+    init(
+        _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil,
+        backToLaunch: BackToLaunchReadings? = nil
+    ) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
         distance = metrics?.distance ?? 0
@@ -48,6 +54,22 @@ struct LiveReadings: Codable, Equatable, Sendable {
         speedTarget = targets?.speed
         speedCategories = metrics?.speedCategories.map(SpeedCategoryReadings.init)
         sailing = metrics?.sailing.map(SailingReadings.init)
+        self.backToLaunch = backToLaunch
+    }
+}
+
+extension LiveReadings {
+    /// What the watch mirrors when it sends a snapshot: the latest metrics, and back to launch
+    /// with the fix's age at `sessionTime`, the session clock read when `sentAt` is stamped.
+    /// Not the readings from the last screen update: the mirror sends on its own schedule, so
+    /// a fix 9.8 s old at that update can be 10.7 s old when sent.
+    static func mirrored(
+        _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?, targets: LiveTargets.Zones?,
+        returnToLaunch: ReturnToLaunch?, sessionTime: Double
+    ) -> LiveReadings {
+        LiveReadings(
+            metrics, strokes: strokes, targets: targets,
+            backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime))
     }
 }
 
@@ -73,6 +95,20 @@ struct WorkoutMirrorSnapshot: Codable, Equatable, Sendable {
     /// IDs of marks the watch cleared. Only these clear the phone's copy: a mark merely
     /// missing from `manOverboardMarks` is never treated as cleared.
     var manOverboardCleared: [UUID]? = nil
+
+    /// When this phone accepted the snapshot from the watch, on its monotonic clock (which
+    /// keeps counting while the phone sleeps and ignores wall-clock changes). Set by the
+    /// receiver, local only: never encoded, so the wire format is unchanged.
+    var receivedAt: ContinuousClock.Instant? = nil
+    /// How long the snapshot was in transit, s: the phone's wall clock at acceptance less
+    /// `sentAt`, never below 0. Read once, so a later wall-clock change cannot move the
+    /// snapshot's age. Set by the receiver with `receivedAt`, local only, never encoded.
+    var transit: TimeInterval? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case version, sessionID, sequence, sport, sentAt, readings, manOverboard, manOverboardMarks,
+            manOverboardCleared
+    }
 
     /// The watch's marks, from whichever field the sender wrote; nil from a watch app
     /// that sends neither.
