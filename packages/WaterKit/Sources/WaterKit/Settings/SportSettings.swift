@@ -35,6 +35,10 @@ public struct SportSettings: Sendable, Hashable {
     public var planingSpeedThreshold: Double
     /// Spoken cues on laps, distance alerts or a timer; all off by default.
     public var spokenCues: SpokenCueSettings = .off
+    /// Paddling: target stroke rate, strokes a minute; nil for off (`SportSettings+Targets`).
+    public var targetStrokeRate: TargetRange? = nil
+    /// Paddling: target Doppler speed, m/s; nil for off.
+    public var targetSpeed: TargetRange? = nil
 
     public init(
         speedUnit: SpeedUnit? = nil, distanceUnit: DistanceUnit? = nil, firstScreen: LiveScreen = .speed,
@@ -192,7 +196,7 @@ extension SportSettings {
                 fuelUnit(sport), actionButton(sport),
             ]
             let keys = sport == .windsurfing ? shared + [planingSpeedThreshold] : shared
-            return keys + SpokenCueSettings.Key.all(sport)
+            return keys + SpokenCueSettings.Key.all(sport) + targets(sport)
         }
 
         /// Every per-sport key of every sport.
@@ -232,6 +236,7 @@ extension SportSettings {
             planingSpeedThreshold = threshold
         }
         spokenCues = SpokenCueSettings(sport: sport, reading: value)
+        readTargets(sport: sport, reading: value)
     }
 
     private static func burnRate(_ value: Any?, allowZero: Bool = false) -> Double? {
@@ -263,6 +268,7 @@ extension SportSettings {
             set(Key.planingSpeedThreshold, custom ? planingSpeedThreshold : nil)
         }
         spokenCues.write(sport: sport, to: set)
+        writeTargets(sport: sport, to: set)
     }
 
     /// Moves units chosen before they were per sport onto every sport that has no unit of

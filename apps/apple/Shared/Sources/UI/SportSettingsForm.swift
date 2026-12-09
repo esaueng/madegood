@@ -74,6 +74,10 @@ struct SportSettingsForm: View {
                 }
             }
 
+            if sport.isPaddling {
+                PaddlingTargetsSection(sport: sport)
+            }
+
             Section {
                 Picker("Countdown", selection: store.binding(sport, \.countdownMinutes)) {
                     ForEach(SportSettings.countdownChoices, id: \.self) { minutes in
@@ -128,6 +132,91 @@ struct SportSettingsForm: View {
         }
         .tint(.accentColor)
         .navigationTitle(sport.displayName)
+    }
+}
+
+/// Paddling target ranges (docs/metrics.md, "Paddling targets"): a stroke rate band in
+/// strokes a minute and a speed band entered in the sport's speed unit, stored in m/s. Both
+/// are off until switched on.
+private struct PaddlingTargetsSection: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        let settings = store[sport]
+        let unit = settings.resolvedSpeedUnit(for: sport)
+        Section {
+            Toggle(
+                "Stroke rate target",
+                isOn: Binding(
+                    get: { store[sport].targetStrokeRate != nil },
+                    set: { on in
+                        store.update(sport) { $0.targetStrokeRate = on ? SportSettings.defaultTargetStrokeRate : nil }
+                    })
+            )
+            .accessibilityIdentifier("sportSettings.targetStrokeRate")
+            if let range = settings.targetStrokeRate {
+                let choices = SportSettings.targetStrokeRateChoices
+                boundPicker(
+                    "Low", value: range.lower, choices: choices.filter { $0 < range.upper },
+                    text: { "\(Int($0)) spm" }, identifier: "sportSettings.targetStrokeRateLow"
+                ) { lower in store.update(sport) { $0.targetStrokeRate?.lower = lower } }
+                boundPicker(
+                    "High", value: range.upper, choices: choices.filter { $0 > range.lower },
+                    text: { "\(Int($0)) spm" }, identifier: "sportSettings.targetStrokeRateHigh"
+                ) { upper in store.update(sport) { $0.targetStrokeRate?.upper = upper } }
+            }
+
+            Toggle(
+                "Speed target",
+                isOn: Binding(
+                    get: { store[sport].targetSpeed != nil },
+                    set: { on in
+                        store.update(sport) { $0.targetSpeed = on ? SportSettings.defaultTargetSpeed(in: unit) : nil }
+                    })
+            )
+            .accessibilityIdentifier("sportSettings.targetSpeed")
+            if let range = settings.targetSpeed {
+                let choices = SportSettings.targetSpeedChoices(in: unit)
+                let lower = SportSettings.nearestTargetSpeedChoice(range.lower, in: unit)
+                let upper = SportSettings.nearestTargetSpeedChoice(range.upper, in: unit)
+                let text = { (value: Double) in "\(ShortNumber.text(value)) \(unit.symbol)" }
+                boundPicker(
+                    "Low", value: lower, choices: choices.filter { $0 < upper }, text: text,
+                    identifier: "sportSettings.targetSpeedLow"
+                ) { value in store.update(sport) { $0.targetSpeed?.lower = unit.toSI(value) } }
+                boundPicker(
+                    "High", value: upper, choices: choices.filter { $0 > lower }, text: text,
+                    identifier: "sportSettings.targetSpeedHigh"
+                ) { value in store.update(sport) { $0.targetSpeed?.upper = unit.toSI(value) } }
+            }
+        } header: {
+            Text("Targets")
+        } footer: {
+            #if os(watchOS)
+                Text(
+                    "Taps your wrist when stroke rate or speed stays outside the range for 5 s, and softly when it comes back. Quiet while paused."
+                )
+            #else
+                Text(
+                    "Shows low or high on the live metric, and taps when stroke rate or speed stays outside the range for 5 s, softly when it comes back. Quiet while paused."
+                )
+            #endif
+        }
+    }
+
+    /// One bound of a range, picked from `choices`; a value between choices (a target set
+    /// in another unit) shows as the nearest one.
+    private func boundPicker(
+        _ title: String, value: Double, choices: [Double], text: @escaping (Double) -> String, identifier: String,
+        set: @escaping @MainActor @Sendable (Double) -> Void
+    ) -> some View {
+        Picker(title, selection: Binding(get: { value }, set: set)) {
+            ForEach(choices, id: \.self) { choice in
+                Text(text(choice)).tag(choice)
+            }
+        }
+        .accessibilityIdentifier(identifier)
     }
 }
 

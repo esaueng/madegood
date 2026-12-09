@@ -819,7 +819,9 @@ private struct LiveView: View {
 
     var body: some View {
         let display = UserSettings.display(for: sport)
-        let readings = watchWorkout?.readings ?? LiveReadings(recorder?.metrics, strokes: recorder?.strokes)
+        let readings =
+            watchWorkout?.readings
+            ?? LiveReadings(recorder?.metrics, strokes: recorder?.strokes, targets: recorder?.targetZones)
         ScrollView {
             VStack(spacing: 16) {
                 if let watchWorkout {
@@ -1000,7 +1002,8 @@ private struct LiveView: View {
         let course = LiveMetric(id: "metric.course", title: "Course", text: LiveDisplay.course(readings.course))
         return [
             LiveMetric(
-                id: "metric.speed", title: "Speed", text: display.speed(readings.speed), color: Theme.Metric.speed),
+                id: "metric.speed", title: "Speed", text: display.speed(readings.speed), color: Theme.Metric.speed,
+                target: readings.speedTarget),
             LiveMetric(
                 id: "metric.time", title: "Elapsed time", text: Formatting.elapsed(elapsed), color: Theme.Metric.time),
             LiveMetric(
@@ -1023,7 +1026,8 @@ private struct LiveView: View {
     private func strokeMetrics(display: LiveDisplay, readings: LiveReadings) -> [LiveMetric] {
         [
             LiveMetric(
-                id: "metric.strokeRate", title: "Stroke rate", text: LiveDisplay.strokeRate(readings.strokeRate)),
+                id: "metric.strokeRate", title: "Stroke rate", text: LiveDisplay.strokeRate(readings.strokeRate),
+                target: readings.strokeRateTarget),
             LiveMetric(id: "metric.strokes", title: "Strokes", text: LiveDisplay.strokeCount(readings.strokeCount)),
             LiveMetric(
                 id: "metric.distancePerStroke", title: "Per stroke",
@@ -1163,12 +1167,20 @@ private struct LiveMetric: Identifiable {
     /// The metric's color from Theme.Metric (speed, distance, time, heart rate); others
     /// keep a plain caption.
     var color: Color?
+    /// A paddling target's state (docs/metrics.md, "Paddling targets"), shown after the
+    /// title and spoken with the value.
+    var target: TargetZone?
 
     var caption: some View {
-        Text(title)
-            .fontWeight(color == nil ? .regular : .semibold)
-            .foregroundStyle(color ?? .secondary)
-            .accessibilityHidden(true)
+        HStack(spacing: 6) {
+            Text(title)
+                .fontWeight(color == nil ? .regular : .semibold)
+                .foregroundStyle(color ?? .secondary)
+            if let target {
+                TargetBadge(zone: target)
+            }
+        }
+        .accessibilityHidden(true)
     }
 
     func reading(numberFont: Font, unitFont: Font) -> some View {
@@ -1192,7 +1204,7 @@ private struct LiveMetric: Identifiable {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(spokenValue(number: number, unit: unit))
+        .accessibilityValue(spokenValue(number: number, unit: unit) + (target.map { ", \($0.spokenTitle)" } ?? ""))
         .accessibilityIdentifier(id)
     }
 

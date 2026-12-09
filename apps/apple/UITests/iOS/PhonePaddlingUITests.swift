@@ -39,6 +39,31 @@ final class PhonePaddlingUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 20))
     }
 
+    /// Targets below the demo's 64 SPM and 2.5 m/s: both metrics settle, hold and show
+    /// "High" (docs/metrics.md, "Paddling targets").
+    func testLiveTargets() {
+        let app = launchDemoApp(extraArguments: [
+            "-app.appearance", "dark",
+            "-settings.targetStrokeRateLow.kayak", "50", "-settings.targetStrokeRateHigh.kayak", "58",
+            "-settings.targetSpeedLow.kayak", "1.5", "-settings.targetSpeedHigh.kayak", "2",
+        ])
+        let start = app.buttons["sport.kayak"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        start.tap()
+
+        let rate = element("metric.strokeRate", in: app)
+        XCTAssertTrue(rate.waitForExistence(timeout: 15))
+        for metric in [rate, element("metric.speed", in: app)] {
+            let high = NSPredicate(format: "value ENDSWITH %@", ", Above target")
+            XCTAssertEqual(
+                XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: high, object: metric)], timeout: 45),
+                .completed, "\(metric.identifier) never showed its target; last value: \(metric.value ?? "missing")")
+        }
+        attachScreenshot("paddling targets")
+        endSession(app)
+        leaveSavedSession(app)
+    }
+
     func testSessionDetailStrokes() {
         for appearance in ["light", "dark"] {
             let app = launchDemoHistory(extraArguments: ["-demoOmitMapKit", "-app.appearance", appearance])

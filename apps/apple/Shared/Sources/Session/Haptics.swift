@@ -22,6 +22,11 @@ enum Haptics {
         case overTheLine
         /// The press did nothing it could confirm.
         case failure
+        /// A paddling target: the live value fell below its range, rose above it, or came
+        /// back (soft).
+        case targetLow
+        case targetHigh
+        case targetBack
     }
 
     @MainActor
@@ -34,6 +39,9 @@ enum Haptics {
                 case .countdownSecond, .lap, .mark: .click
                 case .sync: .directionUp
                 case .failure, .overTheLine: .failure
+                case .targetLow: .directionDown
+                case .targetHigh: .directionUp
+                case .targetBack: .click
                 }
             WKInterfaceDevice.current().play(type)
         #else
@@ -48,6 +56,12 @@ enum Haptics {
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             case .countdownSecond, .lap, .mark:
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            case .targetLow:
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            case .targetHigh:
+                UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 1)
+            case .targetBack:
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             }
         #endif
     }

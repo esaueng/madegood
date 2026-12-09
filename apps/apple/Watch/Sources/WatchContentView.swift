@@ -579,9 +579,15 @@ private struct MetricsPage: View {
                         .accessibilityHint(hero.title)
                         .accessibilityIdentifier("metric.\(hero.rawValue)")
                     if hero == .heartRate, let zone { zoneLabel(zone) }
+                    if hero == .speed || hero == .map, let target = recorder.targetZones.speed {
+                        TargetBadge(zone: target)
+                    }
                 }
                 if hero != .speed {
-                    Field(label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed)
+                    // The map's hero is the speed, which carries the target already.
+                    Field(
+                        label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed,
+                        target: hero == .map ? nil : recorder.targetZones.speed)
                 }
                 if hero != .distance {
                     Field(
@@ -704,15 +710,29 @@ private struct StrokesPage: View {
                 if largeText {
                     strokeRateTitle.font(.footnote.weight(.medium)).lineLimit(1)
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                let target = recorder.targetZones.strokeRate
+                let rate = HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(strokes?.strokeRate.map { "\(Int($0.rounded()))" } ?? "–")
                         .heroNumber(size: heroSize, rowSize: rowSize)
                     Text("spm").font(.footnote).foregroundStyle(.secondary)
                 }
+                // The target state beside the rate, or below it when the line is full
+                // (large text sizes).
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        rate
+                        if let target { TargetBadge(zone: target) }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        rate
+                        if let target { TargetBadge(zone: target) }
+                    }
+                }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Stroke rate")
                 .accessibilityValue(
-                    strokes?.strokeRate.map { "\(Int($0.rounded())) strokes per minute" } ?? "Unavailable"
+                    (strokes?.strokeRate.map { "\(Int($0.rounded())) strokes per minute" } ?? "Unavailable")
+                        + (target.map { ", \($0.spokenTitle)" } ?? "")
                 )
                 .accessibilityIdentifier("metric.strokeRate")
                 Field(label: "Strokes", value: LiveDisplay.strokeCount(strokes?.strokeCount))
@@ -721,7 +741,9 @@ private struct StrokesPage: View {
                     value: display.distancePerStroke(distance: metrics?.distance ?? 0, strokes: strokes?.strokeCount),
                     color: Theme.Metric.distance)
                 if !isLuminanceReduced {
-                    Field(label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed)
+                    Field(
+                        label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed,
+                        target: recorder.targetZones.speed)
                     if let switches = strokes?.sideSwitches, sport != .kayak {
                         Field(label: "Switches", value: "\(switches)")
                     }
@@ -961,11 +983,16 @@ private struct Field: View {
     let label: String
     let value: String
     var color: Color?
+    /// A paddling target's state, shown after the label.
+    var target: TargetZone?
     @Environment(\.largeFieldValues) private var large
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label).foregroundStyle(color ?? .secondary)
+            if let target {
+                TargetBadge(zone: target).accessibilityIdentifier("target.\(label)")
+            }
             Spacer()
             Text(value)
                 .font(large ? .title3 : .body)
