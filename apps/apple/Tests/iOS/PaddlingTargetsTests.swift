@@ -90,4 +90,84 @@ final class PaddlingTargetsTests: XCTestCase {
         XCTAssertNil(targets.update(strokeRate: nil, speed: 1.5, at: 15, active: true))
         XCTAssertEqual(targets.zones, LiveTargets.Zones())
     }
+
+    /// Re-check finding 2: a Pause and Resume pressed while a fix waits for motion
+    /// (`FixHold`) both queue behind it. On the next tick the published state is `.moving`
+    /// again and no auto-pause was added, so a pending cue played as if nothing happened.
+    /// Driven as `SessionRecorder` drives it: a real engine fed through a `FixHold`, the
+    /// published state with queued events, and `LiveTargets.tick` once a second. The press
+    /// now reaches the targets as it happens (`SessionRecorder.userEvent`).
+    func testPausePressedWhileAFixIsHeldRestartsTheSettle() throws {
+        var settings = SportSettings.standard(for: .kayak)
+        settings.targetSpeed = TargetRange(lower: 2, upper: 2.5)
+        enum Held {
+            case fix(GPSFix)
+            case event(SessionEvent)
+        }
+        var along = 0.0
+        let fixes = (0...60).map { second -> GPSFix in
+            if second > 0 { along += 1.5 }
+            return GPSFix(
+                t: Double(second), latitude: 10, longitude: -30 + along / 109_640, horizontalAccuracy: 5, speed: 1.5,
+                course: 90)
+        }
+
+        /// The cues by tick; at `pressAt` the motion lags the fix, which is held, and the user
+        /// presses Pause then Resume behind it.
+        func run(pressAt: Int?, pressReachesTargets: Bool) -> [Int: TargetCue] {
+            var engine = SessionEngine(sport: .kayak)
+            var hold = FixHold<Held>()
+            var targets = LiveTargets(settings: settings, sport: .kayak)
+            var cues: [Int: TargetCue] = [:]
+            for second in 0...60 {
+                let t = Double(second)
+                hold.hold(.fix(fixes[second]), at: t)
+                let lagging = second == pressAt
+                for item in hold.release(motionTime: lagging ? t - 5 : t, now: t) {
+                    switch item {
+                    case .fix(let fix): engine.ingest(.gps(fix))
+                    case .event(let event): engine.ingest(.event(event))
+                    }
+                    targets.observe(engine.snapshot.pauseState)  // As `ingestNow`.
+                }
+                if lagging {
+                    XCTAssertFalse(hold.isEmpty, "the fix should be held")
+                    for (offset, type) in [(0.2, EventType.pause), (0.4, .resume)] {
+                        // As `SessionRecorder.ingest`: the event waits behind the held fix.
+                        let event = SessionEvent(t: t + offset, type: type)
+                        hold.hold(.event(event), at: event.t, waitsForMotion: false)
+                        if pressReachesTargets { targets.userEvent(type) }
+                    }
+                }
+                // As `tick`: advance, publish with queued events, then judge.
+                engine.advance(to: t + 0.5)
+                var published = engine.snapshot
+                let queued = hold.items.compactMap { item -> EventType? in
+                    if case .event(let event) = item { event.type } else { nil }
+                }
+                published.pauseState = published.pauseState.after(queued: queued)
+                if lagging { XCTAssertEqual(published.pauseState, .moving) }
+                if let cue = targets.tick(
+                    metrics: published, strokeRate: nil, pauseIntervals: engine.autoPausedIntervals.count,
+                    isRecording: true)
+                {
+                    cues[second] = cue
+                }
+            }
+            return cues
+        }
+
+        // Without a pause: the low cue is due at one tick.
+        let due = run(pressAt: nil, pressReachesTargets: false)
+        XCTAssertEqual(due.count, 1)
+        let cueTick = try XCTUnwrap(due.first { $0.value == .low }?.key)
+        // The press at that tick, seen only through the engine: the cue still played then.
+        XCTAssertEqual(run(pressAt: cueTick, pressReachesTargets: false)[cueTick], .low)
+        // The press reaching the targets: no cue then; it waits for a full settle and hold.
+        let fixed = run(pressAt: cueTick, pressReachesTargets: true)
+        XCTAssertNil(fixed[cueTick])
+        let next = try XCTUnwrap(fixed.keys.min())
+        XCTAssertGreaterThanOrEqual(next, cueTick + 15)
+        XCTAssertEqual(fixed[next], .low)
+    }
 }

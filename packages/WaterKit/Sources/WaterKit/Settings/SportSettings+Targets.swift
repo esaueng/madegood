@@ -81,6 +81,16 @@ extension SportSettings {
         return valid(TargetRange(lower: lower, upper: upper), within: limits)
     }
 
+    /// Whether a stroke rate range would be stored (a range outside the limits reads as off).
+    public static func acceptsTargetStrokeRate(_ range: TargetRange) -> Bool {
+        valid(range, within: targetStrokeRateLimits) != nil
+    }
+
+    /// Whether a speed range in m/s would be stored.
+    public static func acceptsTargetSpeed(_ range: TargetRange) -> Bool {
+        valid(range, within: targetSpeedLimits) != nil
+    }
+
     private static func valid(_ range: TargetRange, within limits: ClosedRange<Double>) -> TargetRange? {
         range.isValid && limits.contains(range.lower) && limits.contains(range.upper) ? range : nil
     }

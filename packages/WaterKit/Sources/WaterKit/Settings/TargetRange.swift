@@ -28,15 +28,62 @@ extension TargetRange {
         case upper
     }
 
-    /// The choices for one bound's picker, in display units: the `grid` values beyond the
-    /// other bound, plus the bound's own value (`lower` or `upper`, as stored, converted),
-    /// so the picker always shows its current selection, even when the bounds fall between
-    /// grid steps or on the same step after a unit change. Viewing never changes a value.
-    public static func pickerChoices(grid: [Double], lower: Double, upper: Double, for bound: Bound) -> [Double] {
+    /// One choice in a bound's picker: the value stored when it is picked, and its text.
+    public struct Option: Hashable, Sendable {
+        public var stored: Double
+        public var label: String
+
+        public init(stored: Double, label: String) {
+            self.stored = stored
+            self.label = label
+        }
+    }
+
+    /// The choices for one bound's picker. `grid` is the picker's steps in display units;
+    /// `toStored` and `fromStored` convert between those and the stored unit, and `label`
+    /// writes a display value.
+    ///
+    /// - The bound's own stored value is always a choice, exactly as stored, so the picker
+    ///   keeps its selection after a unit change and viewing never changes it.
+    /// - A step is offered only when picking it keeps the range valid, compared in the
+    ///   stored unit with a tolerance: a step that converts to (about) the other bound, such
+    ///   as 7.5 km/h against a stored 7.5 km/h, is left out.
+    /// - A step whose text matches the current value's text is left out, so no two choices
+    ///   read the same.
+    public func pickerOptions(
+        for bound: Bound, grid: [Double], toStored: (Double) -> Double, fromStored: (Double) -> Double,
+        label: (Double) -> String
+    ) -> [Option] {
         let current = bound == .lower ? lower : upper
-        let side = grid.filter { bound == .lower ? $0 < upper : $0 > lower }
-        let others = side.filter { abs($0 - current) > 1e-9 * max(1, abs(current)) }
-        return (others + [current]).sorted()
+        let currentLabel = label(fromStored(current))
+        var options = [Option(stored: current, label: currentLabel)]
+        for step in grid {
+            let stored = toStored(step)
+            let text = label(step)
+            guard text != currentLabel, !Self.same(stored, current), moving(bound, to: stored) != nil else {
+                continue
+            }
+            options.append(Option(stored: stored, label: text))
+        }
+        return options.sorted { $0.stored < $1.stored }
+    }
+
+    /// The range with one bound moved to `value`, or nil when that would not leave a valid
+    /// range with room between the bounds; a picker change is then ignored, never saved as
+    /// a deletion.
+    public func moving(_ bound: Bound, to value: Double) -> TargetRange? {
+        var moved = self
+        switch bound {
+        case .lower: moved.lower = value
+        case .upper: moved.upper = value
+        }
+        guard moved.isValid, !Self.same(moved.lower, moved.upper) else { return nil }
+        return moved
+    }
+
+    /// Equal but for rounding in unit conversion.
+    private static func same(_ a: Double, _ b: Double) -> Bool {
+        abs(a - b) <= 1e-9 * max(1, abs(a), abs(b))
     }
 }
 

@@ -270,28 +270,84 @@ import Testing
         #expect(watch.settings(.kayak).countdownMinutes == 3)
     }
 
+    /// A picker's text, as the settings form writes it: up to two decimals.
+    static func label(_ unit: SpeedUnit) -> (Double) -> String {
+        { "\(DecimalText.fixed($0, digits: 2, trimZeros: true)) \(unit.symbol)" }
+    }
+
+    static func options(_ range: TargetRange, _ bound: TargetRange.Bound, in unit: SpeedUnit) -> [TargetRange.Option] {
+        range.pickerOptions(
+            for: bound, grid: SportSettings.targetSpeedChoices(in: unit), toStored: unit.toSI,
+            fromStored: unit.fromSI, label: label(unit))
+    }
+
     /// Review finding 4: a 0.5–0.6 m/s range seen in knots put both bounds on the 1 kn step,
     /// leaving the Low picker empty and the High picker without its selection.
     @Test func pickersAlwaysHoldTheirOwnValue() {
         for unit in SpeedUnit.allCases {
-            for range in [TargetRange(lower: 0.5, upper: 0.6), TargetRange(lower: 2.01, upper: 2.02),
-                          TargetRange(lower: 14, upper: 15)] {
-                let grid = SportSettings.targetSpeedChoices(in: unit)
-                let lower = unit.fromSI(range.lower)
-                let upper = unit.fromSI(range.upper)
-                let lows = TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .lower)
-                let highs = TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .upper)
-                #expect(lows.contains(lower), "\(unit) \(range)")
-                #expect(highs.contains(upper), "\(unit) \(range)")
-                #expect(lows.allSatisfy { $0 < upper } && highs.allSatisfy { $0 > lower })
-                #expect(lows == lows.sorted() && Set(lows).count == lows.count)
-                // The selection converts back to the stored value: viewing changes nothing.
-                #expect(abs(unit.toSI(lower) - range.lower) < 1e-12)
+            for range in [
+                TargetRange(lower: 0.5, upper: 0.6), TargetRange(lower: 2.01, upper: 2.02),
+                TargetRange(lower: 14, upper: 15),
+            ] {
+                let lows = Self.options(range, .lower, in: unit)
+                let highs = Self.options(range, .upper, in: unit)
+                // The selection is the stored value itself: viewing changes nothing.
+                #expect(lows.contains { $0.stored == range.lower }, "\(unit) \(range)")
+                #expect(highs.contains { $0.stored == range.upper }, "\(unit) \(range)")
+                #expect(lows.map(\.stored) == lows.map(\.stored).sorted())
             }
         }
         // Stroke rate off the whole-number grid (set elsewhere) still shows.
-        let grid = SportSettings.targetStrokeRateChoices
-        #expect(TargetRange.pickerChoices(grid: grid, lower: 58.5, upper: 59, for: .lower).contains(58.5))
-        #expect(TargetRange.pickerChoices(grid: grid, lower: 58.5, upper: 59, for: .upper).first == 59)
+        let rate = TargetRange(lower: 58.5, upper: 59)
+        let lows = rate.pickerOptions(
+            for: .lower, grid: SportSettings.targetStrokeRateChoices, toStored: { $0 }, fromStored: { $0 },
+            label: { "\($0)" })
+        #expect(lows.contains { $0.stored == 58.5 })
+    }
+
+    /// Re-check finding 1: a 7–7.5 km/h range stores an upper bound that converts back to
+    /// 7.500000000000001, so the Low picker offered 7.5; picking it made the bounds equal and
+    /// the save deleted the target. No choice may now make Low reach High in stored m/s, and
+    /// a move that would is refused (nil), never saved as a deletion.
+    @Test func noPickerChoiceCanMeetTheOtherBound() {
+        for unit in [SpeedUnit.kilometresPerHour, .knots, .milesPerHour, .metresPerSecond] {
+            for (low, high) in [(7.0, 7.5), (3.5, 4.0), (4.5, 5.5), (2.0, 2.5), (1.0, 1.5), (9.5, 10)] {
+                let range = TargetRange(lower: unit.toSI(low), upper: unit.toSI(high))
+                for bound in [TargetRange.Bound.lower, .upper] {
+                    for option in Self.options(range, bound, in: unit) {
+                        let moved = range.moving(bound, to: option.stored)
+                        #expect(moved != nil, "\(unit) \(low)–\(high) \(bound) \(option.label)")
+                        #expect(moved.map(SportSettings.acceptsTargetSpeed) ?? false)
+                    }
+                }
+            }
+        }
+        // A move onto the other bound, exactly or but for rounding, is refused.
+        let kmh = SpeedUnit.kilometresPerHour
+        let range = TargetRange(lower: kmh.toSI(7), upper: kmh.toSI(7.5))
+        #expect(range.moving(.lower, to: kmh.toSI(7.5)) == nil)
+        #expect(range.moving(.lower, to: kmh.toSI(kmh.fromSI(range.upper))) == nil)
+        #expect(range.moving(.upper, to: range.lower) == nil)
+        #expect(range.moving(.lower, to: kmh.toSI(7.5) - 0.01) != nil)
+    }
+
+    /// Re-check finding 3: Low at 3.5 kn seen in m/s showed the kept value and the 1.8 step
+    /// both as "1.8 m/s". No two choices may read the same.
+    @Test func noTwoChoicesReadTheSame() {
+        for unit in SpeedUnit.allCases {
+            for other in SpeedUnit.allCases {
+                for (low, high) in [(3.5, 5.0), (7.0, 7.5), (4.0, 6.5)] {
+                    let range = TargetRange(lower: other.toSI(low), upper: other.toSI(high))
+                    guard SportSettings.acceptsTargetSpeed(range) else { continue }
+                    for bound in [TargetRange.Bound.lower, .upper] {
+                        let labels = Self.options(range, bound, in: unit).map(\.label)
+                        #expect(Set(labels).count == labels.count, "\(other)→\(unit) \(bound): \(labels)")
+                    }
+                }
+            }
+        }
+        let range = TargetRange(lower: SpeedUnit.knots.toSI(3.5), upper: 2.5)
+        let labels = Self.options(range, .lower, in: .metresPerSecond).map(\.label)
+        #expect(labels.filter { $0 == "1.8 m/s" }.count == 1)
     }
 }

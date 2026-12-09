@@ -38,10 +38,30 @@ struct LiveTargets {
         if state != .moving { interrupted = true }
     }
 
+    /// The user's Pause or Resume, as it is pressed. The engine may only see it later (held
+    /// behind a fix waiting for motion), when the published state shows `.moving` again, so
+    /// the press itself interrupts the targets.
+    mutating func userEvent(_ type: EventType) {
+        if type == .pause || type == .resume { interrupted = true }
+    }
+
     /// Records the engine's count of auto-paused intervals; a new one interrupts the targets.
     mutating func observe(pauseIntervals count: Int) {
         if count != pauseIntervals { interrupted = true }
         pauseIntervals = count
+    }
+
+    /// The recorder's once-a-second check: the published metrics (with any pause held
+    /// behind fixes), the live stroke rate, and the engine's auto-paused intervals. Returns
+    /// the cue to play.
+    mutating func tick(metrics: LiveMetrics, strokeRate rate: Double?, pauseIntervals: Int, isRecording: Bool)
+        -> TargetCue?
+    {
+        observe(metrics.pauseState)
+        observe(pauseIntervals: pauseIntervals)
+        return update(
+            strokeRate: rate, speed: metrics.speed, at: metrics.elapsed,
+            active: isRecording && metrics.pauseState == .moving)
     }
 
     /// Takes the latest stroke rate (spm) and Doppler speed (m/s) at session time `t`;

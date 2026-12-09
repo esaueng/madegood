@@ -156,18 +156,16 @@ private struct PaddlingTargetsSection: View {
             )
             .accessibilityIdentifier("sportSettings.targetStrokeRate")
             if let range = settings.targetStrokeRate {
-                let grid = SportSettings.targetStrokeRateChoices
                 let text = { (value: Double) in "\(ShortNumber.text(value)) spm" }
-                boundPicker(
-                    "Low", value: range.lower,
-                    choices: TargetRange.pickerChoices(grid: grid, lower: range.lower, upper: range.upper, for: .lower),
-                    text: text, identifier: "sportSettings.targetStrokeRateLow"
-                ) { lower in store.update(sport) { $0.targetStrokeRate?.lower = lower } }
-                boundPicker(
-                    "High", value: range.upper,
-                    choices: TargetRange.pickerChoices(grid: grid, lower: range.lower, upper: range.upper, for: .upper),
-                    text: text, identifier: "sportSettings.targetStrokeRateHigh"
-                ) { upper in store.update(sport) { $0.targetStrokeRate?.upper = upper } }
+                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
+                    boundPicker(
+                        bound, range: range, grid: SportSettings.targetStrokeRateChoices, toStored: { $0 },
+                        fromStored: { $0 }, label: text, identifier: "sportSettings.targetStrokeRate"
+                    ) { moved in
+                        guard SportSettings.acceptsTargetStrokeRate(moved) else { return }
+                        store.update(sport) { $0.targetStrokeRate = moved }
+                    }
+                }
             }
 
             Toggle(
@@ -180,27 +178,18 @@ private struct PaddlingTargetsSection: View {
             )
             .accessibilityIdentifier("sportSettings.targetSpeed")
             if let range = settings.targetSpeed {
-                // The stored bounds as they are, in this unit: viewing them in another unit
-                // never rounds or changes them; only picking a new value does.
-                let grid = SportSettings.targetSpeedChoices(in: unit)
-                let lower = unit.fromSI(range.lower)
-                let upper = unit.fromSI(range.upper)
+                // Choices compare and store in m/s: viewing in another unit never changes a
+                // bound, and no choice can make the bounds meet.
                 let text = { (value: Double) in "\(ShortNumber.text(value)) \(unit.symbol)" }
-                boundPicker(
-                    "Low", value: lower,
-                    choices: TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .lower),
-                    text: text, identifier: "sportSettings.targetSpeedLow"
-                ) { value in
-                    guard value != lower else { return }
-                    store.update(sport) { $0.targetSpeed?.lower = unit.toSI(value) }
-                }
-                boundPicker(
-                    "High", value: upper,
-                    choices: TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .upper),
-                    text: text, identifier: "sportSettings.targetSpeedHigh"
-                ) { value in
-                    guard value != upper else { return }
-                    store.update(sport) { $0.targetSpeed?.upper = unit.toSI(value) }
+                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
+                    boundPicker(
+                        bound, range: range, grid: SportSettings.targetSpeedChoices(in: unit),
+                        toStored: unit.toSI, fromStored: unit.fromSI, label: text,
+                        identifier: "sportSettings.targetSpeed"
+                    ) { moved in
+                        guard SportSettings.acceptsTargetSpeed(moved) else { return }
+                        store.update(sport) { $0.targetSpeed = moved }
+                    }
                 }
             }
         } header: {
@@ -218,18 +207,31 @@ private struct PaddlingTargetsSection: View {
         }
     }
 
-    /// One bound of a range, picked from `choices`, which always include `value`
-    /// (`TargetRange.pickerChoices`).
+    /// One bound of a range, picked from `TargetRange.pickerOptions`. Its selection is the
+    /// stored value itself; a pick that would not leave a valid range (`moving`) is ignored,
+    /// so a picker change is never saved as a deletion.
     private func boundPicker(
-        _ title: String, value: Double, choices: [Double], text: @escaping (Double) -> String, identifier: String,
-        set: @escaping @MainActor @Sendable (Double) -> Void
+        _ bound: TargetRange.Bound, range: TargetRange, grid: [Double], toStored: (Double) -> Double,
+        fromStored: (Double) -> Double, label: (Double) -> String, identifier: String,
+        save: @escaping @MainActor @Sendable (TargetRange) -> Void
     ) -> some View {
-        Picker(title, selection: Binding(get: { value }, set: set)) {
-            ForEach(choices, id: \.self) { choice in
-                Text(text(choice)).tag(choice)
+        let current = bound == .lower ? range.lower : range.upper
+        let options = range.pickerOptions(
+            for: bound, grid: grid, toStored: toStored, fromStored: fromStored, label: label)
+        return Picker(
+            bound == .lower ? "Low" : "High",
+            selection: Binding(
+                get: { current },
+                set: { value in
+                    guard value != current, let moved = range.moving(bound, to: value) else { return }
+                    save(moved)
+                })
+        ) {
+            ForEach(options, id: \.stored) { option in
+                Text(option.label).tag(option.stored)
             }
         }
-        .accessibilityIdentifier(identifier)
+        .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
     }
 }
 
