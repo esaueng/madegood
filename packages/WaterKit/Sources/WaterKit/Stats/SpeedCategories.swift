@@ -13,6 +13,25 @@ public struct SpeedBest: Sendable, Hashable {
     }
 }
 
+/// A finished windsurfing run (docs/metrics.md "Runs") with a 2 s window inside it.
+public struct SpeedRun: Sendable, Hashable {
+    /// Where the run began: the end of the run before it, or the first fix, s since session start.
+    public var start: Double
+    /// Where it ended: the fix of the turn or the stop, s since session start.
+    public var end: Double
+    /// The run's top speed: its best 2 s mean, with the session max speed's rules, wholly inside it.
+    public var top: SpeedBest
+    /// Its best 10 s, wholly inside it; nil when it has no 10 s window.
+    public var best10s: SpeedBest?
+
+    public init(start: Double, end: Double, top: SpeedBest, best10s: SpeedBest? = nil) {
+        self.start = start
+        self.end = end
+        self.top = top
+        self.best10s = best10s
+    }
+}
+
 /// Speedsurfing categories (docs/PLAN.md §5, "Windsurfing / wing"; docs/metrics.md
 /// "Windsurf speed categories"). Every value comes from Doppler speed, m/s. A category
 /// is nil until the session has a span that qualifies. These are personal bests, not
@@ -34,11 +53,15 @@ public struct SpeedCategories: Sendable, Hashable {
     public var hour: SpeedBest?
     /// Fastest 250–500 m out and back through one turn, ending within 50 m of its start.
     public var alpha500: SpeedBest?
+    /// Finished runs with a 2 s window, in time order; the run going on is not among them.
+    /// Live, a run appears when its end is known: at a stop, or when the next reliable
+    /// course confirms a turn. Run callouts (docs/metrics.md) read them.
+    public var runs: [SpeedRun]
 
     public init(
         peak2s: SpeedBest? = nil, best10s: SpeedBest? = nil, best5x10s: Double? = nil,
         best5x10sRanges: [ClosedRange<Double>] = [], best100m: SpeedBest? = nil, best500m: SpeedBest? = nil,
-        nauticalMile: SpeedBest? = nil, hour: SpeedBest? = nil, alpha500: SpeedBest? = nil
+        nauticalMile: SpeedBest? = nil, hour: SpeedBest? = nil, alpha500: SpeedBest? = nil, runs: [SpeedRun] = []
     ) {
         self.peak2s = peak2s
         self.best10s = best10s
@@ -49,6 +72,7 @@ public struct SpeedCategories: Sendable, Hashable {
         self.nauticalMile = nauticalMile
         self.hour = hour
         self.alpha500 = alpha500
+        self.runs = runs
     }
 
     /// The categories stored in the track summary, keyed as in docs/metrics.md, m/s.
@@ -188,6 +212,10 @@ public struct SpeedCategoryTracker: Sendable {
     static let steadyMaximumSpan = 5.0
     /// Times closer than this are the same instant: rounding in the 50 m check, s (1 µs).
     static let timeRounding = 1e-6
+    /// A run's top speed is its best window of this length, s, crossing no longer interval
+    /// between fixes than the session's max 2 s may.
+    static let topWindow = SessionEngine.maxSpeedWindows.short
+    static let topMaxGap = min(topWindow, SessionEngine.maxObservedGap)
 
     /// A fix the GPS filter accepted after a position jump. Alpha starts may not precede
     /// it; a start between it and the next fix is interpolated from its position.
@@ -215,6 +243,8 @@ public struct SpeedCategoryTracker: Sendable {
         var steadyStart: Double?
         /// Best 10 s inside this run.
         var best: SpeedBest?
+        /// Best 2 s inside this run: its top speed.
+        var top: SpeedBest?
         /// Set when this run began with a turn from a run with a heading.
         var turn: Turn?
     }
@@ -242,11 +272,18 @@ public struct SpeedCategoryTracker: Sendable {
         let bestBefore: SpeedBest?
         /// The best 10 s of the run that would start at the turn.
         var bestAfter: SpeedBest?
+        /// The run's top 2 s up to the turn, and that of the run that would start at it.
+        let topBefore: SpeedBest?
+        var topAfter: SpeedBest?
     }
 
     private var pendingTurn: PendingTurn?
     /// Best 10 s of the fastest finished runs, at most `fiveByTenCount`.
     private var runBests: [SpeedBest] = []
+    /// Finished runs with a top speed, in time order.
+    private var finishedRuns: [SpeedRun] = []
+    /// The first fix, where the first run began.
+    private var firstTime: Double?
 
     private var best100m: SpeedBest?
     private var best500m: SpeedBest?
@@ -288,6 +325,7 @@ public struct SpeedCategoryTracker: Sendable {
             guard time > last else { return }
             if time - last > Self.maxGap { breakRun() }
         }
+        if firstTime == nil { firstTime = time }
         if let last = t.indices.last {
             d.append(d[last] + (v[last] + speed) / 2 * (time - t[last]))
         } else {
@@ -325,8 +363,10 @@ public struct SpeedCategoryTracker: Sendable {
         if let pending = pendingTurn {
             if stopped || usableCourse.map({ deviation($0) > Self.turnAngle }) == true {
                 run.best = pending.bestBefore
+                run.top = pending.topBefore
                 endRun(at: pending.t, turned: true)
                 run.best = pending.bestAfter
+                run.top = pending.topAfter
             } else if usableCourse != nil {
                 pendingTurn = nil
             }
@@ -339,9 +379,11 @@ public struct SpeedCategoryTracker: Sendable {
             hour = bestTime(Self.hourWindow, endSegment: k, earliest: t[0], current: hour)
             run.best = bestTime(
                 Self.tenSecondWindow, endSegment: k, earliest: max(run.start, t[0]), current: run.best)
+            run.top = bestTop(endSegment: k, earliest: run.start, current: run.top)
             if var pending = pendingTurn {
                 pending.bestAfter = bestTime(
                     Self.tenSecondWindow, endSegment: k, earliest: max(pending.t, t[0]), current: pending.bestAfter)
+                pending.topAfter = bestTop(endSegment: k, earliest: pending.t, current: pending.topAfter)
                 pendingTurn = pending
             }
         }
@@ -357,7 +399,8 @@ public struct SpeedCategoryTracker: Sendable {
         return SpeedCategories(
             best5x10s: complete ? five.reduce(0) { $0 + $1.speed } / Double(Self.fiveByTenCount) : nil,
             best5x10sRanges: complete ? five.map(\.range).sorted { $0.lowerBound < $1.lowerBound } : [],
-            best100m: best100m, best500m: best500m, nauticalMile: nauticalMile, hour: hour, alpha500: alpha500)
+            best100m: best100m, best500m: best500m, nauticalMile: nauticalMile, hour: hour, alpha500: alpha500,
+            runs: finishedRuns)
     }
 
     // MARK: - Runs
@@ -378,6 +421,10 @@ public struct SpeedCategoryTracker: Sendable {
 
     private mutating func endRun(at time: Double, turned: Bool) {
         if let best = run.best { runBests = Self.fastest(runBests + [best]) }
+        if let top = run.top {
+            let start = run.start.isFinite ? run.start : firstTime ?? top.range.lowerBound
+            finishedRuns.append(SpeedRun(start: start, end: time, top: top, best10s: run.best))
+        }
         var next = Run(start: time)
         if turned, let heading = run.heading, let steadyStart = run.steadyStart {
             next.turn = Turn(heading: heading, steadyStart: steadyStart, end: time)
@@ -393,7 +440,8 @@ public struct SpeedCategoryTracker: Sendable {
         courses.removeAll { time - $0.t > Self.steadyMaximumSpan }
         if run.heading != nil {
             if deviation(course) > Self.turnAngle {
-                pendingTurn = PendingTurn(t: time, bestBefore: run.best, bestAfter: nil)
+                pendingTurn = PendingTurn(
+                    t: time, bestBefore: run.best, bestAfter: nil, topBefore: run.top, topAfter: nil)
             }
             return
         }
@@ -473,6 +521,18 @@ public struct SpeedCategoryTracker: Sendable {
             if Self.improves(mean, on: best) { best = SpeedBest(speed: mean, range: start...end) }
         }
         return best
+    }
+
+    /// The best of `current` and the best 2 s window ending in segment k that starts at or
+    /// after `earliest`, by the session max speed's rules and arithmetic (`SessionEngine`), so
+    /// a run holding the session's best 2 s has exactly that top. Ties keep the earlier.
+    private func bestTop(endSegment k: Int, earliest: Double, current: SpeedBest?) -> SpeedBest? {
+        guard
+            let candidate = SpeedProfile(t: t, v: v).bestWindow(
+                Self.topWindow, endingInSegment: k, maxGap: Self.topMaxGap, earliest: earliest)
+        else { return current }
+        if let current, !(current.speed < candidate.speed) { return current }
+        return candidate
     }
 
     /// The best of `current` and the fastest `length` metres ending in segment k.
@@ -638,14 +698,17 @@ extension SpeedProfile {
     }
 
     /// The best mean over `window` seconds among windows ending in segment k,
-    /// (t[k], t[k+1]], that cross no interval longer than `maxGap`. Ties keep the earliest.
-    func bestWindow(_ window: Double, endingInSegment k: Int, maxGap: Double) -> SpeedBest? {
+    /// (t[k], t[k+1]], that cross no interval longer than `maxGap` and start at or after
+    /// `earliest`. Ties keep the earliest.
+    func bestWindow(
+        _ window: Double, endingInSegment k: Int, maxGap: Double, earliest: Double = -.infinity
+    ) -> SpeedBest? {
         guard window > 0, k >= 0, k + 1 < t.count, t[k + 1] - t[k] <= maxGap else { return nil }
         // The earliest start: the first fix after the last long interval within reach.
         var first = k
         while first > 0, t[first] > t[k] - window, t[first] - t[first - 1] <= maxGap { first -= 1 }
         let candidates = LinearSpeed.timeWindowCandidates(
-            t: t, v: v, endSegment: k, window: window, earliest: t[first])
+            t: t, v: v, endSegment: k, window: window, earliest: max(t[first], earliest))
         var best: SpeedBest?
         for (start, end) in candidates.sorted(by: { ($0.end, $0.start) < ($1.end, $1.start) }) {
             guard let area = integral(from: start, to: end, maxGap: maxGap) else { continue }

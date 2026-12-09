@@ -223,9 +223,9 @@ final class SystemCueAudioSession: CueAudioSession {
     }
 }
 
-/// Spoken cues for one recording: turns laps, distance alerts and the timer into
-/// sentences for `CueSpeaker` (docs/metrics.md, "Spoken cues"). Nil-able: a sport with
-/// every trigger off makes none.
+/// Spoken cues for one recording: turns laps, distance alerts, the timer and windsurfing
+/// run ends into sentences for `CueSpeaker` (docs/metrics.md, "Spoken cues" and "Run
+/// callouts"). Nil-able: a sport with every trigger off makes none.
 @MainActor
 struct SessionCues {
     let sport: Sport
@@ -233,6 +233,8 @@ struct SessionCues {
     let distanceUnit: DistanceUnit
     private var gate: SpokenCueGate
     private var timer: SpokenCueTimer?
+    /// Windsurfing run callouts, when on.
+    private var runs: RunCallouts?
 
     init?(sport: Sport, settings: SportSettings) {
         guard settings.spokenCues.isEnabled else { return nil }
@@ -241,6 +243,21 @@ struct SessionCues {
         distanceUnit = settings.resolvedDistanceUnit(for: sport)
         gate = SpokenCueGate(settings: settings.spokenCues)
         timer = SpokenCueTimer(interval: settings.spokenCues.intervalSeconds)
+        if sport == .windsurfing, settings.spokenCues.runCallouts {
+            runs = RunCallouts(minimumTop: settings.planingSpeedThreshold)
+        }
+    }
+
+    /// Each new engine snapshot: a run that ended gets its haptic (the distinct one for a
+    /// new best) and its sentence. The haptic plays like a lap's, whatever the speech does;
+    /// the sentence goes through the gate like any cue.
+    mutating func update(metrics: LiveMetrics) {
+        guard var runs else { return }
+        let callouts = runs.update(metrics)
+        self.runs = runs
+        guard !callouts.isEmpty else { return }
+        Haptics.play(callouts.contains(where: \.isNewBest) ? .runBest : .runEnd)
+        for callout in callouts { say(.run(callout), metrics: metrics, strokes: nil) }
     }
 
     /// The user closed lap `index`.

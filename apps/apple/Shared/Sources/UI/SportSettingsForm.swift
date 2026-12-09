@@ -70,7 +70,7 @@ struct SportSettingsForm: View {
                     }
                     .accessibilityIdentifier("sportSettings.planingSpeedThreshold")
                 } footer: {
-                    Text("Sets the speed used to estimate time spent planing.")
+                    Text("Sets the speed used to estimate time spent planing. Run callouts start at this speed.")
                 }
             }
 
