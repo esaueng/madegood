@@ -52,4 +52,42 @@ final class PaddlingTargetsTests: XCTestCase {
         XCTAssertNil(older.strokeRateTarget)
         XCTAssertNil(older.speedTarget)
     }
+
+    /// Review finding 3: speed low for 4 s, then a pause and resume between two recorder
+    /// ticks. The ticks only saw `.moving`, so the hold carried over the pause and the low
+    /// haptic played on the first tick after it. Any pause the engine reports between
+    /// ticks now restarts the settle time.
+    func testPauseBetweenTicksRestartsTheSettle() {
+        var settings = SportSettings.standard(for: .kayak)
+        settings.targetSpeed = TargetRange(lower: 2, upper: 2.5)
+        func lowFor4sThenPause(observePause: Bool) -> (cues: [Int: TargetCue], targets: LiveTargets) {
+            var targets = LiveTargets(settings: settings, sport: .kayak)
+            var cues: [Int: TargetCue] = [:]
+            // Settled at 10 s, low from then on: the hold would end at 15 s.
+            for t in 0...14 {
+                if let cue = targets.update(strokeRate: nil, speed: 1.5, at: Double(t), active: true) { cues[t] = cue }
+            }
+            if observePause {
+                // The engine's samples between the ticks: paused, then moving again.
+                targets.observe(.manuallyPaused)
+                targets.observe(.moving)
+            }
+            for t in 15...35 {
+                if let cue = targets.update(strokeRate: nil, speed: 1.5, at: Double(t), active: true) { cues[t] = cue }
+            }
+            return (cues, targets)
+        }
+        // What the ticks alone showed: the cue right after the pause.
+        XCTAssertEqual(lowFor4sThenPause(observePause: false).cues, [15: .low])
+        // With the pause seen: the tick at 15 s is inactive, then 10 s settle and 5 s hold.
+        XCTAssertEqual(lowFor4sThenPause(observePause: true).cues, [31: .low])
+
+        // A back-dated auto-pause (a new interval) interrupts too.
+        var targets = LiveTargets(settings: settings, sport: .kayak)
+        targets.observe(pauseIntervals: 0)
+        for t in 0...14 { _ = targets.update(strokeRate: nil, speed: 1.5, at: Double(t), active: true) }
+        targets.observe(pauseIntervals: 1)
+        XCTAssertNil(targets.update(strokeRate: nil, speed: 1.5, at: 15, active: true))
+        XCTAssertEqual(targets.zones, LiveTargets.Zones())
+    }
 }

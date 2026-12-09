@@ -13,6 +13,12 @@ struct LiveTargets {
 
     private var strokeRate: TargetRangeMonitor?
     private var speed: TargetRangeMonitor?
+    /// A pause began or ended since the last update, possibly between two updates (a
+    /// pause and resume within one second), so the next update restarts the settle time.
+    private var interrupted = false
+    /// The engine's auto-pauses and vehicle legs at the last update. They are dated back,
+    /// so a new one may appear only after it ended.
+    private var pauseIntervals = 0
 
     init(settings: SportSettings, sport: Sport) {
         guard sport.isPaddling else { return }
@@ -26,12 +32,28 @@ struct LiveTargets {
         Zones(strokeRate: strokeRate?.zone, speed: speed?.zone)
     }
 
+    /// Records the session's pause state as the engine reports it on every sample; any
+    /// pause, however short, interrupts the targets.
+    mutating func observe(_ state: LiveMetrics.PauseState) {
+        if state != .moving { interrupted = true }
+    }
+
+    /// Records the engine's count of auto-paused intervals; a new one interrupts the targets.
+    mutating func observe(pauseIntervals count: Int) {
+        if count != pauseIntervals { interrupted = true }
+        pauseIntervals = count
+    }
+
     /// Takes the latest stroke rate (spm) and Doppler speed (m/s) at session time `t`;
-    /// `active` is false while paused. Returns the cue to play: a metric leaving its range
-    /// wins over one coming back when both change on the same update.
+    /// `active` is false while paused, and an update after any pause seen since the last one
+    /// (`observe`) counts as inactive, so the settle time starts again. Returns the cue to
+    /// play: a metric leaving its range wins over one coming back when both change on the
+    /// same update.
     mutating func update(strokeRate rate: Double?, speed metresPerSecond: Double?, at t: Double, active: Bool)
         -> TargetCue?
     {
+        let active = active && !interrupted
+        interrupted = false
         let cues = [
             strokeRate?.update(value: rate, at: t, active: active),
             speed?.update(value: metresPerSecond, at: t, active: active),

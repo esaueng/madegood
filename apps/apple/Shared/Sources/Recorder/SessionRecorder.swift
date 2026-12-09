@@ -655,6 +655,7 @@ final class SessionRecorder {
         case .sessionAndRoute: workout?.updatePause(snapshot.pauseState, at: sample.t)
         }
         checkDistanceAlert()
+        liveTargets?.observe(snapshot.pauseState)
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -688,10 +689,13 @@ final class SessionRecorder {
     }
 
     /// Judges the live stroke rate and Doppler speed against the sport's targets, once a
-    /// second, and plays a cue when a confirmed zone changes. Never while paused: the
-    /// countdown comes before recording starts, so it is never judged either.
+    /// second, and plays a cue when a confirmed zone changes. Never while paused, and any
+    /// pause since the last tick (`ingestNow` reports each sample's state) restarts the
+    /// settle time. The countdown comes before recording starts, so it is never judged.
     private func updateTargets() {
         guard var targets = liveTargets, let metrics else { return }
+        targets.observe(metrics.pauseState)
+        targets.observe(pauseIntervals: engine?.autoPausedIntervals.count ?? 0)
         let active = isRecording && metrics.pauseState == .moving
         let cue = targets.update(
             strokeRate: strokes?.strokeRate, speed: metrics.speed, at: metrics.elapsed, active: active)

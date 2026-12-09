@@ -156,14 +156,17 @@ private struct PaddlingTargetsSection: View {
             )
             .accessibilityIdentifier("sportSettings.targetStrokeRate")
             if let range = settings.targetStrokeRate {
-                let choices = SportSettings.targetStrokeRateChoices
+                let grid = SportSettings.targetStrokeRateChoices
+                let text = { (value: Double) in "\(ShortNumber.text(value)) spm" }
                 boundPicker(
-                    "Low", value: range.lower, choices: choices.filter { $0 < range.upper },
-                    text: { "\(Int($0)) spm" }, identifier: "sportSettings.targetStrokeRateLow"
+                    "Low", value: range.lower,
+                    choices: TargetRange.pickerChoices(grid: grid, lower: range.lower, upper: range.upper, for: .lower),
+                    text: text, identifier: "sportSettings.targetStrokeRateLow"
                 ) { lower in store.update(sport) { $0.targetStrokeRate?.lower = lower } }
                 boundPicker(
-                    "High", value: range.upper, choices: choices.filter { $0 > range.lower },
-                    text: { "\(Int($0)) spm" }, identifier: "sportSettings.targetStrokeRateHigh"
+                    "High", value: range.upper,
+                    choices: TargetRange.pickerChoices(grid: grid, lower: range.lower, upper: range.upper, for: .upper),
+                    text: text, identifier: "sportSettings.targetStrokeRateHigh"
                 ) { upper in store.update(sport) { $0.targetStrokeRate?.upper = upper } }
             }
 
@@ -177,18 +180,28 @@ private struct PaddlingTargetsSection: View {
             )
             .accessibilityIdentifier("sportSettings.targetSpeed")
             if let range = settings.targetSpeed {
-                let choices = SportSettings.targetSpeedChoices(in: unit)
-                let lower = SportSettings.nearestTargetSpeedChoice(range.lower, in: unit)
-                let upper = SportSettings.nearestTargetSpeedChoice(range.upper, in: unit)
+                // The stored bounds as they are, in this unit: viewing them in another unit
+                // never rounds or changes them; only picking a new value does.
+                let grid = SportSettings.targetSpeedChoices(in: unit)
+                let lower = unit.fromSI(range.lower)
+                let upper = unit.fromSI(range.upper)
                 let text = { (value: Double) in "\(ShortNumber.text(value)) \(unit.symbol)" }
                 boundPicker(
-                    "Low", value: lower, choices: choices.filter { $0 < upper }, text: text,
-                    identifier: "sportSettings.targetSpeedLow"
-                ) { value in store.update(sport) { $0.targetSpeed?.lower = unit.toSI(value) } }
+                    "Low", value: lower,
+                    choices: TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .lower),
+                    text: text, identifier: "sportSettings.targetSpeedLow"
+                ) { value in
+                    guard value != lower else { return }
+                    store.update(sport) { $0.targetSpeed?.lower = unit.toSI(value) }
+                }
                 boundPicker(
-                    "High", value: upper, choices: choices.filter { $0 > lower }, text: text,
-                    identifier: "sportSettings.targetSpeedHigh"
-                ) { value in store.update(sport) { $0.targetSpeed?.upper = unit.toSI(value) } }
+                    "High", value: upper,
+                    choices: TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .upper),
+                    text: text, identifier: "sportSettings.targetSpeedHigh"
+                ) { value in
+                    guard value != upper else { return }
+                    store.update(sport) { $0.targetSpeed?.upper = unit.toSI(value) }
+                }
             }
         } header: {
             Text("Targets")
@@ -205,8 +218,8 @@ private struct PaddlingTargetsSection: View {
         }
     }
 
-    /// One bound of a range, picked from `choices`; a value between choices (a target set
-    /// in another unit) shows as the nearest one.
+    /// One bound of a range, picked from `choices`, which always include `value`
+    /// (`TargetRange.pickerChoices`).
     private func boundPicker(
         _ title: String, value: Double, choices: [Double], text: @escaping (Double) -> String, identifier: String,
         set: @escaping @MainActor @Sendable (Double) -> Void

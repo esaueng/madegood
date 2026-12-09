@@ -574,14 +574,15 @@ private struct MetricsPage: View {
                     .minimumScaleFactor(0.7)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    let heroTarget = hero == .speed || hero == .map ? recorder.targetZones.speed : nil
                     Text(heroValue(display: display, metrics: metrics, time: time))
                         .heroNumber(size: heroSize, rowSize: rowSize)
                         .accessibilityHint(hero.title)
+                        // The target is spoken with the speed, as on the iPhone.
+                        .accessibilityValue(heroTarget?.spokenTitle ?? "")
                         .accessibilityIdentifier("metric.\(hero.rawValue)")
                     if hero == .heartRate, let zone { zoneLabel(zone) }
-                    if hero == .speed || hero == .map, let target = recorder.targetZones.speed {
-                        TargetBadge(zone: target)
-                    }
+                    if let heroTarget { TargetBadge(zone: heroTarget).accessibilityHidden(true) }
                 }
                 if hero != .speed {
                     // The map's hero is the speed, which carries the target already.
@@ -991,7 +992,8 @@ private struct Field: View {
         HStack(alignment: .firstTextBaseline) {
             Text(label).foregroundStyle(color ?? .secondary)
             if let target {
-                TargetBadge(zone: target).accessibilityIdentifier("target.\(label)")
+                // Spoken with the value below, as one element.
+                TargetBadge(zone: target).accessibilityHidden(true)
             }
             Spacer()
             Text(value)
@@ -1001,6 +1003,7 @@ private struct Field: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                .accessibilityValue(target?.spokenTitle ?? "")
                 .accessibilityIdentifier("field.\(label)")
         }
         .font(.body)

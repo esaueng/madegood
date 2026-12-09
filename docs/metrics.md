@@ -999,8 +999,11 @@ These are cues, not metrics, but they follow fixed rules:
 
 Kayak, canoe and SUP can each set two optional target ranges (both off by default): a
 **stroke rate** range in strokes a minute (20 to 140) and a **speed** range picked in the
-sport's speed unit and stored in m/s. They are cues, not session data: nothing is
-recorded. While recording, each target's live value is judged against its range
+sport's speed unit and stored in m/s. Each range is one setting holding both bounds, so
+when the two devices edit a range at once, sync keeps the newer edit's whole range, never
+one bound from each. A bound between the picker's steps (after a unit change, or set on
+the other device) is shown as it is and never rounded just by viewing it. They are cues,
+not session data: nothing is recorded. While recording, each target's live value is judged against its range
 (`TargetRangeMonitor` in WaterKit):
 
 - **Values:** the live stroke rate (above, "Strokes") and the live Doppler speed, never a
@@ -1009,8 +1012,10 @@ recorded. While recording, each target's live value is judged against its range
 - **Settle:** a value is judged only after it has been present for 10 s in a row, counted
   again from each gap and each resume, so the rate's first cycles and the speed's
   pick-up after a stop are never judged.
-- **Paused:** no state and no cue while auto-paused or paused. The start countdown comes
-  before recording, so it is never judged.
+- **Paused:** no state and no cue while auto-paused or paused, and any pause the engine
+  reports, however short (a pause and resume within one second, or an auto-pause dated
+  back), restarts the settle time. The start countdown comes before recording, so it is
+  never judged.
 - **Hold:** a new state (low, in range, high) must be seen on every once-a-second update
   for 5 s before it counts; a reading back in the current state cancels it.
 - **Hysteresis:** leaving needs only to cross a bound (the bounds count as in range);

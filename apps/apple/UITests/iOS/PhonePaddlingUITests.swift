@@ -44,8 +44,8 @@ final class PhonePaddlingUITests: XCTestCase {
     func testLiveTargets() {
         let app = launchDemoApp(extraArguments: [
             "-app.appearance", "dark",
-            "-settings.targetStrokeRateLow.kayak", "50", "-settings.targetStrokeRateHigh.kayak", "58",
-            "-settings.targetSpeedLow.kayak", "1.5", "-settings.targetSpeedHigh.kayak", "2",
+            "-settings.targetStrokeRate.kayak", "50,58",
+            "-settings.targetSpeed.kayak", "1.5,2",
         ])
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))

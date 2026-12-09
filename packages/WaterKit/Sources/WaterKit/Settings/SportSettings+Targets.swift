@@ -1,7 +1,7 @@
 /// Paddling target ranges (docs/metrics.md, "Paddling targets"): a stroke rate band and a
-/// speed band per paddling sport, both off by default. Each bound is its own scalar key, so
-/// settings sync compares and stamps them like any other number; a range is read only when
-/// both of its bounds are present and valid.
+/// speed band per paddling sport, both off by default. Each range is one string setting
+/// holding both bounds, so settings sync stamps and takes it whole (the newer edit wins the
+/// pair); a stored range is read only when it parses and is valid.
 extension SportSettings {
     /// Stroke rates offered for a target bound, strokes a minute.
     public static let targetStrokeRateChoices: [Double] = (20...140).map(Double.init)
@@ -24,8 +24,7 @@ extension SportSettings {
         }
     }
 
-    /// The choice nearest a stored speed in m/s, in `unit`, so a target keeps a selection
-    /// after the unit changes.
+    /// The choice nearest a speed in m/s, in `unit`, for a new target's bounds.
     public static func nearestTargetSpeedChoice(_ metresPerSecond: Double, in unit: SpeedUnit) -> Double {
         let value = unit.fromSI(metresPerSecond)
         let choices = targetSpeedChoices(in: unit)
@@ -42,45 +41,43 @@ extension SportSettings {
 }
 
 extension SportSettings.Key {
-    public static func targetStrokeRateLow(_ sport: Sport) -> String {
-        "settings.targetStrokeRateLow.\(sport.rawValue)"
-    }
-    public static func targetStrokeRateHigh(_ sport: Sport) -> String {
-        "settings.targetStrokeRateHigh.\(sport.rawValue)"
-    }
-    public static func targetSpeedLow(_ sport: Sport) -> String { "settings.targetSpeedLow.\(sport.rawValue)" }
-    public static func targetSpeedHigh(_ sport: Sport) -> String { "settings.targetSpeedHigh.\(sport.rawValue)" }
+    /// One key per range, holding both bounds ("58.0,64.0"), so sync takes a whole range
+    /// from one device and two devices' edits can never mix into a reversed one.
+    public static func targetStrokeRate(_ sport: Sport) -> String { "settings.targetStrokeRate.\(sport.rawValue)" }
+    public static func targetSpeed(_ sport: Sport) -> String { "settings.targetSpeed.\(sport.rawValue)" }
 
     /// The target keys of one sport: paddling sports only.
     static func targets(_ sport: Sport) -> [String] {
         guard sport.isPaddling else { return [] }
-        return [targetStrokeRateLow(sport), targetStrokeRateHigh(sport), targetSpeedLow(sport), targetSpeedHigh(sport)]
+        return [targetStrokeRate(sport), targetSpeed(sport)]
     }
 }
 
 extension SportSettings {
     mutating func readTargets(sport: Sport, reading value: (String) -> Any?) {
         guard sport.isPaddling else { return }
-        typealias K = Key
-        targetStrokeRate = Self.range(
-            value(K.targetStrokeRateLow(sport)), value(K.targetStrokeRateHigh(sport)),
-            within: Self.targetStrokeRateLimits)
-        targetSpeed = Self.range(
-            value(K.targetSpeedLow(sport)), value(K.targetSpeedHigh(sport)), within: Self.targetSpeedLimits)
+        targetStrokeRate = Self.range(value(Key.targetStrokeRate(sport)), within: Self.targetStrokeRateLimits)
+        targetSpeed = Self.range(value(Key.targetSpeed(sport)), within: Self.targetSpeedLimits)
     }
 
     func writeTargets(sport: Sport, to set: (String, Any?) -> Void) {
         guard sport.isPaddling else { return }
         let strokeRate = targetStrokeRate.flatMap { Self.valid($0, within: Self.targetStrokeRateLimits) }
         let speed = targetSpeed.flatMap { Self.valid($0, within: Self.targetSpeedLimits) }
-        set(Key.targetStrokeRateLow(sport), strokeRate?.lower)
-        set(Key.targetStrokeRateHigh(sport), strokeRate?.upper)
-        set(Key.targetSpeedLow(sport), speed?.lower)
-        set(Key.targetSpeedHigh(sport), speed?.upper)
+        set(Key.targetStrokeRate(sport), strokeRate.map(Self.encode))
+        set(Key.targetSpeed(sport), speed.map(Self.encode))
     }
 
-    private static func range(_ low: Any?, _ high: Any?, within limits: ClosedRange<Double>) -> TargetRange? {
-        guard let lower = number(low), let upper = number(high) else { return nil }
+    /// "lower,upper", each in Swift's shortest round-trip form, so a value reads back exactly.
+    static func encode(_ range: TargetRange) -> String {
+        "\(range.lower),\(range.upper)"
+    }
+
+    private static func range(_ stored: Any?, within limits: ClosedRange<Double>) -> TargetRange? {
+        guard let text = stored as? String else { return nil }
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, let lower = Double(String(parts[0])), let upper = Double(String(parts[1]))
+        else { return nil }
         return valid(TargetRange(lower: lower, upper: upper), within: limits)
     }
 

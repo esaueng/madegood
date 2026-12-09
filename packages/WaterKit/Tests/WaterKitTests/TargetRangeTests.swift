@@ -145,25 +145,33 @@ import Testing
         settings.targetStrokeRate = TargetRange(lower: 58, upper: 64)
         settings.write(sport: .sailing, to: store.write)
         #expect(store.values.compactMapValues { $0 }.isEmpty)
-        #expect(!SportSettings.Key.all(.sailing).contains(SportSettings.Key.targetStrokeRateLow(.sailing)))
-        #expect(SportSettings.Key.all(.sup).contains(SportSettings.Key.targetSpeedHigh(.sup)))
+        #expect(!SportSettings.Key.all(.sailing).contains(SportSettings.Key.targetStrokeRate(.sailing)))
+        #expect(SportSettings.Key.all(.sup).contains(SportSettings.Key.targetSpeed(.sup)))
     }
 
     @Test func readsTargetsTolerantly() {
         let store = SportSettingsTests.Store()
-        // Launch arguments arrive as strings.
-        store.values[SportSettings.Key.targetStrokeRateLow(.canoe)] = "58"
-        store.values[SportSettings.Key.targetStrokeRateHigh(.canoe)] = "64"
-        // One bound alone, a reversed range or an absurd speed is off.
-        store.values[SportSettings.Key.targetSpeedLow(.canoe)] = 2.0
-        store.values[SportSettings.Key.targetStrokeRateLow(.sup)] = 70.0
-        store.values[SportSettings.Key.targetStrokeRateHigh(.sup)] = 60.0
-        store.values[SportSettings.Key.targetSpeedLow(.kayak)] = 2.0
-        store.values[SportSettings.Key.targetSpeedHigh(.kayak)] = 90.0
+        typealias K = SportSettings.Key
+        // Launch arguments arrive as strings, as stored values do.
+        store.values[K.targetStrokeRate(.canoe)] = "58,64"
+        // Malformed, reversed, out-of-limits or non-string values are off.
+        store.values[K.targetSpeed(.canoe)] = "2.0"
+        store.values[K.targetStrokeRate(.sup)] = "70,60"
+        store.values[K.targetSpeed(.sup)] = 2.0
+        store.values[K.targetSpeed(.kayak)] = "2,90"
+        store.values[K.targetStrokeRate(.kayak)] = "a,b"
         #expect(SportSettings(sport: .canoe, reading: store.read).targetStrokeRate == TargetRange(lower: 58, upper: 64))
         #expect(SportSettings(sport: .canoe, reading: store.read).targetSpeed == nil)
         #expect(SportSettings(sport: .sup, reading: store.read) == .standard(for: .sup))
         #expect(SportSettings(sport: .kayak, reading: store.read) == .standard(for: .kayak))
+    }
+
+    @Test func storedSpeedReadsBackExactly() {
+        let store = SportSettingsTests.Store()
+        var settings = SportSettings.standard(for: .sup)
+        settings.targetSpeed = TargetRange(lower: SpeedUnit.knots.toSI(3.5), upper: SpeedUnit.milesPerHour.toSI(5.5))
+        settings.write(sport: .sup, to: store.write)
+        #expect(SportSettings(sport: .sup, reading: store.read).targetSpeed == settings.targetSpeed)
     }
 
     @Test func speedChoicesFollowTheDisplayUnit() {
@@ -195,5 +203,95 @@ import Testing
         watch.edit(.kayak, at: 20) { $0.targetStrokeRate = nil }
         _ = phone.receive(watch.snapshot)
         #expect(phone.settings(.kayak).targetStrokeRate == nil)
+    }
+
+    // MARK: Review findings (PR #269)
+
+    /// Review finding 1: crossing edits of the two bounds on two devices (Low 63 on one,
+    /// High 60 on the other) used to merge into 63–60, read as off, and a later save then
+    /// deleted both bounds everywhere. A range is now one setting: the newer edit wins it whole.
+    @Test func crossingBoundEditsKeepTheNewerWholeRange() {
+        let phone = SettingsSyncTests.Device(id: "phone")
+        let watch = SettingsSyncTests.Device(id: "watch")
+        phone.edit(.kayak, at: 10) { $0.targetStrokeRate = TargetRange(lower: 55, upper: 65) }
+        _ = watch.receive(phone.snapshot)
+        phone.edit(.kayak, at: 20) { $0.targetStrokeRate?.lower = 63 }
+        watch.edit(.kayak, at: 21) { $0.targetStrokeRate?.upper = 60 }
+        _ = watch.receive(phone.snapshot)
+        _ = phone.receive(watch.snapshot)
+        #expect(phone.settings(.kayak).targetStrokeRate == TargetRange(lower: 55, upper: 60))
+        #expect(watch.settings(.kayak) == phone.settings(.kayak))
+
+        // A later unrelated save keeps the range.
+        phone.edit(.kayak, at: 30) { $0.countdownMinutes = 1 }
+        _ = watch.receive(phone.snapshot)
+        #expect(watch.settings(.kayak).targetStrokeRate == TargetRange(lower: 55, upper: 60))
+    }
+
+    /// A stamped build from before targets: its apply only takes the keys it knows (values
+    /// and stamps), so a snapshot reaches its store without the target keys.
+    static func asSeenByAPreTargetBuild(_ snapshot: [String: Any]) -> [String: Any] {
+        let targets = Set(Sport.allCases.flatMap(SportSettings.Key.targets))
+        var result = snapshot.filter { !targets.contains($0.key) }
+        var stamps = snapshot[SettingsSync.Key.stamps] as? [String: Any] ?? [:]
+        for key in targets { stamps[key] = nil }
+        result[SettingsSync.Key.stamps] = stamps
+        return result
+    }
+
+    /// Review finding 2 (does not reproduce): an older stamped build never holds a stamp for
+    /// a target key, because `SettingsSync.apply` and `save` only stamp keys the build knows,
+    /// so its snapshots never carry a target stamp without the value, and never delete one.
+    @Test func olderStampedBuildNeverDeletesANewerTarget() {
+        let watch = SettingsSyncTests.Device(id: "watch")
+        let older = SettingsSyncTests.Device(id: "phone")
+        watch.edit(.kayak, at: 10) { $0.targetStrokeRate = TargetRange(lower: 55, upper: 65) }
+        _ = older.receive(Self.asSeenByAPreTargetBuild(watch.snapshot))
+        watch.edit(.kayak, at: 20) { $0.targetStrokeRate?.lower = 58 }
+        _ = older.receive(Self.asSeenByAPreTargetBuild(watch.snapshot))
+        older.edit(.kayak, at: 30) { $0.countdownMinutes = 3 }
+        let sent = older.snapshot
+        let stamps = sent[SettingsSync.Key.stamps] as? [String: Any] ?? [:]
+        #expect(Set(stamps.keys).isDisjoint(with: SportSettings.Key.targets(.kayak)))
+        _ = watch.receive(sent)
+        #expect(watch.settings(.kayak).targetStrokeRate == TargetRange(lower: 58, upper: 65))
+        #expect(watch.settings(.kayak).countdownMinutes == 3)
+    }
+
+    /// The same for a build from before per-setting versions.
+    @Test func legacyBuildNeverDeletesATarget() {
+        let watch = SettingsSyncTests.Device(id: "watch")
+        let legacy = SettingsSyncTests.LegacyBuild(id: "legacy")
+        watch.edit(.kayak, at: 10) { $0.targetStrokeRate = TargetRange(lower: 55, upper: 65) }
+        legacy.receive(watch.snapshot)
+        legacy.edit(SportSettings.Key.countdown(.kayak), 3, at: 100)
+        _ = watch.receive(legacy.snapshot)
+        #expect(watch.settings(.kayak).targetStrokeRate == TargetRange(lower: 55, upper: 65))
+        #expect(watch.settings(.kayak).countdownMinutes == 3)
+    }
+
+    /// Review finding 4: a 0.5–0.6 m/s range seen in knots put both bounds on the 1 kn step,
+    /// leaving the Low picker empty and the High picker without its selection.
+    @Test func pickersAlwaysHoldTheirOwnValue() {
+        for unit in SpeedUnit.allCases {
+            for range in [TargetRange(lower: 0.5, upper: 0.6), TargetRange(lower: 2.01, upper: 2.02),
+                          TargetRange(lower: 14, upper: 15)] {
+                let grid = SportSettings.targetSpeedChoices(in: unit)
+                let lower = unit.fromSI(range.lower)
+                let upper = unit.fromSI(range.upper)
+                let lows = TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .lower)
+                let highs = TargetRange.pickerChoices(grid: grid, lower: lower, upper: upper, for: .upper)
+                #expect(lows.contains(lower), "\(unit) \(range)")
+                #expect(highs.contains(upper), "\(unit) \(range)")
+                #expect(lows.allSatisfy { $0 < upper } && highs.allSatisfy { $0 > lower })
+                #expect(lows == lows.sorted() && Set(lows).count == lows.count)
+                // The selection converts back to the stored value: viewing changes nothing.
+                #expect(abs(unit.toSI(lower) - range.lower) < 1e-12)
+            }
+        }
+        // Stroke rate off the whole-number grid (set elsewhere) still shows.
+        let grid = SportSettings.targetStrokeRateChoices
+        #expect(TargetRange.pickerChoices(grid: grid, lower: 58.5, upper: 59, for: .lower).contains(58.5))
+        #expect(TargetRange.pickerChoices(grid: grid, lower: 58.5, upper: 59, for: .upper).first == 59)
     }
 }

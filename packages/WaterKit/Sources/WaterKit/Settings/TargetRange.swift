@@ -22,6 +22,24 @@ public struct TargetRange: Sendable, Hashable, Codable {
     }
 }
 
+extension TargetRange {
+    public enum Bound: Sendable {
+        case lower
+        case upper
+    }
+
+    /// The choices for one bound's picker, in display units: the `grid` values beyond the
+    /// other bound, plus the bound's own value (`lower` or `upper`, as stored, converted),
+    /// so the picker always shows its current selection, even when the bounds fall between
+    /// grid steps or on the same step after a unit change. Viewing never changes a value.
+    public static func pickerChoices(grid: [Double], lower: Double, upper: Double, for bound: Bound) -> [Double] {
+        let current = bound == .lower ? lower : upper
+        let side = grid.filter { bound == .lower ? $0 < upper : $0 > lower }
+        let others = side.filter { abs($0 - current) > 1e-9 * max(1, abs(current)) }
+        return (others + [current]).sorted()
+    }
+}
+
 /// Where a live value sits against its target range.
 public enum TargetZone: String, Sendable, Hashable, Codable {
     case low
