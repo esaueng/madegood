@@ -1103,23 +1103,24 @@ next one.
 
 **Freshness on a mirroring iPhone fails stale.** There the 10 s also includes the
 snapshot's age. The fix's age is measured by the watch when it sends the snapshot, on the
-session's own clock, not when its screen last updated. The snapshot's age is the older of:
-- the time since the phone accepted the snapshot from the watch, on the phone's monotonic
-  clock (which keeps counting while the phone sleeps and ignores changes to its wall
-  clock). The receipt is stamped when the packet arrives, not when the card first shows
-  it, so a card opened later still ages a snapshot from its arrival;
-- the phone's wall clock now less the watch's send time, with the two clocks taken as they
-  are. A negative difference (a watch clock ahead, or the phone's clock set back) counts as
-  0: it never makes a snapshot younger than its time since receipt.
+session's own clock, not when its screen last updated. The snapshot's age is its transit
+time plus the time since the phone accepted it:
+- **transit:** the phone's wall clock when it accepted the snapshot less the watch's send
+  time, with the two clocks taken as they are, and 0 if negative (a watch clock ahead);
+- **since acceptance:** measured on the phone's monotonic clock, which keeps counting while
+  the phone sleeps and ignores changes to its wall clock. The time is stamped when the
+  packet arrives, not when the card first shows it, so a card opened later still ages a
+  snapshot from its arrival.
 
+Both are taken once, when the packet arrives: the wall clock is never read again for that
+snapshot, so setting the phone's clock back or forward afterwards cannot move its age.
 There is no estimate of the offset between the clocks. A late packet, or a watch clock
 behind the phone's, makes the card stale sooner, never later: a session's first packet 30 s
 late is stale at once. A watch clock behind by more than 10 s keeps the card stale. A watch
-clock ahead of the phone's hides lateness up to the difference, but the time since receipt
-still ages every snapshot. Each new snapshot (a new sequence number, or a new session even
-if its numbering restarts) has its own receipt time. The card re-checks every second
-without waiting for a new snapshot, so when snapshots stop it says "Position not current"
-instead of keeping an old bearing and time home.
+clock ahead of the phone's hides lateness up to the difference, but the time since
+acceptance still ages every snapshot. The card re-checks every second without waiting for
+a new snapshot, so when snapshots stop it says "Position not current" instead of keeping an
+old bearing and time home.
 
 **Time home** is distance ÷ return speed. Speeds are trusted Doppler readings only (see
 "GPS cleaning"), never position differences. Each accepted fix stands for the step from

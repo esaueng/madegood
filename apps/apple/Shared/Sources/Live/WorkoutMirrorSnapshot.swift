@@ -100,6 +100,10 @@ struct WorkoutMirrorSnapshot: Codable, Equatable, Sendable {
     /// keeps counting while the phone sleeps and ignores wall-clock changes). Set by the
     /// receiver, local only: never encoded, so the wire format is unchanged.
     var receivedAt: ContinuousClock.Instant? = nil
+    /// How long the snapshot was in transit, s: the phone's wall clock at acceptance less
+    /// `sentAt`, never below 0. Read once, so a later wall-clock change cannot move the
+    /// snapshot's age. Set by the receiver with `receivedAt`, local only, never encoded.
+    var transit: TimeInterval? = nil
 
     private enum CodingKeys: String, CodingKey {
         case version, sessionID, sequence, sport, sentAt, readings, manOverboard, manOverboardMarks,

@@ -196,7 +196,7 @@ final class BackToLaunchCardModelTests: XCTestCase {
         model.update(
             .init(
                 session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 1, sentAt: sentAt,
-                receivedAt: arrived))
+                receivedAt: arrived, transit: 0))
         XCTAssertTrue(model.card.isStale)
         XCTAssertNil(model.card.launch)
     }
@@ -219,6 +219,44 @@ final class BackToLaunchCardModelTests: XCTestCase {
         // A new snapshot is current again, by either clock.
         send(model, clock, session: UUID(), sequence: 2)
         XCTAssertFalse(model.card.isStale)
+    }
+
+    /// Re-check 6 regression (#268): a snapshot 15 s in transit with a fix 1 s old is stale
+    /// (16 s). A second later the phone's clock went back 60 s, the wall-clock term fell to 0,
+    /// and the fix looked 2 s old: shown again. The transit is read once, at receipt, so the
+    /// reading stays 17 s old.
+    func testSettingThePhoneClockBackAfterALateSnapshotKeepsItStale() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1, delay: 15)
+        XCTAssertTrue(model.card.isStale)
+        clock.advance(1)
+        clock.setWall(by: -60)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
+        XCTAssertNil(model.card.launch)
+    }
+
+    /// The wall clock is not read after receipt either way: setting it forward a minute does
+    /// not by itself make a current reading stale. It goes stale on the monotonic clock: a
+    /// prompt snapshot with a 1 s fix, 9 s after receipt.
+    func testSettingThePhoneClockForwardDoesNotAgeACurrentReading() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1)
+        clock.advance(1)
+        clock.setWall(by: 60)
+        model.tick()
+        XCTAssertFalse(model.card.isStale)
+        XCTAssertNotNil(model.card.launch)
+        clock.advance(8)
+        model.tick()
+        XCTAssertFalse(model.card.isStale)
+        clock.advance(1)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
     }
 
     /// This phone's own recording is never aged here: the recorder blanks a stale reading.

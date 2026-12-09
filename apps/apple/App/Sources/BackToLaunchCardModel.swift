@@ -5,17 +5,19 @@ import Observation
 /// view only renders it.
 ///
 /// Freshness fails stale: a mirrored reading is current while its fix's age when sent plus
-/// the snapshot's age is within `ReturnToLaunch.Config.freshFor`. The snapshot's age is the
-/// older of:
-/// - the time since this phone accepted it (`WorkoutMirrorSnapshot.receivedAt`, stamped by
-///   the receiver, so a card opened later still ages it from its arrival), on the monotonic
-///   clock, which a wall-clock change cannot move;
-/// - this phone's wall clock less the watch's `sentAt`, taken as they are with no estimate
-///   of the clock offset between them, and never below 0.
+/// the snapshot's age is within `ReturnToLaunch.Config.freshFor`. The snapshot's age is its
+/// transit time plus the time since this phone accepted it:
+/// - transit (`WorkoutMirrorSnapshot.transit`): this phone's wall clock at acceptance less
+///   the watch's `sentAt`, taken as they are with no estimate of the clock offset between
+///   them, never below 0, and read once;
+/// - the time since acceptance (`WorkoutMirrorSnapshot.receivedAt`, stamped by the
+///   receiver, so a card opened later still ages it from its arrival), on the monotonic
+///   clock.
 ///
-/// A watch clock behind the phone's, or a packet that arrived late, makes the card stale
-/// sooner, never later; a watch clock ahead, or the phone's clock set back, is no worse
-/// than the time since receipt. The model
+/// The wall clock is never read again after acceptance, so setting it back or forward
+/// cannot move the age. A watch clock behind the phone's, or a packet that arrived late,
+/// makes the card stale sooner, never later; a watch clock ahead hides lateness up to the
+/// difference, no more. The model
 /// re-checks every second on its own, so the card goes "Position not current" when packets
 /// stop, without a new snapshot. This device's own recording is always current (the
 /// recorder blanks a stale reading itself).
@@ -30,9 +32,11 @@ final class BackToLaunchCardModel {
         var mirrorSequence: UInt64?
         /// When the watch sent the mirrored snapshot, by its clock.
         var sentAt: Date? = nil
-        /// When this phone accepted the mirrored snapshot, on the monotonic clock; nil when
-        /// the receiver did not stamp it (the model then stamps it on first sight).
+        /// When this phone accepted the mirrored snapshot, on the monotonic clock, and its
+        /// transit time, s; nil when the receiver did not stamp it (the model then stamps it
+        /// on first sight).
         var receivedAt: ContinuousClock.Instant? = nil
+        var transit: TimeInterval? = nil
     }
 
     /// What the card shows.
@@ -53,6 +57,8 @@ final class BackToLaunchCardModel {
     @ObservationIgnored private var input: Input?
     /// When this phone received the current snapshot, on the monotonic clock.
     @ObservationIgnored private var receivedAt: ContinuousClock.Instant?
+    /// The current snapshot's transit time, s, read once at receipt.
+    @ObservationIgnored private var transit: TimeInterval = 0
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
     /// `now` is the wall clock (for the watch's `sentAt`); `uptime` the monotonic one.
@@ -69,6 +75,7 @@ final class BackToLaunchCardModel {
     /// A new snapshot or recorder update. Starts the once-a-second freshness check.
     func update(_ input: Input) {
         if let stamped = input.receivedAt {
+            if stamped != receivedAt { transit = input.transit ?? Self.transit(input.sentAt, at: now()) }
             receivedAt = stamped
         } else if input.session != self.input?.session || input.mirrorSequence != self.input?.mirrorSequence
             || receivedAt == nil
@@ -76,6 +83,7 @@ final class BackToLaunchCardModel {
             // An unstamped new snapshot (a new sequence, or a new session whose sequence may
             // repeat): received now.
             receivedAt = uptime()
+            transit = input.transit ?? Self.transit(input.sentAt, at: now())
         }
         self.input = input
         refresh()
@@ -98,12 +106,16 @@ final class BackToLaunchCardModel {
         if next != card { card = next }
     }
 
-    /// A mirrored snapshot's age now, s: the older of the time since receipt (monotonic) and
-    /// the phone's wall clock less the watch's `sentAt`; a negative difference counts as 0.
+    /// A mirrored snapshot's age now, s: its transit time plus the time since receipt, on the
+    /// monotonic clock. The wall clock is not read here.
     private func snapshotAge(_ input: Input) -> TimeInterval {
-        let sinceReceipt = receivedAt.map { Self.seconds(uptime() - $0) } ?? 0
-        let sinceSent = input.sentAt.map { now().timeIntervalSince($0) } ?? 0
-        return max(0, sinceReceipt, sinceSent)
+        let sinceReceipt = receivedAt.map { max(0, Self.seconds(uptime() - $0)) } ?? 0
+        return transit + sinceReceipt
+    }
+
+    /// The wall clock at receipt less the watch's `sentAt`, never below 0.
+    static func transit(_ sentAt: Date?, at received: Date) -> TimeInterval {
+        sentAt.map { max(0, received.timeIntervalSince($0)) } ?? 0
     }
 
     static func seconds(_ duration: Duration) -> TimeInterval {
