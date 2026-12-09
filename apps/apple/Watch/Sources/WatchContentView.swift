@@ -451,7 +451,7 @@ private struct SessionPages: View {
     @State private var banner: SessionRecorder.DistanceAlertEvent?
     private let hero: LiveScreen
 
-    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map }
+    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch }
 
     init(recorder: SessionRecorder, startedAt: Date, sport: Sport) {
         self.recorder = recorder
@@ -483,6 +483,8 @@ private struct SessionPages: View {
                 MotorboatPage(recorder: recorder, sport: sport).tag(Page.motorboat)
             }
             MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
+            // Last, so the pages above keep their places.
+            BackToLaunchPage(recorder: recorder, sport: sport).tag(Page.launch)
         }
         .tabViewStyle(.verticalPage)
         .overlay(alignment: .top) {

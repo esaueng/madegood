@@ -778,6 +778,7 @@ private struct LiveView: View {
     let sport: Sport
     let library: SessionLibrary
     @State private var banner: SessionRecorder.DistanceAlertEvent?
+    @State private var backToLaunch = BackToLaunchCardModel()
     let showManOverboard: () -> Void
     /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
@@ -821,7 +822,9 @@ private struct LiveView: View {
         let display = UserSettings.display(for: sport)
         let readings =
             watchWorkout?.readings
-            ?? LiveReadings(recorder?.metrics, strokes: recorder?.strokes, targets: recorder?.targetZones)
+            ?? LiveReadings(
+                recorder?.metrics, strokes: recorder?.strokes, targets: recorder?.targetZones,
+                backToLaunch: recorder?.backToLaunch)
         ScrollView {
             VStack(spacing: 16) {
                 if let watchWorkout {
@@ -853,6 +856,7 @@ private struct LiveView: View {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         metricCards(display: display, readings: readings, elapsed: context.date.timeIntervalSince(startedAt))
                     }
+                    backToLaunchCard(display: display)
                     motorboatPage(display: display, readings: readings)
                     if first != .map && !DemoFeed.omitMapKit {
                         LiveTrackMap(points: recorder.trackPoints, manOverboard: manOverboard.mark)
@@ -871,6 +875,7 @@ private struct LiveView: View {
                     .font(.footnote)
                 } else {
                     metricCards(display: display, readings: readings, elapsed: readings.elapsed)
+                    backToLaunchCard(display: display)
                     motorboatPage(display: display, readings: readings)
                 }
             }
@@ -915,6 +920,70 @@ private struct LiveView: View {
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { banner = nil }
         }
+        // The back to launch card, from this phone's recording or the watch's mirror: the
+        // model decides whether the reading is current.
+        .onChange(of: backToLaunchInput, initial: true) { _, input in backToLaunch.update(input) }
+        .onDisappear { backToLaunch.stop() }
+    }
+
+    private var backToLaunchInput: BackToLaunchCardModel.Input {
+        if let watchWorkout {
+            return .init(
+                session: watchWorkout.sessionID, readings: watchWorkout.readings.backToLaunch,
+                mirrorSequence: watchWorkout.sequence, sentAt: watchWorkout.sentAt)
+        }
+        return .init(
+            session: activeSessionID, readings: recorder?.backToLaunch, mirrorSequence: nil)
+    }
+
+    /// Bearing, distance and time back to launch (docs/metrics.md "Back to launch"). Not for
+    /// navigation.
+    private func backToLaunchCard(display: LiveDisplay) -> some View {
+        let card = backToLaunch.card
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("Back to launch")
+                .font(.subheadline.weight(.semibold))
+            if let launch = card.launch {
+                HStack(alignment: .center, spacing: 14) {
+                    BackToLaunchArrow(readings: launch, size: 40)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(display.distance(launch.distance))
+                            .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
+                            .accessibilityIdentifier("launch.distance")
+                        Text(BackToLaunchText.bearing(launch))
+                            .font(.subheadline.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("launch.bearing")
+                    }
+                    Spacer(minLength: 0)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(BackToLaunchText.timeHome(launch))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .multilineTextAlignment(.trailing)
+                            .accessibilityIdentifier("launch.timeHome")
+                        if !launch.isAtLaunch, let basis = BackToLaunchText.basis(launch) {
+                            Text(basis).font(.caption).foregroundStyle(.secondary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                }
+            } else {
+                // A mirrored reading too old to trust, or none yet: no direction or time home.
+                Text(card.isStale ? "Position not current" : "Waiting for a current position")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("launch.waiting")
+            }
+            Text("Straight line from where the session started. \(BackToLaunchText.notForNavigation).")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("launch.notForNavigation")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("live.launch")
     }
 
     /// The session on screen: this phone's recording, or the watch's mirrored one.

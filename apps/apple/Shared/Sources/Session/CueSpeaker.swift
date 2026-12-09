@@ -12,6 +12,11 @@ import WaterKit
 /// `SpokenCueGate`). Nothing is spoken while a countdown, man-overboard or the anchor
 /// alarm owns the audio, and a cue never waits for them: it is dropped. One that starts
 /// owning the audio mid-cue cuts the cue off at the next word.
+///
+/// A safety cue (`CuePriority.safety`, for safety alerts such as the planned turnaround
+/// alert, #273) is never cut off by a routine one: a routine cue that arrives while a safety
+/// cue is speaking or queued is dropped, and a safety cue cuts off a routine one. The
+/// blockers above still win over both.
 @MainActor
 final class CueSpeaker {
     static let shared = CueSpeaker(
@@ -35,6 +40,9 @@ final class CueSpeaker {
     private(set) var holdsSession = false
     /// `holdingCues` calls in progress.
     private var holds = 0
+    /// The priority of the cue last handed to the synthesizer; it matters only while that
+    /// cue is still speaking or queued.
+    private(set) var currentPriority = CuePriority.routine
 
     init(
         synthesizer: any CueSynthesizer, session: any CueAudioSession,
@@ -52,15 +60,18 @@ final class CueSpeaker {
     /// Whether a cue may speak now.
     var isBlocked: Bool { holds > 0 || blockers.isBlocked }
 
-    /// Speaks `text`, cutting off any cue still being spoken. Returns whether it spoke.
+    /// Speaks `text`, cutting off any cue still being spoken, unless that is a safety cue and
+    /// this a routine one: then this one is dropped. Returns whether it spoke.
     @discardableResult
-    func speak(_ text: String) -> Bool {
+    func speak(_ text: String, priority: CuePriority = .routine) -> Bool {
         guard !text.isEmpty, !isBlocked else { return false }
+        if synthesizer.isSpeaking, currentPriority > priority { return false }
         if !holdsSession {
             guard session.activate() else { return false }
             holdsSession = true
         }
         if synthesizer.isSpeaking { synthesizer.stopNow() }
+        currentPriority = priority
         synthesizer.speak(text)
         return true
     }
@@ -112,6 +123,16 @@ final class CueSpeaker {
         // Others (music, a podcast) come back to full volume.
         session.deactivate()
     }
+}
+
+/// How much a cue matters when another is still speaking.
+enum CuePriority: Int, Comparable {
+    /// A scheduled cue: a lap, a distance alert, the timer.
+    case routine
+    /// A safety alert: never cut off by a routine cue.
+    case safety
+
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 
 /// What a speech synthesizer reports to `CueSpeaker`.
@@ -294,14 +315,17 @@ struct SessionCues {
         // A man-overboard press holding cues counts as man-overboard owning the audio.
         if speaker.isBlocked { blockers.manOverboard = true }
         guard
-            gate.shouldSpeak(
+            gate.maySpeak(
                 trigger, at: metrics.elapsed, paused: metrics.pauseState != .moving, blockers: blockers)
         else { return }
         let values = SpokenCueValues(
             distance: metrics.distance, speed: metrics.speed, strokeRate: strokes?.strokeRate,
             vmg: metrics.sailing?.vmg, best10s: metrics.maxSpeed10s)
-        speaker.speak(
+        let spoke = speaker.speak(
             SpokenCue.text(
                 for: trigger, sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit))
+        // Only a cue actually spoken starts the gap: one dropped for a safety cue speaking
+        // must not silence a lap a few seconds later.
+        if spoke { gate.recordSpoken(at: metrics.elapsed) }
     }
 }

@@ -208,4 +208,18 @@ import Testing
         #expect(gate.lastSpokenAt == 620)
         #expect(speak(.lap(index: 3), at: 1000))
     }
+
+    /// `maySpeak` checks without recording: a cue the speaker then drops (#268, a safety cue
+    /// speaking) starts no gap, and only `recordSpoken` does.
+    @Test func maySpeakDoesNotRecord() {
+        var gate = SpokenCueGate(settings: SpokenCueSettings(onLap: true))
+        #expect(gate.maySpeak(.lap(index: 1), at: 100))
+        #expect(gate.lastSpokenAt == nil)
+        #expect(gate.maySpeak(.lap(index: 2), at: 106))
+        gate.recordSpoken(at: 106)
+        #expect(gate.lastSpokenAt == 106)
+        #expect(!gate.maySpeak(.lap(index: 3), at: 110))
+        #expect(gate.maySpeak(.lap(index: 3), at: 116))
+        #expect(!gate.maySpeak(.lap(index: 3), at: 120, blockers: SpokenCueBlockers(countdown: true)))
+    }
 }

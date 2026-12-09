@@ -1,0 +1,185 @@
+import Foundation
+import WaterKit
+import XCTest
+
+@testable import MadeGood
+
+/// The iPhone's Back to launch card model: freshness of mirrored readings, which fails
+/// stale (re-check regressions on #268).
+@MainActor
+final class BackToLaunchCardModelTests: XCTestCase {
+    /// A clock the test moves by hand; the model's ticker moves it by a second per tick.
+    final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date = Date(timeIntervalSince1970: 1_000_000)
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var now: Date { lock.withLock { date } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
+        var elapsed: TimeInterval { now.timeIntervalSince(start) }
+    }
+
+    private func readings(distance: Double = 2400, atLaunch: Bool = false, fixAge: Double = 1) -> BackToLaunchReadings {
+        let estimate = ReturnToLaunch.Estimate(
+            t: 1200, distance: distance, isAtLaunch: atLaunch, bearing: atLaunch ? nil : 270,
+            arrow: atLaunch ? nil : 270, isCourseRelative: false, speedTowardLaunch: nil, returnSpeed: 1.6,
+            basis: .outbound, timeHome: atLaunch ? 0 : 1500, isObserved: true)
+        return BackToLaunchReadings(estimate, elapsed: 1200 + fixAge)
+    }
+
+    private func model(_ clock: Clock, ticks: Bool = false) -> BackToLaunchCardModel {
+        BackToLaunchCardModel(
+            now: { clock.now },
+            sleep: { _ in
+                if ticks {
+                    clock.advance(1)
+                    await Task.yield()
+                } else {
+                    try? await Task.sleep(for: .seconds(3600))
+                }
+            })
+    }
+
+    /// Packets stop: with no new snapshot the card turns "Position not current" once the
+    /// fix (1 s old when sent) is more than 10 s old, by the model's own once-a-second check.
+    func testMirroredCardGoesStaleWhenPacketsStop() async {
+        let clock = Clock()
+        let model = model(clock, ticks: true)
+        defer { model.stop() }
+        model.update(.init(session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 7))
+        XCTAssertNotNil(model.card.launch)
+        for _ in 0..<500 where !model.card.isStale { await Task.yield() }
+        XCTAssertTrue(model.card.isStale, "no tick made the card stale; clock at \(clock.elapsed) s")
+        XCTAssertNil(model.card.launch)
+        XCTAssertGreaterThanOrEqual(clock.elapsed, 10)
+        XCTAssertLessThanOrEqual(clock.elapsed, 12)
+    }
+
+    /// The same at an exact time: fresh at 9 s after receipt, stale at 10 s.
+    func testFreshnessBoundary() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        model.update(.init(session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 1))
+        clock.advance(9)
+        model.tick()
+        XCTAssertFalse(model.card.isStale)
+        clock.advance(1)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
+        // A new snapshot (a new sequence) is current again.
+        model.update(.init(session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 2))
+        XCTAssertFalse(model.card.isStale)
+    }
+
+    /// One mirrored snapshot of `session`, received now: sent `delay` s ago by the phone's
+    /// clock, stamped by a watch clock `watchAhead` s ahead of the phone's (negative:
+    /// behind), with a fix 1 s old when sent.
+    private func send(
+        _ model: BackToLaunchCardModel, _ clock: Clock, session: UUID, sequence: UInt64, delay: TimeInterval = 0,
+        watchAhead: TimeInterval = 0
+    ) {
+        model.update(
+            .init(
+                session: session, readings: readings(fixAge: 1), mirrorSequence: sequence,
+                sentAt: clock.now - delay + watchAhead))
+    }
+
+    /// Re-check 4 regression (#268): a session's first packet 30 s late. The clock-offset
+    /// estimator took the first packet as the fastest, so it looked 1 s old: a bearing and a
+    /// time home for a boat that may be anywhere. By the phone's clock less `sentAt` it is
+    /// 31 s old: stale at once.
+    func testALateFirstPacketIsStale() {
+        for delay in [30.0, 15.0] {
+            let clock = Clock()
+            let model = model(clock)
+            defer { model.stop() }
+            send(model, clock, session: UUID(), sequence: 1, delay: delay)
+            XCTAssertTrue(model.card.isStale, "first packet \(delay) s late")
+            XCTAssertNil(model.card.launch, "first packet \(delay) s late")
+        }
+    }
+
+    /// A late packet after prompt ones is stale too, and the next prompt one is current.
+    func testALatePacketMidSessionIsStale() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        let session = UUID()
+        send(model, clock, session: session, sequence: 1)
+        XCTAssertFalse(model.card.isStale)
+        clock.advance(5)
+        send(model, clock, session: session, sequence: 2, delay: 15)
+        XCTAssertTrue(model.card.isStale)
+        clock.advance(1)
+        send(model, clock, session: session, sequence: 3)
+        XCTAssertFalse(model.card.isStale)
+    }
+
+    /// The watch 8 s ahead, packets on time: the phone's clock less `sentAt` is negative, so
+    /// the age is the time since receipt. Current until the fix is 10 s old, stale after.
+    func testWatchAheadAgesFromReceipt() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1, watchAhead: 8)
+        XCTAssertFalse(model.card.isStale)
+        XCTAssertNotNil(model.card.launch)
+        clock.advance(9)
+        model.tick()
+        XCTAssertFalse(model.card.isStale)
+        clock.advance(1)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
+    }
+
+    /// The watch 12 s behind, packets on time: each looks 12 s old by the phone's clock, so
+    /// the card fails stale rather than trusting a reading it cannot date.
+    func testWatchBehindFailsStale() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1, watchAhead: -12)
+        XCTAssertTrue(model.card.isStale)
+        XCTAssertNil(model.card.launch)
+        // A watch 4 s behind still shows, aged by its clock rather than by receipt: the fix
+        // (1 s old) plus 4 s, so the card goes stale 6 s after receipt, not 10 s.
+        let other = self.model(clock)
+        defer { other.stop() }
+        send(other, clock, session: UUID(), sequence: 1, watchAhead: -4)
+        XCTAssertFalse(other.card.isStale)
+        clock.advance(5)
+        other.tick()
+        XCTAssertFalse(other.card.isStale)
+        clock.advance(1)
+        other.tick()
+        XCTAssertTrue(other.card.isStale)
+    }
+
+    /// A new session whose sequence restarts at the old one's number is a new snapshot: its
+    /// time since receipt starts at its own receipt, checked a few seconds after it, not at
+    /// the old session's.
+    func testANewSessionWithTheSameSequenceIsReceivedAfresh() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1)
+        clock.advance(9)
+        send(model, clock, session: UUID(), sequence: 1)
+        XCTAssertFalse(model.card.isStale)
+        clock.advance(5)
+        model.tick()
+        XCTAssertFalse(model.card.isStale, "aged from the old session's receipt")
+        XCTAssertNotNil(model.card.launch)
+    }
+
+    /// This phone's own recording is never aged here: the recorder blanks a stale reading.
+    func testLocalReadingsAreNotAged() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        model.update(.init(session: UUID(), readings: readings(), mirrorSequence: nil))
+        clock.advance(60)
+        model.tick()
+        XCTAssertNotNil(model.card.launch)
+    }
+}

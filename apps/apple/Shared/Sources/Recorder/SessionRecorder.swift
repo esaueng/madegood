@@ -61,6 +61,10 @@ final class SessionRecorder {
     /// The latest distance alert (the sport's "alert every N" setting), for a banner and
     /// a haptic. Not recorded: alerts are a display feature, not session data.
     private(set) var distanceAlert: DistanceAlertEvent?
+    /// Bearing, distance and time back to the launch point while its fix is fresh
+    /// (docs/metrics.md "Back to launch"). Not recorded: a display feature, and not for
+    /// navigation.
+    private(set) var backToLaunch: BackToLaunchReadings?
     /// Called with the session folder after a recording stops.
     var onFinish: ((URL) -> Void)?
 
@@ -126,6 +130,7 @@ final class SessionRecorder {
     /// Spoken cues for this recording; nil when the sport has them off.
     private var cues: SessionCues?
     private var liveTargets: LiveTargets?
+    private var returnToLaunch: ReturnToLaunch?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -291,6 +296,8 @@ final class SessionRecorder {
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets
         targetZones = LiveTargets.Zones()
+        returnToLaunch = ReturnToLaunch()
+        backToLaunch = nil
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -434,7 +441,7 @@ final class SessionRecorder {
 
         private func mirrorReadings(for sessionID: UUID) -> LiveReadings? {
             guard liveSession == sessionID, isRecording, let metrics else { return nil }
-            return LiveReadings(metrics, strokes: strokes, targets: targetZones)
+            return LiveReadings(metrics, strokes: strokes, targets: targetZones, backToLaunch: backToLaunch)
         }
     #endif
 
@@ -575,6 +582,7 @@ final class SessionRecorder {
             speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
         ingestNow(.gps(fix))
         if let after = engine?.snapshot.acceptedFixes, after > before {
+            updateReturnToLaunch(accepted: fix)
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
             workout?.addRouteFix(line)
             ManOverboard.shared.update(
@@ -666,6 +674,25 @@ final class SessionRecorder {
         #endif
     }
 
+    /// Feeds an accepted fix to back to launch, with the pause state shown (a pause tap still
+    /// held behind fixes counts as paused) and the engine's moving time (which says whether
+    /// it bridged a gap).
+    private func updateReturnToLaunch(accepted fix: GPSFix) {
+        guard isRecording, let metrics else { return }
+        returnToLaunch?.ingest(fix, pauseState: metrics.pauseState, movingTime: metrics.movingTime)
+        refreshBackToLaunch()
+    }
+
+    /// The readings from the latest estimate while its fix is fresh on the session clock.
+    private func refreshBackToLaunch() {
+        guard let metrics, let estimate = returnToLaunch?.estimate(at: metrics.elapsed) else {
+            backToLaunch = nil
+            return
+        }
+        let readings = BackToLaunchReadings(estimate, elapsed: metrics.elapsed)
+        if readings != backToLaunch { backToLaunch = readings }
+    }
+
     private func checkDistanceAlert() {
         guard isRecording, let distance = metrics?.distance,
             let reached = distanceAlertTracker?.update(distance: distance)
@@ -688,6 +715,7 @@ final class SessionRecorder {
         updateStrokes()
         cues?.tick(metrics: metrics, strokes: strokes)
         updateTargets()
+        refreshBackToLaunch()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -918,6 +946,8 @@ final class SessionRecorder {
         cues = nil
         liveTargets = nil
         targetZones = LiveTargets.Zones()
+        returnToLaunch = nil
+        backToLaunch = nil
         meta = nil
         self.folder = nil
         state = .idle

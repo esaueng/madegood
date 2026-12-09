@@ -158,6 +158,29 @@ final class WatchStartUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// Back to launch is the last session page (kayak: controls, metrics, strokes, map, then
+    /// it): distance, bearing and time home. The demo heads east, so launch is due west.
+    func testBackToLaunchPage() {
+        let app = launchDemoApp()
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(5, app)
+        let distance = app.staticTexts["launch.distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["launch.notForNavigation"].exists)
+        let bearing = app.staticTexts["launch.bearing"]
+        let west = NSPredicate(format: "label == 'Launch · 270°'")
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: west, object: bearing)], timeout: 30),
+            .completed, "bearing: \(bearing.label)")
+        waitForLabelPrefix(app.staticTexts["launch.timeHome"], "Home in")
+        attachScreenshot("back to launch")
+        endWatchSession(app)
+    }
+
     /// The Action button (a stand-in, since UI tests can't press it): during a countdown a
     /// press starts recording now (kayak can't sync), then each press does the sport's
     /// action, here man-overboard, which opens the way-back page.
