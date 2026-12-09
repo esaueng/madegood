@@ -32,6 +32,9 @@ App Store work, which only the owner can do:
 6. App Store submission: a public TestFlight link, the App Store Connect listing and
    the remaining items in docs/app-store.md (Phase 4).
 
+Next for the sports already in the app: the [sport additions](#sport-additions), with the
+first wave in progress.
+
 ## Phase 0: Foundations
 
 | Task | Status | Pull requests |
@@ -152,6 +155,42 @@ WeatherKit wind (#140), redacted Worker diagnostics (#135), web launch fixes (#2
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
   reviewer (left open in #209).
 
+## Sport additions
+
+New functionality for the sports already in the app (kayak, canoe, SUP, sailing,
+windsurf and wing, motorboat), alongside Phases 5 and 6. Each row has an issue labeled
+`sport-additions`. Live cues are haptics today; spoken cues (#247) give them a voice,
+and the later cues build on it. Anything shown as a bearing or route is labeled "not
+for navigation". Each feature documents its rules in docs/metrics.md.
+
+**First wave** (in progress): #247, #248, #250, then #260 on top of #247.
+
+| Sport | Addition | Status | Issue |
+|---|---|---|---|
+| All | Spoken cues for laps, distance alerts and a timed summary (AirPods or speaker) | 🟡 first wave | #247 |
+| All | Back to launch (bearing, distance, ETA) and a turnaround alert | 🟡 first wave | #248 |
+| All | Personal records across sessions, with a new-record alert | ⬜ | #249 |
+| Paddling | Stroke-rate and pace target ranges with out-of-range haptics | 🟡 first wave | #250 |
+| Paddling | Interval workouts (work / rest repeats) on top of the target ranges | ⬜ | #251 |
+| Canoe, SUP | Switch-sides reminder and side balance | ⬜ | #252 |
+| Paddling | Wind and current effect by heading, outbound vs return | ⬜ | #253 |
+| Paddling | Watch wrist and paddling style setting or short calibration | ⬜ | #254 |
+| Sailing | Windward mark, laylines and VMG to the mark | ⬜ | #255 |
+| Sailing | Distance lost per tack and gybe, and recovery time | ⬜ | #256 |
+| Sailing | Start review: distance and speed at the gun, time to cross, OCS | ⬜ | #257 |
+| Sailing | Live lift and header against the mean wind | ⬜ | #258 |
+| Sailing | Target speeds from your own sessions (GPS-only polar) | ⬜ | #259 |
+| Windsurf | Spoken and haptic run callouts | ⬜ first wave, after #247 | #260 |
+| Windsurf | Alpha 500 helper | ⬜ | #261 |
+| Wing | Time on foil | ⬜ | #262 |
+| Motorboat | Fuel range and a low-fuel warning | ⬜ | #263 |
+| Motorboat | Speed limit alert | ⬜ | #264 |
+| Motorboat | Engine hours and service reminders | ⬜ | #265 |
+
+Suggested order after the first wave: records (#249) and the windward mark (#255), then
+the rest by sport. The accuracy checks with real recordings (Phases 0 and 2) still
+matter most for #250, #256 and #260, which rely on stroke, maneuver and run numbers.
+
 ## Phase 5: Voyages
 
 | Task | Status | Pull requests |
@@ -207,4 +246,5 @@ Outside the phase plan, open on `main`:
 ## Later
 
 From PLAN §8: segments and leaderboards, clubs and regattas, tides and currents,
-weather routing, AIS, interval workouts with audio cues, iPad layout, more sports.
+weather routing, AIS, iPad layout, more sports. Interval workouts with audio cues moved
+to the sport additions (#247, #251).

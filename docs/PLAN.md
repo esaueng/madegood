@@ -478,10 +478,19 @@ correct XTE/ETA.
 **Exit:** tested on at least two gateway brands or a Signal K server; true wind within
 ±5° of the boat's own instruments.
 
+### Sport additions
+Improvements to the sports already in the app, outside the phase sequence: spoken cues,
+back to launch and a turnaround alert, personal records, paddling targets and interval
+workouts, side balance, sailing marks and laylines, tack loss, start review, live
+shifts, own target speeds, windsurf run callouts and alpha helper, wing foil time, and
+motorboat fuel range, speed limit and engine-hours reminders. The list, issues and
+status are in [roadmap.md](roadmap.md#sport-additions). These stay within §1: no
+certified records, and anything shown as a bearing is "not for navigation".
+
 ### Later
 Segments and leaderboards, clubs/regattas, tides and currents (NOAA), weather
-routing, AIS targets, interval workouts with audio cues, iPad chartplotter layout,
-more sports (rowing, wing, kite, outrigger, dragon boat).
+routing, AIS targets, iPad chartplotter layout, more sports (rowing, wing, kite,
+outrigger, dragon boat).
 
 ---
 
