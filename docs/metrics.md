@@ -983,9 +983,11 @@ These are cues, not metrics, but they follow fixed rules:
   lap pressed at a distance alert says one sentence; timed cues are skipped while
   paused, and like distance alerts a gap (the app suspended) gives one cue, not a burst.
   Nothing is spoken, and the cue is dropped rather than queued, while a start countdown
-  runs, a man-overboard mark is active (a MOB press also cuts off a cue mid-sentence), or
-  the iPhone's anchor alarm is sounding. Only the device that records speaks: the
-  iPhone stays quiet while mirroring a watch session.
+  runs, a man-overboard mark is active, or one of the iPhone's anchor alarms (drift or
+  GPS loss) is due or sounding. One of them starting mid-cue cuts the cue off at its next
+  word; a MOB press cuts it off at once and lets no cue start until its mark is set, and
+  End stops it. Only the device that records speaks: the iPhone stays quiet while
+  mirroring a watch session.
 
   Audio (`CueSpeaker`): cues duck other audio and play through headphones such as
   AirPods when connected, otherwise the device speaker. The watch skips cues on its

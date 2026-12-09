@@ -792,6 +792,10 @@ final class SessionRecorder {
         state = .stopping
         stoppedAt = stopped.mono - startUnix
         let endedAt = Date(timeIntervalSince1970: stopped.unix)
+        // End stops the recording's voice too: no cue from the fixes still to come, and
+        // one being spoken stops and gives the audio back.
+        cues = nil
+        CueSpeaker.shared.stop()
 
         for loop in loops { loop.cancel() }
         loops = []

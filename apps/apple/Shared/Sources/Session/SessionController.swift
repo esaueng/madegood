@@ -149,14 +149,17 @@ final class SessionController {
     /// when there is one.
     @discardableResult
     func markManOverboard() -> ManOverboard.MarkResult {
-        // Fixes held for the motion analysis (`FixHold`) are newer than the latest position;
-        // a press at the mark limit marks nothing and leaves them.
-        if recorder.isRecording, ManOverboard.shared.marks.count < ManOverboard.markLimit {
-            recorder.releaseHeldFixes()
+        // Man-overboard owns the audio: a spoken cue stops mid-sentence, and none starts
+        // while the held fixes are released (one can pass a distance alert) before the
+        // mark is active, so the mark and its haptic never wait on the audio session.
+        let result = CueSpeaker.shared.holdingCues {
+            // Fixes held for the motion analysis (`FixHold`) are newer than the latest
+            // position; a press at the mark limit marks nothing and leaves them.
+            if recorder.isRecording, ManOverboard.shared.marks.count < ManOverboard.markLimit {
+                recorder.releaseHeldFixes()
+            }
+            return ManOverboard.shared.press()
         }
-        // Man-overboard owns the audio: a spoken cue stops mid-sentence.
-        CueSpeaker.shared.stop()
-        let result = ManOverboard.shared.press()
         // At the mark limit nothing was marked: ManOverboard has said so with a failure buzz.
         guard result != .full else { return result }
         if recorder.isRecording { recorder.recordManOverboard(result) }
