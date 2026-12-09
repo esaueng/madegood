@@ -24,13 +24,16 @@ import Foundation
 ///    travel: travel steps whose course is within `returnCone` of the bearing to launch. A
 ///    headwind or a foul current on the way back shows up here. Used once there is at least
 ///    `minReturnTravel` of it.
-/// 2. **Outbound.** Before that, `outboundFactor` × the time-weighted mean Doppler speed over
-///    all travel so far.
-/// 3. **Conservative.** With no travel counted, `conservativeSpeed` (a slow paddle), so a
-///    boat away from launch always has a time home.
+/// 2. **Outbound.** Before that, once there is `minOutboundTravel` of travel,
+///    `outboundFactor` × the time-weighted mean Doppler speed over all travel so far.
+/// 3. **Conservative.** With less travel counted (none, or a few short bouts),
+///    `conservativeSpeed` (a slow paddle), or the outbound speed when that is slower, so a
+///    boat away from launch always has a time home and a few seconds of travel can only
+///    make it longer.
 ///
 /// A measured speed slower than `conservativeSpeed` is kept as it is: raising it would make
-/// the time home shorter.
+/// the time home shorter. The time home is moving time at that pace: it does not predict
+/// rests.
 public struct ReturnToLaunch: Sendable {
     public struct Config: Sendable, Hashable {
         /// Fixes further apart than this are a GPS gap, s (the engine's limit). A step across
@@ -58,12 +61,16 @@ public struct ReturnToLaunch: Sendable {
         /// its speed. 20 s also bounds what the end of a stop can still credit.
         public var travelWindow = 20.0
         public var minTravelMeanSpeed = 0.25
+        /// Travel needed before the outbound speed is used on its own, s. Below it the speed
+        /// rests on a few seconds, which could be one push-off: the return speed is then the
+        /// slower of it and `conservativeSpeed`.
+        public var minOutboundTravel = 60.0
         /// The share of the mean travel speed assumed for the way back before any return
         /// travel: a conservative guess, as the way back may be into the wind or current.
         public var outboundFactor = 0.8
-        /// The return speed assumed away from launch before any travel is counted, m/s: a slow
-        /// paddle, so the time home errs long. Stop-and-go paddling that no travel test can
-        /// tell from a boat at rest still gets a time home.
+        /// The return speed assumed away from launch before `minOutboundTravel` of travel is
+        /// counted, m/s: a slow paddle, so the time home errs long. Stop-and-go paddling that
+        /// no travel test can tell from a boat at rest still gets a time home.
         public var conservativeSpeed = 0.2
         /// Within this of launch the boat is at launch: no bearing (it would be noise), no time
         /// home of 0 and no return-direction travel, m.
@@ -98,9 +105,10 @@ public struct ReturnToLaunch: Sendable {
     public enum Basis: String, Sendable, Hashable, Codable {
         /// Speed made good toward launch on recent return-direction travel.
         case returnTravel
-        /// `outboundFactor` × the mean travel speed.
+        /// `outboundFactor` × the mean travel speed, from at least `minOutboundTravel` of it.
         case outbound
-        /// No travel counted yet: `conservativeSpeed`. A rough, long estimate.
+        /// Less than `minOutboundTravel` of travel counted: `conservativeSpeed`, or the
+        /// outbound speed when that is slower. A rough, long estimate.
         case conservative
     }
 
@@ -309,23 +317,31 @@ public struct ReturnToLaunch: Sendable {
         }
     }
 
-    /// The measured return speed: return travel, else outbound; nil before any travel.
+    /// The measured return speed: return travel, else outbound once there is
+    /// `minOutboundTravel` of travel; nil before that.
     private func currentReturnSpeed() -> (Double?, Basis?) {
         if returnTime >= config.minReturnTravel, returnTime > 0, returnMade > 0 {
             return (returnMade / returnTime, .returnTravel)
         }
-        if travelTime > 0, travelDistance > 0 {
-            return (config.outboundFactor * travelDistance / travelTime, .outbound)
+        if travelTime >= config.minOutboundTravel, let outbound = outboundSpeed {
+            return (outbound, .outbound)
         }
         return (nil, nil)
     }
 
-    /// Away from launch there is always a return speed: the measured one, or before any
-    /// travel `conservativeSpeed`.
+    /// `outboundFactor` × the mean travel speed so far; nil before any travel.
+    private var outboundSpeed: Double? {
+        guard travelTime > 0, travelDistance > 0 else { return nil }
+        return config.outboundFactor * travelDistance / travelTime
+    }
+
+    /// Away from launch there is always a return speed: the measured one, or before
+    /// `minOutboundTravel` of travel `conservativeSpeed`, or the outbound speed of the travel
+    /// so far when that is slower.
     private func currentReturnSpeedAway() -> (Double, Basis) {
         let (measured, basis) = currentReturnSpeed()
         if let measured, let basis { return (measured, basis) }
-        return (config.conservativeSpeed, .conservative)
+        return (min(config.conservativeSpeed, outboundSpeed ?? .infinity), .conservative)
     }
 
     /// The unsigned angle between two directions, degrees in [0, 180].

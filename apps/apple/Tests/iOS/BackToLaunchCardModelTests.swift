@@ -8,14 +8,23 @@ import XCTest
 /// stale (re-check regressions on #268).
 @MainActor
 final class BackToLaunchCardModelTests: XCTestCase {
-    /// A clock the test moves by hand; the model's ticker moves it by a second per tick.
+    /// The phone's wall and monotonic clocks, moved by hand; the model's ticker moves both by
+    /// a second per tick. `setWall` changes only the wall clock, as the user or the network can.
     final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private var date = Date(timeIntervalSince1970: 1_000_000)
-        let start = Date(timeIntervalSince1970: 1_000_000)
+        private var running: TimeInterval = 0
+        private let base = ContinuousClock.now
         var now: Date { lock.withLock { date } }
-        func advance(_ seconds: TimeInterval) { lock.withLock { date += seconds } }
-        var elapsed: TimeInterval { now.timeIntervalSince(start) }
+        var uptime: ContinuousClock.Instant { lock.withLock { base.advanced(by: .milliseconds(Int(running * 1000))) } }
+        func advance(_ seconds: TimeInterval) {
+            lock.withLock {
+                date += seconds
+                running += seconds
+            }
+        }
+        func setWall(by seconds: TimeInterval) { lock.withLock { date += seconds } }
+        var elapsed: TimeInterval { lock.withLock { running } }
     }
 
     private func readings(distance: Double = 2400, atLaunch: Bool = false, fixAge: Double = 1) -> BackToLaunchReadings {
@@ -29,6 +38,7 @@ final class BackToLaunchCardModelTests: XCTestCase {
     private func model(_ clock: Clock, ticks: Bool = false) -> BackToLaunchCardModel {
         BackToLaunchCardModel(
             now: { clock.now },
+            uptime: { clock.uptime },
             sleep: { _ in
                 if ticks {
                     clock.advance(1)
@@ -170,6 +180,45 @@ final class BackToLaunchCardModelTests: XCTestCase {
         model.tick()
         XCTAssertFalse(model.card.isStale, "aged from the old session's receipt")
         XCTAssertNotNil(model.card.launch)
+    }
+
+    /// Re-check 5 regression (#268): the card stamped receipt when it first saw a snapshot.
+    /// One the phone accepted while the Record view was closed, opened 11 s later with the
+    /// watch 15 s ahead, looked 0 s old: an old bearing and time home shown as current. Its
+    /// age counts from the receiver's stamp: 11 s plus the fix's 1 s, stale.
+    func testASnapshotAgesFromItsArrivalNotFromWhenTheCardFirstSeesIt() {
+        let clock = Clock()
+        let arrived = clock.uptime
+        let sentAt = clock.now + 15
+        clock.advance(11)
+        let model = model(clock)
+        defer { model.stop() }
+        model.update(
+            .init(
+                session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 1, sentAt: sentAt,
+                receivedAt: arrived))
+        XCTAssertTrue(model.card.isStale)
+        XCTAssertNil(model.card.launch)
+    }
+
+    /// Re-check 5 regression (#268): receipt age was on the wall clock, so setting the phone's
+    /// clock back a minute made an 11 s old snapshot look current again (both terms negative).
+    /// On the monotonic clock it stays 11 s old: stale, whatever the wall clock does.
+    func testSettingThePhoneClockBackDoesNotReviveAStaleReading() {
+        let clock = Clock()
+        let model = model(clock)
+        defer { model.stop() }
+        send(model, clock, session: UUID(), sequence: 1)
+        clock.advance(11)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
+        clock.setWall(by: -60)
+        model.tick()
+        XCTAssertTrue(model.card.isStale)
+        XCTAssertNil(model.card.launch)
+        // A new snapshot is current again, by either clock.
+        send(model, clock, session: UUID(), sequence: 2)
+        XCTAssertFalse(model.card.isStale)
     }
 
     /// This phone's own recording is never aged here: the recorder blanks a stale reading.

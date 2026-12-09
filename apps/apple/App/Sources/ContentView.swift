@@ -930,7 +930,8 @@ private struct LiveView: View {
         if let watchWorkout {
             return .init(
                 session: watchWorkout.sessionID, readings: watchWorkout.readings.backToLaunch,
-                mirrorSequence: watchWorkout.sequence, sentAt: watchWorkout.sentAt)
+                mirrorSequence: watchWorkout.sequence, sentAt: watchWorkout.sentAt,
+                receivedAt: watchWorkout.receivedAt)
         }
         return .init(
             session: activeSessionID, readings: recorder?.backToLaunch, mirrorSequence: nil)

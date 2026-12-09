@@ -58,6 +58,21 @@ struct LiveReadings: Codable, Equatable, Sendable {
     }
 }
 
+extension LiveReadings {
+    /// What the watch mirrors when it sends a snapshot: the latest metrics, and back to launch
+    /// with the fix's age at `sessionTime`, the session clock read when `sentAt` is stamped.
+    /// Not the readings from the last screen update: the mirror sends on its own schedule, so
+    /// a fix 9.8 s old at that update can be 10.7 s old when sent.
+    static func mirrored(
+        _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?, targets: LiveTargets.Zones?,
+        returnToLaunch: ReturnToLaunch?, sessionTime: Double
+    ) -> LiveReadings {
+        LiveReadings(
+            metrics, strokes: strokes, targets: targets,
+            backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime))
+    }
+}
+
 /// An ephemeral HealthKit message. Full snapshots make coalescing and reconnect safe.
 struct WorkoutMirrorSnapshot: Codable, Equatable, Sendable {
     static let currentVersion = 1
@@ -80,6 +95,16 @@ struct WorkoutMirrorSnapshot: Codable, Equatable, Sendable {
     /// IDs of marks the watch cleared. Only these clear the phone's copy: a mark merely
     /// missing from `manOverboardMarks` is never treated as cleared.
     var manOverboardCleared: [UUID]? = nil
+
+    /// When this phone accepted the snapshot from the watch, on its monotonic clock (which
+    /// keeps counting while the phone sleeps and ignores wall-clock changes). Set by the
+    /// receiver, local only: never encoded, so the wire format is unchanged.
+    var receivedAt: ContinuousClock.Instant? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case version, sessionID, sequence, sport, sentAt, readings, manOverboard, manOverboardMarks,
+            manOverboardCleared
+    }
 
     /// The watch's marks, from whichever field the sender wrote; nil from a watch app
     /// that sends neither.

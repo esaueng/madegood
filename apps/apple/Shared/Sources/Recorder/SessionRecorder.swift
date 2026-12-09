@@ -423,10 +423,12 @@ final class SessionRecorder {
                 let encoder = JSONEncoder()
                 var sequence: UInt64 = 0
                 while !Task.isCancelled {
+                    // Stamped before the readings are aged, so both err old, never young.
+                    let sentAt = Date()
                     guard let readings = self?.mirrorReadings(for: sessionID) else { return }
                     sequence += 1
                     let snapshot = WorkoutMirrorSnapshot(
-                        sessionID: sessionID, sequence: sequence, sport: sport, sentAt: Date(), readings: readings,
+                        sessionID: sessionID, sequence: sequence, sport: sport, sentAt: sentAt, readings: readings,
                         manOverboard: ManOverboard.shared.mark, manOverboardMarks: ManOverboard.shared.marks,
                         manOverboardCleared: ManOverboard.shared.clearedMarkIDs)
                     if let data = try? encoder.encode(snapshot) {
@@ -439,9 +441,13 @@ final class SessionRecorder {
             })
         }
 
+        /// The readings to send now. Back to launch is aged to the session clock now, not to
+        /// the last tick.
         private func mirrorReadings(for sessionID: UUID) -> LiveReadings? {
-            guard liveSession == sessionID, isRecording, let metrics else { return nil }
-            return LiveReadings(metrics, strokes: strokes, targets: targetZones, backToLaunch: backToLaunch)
+            guard liveSession == sessionID, isRecording, let metrics, let clock = monotonicClock else { return nil }
+            return LiveReadings.mirrored(
+                metrics, strokes: strokes, targets: targetZones, returnToLaunch: returnToLaunch,
+                sessionTime: clock.readNow().mono - startUnix)
         }
     #endif
 
@@ -685,11 +691,7 @@ final class SessionRecorder {
 
     /// The readings from the latest estimate while its fix is fresh on the session clock.
     private func refreshBackToLaunch() {
-        guard let metrics, let estimate = returnToLaunch?.estimate(at: metrics.elapsed) else {
-            backToLaunch = nil
-            return
-        }
-        let readings = BackToLaunchReadings(estimate, elapsed: metrics.elapsed)
+        let readings = metrics.flatMap { BackToLaunchReadings(returnToLaunch, at: $0.elapsed) }
         if readings != backToLaunch { backToLaunch = readings }
     }
 

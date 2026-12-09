@@ -1102,18 +1102,24 @@ points from true north. A reading is shown for 10 s after its fix, then blanked 
 next one.
 
 **Freshness on a mirroring iPhone fails stale.** There the 10 s also includes the
-snapshot's age, which is the older of:
-- the time since the phone received the snapshot;
-- the phone's clock now less the watch's send time, with the two clocks taken as they are.
+snapshot's age. The fix's age is measured by the watch when it sends the snapshot, on the
+session's own clock, not when its screen last updated. The snapshot's age is the older of:
+- the time since the phone accepted the snapshot from the watch, on the phone's monotonic
+  clock (which keeps counting while the phone sleeps and ignores changes to its wall
+  clock). The receipt is stamped when the packet arrives, not when the card first shows
+  it, so a card opened later still ages a snapshot from its arrival;
+- the phone's wall clock now less the watch's send time, with the two clocks taken as they
+  are. A negative difference (a watch clock ahead, or the phone's clock set back) counts as
+  0: it never makes a snapshot younger than its time since receipt.
 
 There is no estimate of the offset between the clocks. A late packet, or a watch clock
 behind the phone's, makes the card stale sooner, never later: a session's first packet 30 s
 late is stale at once. A watch clock behind by more than 10 s keeps the card stale. A watch
 clock ahead of the phone's hides lateness up to the difference, but the time since receipt
-still ages every snapshot. The time since receipt starts again with each new snapshot (a
-new sequence number, or a new session even if its numbering restarts). The card re-checks
-every second without waiting for a new snapshot, so when snapshots stop it says "Position
-not current" instead of keeping an old bearing and time home.
+still ages every snapshot. Each new snapshot (a new sequence number, or a new session even
+if its numbering restarts) has its own receipt time. The card re-checks every second
+without waiting for a new snapshot, so when snapshots stop it says "Position not current"
+instead of keeping an old bearing and time home.
 
 **Time home** is distance ÷ return speed. Speeds are trusted Doppler readings only (see
 "GPS cleaning"), never position differences. Each accepted fix stands for the step from
@@ -1151,16 +1157,20 @@ The return speed is, in order:
    than 50 m from it. A headwind or a foul current on the way back slows it, and so lengthens
    the time home. Used once there is at least 60 s of it; it keeps the latest return travel
    even after the boat heads out again.
-2. **Outbound:** before that, 0.8 × the mean Doppler speed over all travel counted so far,
-   from the first step. The factor is a conservative guess: the way back may be into the
-   wind or current.
-3. **Conservative:** with no travel counted, away from launch, 0.2 m/s (a slow paddle). So
-   a boat away from launch always has a time home. The screens mark it as rough ("Home in
-   ~4 min", "Rough guess at a slow pace").
+2. **Outbound:** before that, once at least 60 s of travel is counted, 0.8 × the mean
+   Doppler speed over all travel counted so far. The factor is a conservative guess: the
+   way back may be into the wind or current.
+3. **Conservative:** with less travel counted, away from launch, 0.2 m/s (a slow paddle),
+   or the outbound speed of the travel so far when that is slower. So a boat away from
+   launch always has a time home, and a few seconds of travel can only make it longer. A
+   12 s push-off at 0.30 m/s followed by stop-and-go paddling that the travel test rejects
+   gets 0.2 m/s, not 0.24 m/s from the push-off alone. The screens mark it as rough ("Home
+   in ~4 min", "Rough guess at a slow pace").
 
 A measured speed below 0.2 m/s is kept as it is. Raising it to 0.2 would shorten the time
 home. A boat that has stopped keeps its time home from earlier travel, or the conservative
-one.
+one. The time home is moving time at the return speed: it does not predict rests or stops
+on the way back.
 
 Limits: the straight line ignores the way around land; the outbound factor, the
 conservative speed and the windows are not yet calibrated against measured trips. A boat

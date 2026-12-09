@@ -181,13 +181,20 @@ extension ReturnToLaunch {
 
     @Test func outboundSpeedWithTheConservativeFactor() throws {
         var tracker = ReturnToLaunch()
-        // From the first travel on, not only after a minute of it (re-check 3, #268): 59 s at
-        // 3 m/s is 177 m out, where the conservative 0.2 m/s would say 15 minutes home.
+        // Re-check 5 (#268): under a minute of travel the outbound speed rests on too little to
+        // trust, so 59 s at 3 m/s still gets the rough 0.2 m/s; from 60 s on, 0.8 × 3 m/s.
         let end = Self.run(&tracker, legs: [Leg(course: 0, speed: 3, duration: 59)])
+        #expect(tracker.outboundTravelTime == 59)
+        #expect(tracker.latest?.basis == .conservative)
+        #expect(abs((tracker.latest?.returnSpeed ?? 0) - 0.2) < 1e-9)
+        let minute = Self.run(
+            &tracker, legs: [Leg(course: 0, speed: 3, duration: 1)], from: (end.lat, end.lon), at: end.t,
+            feedStart: false)
+        #expect(tracker.outboundTravelTime == 60)
         #expect(tracker.latest?.basis == .outbound)
         #expect(abs((tracker.latest?.returnSpeed ?? 0) - 2.4) < 1e-9)
         Self.run(
-            &tracker, legs: [Leg(course: 0, speed: 3, duration: 541)], from: (end.lat, end.lon), at: end.t,
+            &tracker, legs: [Leg(course: 0, speed: 3, duration: 540)], from: (minute.lat, minute.lon), at: minute.t,
             feedStart: false)
         let estimate = try #require(tracker.latest)
         #expect(estimate.basis == .outbound)
@@ -489,17 +496,38 @@ extension ReturnToLaunch {
         #expect(abs((latest.timeHome ?? 0) - latest.distance / 0.2) < 1e-6)
     }
 
-    /// Stop-and-go starting with a bout: its 12 s count as travel (no still spell in the
-    /// window yet), nothing after does, and the outbound guess 0.8 × 0.30 = 0.24 m/s is used.
-    /// Before re-check 3, 12 s was short of the minute the outbound guess needed: no time home.
-    @Test func stopAndGoFromABoutUsesTheTravelCounted() throws {
+    /// Re-check 5 regression (#268): stop-and-go starting with a bout. Its 12 s count as
+    /// travel (no still spell in the window yet) and nothing after does, so the outbound guess
+    /// 0.8 × 0.30 = 0.24 m/s rested on those 12 s alone: 54 m in about 4 minutes, shown as a
+    /// measured guess. Under a minute of travel it is the rough one instead: the slower of
+    /// 0.2 m/s and 0.24 m/s, 270 s, marked conservative, at every fix away from launch.
+    @Test func stopAndGoFromABoutIsRough() throws {
         var tracker = ReturnToLaunch()
-        Self.stopAndGo(&tracker, bouts: 15, stillFirst: false)
+        let away = Self.stopAndGo(&tracker, bouts: 15, stillFirst: false)
         #expect(tracker.outboundTravelTime == 12)
+        #expect(!away.isEmpty)
+        #expect(away.allSatisfy { $0.basis == .conservative && abs(($0.returnSpeed ?? 0) - 0.2) < 1e-9 })
         let latest = try #require(tracker.latest)
-        #expect(latest.basis == .outbound)
-        #expect(abs((latest.returnSpeed ?? 0) - 0.24) < 1e-9)
-        #expect(abs((latest.timeHome ?? 0) - latest.distance / 0.24) < 1e-6)
+        #expect(abs(latest.distance - 54) < 0.5)
+        #expect(abs((latest.timeHome ?? 0) - latest.distance / 0.2) < 1e-6)
+    }
+
+    /// Under a minute of travel at a measured speed slower than the conservative one, the
+    /// slower one counts: short travel can only make the time home longer. With an outbound
+    /// factor of 0.5, 30 s at 0.3 m/s gives 0.15 m/s, marked rough (a 5 m launch radius, so
+    /// 9 m out is away from launch).
+    @Test func shortTravelSlowerThanTheConservativeSpeedIsKept() throws {
+        var config = ReturnToLaunch.Config()
+        config.outboundFactor = 0.5
+        config.atLaunchRadius = 5
+        var tracker = ReturnToLaunch(config: config)
+        Self.run(&tracker, legs: [Leg(course: 0, speed: 0.3, duration: 30)])
+        #expect(tracker.outboundTravelTime == 30)
+        let latest = try #require(tracker.latest)
+        #expect(!latest.isAtLaunch)
+        #expect(latest.basis == .conservative)
+        #expect(abs((latest.returnSpeed ?? 0) - 0.15) < 1e-9)
+        #expect(abs((latest.timeHome ?? 0) - latest.distance / 0.15) < 1e-6)
     }
 
     /// A measured return speed slower than the conservative 0.2 m/s is kept: raising it would
@@ -575,7 +603,12 @@ extension ReturnToLaunch {
         let estimates = Self.throughTheEngine(&tracker, sport: .kayak, speed: 2, interval: 6, duration: 1200)
         let away = estimates.filter { !$0.isAtLaunch }
         #expect(away.count > 180)
-        #expect(away.allSatisfy { $0.isObserved && $0.basis == .outbound })
+        #expect(away.allSatisfy { $0.isObserved })
+        // Outbound once a minute of travel is counted (every step from launch on is travel);
+        // the rough speed before that.
+        #expect(away.contains { $0.t < 60 })
+        #expect(away.filter { $0.t >= 60 }.allSatisfy { $0.basis == .outbound })
+        #expect(away.filter { $0.t < 60 }.allSatisfy { $0.basis == .conservative })
         #expect(tracker.outboundTravelTime > 1100)
         let latest = try #require(tracker.latest)
         #expect(abs((latest.returnSpeed ?? 0) - 1.6) < 1e-9)
@@ -611,8 +644,9 @@ extension ReturnToLaunch {
         let afterResume = try #require(resumed)
         #expect(afterResume.isObserved)
         #expect(tracker.outboundTravelTime == 56)
-        #expect(afterResume.basis == .outbound)
-        #expect(abs((afterResume.returnSpeed ?? 0) - 1.6) < 1e-9)
+        // 56 s of travel is under a minute: the rough speed, slower than 0.8 × 2 m/s.
+        #expect(afterResume.basis == .conservative)
+        #expect(abs((afterResume.returnSpeed ?? 0) - 0.2) < 1e-9)
     }
 
     /// An auto-resume dated back raises moving time by more than the step; an auto-pause dated

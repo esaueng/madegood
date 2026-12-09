@@ -34,6 +34,13 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
         fixAge = max(0, elapsed - estimate.t)
     }
 
+    /// The latest estimate's readings at session time `t`, s (the engine's clock), with the
+    /// fix's age at `t`; nil before a fix or once it is older than `freshFor`.
+    init?(_ tracker: ReturnToLaunch?, at t: Double) {
+        guard let estimate = tracker?.estimate(at: t) else { return nil }
+        self.init(estimate, elapsed: t)
+    }
+
     /// Whether the fix is still within `ReturnToLaunch.Config.freshFor` once the readings
     /// themselves are `age` s old (a mirrored snapshot's age; 0 for this device's own).
     func isFresh(readingsAge age: TimeInterval) -> Bool {

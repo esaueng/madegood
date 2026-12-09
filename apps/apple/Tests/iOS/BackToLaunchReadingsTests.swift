@@ -60,6 +60,38 @@ final class BackToLaunchReadingsTests: XCTestCase {
         XCTAssertFalse(readings.isFresh(readingsAge: 10.5))
     }
 
+    /// Re-check 5 regression (#268): the watch mirrored the readings from its last screen
+    /// update, whose fix age was cached there. The mirror sends on its own schedule, so a fix
+    /// 9.8 s old at the update went out as 9.8 s when it was 10.7 s old. The age is now taken
+    /// at sending, on the session clock: at 110.7 s the fix from 100 s is too old to send.
+    func testTheMirrorAgesTheFixWhenItSends() throws {
+        var tracker = ReturnToLaunch()
+        tracker.ingest(
+            GPSFix(t: 0, latitude: 10, longitude: -30, horizontalAccuracy: 5, speed: 0, speedAccuracy: 0.3),
+            pauseState: .moving, movingTime: 0)
+        let out = Geo.destination(lat: 10, lon: -30, bearing: 90, distance: 500)
+        tracker.ingest(
+            GPSFix(
+                t: 100, latitude: out.lat, longitude: out.lon, horizontalAccuracy: 5, speed: 2, speedAccuracy: 0.3,
+                course: 90, courseAccuracy: 5),
+            pauseState: .moving, movingTime: 100)
+        // The screen last updated at 109.8 s.
+        var engine = SessionEngine(sport: .kayak)
+        engine.advance(to: 109.8)
+        let metrics = engine.snapshot
+        func sent(at sessionTime: Double) -> BackToLaunchReadings? {
+            LiveReadings.mirrored(
+                metrics, strokes: nil, targets: nil, returnToLaunch: tracker, sessionTime: sessionTime
+            ).backToLaunch
+        }
+        let atUpdate = try XCTUnwrap(sent(at: 109.8))
+        XCTAssertEqual(try XCTUnwrap(atUpdate.fixAge), 9.8, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(sent(at: 105)?.fixAge), 5, accuracy: 1e-9)
+        XCTAssertNil(sent(at: 110.7))
+        let none = LiveReadings.mirrored(nil, strokes: nil, targets: nil, returnToLaunch: nil, sessionTime: 1)
+        XCTAssertNil(none.backToLaunch)
+    }
+
     /// The mirror carries the readings; a snapshot from an older watch app (no field) still
     /// decodes, and a basis this build does not know is just not shown.
     func testMirrorRoundTripAndOlderPayloads() throws {
