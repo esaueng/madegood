@@ -82,8 +82,7 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertFalse(spokeInside)
         XCTAssertEqual(synthesizer.spoken, ["1 kilometre"])
         XCTAssertFalse(speaker.isBlocked)
-        await settle()
-        XCTAssertFalse(session.isActive)
+        await waitUntil { !self.session.isActive }
     }
 
     /// A man-overboard press during a cue: speech stops before the mark, and the audio
@@ -102,14 +101,21 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertEqual(deactivationsDuringPress, 0)
         XCTAssertEqual(session.deactivations, 0)
 
-        await settle()
+        await waitUntil { self.session.deactivations == 1 }
         XCTAssertEqual(session.deactivations, 1)
         XCTAssertFalse(speaker.holdsSession)
     }
 
-    /// Lets main-actor tasks queued by the speaker run.
-    private func settle() async {
-        for _ in 0..<5 { await Task.yield() }
+    /// Waits for the main-actor task the speaker queued to run.
+    private func waitUntil(
+        timeout: Duration = .seconds(2), _ condition: () -> Bool, file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(condition(), "timed out", file: file, line: line)
     }
 
     func testACancelledCueEndingAfterTheNextOneKeepsTheAudio() {
