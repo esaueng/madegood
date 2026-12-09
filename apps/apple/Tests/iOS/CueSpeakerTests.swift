@@ -69,7 +69,7 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertFalse(speaker.speak("3 kilometres"))
     }
 
-    func testNoCueStartsWhileCuesAreHeld() {
+    func testNoCueStartsWhileCuesAreHeld() async {
         let speaker = makeSpeaker()
         XCTAssertTrue(speaker.speak("1 kilometre"))
 
@@ -81,8 +81,35 @@ final class CueSpeakerTests: XCTestCase {
 
         XCTAssertFalse(spokeInside)
         XCTAssertEqual(synthesizer.spoken, ["1 kilometre"])
-        XCTAssertFalse(session.isActive)
         XCTAssertFalse(speaker.isBlocked)
+        await settle()
+        XCTAssertFalse(session.isActive)
+    }
+
+    /// A man-overboard press during a cue: speech stops before the mark, and the audio
+    /// session's teardown, which can be slow, waits until after it (#267 re-check).
+    func testAHeldPressDoesNotWaitOnTheAudioSession() async {
+        let speaker = makeSpeaker()
+        XCTAssertTrue(speaker.speak("Lap 3, 2 kilometres"))
+        synthesizer.onEvent?(.word)
+
+        var deactivationsDuringPress: Int?
+        speaker.holdingCues {
+            XCTAssertFalse(synthesizer.isSpeaking, "the cue is silent before the mark")
+            deactivationsDuringPress = session.deactivations
+        }
+        // The mark's haptic plays here, still before the session is given back.
+        XCTAssertEqual(deactivationsDuringPress, 0)
+        XCTAssertEqual(session.deactivations, 0)
+
+        await settle()
+        XCTAssertEqual(session.deactivations, 1)
+        XCTAssertFalse(speaker.holdsSession)
+    }
+
+    /// Lets main-actor tasks queued by the speaker run.
+    private func settle() async {
+        for _ in 0..<5 { await Task.yield() }
     }
 
     func testACancelledCueEndingAfterTheNextOneKeepsTheAudio() {

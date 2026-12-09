@@ -72,13 +72,20 @@ final class CueSpeaker {
         releaseSession()
     }
 
-    /// Runs `body` with every cue stopped and none allowed to start, for work that must not
+    /// Runs `body` with every cue silenced and none allowed to start, for work that must not
     /// wait on audio: a man-overboard press releases held fixes, which can pass a distance
-    /// alert, before its mark is active.
+    /// alert, before its mark is active. Speech stops at once; the audio session, whose
+    /// teardown can be slow, is given back only after `body` and whatever follows it on
+    /// the main actor (the mark's haptic).
     func holdingCues<T>(_ body: () throws -> T) rethrows -> T {
-        stop()
+        synthesizer.stopNow()
         holds += 1
-        defer { holds -= 1 }
+        defer {
+            holds -= 1
+            if holdsSession {
+                Task { @MainActor [weak self] in self?.releaseSessionIfIdle() }
+            }
+        }
         return try body()
     }
 
@@ -91,8 +98,12 @@ final class CueSpeaker {
             // A cancelled utterance can end after the next one was queued; the session
             // stays while anything is queued. A queued utterance stopped before it started
             // reports no end at all, so `stop()` releases the session itself.
-            if !synthesizer.isSpeaking { releaseSession() }
+            releaseSessionIfIdle()
         }
+    }
+
+    private func releaseSessionIfIdle() {
+        if !synthesizer.isSpeaking { releaseSession() }
     }
 
     private func releaseSession() {
