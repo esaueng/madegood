@@ -21,12 +21,15 @@ struct LiveReadings: Codable, Equatable, Sendable {
     /// Paddle strokes (kayak, canoe, SUP); absent from older watches' snapshots.
     var strokeRate: Double?
     var strokeCount: Int?
+    /// Paddling target zones; nil from older watch apps and when no target is set.
+    var strokeRateTarget: TargetZone?
+    var speedTarget: TargetZone?
     /// Windsurfing only. Optional, so snapshots from an older watch app still decode.
     var speedCategories: SpeedCategoryReadings?
     /// Sailing only: wind estimate, VMG and maneuvers. Optional for older watch apps.
     var sailing: SailingReadings?
 
-    init(_ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil) {
+    init(_ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
         distance = metrics?.distance ?? 0
@@ -41,6 +44,8 @@ struct LiveReadings: Codable, Equatable, Sendable {
         lap = metrics.flatMap { $0.laps.isEmpty ? nil : $0.currentLap.index }
         strokeRate = strokes?.strokeRate
         strokeCount = strokes?.strokeCount
+        strokeRateTarget = targets?.strokeRate
+        speedTarget = targets?.speed
         speedCategories = metrics?.speedCategories.map(SpeedCategoryReadings.init)
         sailing = metrics?.sailing.map(SailingReadings.init)
     }

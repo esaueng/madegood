@@ -74,6 +74,10 @@ struct SportSettingsForm: View {
                 }
             }
 
+            if sport.isPaddling {
+                PaddlingTargetsSection(sport: sport)
+            }
+
             Section {
                 Picker("Countdown", selection: store.binding(sport, \.countdownMinutes)) {
                     ForEach(SportSettings.countdownChoices, id: \.self) { minutes in
@@ -128,6 +132,106 @@ struct SportSettingsForm: View {
         }
         .tint(.accentColor)
         .navigationTitle(sport.displayName)
+    }
+}
+
+/// Paddling target ranges (docs/metrics.md, "Paddling targets"): a stroke rate band in
+/// strokes a minute and a speed band entered in the sport's speed unit, stored in m/s. Both
+/// are off until switched on.
+private struct PaddlingTargetsSection: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        let settings = store[sport]
+        let unit = settings.resolvedSpeedUnit(for: sport)
+        Section {
+            Toggle(
+                "Stroke rate target",
+                isOn: Binding(
+                    get: { store[sport].targetStrokeRate != nil },
+                    set: { on in
+                        store.update(sport) { $0.targetStrokeRate = on ? SportSettings.defaultTargetStrokeRate : nil }
+                    })
+            )
+            .accessibilityIdentifier("sportSettings.targetStrokeRate")
+            if let range = settings.targetStrokeRate {
+                let text = { (value: Double) in "\(ShortNumber.text(value)) spm" }
+                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
+                    boundPicker(
+                        bound, range: range, grid: SportSettings.targetStrokeRateChoices, toStored: { $0 },
+                        fromStored: { $0 }, label: text, identifier: "sportSettings.targetStrokeRate"
+                    ) { moved in
+                        guard SportSettings.acceptsTargetStrokeRate(moved) else { return }
+                        store.update(sport) { $0.targetStrokeRate = moved }
+                    }
+                }
+            }
+
+            Toggle(
+                "Speed target",
+                isOn: Binding(
+                    get: { store[sport].targetSpeed != nil },
+                    set: { on in
+                        store.update(sport) { $0.targetSpeed = on ? SportSettings.defaultTargetSpeed(in: unit) : nil }
+                    })
+            )
+            .accessibilityIdentifier("sportSettings.targetSpeed")
+            if let range = settings.targetSpeed {
+                // Choices compare and store in m/s: viewing in another unit never changes a
+                // bound, and no choice can make the bounds meet.
+                let text = { (value: Double) in "\(ShortNumber.text(value)) \(unit.symbol)" }
+                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
+                    boundPicker(
+                        bound, range: range, grid: SportSettings.targetSpeedChoices(in: unit),
+                        toStored: unit.toSI, fromStored: unit.fromSI, label: text,
+                        identifier: "sportSettings.targetSpeed"
+                    ) { moved in
+                        guard SportSettings.acceptsTargetSpeed(moved) else { return }
+                        store.update(sport) { $0.targetSpeed = moved }
+                    }
+                }
+            }
+        } header: {
+            Text("Targets")
+        } footer: {
+            #if os(watchOS)
+                Text(
+                    "Taps your wrist when stroke rate or speed stays outside the range for 5 s, and softly when it comes back. Quiet while paused."
+                )
+            #else
+                Text(
+                    "Shows low or high on the live metric, and taps when stroke rate or speed stays outside the range for 5 s, softly when it comes back. Quiet while paused."
+                )
+            #endif
+        }
+    }
+
+    /// One bound of a range, picked from `TargetRange.pickerOptions`. Its selection is the
+    /// stored value itself; a pick that would not leave a valid range (`moving`) is ignored,
+    /// so a picker change is never saved as a deletion.
+    private func boundPicker(
+        _ bound: TargetRange.Bound, range: TargetRange, grid: [Double], toStored: (Double) -> Double,
+        fromStored: (Double) -> Double, label: (Double) -> String, identifier: String,
+        save: @escaping @MainActor @Sendable (TargetRange) -> Void
+    ) -> some View {
+        let current = bound == .lower ? range.lower : range.upper
+        let options = range.pickerOptions(
+            for: bound, grid: grid, toStored: toStored, fromStored: fromStored, label: label)
+        return Picker(
+            bound == .lower ? "Low" : "High",
+            selection: Binding(
+                get: { current },
+                set: { value in
+                    guard value != current, let moved = range.moving(bound, to: value) else { return }
+                    save(moved)
+                })
+        ) {
+            ForEach(options, id: \.stored) { option in
+                Text(option.label).tag(option.stored)
+            }
+        }
+        .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
     }
 }
 

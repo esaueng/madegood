@@ -51,6 +51,8 @@ final class SessionRecorder {
     #if os(watchOS)
         private(set) var windsurf: WindsurfAnalysis?
     #endif
+    /// Paddling target zones (docs/metrics.md, "Paddling targets"), updated with the strokes.
+    private(set) var targetZones = LiveTargets.Zones()
     /// Whether the last session's workout was saved to Apple Health.
     private(set) var savedToHealth = false
     /// Accepted positions for the live map, oldest first.
@@ -123,6 +125,7 @@ final class SessionRecorder {
     private var distanceAlertTracker: DistanceAlert?
     /// Spoken cues for this recording; nil when the sport has them off.
     private var cues: SessionCues?
+    private var liveTargets: LiveTargets?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -285,6 +288,9 @@ final class SessionRecorder {
         let settings = UserSettings.settings(for: sport)
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
         cues = SessionCues(sport: sport, settings: settings)
+        let targets = LiveTargets(settings: settings, sport: sport)
+        liveTargets = targets.isEmpty ? nil : targets
+        targetZones = LiveTargets.Zones()
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -428,7 +434,7 @@ final class SessionRecorder {
 
         private func mirrorReadings(for sessionID: UUID) -> LiveReadings? {
             guard liveSession == sessionID, isRecording, let metrics else { return nil }
-            return LiveReadings(metrics, strokes: strokes)
+            return LiveReadings(metrics, strokes: strokes, targets: targetZones)
         }
     #endif
 
@@ -516,7 +522,11 @@ final class SessionRecorder {
         guard isRecording, let now = monotonicClock?.readNow() else { return }
         writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: type))
         ingest(.event(SessionEvent(t: now.mono - startUnix, type: type)))
-        if type == .pause || type == .resume { liveStrokes?.userEvent(type) }
+        if type == .pause || type == .resume {
+            liveStrokes?.userEvent(type)
+            // At the press, not when the engine reads it: it may wait behind a held fix.
+            liveTargets?.userEvent(type)
+        }
     }
 
     // MARK: Live analysis
@@ -649,6 +659,7 @@ final class SessionRecorder {
         case .sessionAndRoute: workout?.updatePause(snapshot.pauseState, at: sample.t)
         }
         checkDistanceAlert()
+        liveTargets?.observe(snapshot.pauseState)
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -675,9 +686,25 @@ final class SessionRecorder {
             })
         updateStrokes()
         cues?.tick(metrics: metrics, strokes: strokes)
+        updateTargets()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
+    }
+
+    /// Judges the live stroke rate and Doppler speed against the sport's targets, once a
+    /// second, and plays a cue when a confirmed zone changes. Never while paused, and any
+    /// pause since the last tick restarts the settle time: a Pause or Resume press
+    /// (`userEvent`, even while held behind a fix), each sample's state (`ingestNow`), or a
+    /// new auto-pause. The countdown comes before recording starts, so it is never judged.
+    private func updateTargets() {
+        guard var targets = liveTargets, let metrics else { return }
+        let cue = targets.tick(
+            metrics: metrics, strokeRate: strokes?.strokeRate,
+            pauseIntervals: engine?.autoPausedIntervals.count ?? 0, isRecording: isRecording)
+        liveTargets = targets
+        targetZones = targets.zones
+        if let cue { Haptics.play(cue) }
     }
 
     /// Live strokes in moving time: not in the engine's auto-pauses or vehicle legs, as
@@ -888,6 +915,8 @@ final class SessionRecorder {
         distanceAlertTracker = nil
         distanceAlert = nil
         cues = nil
+        liveTargets = nil
+        targetZones = LiveTargets.Zones()
         meta = nil
         self.folder = nil
         state = .idle
