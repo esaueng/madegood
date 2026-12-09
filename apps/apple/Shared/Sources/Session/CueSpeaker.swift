@@ -235,10 +235,19 @@ struct SessionCues {
     private var timer: SpokenCueTimer?
     /// Windsurfing run callouts, when on.
     private var runs: RunCallouts?
+    /// Where cues are spoken and haptics played: the shared speaker and `Haptics`, or fakes
+    /// in tests.
+    private let speaker: CueSpeaker?
+    private let playHaptic: @MainActor (Haptics.Event) -> Void
 
-    init?(sport: Sport, settings: SportSettings) {
+    init?(
+        sport: Sport, settings: SportSettings, speaker: CueSpeaker? = nil,
+        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }
+    ) {
         guard settings.spokenCues.isEnabled else { return nil }
         self.sport = sport
+        self.speaker = speaker
+        playHaptic = haptic
         speedUnit = settings.resolvedSpeedUnit(for: sport)
         distanceUnit = settings.resolvedDistanceUnit(for: sport)
         gate = SpokenCueGate(settings: settings.spokenCues)
@@ -248,16 +257,18 @@ struct SessionCues {
         }
     }
 
-    /// Each new engine snapshot: a run that ended gets its haptic (the distinct one for a
-    /// new best) and its sentence. The haptic plays like a lap's, whatever the speech does;
-    /// the sentence goes through the gate like any cue.
+    /// Each new engine snapshot: runs that ended get one haptic (the distinct one when any
+    /// of them set a best) and one sentence, which names them all, so two runs ending on
+    /// one fix (a stop confirming a turn) never lose the latest to the gate's gap. The
+    /// haptic plays like a lap's, whatever the speech does; the sentence goes through the
+    /// gate like any cue.
     mutating func update(metrics: LiveMetrics) {
         guard var runs else { return }
         let callouts = runs.update(metrics)
         self.runs = runs
         guard !callouts.isEmpty else { return }
-        Haptics.play(callouts.contains(where: \.isNewBest) ? .runBest : .runEnd)
-        for callout in callouts { say(.run(callout), metrics: metrics, strokes: nil) }
+        playHaptic(callouts.contains(where: \.isNewBest) ? .runBest : .runEnd)
+        say(.runs(callouts), metrics: metrics, strokes: nil)
     }
 
     /// The user closed lap `index`.
@@ -278,7 +289,7 @@ struct SessionCues {
 
     private mutating func say(_ trigger: SpokenCueTrigger, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
         guard let metrics else { return }
-        let speaker = CueSpeaker.shared
+        let speaker = speaker ?? CueSpeaker.shared
         var blockers = speaker.blockers
         // A man-overboard press holding cues counts as man-overboard owning the audio.
         if speaker.isBlocked { blockers.manOverboard = true }

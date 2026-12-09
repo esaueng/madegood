@@ -82,8 +82,9 @@ public enum SpokenCueTrigger: Sendable, Hashable {
     case distanceAlert(distance: Double)
     /// The timer reached this much session time, s.
     case interval(elapsed: Double)
-    /// A windsurfing run ended (`RunCallouts`).
-    case run(RunCallout)
+    /// Windsurfing runs ended (`RunCallouts`), oldest first: normally one; a stop that
+    /// confirms a turn ends two on one fix, and they are said together.
+    case runs([RunCallout])
 }
 
 /// The live values a cue may say, SI.
@@ -116,8 +117,8 @@ public enum SpokenCue {
     /// The sentence for `trigger`: a lead ("Lap 2", "20 minutes") for laps and timed cues,
     /// then the sport's headline values in the display units, comma separated. Distance
     /// alerts lead with the milestone instead of the live distance. Values not yet known
-    /// (no speed, no stroke rate, no wind) are left out. A run callout has its own sentence
-    /// (`run(_:speedUnit:)`).
+    /// (no speed, no stroke rate, no wind) are left out. Run callouts have their own sentence
+    /// (`runs(_:speedUnit:)`).
     public static func text(
         for trigger: SpokenCueTrigger, sport: Sport, values: SpokenCueValues, speedUnit: SpeedUnit,
         distanceUnit: DistanceUnit
@@ -128,7 +129,7 @@ public enum SpokenCue {
         case .lap(let index): parts.append("Lap \(max(1, index))")
         case .interval(let elapsed): parts.append(duration(elapsed))
         case .distanceAlert(let milestone): distance = milestone
-        case .run(let callout): return run(callout, speedUnit: speedUnit)
+        case .runs(let callouts): return runs(callouts, speedUnit: speedUnit)
         }
         let distanceText = Self.distance(distance, unit: distanceUnit)
         parts.append(sport == .motorboating ? "trip \(distanceText)" : distanceText)
@@ -157,6 +158,24 @@ public enum SpokenCue {
         var text = callout.isNewBest ? "New best. " : ""
         text += "Run \(max(1, callout.number)), \(speed(callout.top, unit: speedUnit))."
         if let best = callout.sessionBest10s, best.isFinite, best > 0 {
+            text += " Ten second best \(number(speedUnit.display(best)))."
+        }
+        return text
+    }
+
+    /// Runs that ended together, in one sentence so the latest is never dropped: one run is
+    /// `run(_:speedUnit:)`; more are "Runs 6 and 7, best 25.1 knots. Ten second best 23.4.",
+    /// with the fastest top, the 10 s best as of the latest run's end, and "New best." first
+    /// when any of them beat a best.
+    public static func runs(_ callouts: [RunCallout], speedUnit: SpeedUnit) -> String {
+        guard let latest = callouts.last else { return "" }
+        guard callouts.count > 1 else { return run(latest, speedUnit: speedUnit) }
+        let numbers = callouts.map { "\(max(1, $0.number))" }
+        let list = numbers.dropLast().joined(separator: ", ") + " and " + numbers[numbers.count - 1]
+        let top = callouts.map(\.top).max() ?? latest.top
+        var text = callouts.contains(where: \.isNewBest) ? "New best. " : ""
+        text += "Runs \(list), best \(speed(top, unit: speedUnit))."
+        if let best = latest.sessionBest10s, best.isFinite, best > 0 {
             text += " Ten second best \(number(speedUnit.display(best)))."
         }
         return text
@@ -283,7 +302,7 @@ public struct SpokenCueGate: Sendable, Hashable {
         case .lap: settings.onLap
         case .distanceAlert: settings.onDistanceAlert
         case .interval: settings.intervalSeconds != nil
-        case .run: settings.runCallouts
+        case .runs: settings.runCallouts
         }
     }
 

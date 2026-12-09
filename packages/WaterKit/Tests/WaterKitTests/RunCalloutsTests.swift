@@ -10,8 +10,12 @@ private struct Session {
     private var x = 0.0
     private var y = 0.0
 
-    /// `seconds` more fixes; `speed` and `course` take the offset within this stretch.
-    mutating func add(_ seconds: Int, speed: (Double) -> Double, course: (Double) -> Double) {
+    /// `seconds` more fixes; `speed` and `course` take the offset within this stretch. The
+    /// fixes report the course only where `reportsCourse` says so (a receiver can leave it out).
+    mutating func add(
+        _ seconds: Int, speed: (Double) -> Double, course: (Double) -> Double,
+        reportsCourse: (Double) -> Bool = { _ in true }
+    ) {
         for i in 0..<seconds {
             let t = Double(fixes.count)
             let v = speed(Double(i))
@@ -25,12 +29,12 @@ private struct Session {
             fixes.append(
                 GPSFix(
                     t: t, latitude: y / metresPerDegree, longitude: x / metresPerDegree, horizontalAccuracy: 5,
-                    speed: v, course: c))
+                    speed: v, course: reportsCourse(Double(i)) ? c : nil))
         }
     }
 
-    mutating func add(_ speeds: [Double], course: Double) {
-        add(speeds.count, speed: { speeds[Int($0)] }, course: { _ in course })
+    mutating func add(_ speeds: [Double], course: Double, reportsCourse: Bool = true) {
+        add(speeds.count, speed: { speeds[Int($0)] }, course: { _ in course }, reportsCourse: { _ in reportsCourse })
     }
 }
 
@@ -137,6 +141,31 @@ private func replay(_ fixes: [GPSFix]) -> SessionReplay {
         #expect(said[2].sessionBest10s == said[1].sessionBest10s)
     }
 
+    /// Review regression (#270): a turn confirmed late credited the next run's 10 s record
+    /// to the run before it, and the next run lost its "New best".
+    @Test func aLateTurnConfirmationKeepsEachRunsOwnBests() throws {
+        var s = Session()
+        s.add(20, speed: { min(7, 2 + 2 * $0) }, course: { _ in 90 })  // 1: east, 7 m/s, to 21 s
+        s.add(4, speed: { _ in 6 }, course: { 135 + 45 * $0 })  // gybe: 135°…270°
+        s.add(12, speed: { _ in 6 }, course: { _ in 270 })  // 2: west, 6 m/s, to 36 s
+        s.add([6], course: 90)  // 36 s: the course turns east
+        // No course is reported for 13 s, so the turn waits; meanwhile 10 s at 12 m/s.
+        s.add(13, speed: { min(12, 8 + 2 * $0) }, course: { _ in 90 }, reportsCourse: { _ in false })
+        s.add(11, speed: { _ in 12 }, course: { _ in 90 })  // 50 s: confirmed; 3 carries on
+        s.add([8, 4, 0.5], course: 90)  // 3 ends at the stop
+        let said = live(s.fixes)
+        let callouts = said.callouts.map(\.callout)
+        try #require(callouts.count == 3)
+        #expect(callouts.map(\.run.end) == [21, 36, 63])
+        #expect(said.callouts.map(\.at) == [22, 50, 63])
+        // Run 2 is slower than run 1 in both, and says the 10 s best as of its own end.
+        #expect(!callouts[1].isNewBest)
+        #expect(abs((callouts[1].sessionBest10s ?? 0) - 7) < 1e-9)
+        // The 12 m/s 10 s is run 3's.
+        #expect(callouts[2].isNewBest2s && callouts[2].isNewBest10s)
+        #expect(abs((callouts[2].sessionBest10s ?? 0) - 12) < 1e-9)
+    }
+
     @Test func bestsFromOutsideTheSessionCount() {
         // The records seam (#249): A beats a 2 s record below it, the first run included;
         // B's 10 s does not beat a 10 s record of 11 m/s, but its top beats 9 m/s.
@@ -171,13 +200,38 @@ private func replay(_ fixes: [GPSFix]) -> SessionReplay {
         callout.isNewBest10s = true
         #expect(
             SpokenCue.text(
-                for: .run(callout), sport: .windsurfing, values: SpokenCueValues(distance: 5000),
+                for: .runs([callout]), sport: .windsurfing, values: SpokenCueValues(distance: 5000),
                 speedUnit: .knots, distanceUnit: .nauticalMiles)
                 == "New best. Run 7, 24.8 knots. Ten second best 23.1.")
         callout.sessionBest10s = nil
         #expect(
             SpokenCue.run(callout, speedUnit: .kilometresPerHour)
                 == "New best. Run 7, 45.9 kilometres an hour.")
+    }
+
+    /// Review regression (#270): two runs ending on one fix (a stop confirming a turn) are
+    /// one sentence naming both, so the gate's gap cannot drop the newer one.
+    @Test func runsEndingTogetherAreOneSentence() {
+        let knots = SpeedUnit.knots
+        func callout(_ number: Int, top: Double, best10s: Double, newBest: Bool) -> RunCallout {
+            let run = SpeedRun(start: 0, end: 1, top: SpeedBest(speed: knots.toSI(top), range: 0...1))
+            return RunCallout(
+                number: number, run: run, sessionBest10s: knots.toSI(best10s), isNewBest2s: newBest,
+                isNewBest10s: false)
+        }
+        let six = callout(6, top: 25.1, best10s: 23.1, newBest: true)
+        let seven = callout(7, top: 22.4, best10s: 23.4, newBest: false)
+        #expect(
+            SpokenCue.runs([six, seven], speedUnit: .knots)
+                == "New best. Runs 6 and 7, best 25.1 knots. Ten second best 23.4.")
+        #expect(
+            SpokenCue.runs([callout(5, top: 20, best10s: 19, newBest: false), seven, seven], speedUnit: .knots)
+                .hasPrefix("Runs 5, 7 and 7, best 22.4 knots."))
+        #expect(SpokenCue.runs([seven], speedUnit: .knots) == SpokenCue.run(seven, speedUnit: .knots))
+        #expect(SpokenCue.runs([], speedUnit: .knots) == "")
+        var gate = SpokenCueGate(settings: SpokenCueSettings(runCallouts: true))
+        let spoke = gate.shouldSpeak(.runs([six, seven]), at: 100)
+        #expect(spoke)
     }
 
     // MARK: Setting
@@ -191,7 +245,7 @@ private func replay(_ fixes: [GPSFix]) -> SessionReplay {
         let gate = SpokenCueGate(settings: SpokenCueSettings(runCallouts: true))
         let run = SpeedRun(start: 0, end: 1, top: SpeedBest(speed: 9, range: 0...1))
         let callout = RunCallout(number: 1, run: run, sessionBest10s: nil, isNewBest2s: false, isNewBest10s: false)
-        #expect(gate.isEnabled(.run(callout)))
+        #expect(gate.isEnabled(.runs([callout])))
         #expect(!gate.isEnabled(.lap(index: 1)))
     }
 
