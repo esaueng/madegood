@@ -111,6 +111,8 @@ final class AnchorWatch: NSObject {
     var gpsLossSounding: Bool { gpsWatchdog.hasSoundingAlarm }
     var canStopDrift: Bool { driftSounding || (DemoFeed.isEnabled && isAlarming) }
     var hasSoundingAlarm: Bool { driftSounding || gpsLossSounding }
+    /// Any anchor alarm, drift or GPS loss, is due or sounding: spoken cues stay quiet.
+    var ownsAudio: Bool { isAlarming || hasSoundingAlarm }
     private var wantsDriftAlarm: Bool { saved?.alertPending == true || saved?.snooze != nil }
 
     init(

@@ -380,6 +380,27 @@ needed: nothing uses those APIs.
 | `NSHealthShareUsageDescription` | Both | See [HealthKit](#healthkit). |
 | `NSHealthUpdateUsageDescription` | Both | See [HealthKit](#healthkit). |
 
+## Background audio
+
+The iPhone app also declares `UIBackgroundModes: audio`, only for spoken cues
+(docs/metrics.md, "Start countdown and distance alerts"): an opt-in, per-sport setting
+(off by default) that speaks distance, speed and the sport's headline values on laps,
+distance alerts or a timer during a recording the user started, usually with the phone
+locked in a pocket or dry bag. MadeGood plays no other audio, records none (no
+microphone, so no new purpose string) and holds the audio session only while a cue
+speaks: each cue activates it, speaks with `AVSpeechSynthesizer` and deactivates it so
+other audio returns to full volume. The watch speaks inside its workout session
+(`workout-processing`) and needs no extra mode. Speech is synthesized on the device and
+nothing is sent anywhere, so the privacy label does not change.
+
+Draft justification for App Review
+
+> Spoken cues are an optional workout feature, like a running app's voice feedback.
+> When a user turns them on for a sport, MadeGood speaks their distance and speed on
+> each lap, at each distance alert or every few minutes while a recording they started
+> runs with the screen locked. Background audio is used only to speak those cues during
+> a recording.
+
 ## Account and deletion
 
 - An account is optional. Everything works offline without one; Sign in with Apple is

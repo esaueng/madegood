@@ -1,0 +1,279 @@
+import AVFoundation
+import Foundation
+import WaterKit
+
+#if os(watchOS)
+    import WatchKit
+#endif
+
+/// Speaks short cues (docs/metrics.md, "Spoken cues") through headphones such as AirPods
+/// when they are connected, otherwise the device's speaker. Anything with a sentence to
+/// say calls `speak(_:)`; what to say and when is decided in WaterKit (`SpokenCue`,
+/// `SpokenCueGate`). Nothing is spoken while a countdown, man-overboard or the anchor
+/// alarm owns the audio, and a cue never waits for them: it is dropped. One that starts
+/// owning the audio mid-cue cuts the cue off at the next word.
+@MainActor
+final class CueSpeaker {
+    static let shared = CueSpeaker(
+        synthesizer: SystemCueSynthesizer(), session: SystemCueAudioSession(),
+        blockers: { speaker in
+            SpokenCueBlockers(
+                countdown: SessionController.shared.countdown != nil,
+                manOverboard: ManOverboard.shared.isActive,
+                anchorAlarm: speaker.isAnchorAlarmSounding(),
+                speakerUnavailable: SystemCueAudioSession.speakerUnavailable)
+        })
+
+    /// App-specific owners of the audio, checked before each cue and at each word: the
+    /// iPhone's anchor alarm (set at launch, since `AnchorWatch` is iPhone-only).
+    var isAnchorAlarmSounding: () -> Bool = { false }
+
+    private let synthesizer: any CueSynthesizer
+    private let session: any CueAudioSession
+    private let readBlockers: (CueSpeaker) -> SpokenCueBlockers
+    /// The audio session is active for a cue; it is released once nothing is queued.
+    private(set) var holdsSession = false
+    /// `holdingCues` calls in progress.
+    private var holds = 0
+
+    init(
+        synthesizer: any CueSynthesizer, session: any CueAudioSession,
+        blockers: @escaping (CueSpeaker) -> SpokenCueBlockers
+    ) {
+        self.synthesizer = synthesizer
+        self.session = session
+        readBlockers = blockers
+        synthesizer.onEvent = { [weak self] event in self?.handle(event) }
+    }
+
+    /// What else owns the audio right now.
+    var blockers: SpokenCueBlockers { readBlockers(self) }
+
+    /// Whether a cue may speak now.
+    var isBlocked: Bool { holds > 0 || blockers.isBlocked }
+
+    /// Speaks `text`, cutting off any cue still being spoken. Returns whether it spoke.
+    @discardableResult
+    func speak(_ text: String) -> Bool {
+        guard !text.isEmpty, !isBlocked else { return false }
+        if !holdsSession {
+            guard session.activate() else { return false }
+            holdsSession = true
+        }
+        if synthesizer.isSpeaking { synthesizer.stopNow() }
+        synthesizer.speak(text)
+        return true
+    }
+
+    /// Stops a cue mid-sentence, or one still queued, for something more important (a
+    /// man-overboard press, the end of the recording), and gives the audio back.
+    func stop() {
+        synthesizer.stopNow()
+        releaseSession()
+    }
+
+    /// Runs `body` with every cue silenced and none allowed to start, for work that must not
+    /// wait on audio: a man-overboard press releases held fixes, which can pass a distance
+    /// alert, before its mark is active. Speech stops at once; the audio session, whose
+    /// teardown can be slow, is given back only after `body` and whatever follows it on
+    /// the main actor (the mark's haptic).
+    func holdingCues<T>(_ body: () throws -> T) rethrows -> T {
+        synthesizer.stopNow()
+        holds += 1
+        defer {
+            holds -= 1
+            if holdsSession {
+                Task { @MainActor [weak self] in self?.releaseSessionIfIdle() }
+            }
+        }
+        return try body()
+    }
+
+    private func handle(_ event: CueSynthesizerEvent) {
+        switch event {
+        case .word:
+            // An alarm or a man-overboard mark that began mid-cue owns the audio now.
+            if isBlocked { stop() }
+        case .ended:
+            // A cancelled utterance can end after the next one was queued; the session
+            // stays while anything is queued. A queued utterance stopped before it started
+            // reports no end at all, so `stop()` releases the session itself.
+            releaseSessionIfIdle()
+        }
+    }
+
+    private func releaseSessionIfIdle() {
+        if !synthesizer.isSpeaking { releaseSession() }
+    }
+
+    private func releaseSession() {
+        guard holdsSession else { return }
+        holdsSession = false
+        // Others (music, a podcast) come back to full volume.
+        session.deactivate()
+    }
+}
+
+/// What a speech synthesizer reports to `CueSpeaker`.
+enum CueSynthesizerEvent: Equatable {
+    /// About to speak a word.
+    case word
+    /// An utterance finished or was cancelled while speaking.
+    case ended
+}
+
+/// The speech engine behind `CueSpeaker`, a seam for tests.
+@MainActor
+protocol CueSynthesizer: AnyObject {
+    /// Speaking, or with an utterance queued.
+    var isSpeaking: Bool { get }
+    var onEvent: ((CueSynthesizerEvent) -> Void)? { get set }
+    func speak(_ text: String)
+    /// Stops the utterance being spoken and drops any queued.
+    func stopNow()
+}
+
+/// The audio session behind `CueSpeaker`, a seam for tests.
+@MainActor
+protocol CueAudioSession: AnyObject {
+    func activate() -> Bool
+    func deactivate()
+}
+
+/// `AVSpeechSynthesizer` with the cue voice.
+@MainActor
+final class SystemCueSynthesizer: NSObject, CueSynthesizer, AVSpeechSynthesizerDelegate {
+    private let synthesizer = AVSpeechSynthesizer()
+    var onEvent: ((CueSynthesizerEvent) -> Void)?
+
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    var isSpeaking: Bool { synthesizer.isSpeaking }
+
+    func speak(_ text: String) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = Self.voice
+        synthesizer.speak(utterance)
+    }
+
+    func stopNow() {
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+
+    /// The cues are English with British spellings ("kilometres"); an English system voice
+    /// reads them, otherwise a British English one.
+    private static var voice: AVSpeechSynthesisVoice? {
+        let current = AVSpeechSynthesisVoice.currentLanguageCode()
+        return AVSpeechSynthesisVoice(language: current.hasPrefix("en") ? current : "en-GB")
+    }
+
+    nonisolated func speechSynthesizer(
+        _ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange,
+        utterance: AVSpeechUtterance
+    ) {
+        Task { @MainActor in self.onEvent?(.word) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.onEvent?(.ended) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.onEvent?(.ended) }
+    }
+}
+
+/// The shared `AVAudioSession`, set up for cues.
+@MainActor
+final class SystemCueAudioSession: CueAudioSession {
+    /// The watch speaker stays quiet under water lock (it is how the watch clears water);
+    /// headphones, AirPods included, still get cues.
+    static var speakerUnavailable: Bool {
+        #if os(watchOS)
+            guard WKInterfaceDevice.current().isWaterLockEnabled else { return false }
+            let headphones: Set<AVAudioSession.Port> = [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .headphones]
+            return !AVAudioSession.sharedInstance().currentRoute.outputs.contains { headphones.contains($0.portType) }
+        #else
+            false
+        #endif
+    }
+
+    /// Playback that ducks other audio (and pauses spoken audio such as a podcast), routed
+    /// by the system to headphones when connected, otherwise the speaker. Playback, not
+    /// ambient: ambient audio is silenced while the iPhone is locked, which is when cues
+    /// matter. So the iPhone's Silent mode, which apps cannot read, does not mute cues;
+    /// the per-sport setting does.
+    func activate() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(
+                .playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+            try session.setActive(true)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func deactivate() {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Spoken cues for one recording: turns laps, distance alerts and the timer into
+/// sentences for `CueSpeaker` (docs/metrics.md, "Spoken cues"). Nil-able: a sport with
+/// every trigger off makes none.
+@MainActor
+struct SessionCues {
+    let sport: Sport
+    let speedUnit: SpeedUnit
+    let distanceUnit: DistanceUnit
+    private var gate: SpokenCueGate
+    private var timer: SpokenCueTimer?
+
+    init?(sport: Sport, settings: SportSettings) {
+        guard settings.spokenCues.isEnabled else { return nil }
+        self.sport = sport
+        speedUnit = settings.resolvedSpeedUnit(for: sport)
+        distanceUnit = settings.resolvedDistanceUnit(for: sport)
+        gate = SpokenCueGate(settings: settings.spokenCues)
+        timer = SpokenCueTimer(interval: settings.spokenCues.intervalSeconds)
+    }
+
+    /// The user closed lap `index`.
+    mutating func lap(index: Int, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+        say(.lap(index: index), metrics: metrics, strokes: strokes)
+    }
+
+    /// The distance alert reached `milestone`, m.
+    mutating func distanceAlert(_ milestone: Double, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+        say(.distanceAlert(distance: milestone), metrics: metrics, strokes: strokes)
+    }
+
+    /// Each second of the recording: the timed cue.
+    mutating func tick(metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+        guard let elapsed = metrics?.elapsed, let reached = timer?.update(elapsed: elapsed) else { return }
+        say(.interval(elapsed: reached), metrics: metrics, strokes: strokes)
+    }
+
+    private mutating func say(_ trigger: SpokenCueTrigger, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+        guard let metrics else { return }
+        let speaker = CueSpeaker.shared
+        var blockers = speaker.blockers
+        // A man-overboard press holding cues counts as man-overboard owning the audio.
+        if speaker.isBlocked { blockers.manOverboard = true }
+        guard
+            gate.shouldSpeak(
+                trigger, at: metrics.elapsed, paused: metrics.pauseState != .moving, blockers: blockers)
+        else { return }
+        let values = SpokenCueValues(
+            distance: metrics.distance, speed: metrics.speed, strokeRate: strokes?.strokeRate,
+            vmg: metrics.sailing?.vmg, best10s: metrics.maxSpeed10s)
+        speaker.speak(
+            SpokenCue.text(
+                for: trigger, sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit))
+    }
+}

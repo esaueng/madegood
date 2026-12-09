@@ -965,6 +965,35 @@ These are cues, not metrics, but they follow fixed rules:
   fires each time the session distance passes a whole multiple of the interval. A
   recalculation that lowers the distance never repeats an alert, and a jump past
   several multiples alerts once.
+- **Spoken cues** (per sport, all off by default; `SpokenCueSettings`): any of *on each
+  lap*, *at each distance alert* and *every 1, 2, 5, 10, 15 or 30 minutes* of session
+  time (`elapsed`, pauses included). They add speech to the haptic, which stays as it
+  is. Each cue says the sport's headline values in the sport's display units, rounded
+  as on screen without trailing zeros (`SpokenCue.text`):
+  - every sport: distance, then current speed; motorboating calls the distance "trip";
+  - kayak, canoe and SUP add the stroke rate ("62 strokes a minute");
+  - sailing adds VMG once there is a wind estimate;
+  - windsurfing adds the 10 s best.
+
+  A lap cue leads with the lap it closes ("Lap 2, …"), a timed cue with the session time
+  in whole minutes ("1 hour 5 minutes, …"), and a distance alert cue says the milestone
+  reached instead of the live distance: "2 kilometres, 7.4 kilometres an hour, 62
+  strokes a minute". Values not known yet (no speed, stroke rate or wind) are left out.
+  A cue within 10 s of the last one spoken is dropped (`SpokenCueGate.minimumGap`), so a
+  lap pressed at a distance alert says one sentence; timed cues are skipped while
+  paused, and like distance alerts a gap (the app suspended) gives one cue, not a burst.
+  Nothing is spoken, and the cue is dropped rather than queued, while a start countdown
+  runs, a man-overboard mark is active, or one of the iPhone's anchor alarms (drift or
+  GPS loss) is due or sounding. One of them starting mid-cue cuts the cue off at its next
+  word; a MOB press cuts it off at once and lets no cue start until its mark is set, and
+  End stops it. Only the device that records speaks: the iPhone stays quiet while
+  mirroring a watch session.
+
+  Audio (`CueSpeaker`): cues duck other audio and play through headphones such as
+  AirPods when connected, otherwise the device speaker. The watch skips cues on its
+  speaker while water lock is on (headphones still get them). The iPhone cannot read
+  its Silent mode, and audio that follows it is also silenced while the phone is
+  locked, so cues play in Silent mode too; the per-sport setting turns them off.
 
 ## Heart rate
 

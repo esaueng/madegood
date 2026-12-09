@@ -82,7 +82,8 @@ let project = Project(
                 // Location keeps recording with the screen off. `workout-processing` is a
                 // watchOS mode: App Store Connect rejects it in an iPhone app's
                 // UIBackgroundModes, so the phone's own workout session relies on location.
-                "UIBackgroundModes": ["location"],
+                // `audio` lets spoken cues (opt-in, per sport) play with the screen locked.
+                "UIBackgroundModes": ["location", "audio"],
                 // Lock Screen and Dynamic Island while recording (Widgets/).
                 "NSSupportsLiveActivities": true,
                 // Recordings in Documents are visible in the Files app.

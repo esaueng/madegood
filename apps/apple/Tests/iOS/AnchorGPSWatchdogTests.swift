@@ -622,6 +622,41 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(gps.attempts.count, 2)
     }
 
+    /// Spoken cues stay quiet for the GPS-loss alarm as for drift (#247 review).
+    func testASoundingGPSLossAlarmOwnsTheAudio() async throws {
+        let suite = "AnchorGPSWatchdogTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let drift = FakeAlarms()
+        let gps = FakeAlarms()
+        let watchdog = gps.makeWatchdog(defaults: defaults)
+        let watch = AnchorWatch(
+            system: drift.driver, clock: { .init(uptime: gps.uptime, wallTime: gps.wallTime) },
+            defaults: defaults, gpsWatchdog: watchdog)
+        let armed = expectation(description: "GPS backup scheduled")
+        gps.onSchedule = { _ in armed.fulfill() }
+        watchdog.start()
+        await waitFor(armed)
+        gps.onSchedule = nil
+        XCTAssertFalse(watch.ownsAudio)
+
+        let id = try XCTUnwrap(gps.pending.keys.first)
+        gps.advance(by: 121)
+        gps.fire(id)
+        let read = expectation(description: "watchdog saw the sounding alarm")
+        gps.onSnapshot = {
+            gps.onSnapshot = nil
+            read.fulfill()
+        }
+        watchdog.reconcile()
+        await waitFor(read)
+
+        XCTAssertTrue(watch.gpsLossSounding)
+        XCTAssertFalse(watch.isAlarming)
+        XCTAssertTrue(watch.ownsAudio)
+        watchdog.stop()
+    }
+
     func testAlarmRingingBeforeScheduleReturnsSurvivesGoodFixAndDisarm() async throws {
         let system = FakeAlarms()
         let watchdog = system.makeWatchdog()
