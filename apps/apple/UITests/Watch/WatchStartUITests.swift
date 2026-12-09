@@ -158,6 +158,38 @@ final class WatchStartUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// Back to launch is the last session page (kayak: controls, metrics, strokes, map, then
+    /// it). A 1 min turnaround budget fires about a minute in: a banner, and the page says
+    /// to turn back. The demo heads east, so launch is due west.
+    func testBackToLaunchPageAndTurnaroundAlert() {
+        let app = launchDemoApp(extraArguments: ["-settings.turnaround.kayak", "1"])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(5, app)
+        let distance = app.staticTexts["launch.distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["launch.notForNavigation"].exists)
+        let bearing = app.staticTexts["launch.bearing"]
+        let west = NSPredicate(format: "label == 'Launch · 270°'")
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: west, object: bearing)], timeout: 30),
+            .completed, "bearing: \(bearing.label)")
+        let turnaround = app.staticTexts["launch.turnaround"]
+        XCTAssertTrue(turnaround.waitForExistence(timeout: 10))
+        XCTAssertTrue(turnaround.label.hasPrefix("Turn back"), "turnaround: \(turnaround.label)")
+        attachScreenshot("back to launch")
+
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
+        waitForLabel(turnaround, "Turn back now")
+        sleep(1)  // let it finish sliding in
+        attachScreenshot("turnaround alert")
+        endWatchSession(app)
+    }
+
     /// The Action button (a stand-in, since UI tests can't press it): during a countdown a
     /// press starts recording now (kayak can't sync), then each press does the sport's
     /// action, here man-overboard, which opens the way-back page.

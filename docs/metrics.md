@@ -27,6 +27,7 @@ analysis from the raw recording.
 | Sailing wind axis, VMG, tacks and gybes | yes | yes | yes |
 | Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the website shows the distance) |
 | Motorboat log total | iPhone only (it needs the iPhone's library) | yes | no |
+| Back to launch, turnaround alert | yes (watch: Back to launch page; iPhone: card) | no | no |
 
 The website shows what the summary stores, plus the track (map, speed and heart-rate
 charts). Units are converted for display only. In the apps they are set per sport and
@@ -986,8 +987,11 @@ These are cues, not metrics, but they follow fixed rules:
   runs, a man-overboard mark is active, or one of the iPhone's anchor alarms (drift or
   GPS loss) is due or sounding. One of them starting mid-cue cuts the cue off at its next
   word; a MOB press cuts it off at once and lets no cue start until its mark is set, and
-  End stops it. Only the device that records speaks: the iPhone stays quiet while
-  mirroring a watch session.
+  End stops it. A new cue cuts off one still speaking, except that a safety cue (the
+  turnaround alert's "Turn back", see "Back to launch and turnaround") is never cut off
+  by a routine one: the routine cue is dropped, and a dropped cue does not count as spoken
+  for the 10 s gap. Only the device that records speaks: the
+  iPhone stays quiet while mirroring a watch session.
 
   Audio (`CueSpeaker`): cues duck other audio and play through headphones such as
   AirPods when connected, otherwise the device speaker. The watch skips cues on its
@@ -1032,6 +1036,117 @@ not session data: nothing is recorded. While recording, each target's live value
 - **Display:** the stroke rate and speed show "Low", "On target" or "High" with an arrow
   on the watch and the iPhone (and on the iPhone's mirror of a watch session), and
   VoiceOver reads it with the value.
+
+## Back to launch and turnaround
+
+A safety aid for every sport, most of all kayak and SUP. **Not for navigation:** the
+distance and bearing are a straight line from where the session started, which can cross
+land, shallows or traffic. `ReturnToLaunch` and `TurnaroundAlert` in WaterKit are the
+reference.
+
+**Design principle: the turnaround alert fails early, never late.** Any doubt about the
+time home makes the alert earlier, never later and never absent. No Doppler threshold can
+tell stop-and-go slow paddling from a stationary receiver's noise or bias, so the rules
+below do not try to: where they cannot tell, they assume the slower case.
+
+**Launch point.** The first fix the session engine accepts (see "GPS cleaning": a known
+horizontal accuracy of 25 m or better, a valid position, at or after the start). It never
+moves for the rest of the session. It is shown live only, not stored in the recording.
+
+**Distance and bearing** from each accepted fix: great-circle distance and initial
+bearing (degrees true), as for man overboard, and correct across the antimeridian. Within
+50 m of launch the boat is **at launch**: no bearing (it would be GPS noise), a time home
+of 0, and no alert. The arrow turns with the course over ground when the fix's Doppler
+speed is at least 0.5 m/s and its course accuracy is 30° or better (or not reported);
+otherwise it points from true north. A reading is shown for 10 s after its fix, then
+blanked until the next one.
+
+On an iPhone mirroring the watch, that 10 s also includes the snapshot's age. The watch's
+clock is not trusted as it is. Over each session the phone takes the least (receipt time −
+the watch's send time) of any snapshot as the clock offset: a packet's delay is never
+negative, so the fastest packet bounds it. A snapshot's age is then how much later than that
+fastest packet it arrived, plus the time since it arrived. A watch clock ahead of or behind
+the phone's changes nothing, and a late packet starts out old. The estimate starts afresh
+with each session. A snapshot is never younger than its time since arrival, but if every
+packet so far was late by the same amount, that delay goes unseen. The card re-checks
+every second without waiting for a new snapshot, so when snapshots stop it says "Position
+not current" instead of keeping an old bearing and time home. While a reading is blanked,
+neither screen shows a turnaround instruction ("Turn back in …" or "Turn back now").
+
+**Time home** is distance ÷ return speed. Speeds are trusted Doppler readings only (see
+"GPS cleaning"), never position differences. Each accepted fix stands for the step from
+the one before it. The step counts as **travel** when all of these hold:
+- it is at most 5 s long (no GPS gap);
+- the engine is moving after it (not paused by hand, auto-pause or a vehicle leg);
+- its own Doppler reading is trusted and at least 0.2 m/s;
+- the time-weighted mean of the trusted Doppler readings over the trailing 20 s is at least
+  0.25 m/s. The mean includes this step, counts only the part of each step inside the 20 s,
+  and is cleared at a GPS gap.
+
+It counts only for as much of the step as the engine added to moving time, so a step across
+a manual pause and resume, or one the engine left in an auto-pause, counts for nothing.
+
+The trailing mean keeps the jitter of a boat at rest from wearing down an established speed.
+At rest the Doppler reads 0.1–0.3 m/s fix to fix, which averages to about 0.15 m/s over
+20 one-second readings (for example, alternating 0.10 and 0.21, or spread evenly over
+0–0.3). That is well under 0.25, while steady paddling at 0.3 m/s stays at 0.3. 20 s is
+long enough to average the jitter out, and short enough that the end of a stop credits at
+most a few seconds of slow readings. The per-fix 0.2 m/s floor keeps a reading at rest from
+ever counting as zero-speed travel. A receiver with a steady bias at rest above 0.25 m/s
+does count as travel. That is the safe direction: it lowers the mean speed, lengthens the
+time home and makes the alert earlier (25:09 instead of 26:40 in one case). Travel that
+the test misses, such as stop-and-go paddling, falls to the conservative estimate below.
+
+The return speed is, in order:
+
+1. **Return travel:** the speed made good toward launch, `speed × cos(course − bearing to
+   launch)`, averaged by time over the most recent 10 minutes of return-direction travel:
+   fixes with a usable course (as for the arrow) within 45° of the bearing to launch, more
+   than 50 m from it. A headwind or a foul current on the way back slows it, and so lengthens
+   the time home. Used once there is at least 60 s of it; it keeps the latest return travel
+   even after the boat heads out again.
+2. **Outbound:** before that, 0.8 × the mean Doppler speed over all travel counted so far,
+   from the first step. The factor is a conservative guess: the way back may be into the
+   wind or current. A minimum amount of travel would leave a fast boat with no measured speed
+   for its first minute, and the conservative speed below would then alert it at once.
+3. **Conservative:** with no travel counted, away from launch, 0.2 m/s (a slow paddle). So
+   a boat away from launch always has a time home. The screens mark it as rough ("Home in
+   ~4 min", "Rough guess at a slow pace"). A slow start raises no nuisance alert: within
+   50 m of launch nothing fires, and 51 m at 0.2 m/s is about 4 minutes home, which matters
+   only near the end of the budget.
+
+A measured speed below 0.2 m/s is kept as it is. Raising it to 0.2 would make the alert
+later.
+
+**Turnaround alert** (per sport: off, or a budget of 30 min, 1 h, 1 h 30 min, 2 h or 3 h
+from the session start; off by default). Checked at each accepted fix, it fires **once**
+when elapsed time + time home ≥ budget, with a haptic, a "Turn back" banner and the Back to
+launch page.
+
+The recording device also says "Turn back" through `CueSpeaker` (see "Spoken cues"):
+- It is a safety alert, not a scheduled cue, so it is spoken whatever the sport's spoken-cue
+  triggers are set to, even with all of them off.
+- No routine cue (lap, distance alert or timer) cuts it off. One that comes while it is
+  speaking or queued is dropped, and does not count as spoken: it does not start the 10 s
+  gap that holds back the next cue. It cuts off a routine cue already speaking.
+- Like any cue, it is dropped, not queued, while a start countdown, a man-overboard mark or
+  an anchor alarm owns the audio.
+
+An iPhone mirroring the watch announces the alert once per session, also when it first sees
+the alert already fired (after a reconnect). It remembers which sessions it has announced
+for the last 20 sessions, across relaunches.
+
+The alert never fires while paused (by hand, auto-pause or a vehicle leg), at launch, or on
+the first fix after a GPS gap (more than 5 s without an accepted fix): it waits for a fix
+that follows another within 5 s. A boat that has stopped but is not paused (auto-pause off)
+keeps its time home from earlier travel, or the conservative one, so the alert still comes.
+With auto-pause on, a stop pauses the alert until the boat moves again. Both screens show
+the time left before turning back (budget − elapsed − time home), and "Turn back now" once
+it is used up. Within 50 m of launch, or while the reading is blanked, they show neither.
+
+Limits: the straight line ignores the way around land; the outbound factor, the
+conservative speed and the windows are not yet calibrated against measured trips; the
+budget does not know daylight, tide or weather changes.
 
 ## Heart rate
 

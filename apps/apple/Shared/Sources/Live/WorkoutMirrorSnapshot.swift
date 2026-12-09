@@ -28,8 +28,16 @@ struct LiveReadings: Codable, Equatable, Sendable {
     var speedCategories: SpeedCategoryReadings?
     /// Sailing only: wind estimate, VMG and maneuvers. Optional for older watch apps.
     var sailing: SailingReadings?
+    /// Bearing, distance and time back to launch while the fix is fresh. Optional for older
+    /// watch apps.
+    var backToLaunch: BackToLaunchReadings?
+    /// True once the turnaround alert has fired this session; nil from older watch apps.
+    var turnedBack: Bool?
 
-    init(_ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil) {
+    init(
+        _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil,
+        backToLaunch: BackToLaunchReadings? = nil, turnedBack: Bool? = nil
+    ) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
         distance = metrics?.distance ?? 0
@@ -48,6 +56,8 @@ struct LiveReadings: Codable, Equatable, Sendable {
         speedTarget = targets?.speed
         speedCategories = metrics?.speedCategories.map(SpeedCategoryReadings.init)
         sailing = metrics?.sailing.map(SailingReadings.init)
+        self.backToLaunch = backToLaunch
+        self.turnedBack = turnedBack
     }
 }
 

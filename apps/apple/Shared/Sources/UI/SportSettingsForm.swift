@@ -57,6 +57,24 @@ struct SportSettingsForm: View {
             }
 
             SpokenCuesSection(sport: sport)
+            Section {
+                Picker("Turnaround alert", selection: store.binding(sport, \.turnaroundMinutes)) {
+                    // A budget set elsewhere (a launch argument) stays listed.
+                    let choices = SportSettings.turnaroundChoices
+                    let extra = settings.turnaroundMinutes.flatMap { choices.contains($0) ? nil : $0 }
+                    Text("Off").tag(Int?.none)
+                    ForEach((choices + [extra].compactMap { $0 }).sorted(), id: \.self) { minutes in
+                        Text(BackToLaunchText.budget(minutes: minutes)).tag(Int?.some(minutes))
+                    }
+                }
+                .accessibilityIdentifier("sportSettings.turnaround")
+            } header: {
+                Text("Back to launch")
+            } footer: {
+                Text(
+                    "Alerts once when the time out plus the estimated time back to where you started reaches the budget. The estimate is a straight line at your speed toward launch, never while paused. Not for navigation."
+                )
+            }
 
             if sport == .windsurfing {
                 let unit = settings.resolvedSpeedUnit(for: sport)

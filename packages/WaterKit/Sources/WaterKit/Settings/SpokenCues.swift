@@ -265,10 +265,25 @@ public struct SpokenCueGate: Sendable, Hashable {
     public mutating func shouldSpeak(
         _ trigger: SpokenCueTrigger, at now: Double, paused: Bool = false, blockers: SpokenCueBlockers = .none
     ) -> Bool {
+        guard maySpeak(trigger, at: now, paused: paused, blockers: blockers) else { return false }
+        recordSpoken(at: now)
+        return true
+    }
+
+    /// `shouldSpeak` without recording it: for a caller whose speaker can still drop the cue
+    /// (another cue it must not cut off), which records it with `recordSpoken(at:)` only if
+    /// it was spoken, so a dropped cue starts no `minimumGap`.
+    public func maySpeak(
+        _ trigger: SpokenCueTrigger, at now: Double, paused: Bool = false, blockers: SpokenCueBlockers = .none
+    ) -> Bool {
         guard isEnabled(trigger), !blockers.isBlocked else { return false }
         if case .interval = trigger, paused { return false }
         if let last = lastSpokenAt, now - last < Self.minimumGap, now >= last { return false }
-        lastSpokenAt = now
         return true
+    }
+
+    /// Records a cue spoken at session time `now`, s.
+    public mutating func recordSpoken(at now: Double) {
+        lastSpokenAt = now
     }
 }

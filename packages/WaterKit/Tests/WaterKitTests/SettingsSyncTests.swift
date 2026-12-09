@@ -29,6 +29,32 @@ import Testing
         #expect(phone.snapshot[key] == nil)
     }
 
+    @Test func turnaroundBudgetSyncsAndOldSnapshotsLeaveItOff() {
+        let phone = Device(id: "phone")
+        let watch = Device(id: "watch")
+        let key = SportSettings.Key.turnaround(.kayak)
+        phone.edit(.kayak, at: 10) { $0.turnaroundMinutes = 90 }
+        _ = watch.receive(phone.snapshot)
+        #expect(watch.settings(.kayak).turnaroundMinutes == 90)
+        #expect(watch.settings(.sup).turnaroundMinutes == nil)
+
+        // Back to off on the watch reaches the phone.
+        watch.edit(.kayak, at: 11) { $0.turnaroundMinutes = nil }
+        _ = phone.receive(watch.snapshot)
+        #expect(phone.settings(.kayak).turnaroundMinutes == nil)
+        #expect(phone.stamp(key) == watch.stamp(key))
+
+        // A snapshot from a build without the setting (no key, no stamp) changes nothing.
+        phone.edit(.kayak, at: 12) { $0.turnaroundMinutes = 60 }
+        var older = watch.snapshot
+        var stamps = older[SettingsSync.Key.stamps] as? [String: Any] ?? [:]
+        stamps[key] = nil
+        older[SettingsSync.Key.stamps] = stamps
+        older[key] = nil
+        _ = phone.receive(older)
+        #expect(phone.settings(.kayak).turnaroundMinutes == 60)
+    }
+
     /// A device running a build with per-setting versions.
     final class Device {
         let id: String

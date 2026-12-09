@@ -449,9 +449,10 @@ private struct SessionPages: View {
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
     @State private var banner: SessionRecorder.DistanceAlertEvent?
+    @State private var turnBackBanner = false
     private let hero: LiveScreen
 
-    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map }
+    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch }
 
     init(recorder: SessionRecorder, startedAt: Date, sport: Sport) {
         self.recorder = recorder
@@ -483,6 +484,8 @@ private struct SessionPages: View {
                 MotorboatPage(recorder: recorder, sport: sport).tag(Page.motorboat)
             }
             MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
+            // Last, so the pages above keep their places.
+            BackToLaunchPage(recorder: recorder, sport: sport).tag(Page.launch)
         }
         .tabViewStyle(.verticalPage)
         .overlay(alignment: .top) {
@@ -501,13 +504,18 @@ private struct SessionPages: View {
         .animation(.snappy, value: startLine.warning)
         .animation(.snappy, value: startLine.failedAtStart)
         .overlay(alignment: .bottom) {
-            if let banner {
+            if turnBackBanner {
+                TurnBackBanner()
+                    .onTapGesture { turnBackBanner = false }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let banner {
                 DistanceAlertBanner(text: UserSettings.display(for: sport).distance(banner.distance))
                     .accessibilityLabel("Distance alert, \(UserSettings.display(for: sport).distance(banner.distance))")
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.snappy, value: banner)
+        .animation(.snappy, value: turnBackBanner)
         // A new mark from anywhere (the controls or the Action button), including one that
         // replaces an earlier mark, shows the way back.
         .onChange(of: manOverboard.mark?.identity) { old, new in
@@ -526,6 +534,18 @@ private struct SessionPages: View {
             guard banner != nil else { return }
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { banner = nil }
+        }
+        // The turnaround alert: a haptic, the way back, and a banner that stays a while.
+        .onChange(of: recorder.turnedBackAt) { old, new in
+            guard old == nil, new != nil else { return }
+            Haptics.play(.turnBack)
+            turnBackBanner = true
+            if !manOverboard.isActive { page = .launch }
+        }
+        .task(id: turnBackBanner) {
+            guard turnBackBanner else { return }
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { turnBackBanner = false }
         }
     }
 }

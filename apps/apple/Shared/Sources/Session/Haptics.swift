@@ -20,6 +20,8 @@ enum Haptics {
         case manOverboard
         /// Over the start line at the gun (OCS).
         case overTheLine
+        /// The turnaround alert: time to head back to launch.
+        case turnBack
         /// The press did nothing it could confirm.
         case failure
         /// A paddling target: the live value fell below its range, rose above it, or came
@@ -42,13 +44,14 @@ enum Haptics {
                 case .targetLow: .directionDown
                 case .targetHigh: .directionUp
                 case .targetBack: .click
+                case .turnBack: .retry
                 }
             WKInterfaceDevice.current().play(type)
         #else
             switch event {
             case .countdownStarted, .recordingStarted, .distanceAlert:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case .manOverboard:
+            case .manOverboard, .turnBack:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             case .failure, .overTheLine:
                 UINotificationFeedbackGenerator().notificationOccurred(.error)

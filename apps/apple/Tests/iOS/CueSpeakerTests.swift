@@ -133,6 +133,82 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertEqual(session.deactivations, 1)
     }
 
+    /// Re-check regression (#268): a held fix released by `tick()` fires the turnaround
+    /// alert, and the timed cue in the same call used to replace "Turn back" (a new cue cut
+    /// off the one speaking). In the recorder's order, the routine cue is dropped instead.
+    func testARoutineCueNeverCutsOffASafetyCue() {
+        let speaker = makeSpeaker()
+        XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
+        XCTAssertFalse(speaker.speak("1 minute, 0.2 kilometres"))
+        XCTAssertEqual(synthesizer.queue, ["Turn back"])
+        synthesizer.onEvent?(.word)
+        XCTAssertFalse(speaker.speak("Lap 2, 1.5 kilometres"))
+        XCTAssertEqual(synthesizer.spoken, ["Turn back"])
+
+        // Once it has been said, routine cues speak again.
+        synthesizer.queue.removeAll()
+        synthesizer.onEvent?(.ended)
+        XCTAssertTrue(speaker.speak("2 minutes, 0.4 kilometres"))
+        XCTAssertEqual(synthesizer.spoken, ["Turn back", "2 minutes, 0.4 kilometres"])
+    }
+
+    /// A safety cue cuts off a routine one that is speaking.
+    func testASafetyCueCutsOffARoutineCue() {
+        let speaker = makeSpeaker()
+        XCTAssertTrue(speaker.speak("2 kilometres, 7.4 kilometres an hour"))
+        synthesizer.onEvent?(.word)
+        XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
+        XCTAssertEqual(synthesizer.queue, ["Turn back"])
+        XCTAssertEqual(speaker.currentPriority, .safety)
+    }
+
+    /// The countdown, man-overboard and the anchor alarm still win over a safety cue.
+    func testBlockersStillWinOverASafetyCue() {
+        let speaker = makeSpeaker()
+        blockers.countdown = true
+        XCTAssertFalse(speaker.speak("Turn back", priority: .safety))
+        blockers.countdown = false
+
+        XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
+        blockers.manOverboard = true
+        synthesizer.onEvent?(.word)
+        XCTAssertFalse(synthesizer.isSpeaking, "man-overboard cuts it off at the next word")
+        XCTAssertFalse(session.isActive)
+
+        blockers.manOverboard = false
+        let spokeInside = speaker.holdingCues { speaker.speak("Turn back", priority: .safety) }
+        XCTAssertFalse(spokeInside)
+    }
+
+    /// Re-check 3 regression (#268): a lap cue dropped because "Turn back" was speaking used
+    /// to start the 10 s gap anyway, so a lap 6 s later was silenced too. Only a cue the
+    /// speaker actually spoke starts the gap.
+    func testACueDroppedForASafetyCueDoesNotSilenceTheNextOne() throws {
+        let speaker = makeSpeaker()
+        var settings = SportSettings(sport: .kayak, reading: { _ in nil })
+        settings.spokenCues = SpokenCueSettings(onLap: true)
+        var cues = try XCTUnwrap(SessionCues(sport: .kayak, settings: settings, speaker: speaker))
+        var engine = SessionEngine(sport: .kayak)
+        engine.advance(to: 100)
+
+        XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
+        cues.lap(index: 1, metrics: engine.snapshot, strokes: nil)
+        XCTAssertEqual(synthesizer.spoken, ["Turn back"])
+
+        synthesizer.queue.removeAll()
+        synthesizer.onEvent?(.ended)
+        engine.advance(to: 106)
+        cues.lap(index: 2, metrics: engine.snapshot, strokes: nil)
+        XCTAssertEqual(synthesizer.spoken.count, 2)
+        XCTAssertTrue(synthesizer.spoken.last?.hasPrefix("Lap 2") == true, "\(synthesizer.spoken)")
+        // A cue it did speak still starts the gap.
+        synthesizer.queue.removeAll()
+        synthesizer.onEvent?(.ended)
+        engine.advance(to: 110)
+        cues.lap(index: 3, metrics: engine.snapshot, strokes: nil)
+        XCTAssertEqual(synthesizer.spoken.count, 2)
+    }
+
     func testStopWithNothingSpokenLeavesTheSessionAlone() {
         let speaker = makeSpeaker()
         speaker.stop()
