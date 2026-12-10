@@ -16,8 +16,8 @@ struct HistoryView: View {
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     /// The question being typed in the logbook field.
     @State private var question = ""
-    /// Sessions and logbook answers pushed by value, so a session opened from an answer
-    /// goes on top of it.
+    /// Sessions, logbook answers and `HistoryPage`s (Personal records) pushed by value, so a
+    /// session opened from one goes on top of it.
     @State private var path = NavigationPath()
 
     private var isFiltered: Bool { sport != nil || dates != .all }

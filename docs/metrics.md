@@ -1611,10 +1611,9 @@ the watch a second haptic can cut off one still playing. Man overboard (a mark, 
 press waiting for a fix, the refusal at the mark limit, a watch mark reaching the
 iPhone), the anchor alarm (the iPhone's warning that its system alarm could not be set)
 and the turnaround alert ("Turn back", and the confirmation of "Heading back") are
-**safety** haptics; everything else is
-**routine**: the countdown, sync, recording start, Pause and Resume (the watch's controls
-and Action + Side), laps, marks, distance alerts, run callouts, the new record alert, paddling targets and the
-start line's buzzes. Nothing
+**safety** haptics; everything else is **routine**: the countdown, sync, recording start,
+Pause and Resume (the watch's controls and Action + Side), laps, marks, distance alerts,
+run callouts, the new record alert, paddling targets and the start line's buzzes. Nothing
 plays a haptic around the gate (`HapticGateTests` scans the sources).
 
 - A safety haptic always plays at once, even over a routine one.

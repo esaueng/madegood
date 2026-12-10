@@ -182,10 +182,36 @@ final class HapticGateTests: XCTestCase {
         let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack]
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
-            .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,
+            .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure, .targetLow, .targetHigh,
+            .targetBack,
         ]
         XCTAssertTrue(safety.allSatisfy { $0.priority == .safety })
         XCTAssertTrue(routine.allSatisfy { $0.priority == .routine })
+    }
+
+    /// The new record alert's two taps are routine, and the second goes through the gate
+    /// again: a man-overboard press in the 350 ms gap keeps its haptic clear.
+    func testAPersonalRecordTapsTwiceUnlessASafetyHapticComesBetween() async throws {
+        let gate = makeGate()
+        XCTAssertTrue(gate.play(.personalRecord))
+        XCTAssertEqual(played, [.personalRecord])
+        try await Task.sleep(for: HapticGate.personalRecordGap * 3)
+        XCTAssertEqual(played, [.personalRecord, .personalRecord])
+
+        now += 60
+        played = []
+        XCTAssertTrue(gate.play(.personalRecord))
+        XCTAssertTrue(gate.play(.manOverboard))
+        try await Task.sleep(for: HapticGate.personalRecordGap * 3)
+        XCTAssertEqual(played, [.personalRecord, .manOverboard])
+
+        // Under man overboard neither tap plays.
+        now += 60
+        played = []
+        safetyActive = true
+        XCTAssertFalse(gate.play(.personalRecord))
+        try await Task.sleep(for: HapticGate.personalRecordGap * 3)
+        XCTAssertEqual(played, [])
     }
 
     // MARK: Every haptic goes through the gate

@@ -85,8 +85,6 @@ final class SessionLibrary {
     private(set) var hasLoaded = false
     /// Deleted sessions that can still be recovered, most recently deleted first.
     private(set) var deleted: [DeletedItem] = []
-    /// A reload has listed the recordings and analyzed every one it could.
-    private(set) var hasLoaded = false
     /// Recordings are being analyzed: summaries, and so totals and records, are incomplete.
     private(set) var isAnalyzing = false
     /// Posted on the main actor after a trim or wind override is saved or removed.
@@ -244,10 +242,7 @@ final class SessionLibrary {
             cache[key.entry.folder]?.key != key && inFlight.insert(key).inserted
         }
         isAnalyzing = !inFlight.isEmpty
-        guard !missing.isEmpty else {
-            hasLoaded = hasLoaded || !isAnalyzing
-            return
-        }
+        guard !missing.isEmpty else { return }
         Task {
             let results = await Task.detached(priority: .userInitiated) {
                 missing.map { key in
@@ -270,7 +265,6 @@ final class SessionLibrary {
             }
             updateItems(current, sources: currentKeys)
             isAnalyzing = !inFlight.isEmpty
-            hasLoaded = hasLoaded || !isAnalyzing
         }
     }
 
