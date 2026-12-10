@@ -777,7 +777,6 @@ private struct LiveView: View {
     let watchWorkout: WorkoutMirrorSnapshot?
     let sport: Sport
     let library: SessionLibrary
-    @State private var banner: SessionRecorder.DistanceAlertEvent?
     @State private var backToLaunch = BackToLaunchCardModel()
     let showManOverboard: () -> Void
     /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
@@ -787,6 +786,7 @@ private struct LiveView: View {
     }
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
+    @State private var anchorWatch = AnchorWatch.shared
     @ScaledMetric(relativeTo: .largeTitle) private var primarySize = 64.0
 
     /// The sport's first screen, read once when the session opens.
@@ -898,25 +898,16 @@ private struct LiveView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle(sport.displayName)
         .navigationBarTitleDisplayMode(.inline)
-        .overlay(alignment: .top) {
-            if let banner {
-                let text = UserSettings.display(for: sport).distance(banner.distance)
-                DistanceAlertBanner(text: text)
-                    .accessibilityLabel("Distance alert, \(text)")
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .padding(.top, 8)
-            }
-        }
-        .animation(.snappy, value: banner)
+        // Distance alerts, run callouts, target cues and muted cues from this phone's
+        // recording (docs/metrics.md, "On screen"); never over a man-overboard mark or the
+        // anchor alarm.
+        .modifier(
+            LiveCueBanners(
+                recorder: recorder, sport: sport, edge: .top,
+                suppressed: manOverboard.isActive || anchorWatch.ownsAudio)
+        )
         .onChange(of: recorder?.distanceAlert) { _, alert in
-            guard let alert else { return }
-            Haptics.play(.distanceAlert)
-            banner = alert
-        }
-        .task(id: banner) {
-            guard banner != nil else { return }
-            try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled { banner = nil }
+            if alert != nil { Haptics.play(.distanceAlert) }
         }
         // The back to launch card, from this phone's recording or the watch's mirror: the
         // model decides whether the reading is current.
@@ -965,6 +956,7 @@ private struct LiveView: View {
             .padding(.vertical, 4)
             .background(.background.secondary, in: .capsule)
             .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
+            if let recorder { LiveCueStatus(recorder: recorder) }
             Spacer(minLength: 8)
             if let lap = readings.lap {
                 Text("Lap \(lap)")
@@ -1105,6 +1097,14 @@ private struct LiveView: View {
                         metric.reading(numberFont: .title3.weight(.semibold), unitFont: .footnote)
                     }
                 }
+            }
+            // The last run called out, so a callout's tap can be read back later.
+            if let run = LastRunText(recorder?.runCallout, display: display) {
+                Text(run.text)
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Theme.Metric.speed)
+                    .accessibilityLabel(run.spoken)
+                    .accessibilityIdentifier("live.lastRun")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

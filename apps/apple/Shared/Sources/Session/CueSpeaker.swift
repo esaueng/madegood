@@ -17,7 +17,11 @@ import WaterKit
 /// alert, #273) is never cut off by a routine one: a routine cue that arrives while a safety
 /// cue is speaking or queued is dropped, and a safety cue cuts off a routine one. The
 /// blockers above still win over both.
+///
+/// Observable for the live screens: `muteReason` says why cues cannot play right now, for the
+/// cue status glyph. It only reports the blockers; it changes nothing about what they block.
 @MainActor
+@Observable
 final class CueSpeaker {
     static let shared = CueSpeaker(
         synthesizer: SystemCueSynthesizer(), session: SystemCueAudioSession(),
@@ -43,6 +47,9 @@ final class CueSpeaker {
     /// The priority of the cue last handed to the synthesizer; it matters only while that
     /// cue is still speaking or queued.
     private(set) var currentPriority = CuePriority.routine
+    /// Why cues cannot play, as of the last check (each cue, and each second of a recording
+    /// through `refreshMuteReason()`); nil when they can. For the live cue status.
+    private(set) var muteReason: CueMuteReason?
 
     init(
         synthesizer: any CueSynthesizer, session: any CueAudioSession,
@@ -60,11 +67,25 @@ final class CueSpeaker {
     /// Whether a cue may speak now.
     var isBlocked: Bool { holds > 0 || blockers.isBlocked }
 
+    /// A man-overboard press is holding cues (`holdingCues`).
+    var isHoldingCues: Bool { holds > 0 }
+
+    /// Reads the blockers into `muteReason` and returns it: nil exactly when `isBlocked` is
+    /// false. A man-overboard press holding cues is man overboard, decided without reading
+    /// the blockers, so the press never waits on the audio session (the watch's water lock
+    /// check reads the audio route).
+    @discardableResult
+    func refreshMuteReason() -> CueMuteReason? {
+        let reason = holds > 0 ? .manOverboard : CueMuteReason(blockers)
+        if reason != muteReason { muteReason = reason }
+        return reason
+    }
+
     /// Speaks `text`, cutting off any cue still being spoken, unless that is a safety cue and
     /// this a routine one: then this one is dropped. Returns whether it spoke.
     @discardableResult
     func speak(_ text: String, priority: CuePriority = .routine) -> Bool {
-        guard !text.isEmpty, !isBlocked else { return false }
+        guard !text.isEmpty, refreshMuteReason() == nil else { return false }
         if synthesizer.isSpeaking, currentPriority > priority { return false }
         if !holdsSession {
             guard session.activate() else { return false }
@@ -125,6 +146,55 @@ final class CueSpeaker {
     }
 }
 
+/// Why spoken cues cannot play right now, for the live screens (docs/metrics.md, "Spoken
+/// cues", "On screen").
+enum CueMuteReason: Equatable, Sendable {
+    case manOverboard
+    case anchorAlarm
+    case countdown
+    /// The watch speaker under water lock, with no headphones.
+    case waterLock
+
+    /// The one to show when several apply, safety first; nil when nothing blocks cues.
+    init?(_ blockers: SpokenCueBlockers) {
+        if blockers.manOverboard {
+            self = .manOverboard
+        } else if blockers.anchorAlarm {
+            self = .anchorAlarm
+        } else if blockers.countdown {
+            self = .countdown
+        } else if blockers.speakerUnavailable {
+            self = .waterLock
+        } else {
+            return nil
+        }
+    }
+
+    /// What is muting cues, lower case: "water lock".
+    var title: String {
+        switch self {
+        case .manOverboard: "man overboard"
+        case .anchorAlarm: "anchor alarm"
+        case .countdown: "countdown"
+        case .waterLock: "water lock"
+        }
+    }
+
+    /// The short note when a cue was held back: "Cue muted: water lock".
+    var note: String { "Cue muted: \(title)" }
+}
+
+/// What became of a cue, for the live screens.
+enum CueOutcome: Equatable, Sendable {
+    case spoken
+    /// Held back because something else owns the audio, or the watch speaker is under water
+    /// lock without headphones.
+    case muted(CueMuteReason)
+    /// Not spoken for another reason: the trigger is off, the 10 s gap, a timed cue while
+    /// paused, or a safety cue still speaking.
+    case notSpoken
+}
+
 /// How much a cue matters when another is still speaking.
 enum CuePriority: Int, Comparable {
     /// A scheduled cue: a lap, a distance alert, the timer.
@@ -164,15 +234,20 @@ protocol CueAudioSession: AnyObject {
 /// `AVSpeechSynthesizer` with the cue voice.
 @MainActor
 final class SystemCueSynthesizer: NSObject, CueSynthesizer, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
+    /// Made at the first cue, not with the speaker: the live screens read the speaker's mute
+    /// state from the start of a recording, and setting up speech can stall the main thread.
+    private var engine: AVSpeechSynthesizer?
     var onEvent: ((CueSynthesizerEvent) -> Void)?
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
+    private var synthesizer: AVSpeechSynthesizer {
+        if let engine { return engine }
+        let made = AVSpeechSynthesizer()
+        made.delegate = self
+        engine = made
+        return made
     }
 
-    var isSpeaking: Bool { synthesizer.isSpeaking }
+    var isSpeaking: Bool { engine?.isSpeaking ?? false }
 
     func speak(_ text: String) {
         let utterance = AVSpeechUtterance(string: text)
@@ -181,7 +256,7 @@ final class SystemCueSynthesizer: NSObject, CueSynthesizer, AVSpeechSynthesizerD
     }
 
     func stopNow() {
-        synthesizer.stopSpeaking(at: .immediate)
+        engine?.stopSpeaking(at: .immediate)
     }
 
     /// The cues are English with British spellings ("kilometres"); an English system voice
@@ -283,41 +358,68 @@ struct SessionCues {
     /// one fix (a stop confirming a turn) never lose the latest to the gate's gap. The
     /// haptic plays like a lap's, whatever the speech does; the sentence goes through the
     /// gate like any cue.
-    mutating func update(metrics: LiveMetrics) {
-        guard var runs else { return }
+    /// Returns the runs called out, with what became of their sentence, for the live
+    /// screens' banner (nil when none ended).
+    @discardableResult
+    mutating func update(metrics: LiveMetrics) -> (callouts: [RunCallout], cue: CueOutcome)? {
+        guard var runs else { return nil }
         let callouts = runs.update(metrics)
         self.runs = runs
-        guard !callouts.isEmpty else { return }
+        guard !callouts.isEmpty else { return nil }
         playHaptic(callouts.contains(where: \.isNewBest) ? .runBest : .runEnd)
-        say(.runs(callouts), metrics: metrics, strokes: nil)
+        return (callouts, say(.runs(callouts), metrics: metrics, strokes: nil))
     }
 
     /// The user closed lap `index`.
-    mutating func lap(index: Int, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+    @discardableResult
+    mutating func lap(index: Int, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) -> CueOutcome {
         say(.lap(index: index), metrics: metrics, strokes: strokes)
     }
 
     /// The distance alert reached `milestone`, m.
-    mutating func distanceAlert(_ milestone: Double, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
+    @discardableResult
+    mutating func distanceAlert(_ milestone: Double, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?)
+        -> CueOutcome
+    {
         say(.distanceAlert(distance: milestone), metrics: metrics, strokes: strokes)
     }
 
-    /// Each second of the recording: the timed cue.
-    mutating func tick(metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
-        guard let elapsed = metrics?.elapsed, let reached = timer?.update(elapsed: elapsed) else { return }
-        say(.interval(elapsed: reached), metrics: metrics, strokes: strokes)
+    /// Each second of the recording: the timed cue, when one is due.
+    @discardableResult
+    mutating func tick(metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) -> CueOutcome {
+        guard let elapsed = metrics?.elapsed, let reached = timer?.update(elapsed: elapsed) else { return .notSpoken }
+        return say(.interval(elapsed: reached), metrics: metrics, strokes: strokes)
     }
 
-    private mutating func say(_ trigger: SpokenCueTrigger, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?) {
-        guard let metrics else { return }
+    private mutating func say(_ trigger: SpokenCueTrigger, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?)
+        -> CueOutcome
+    {
+        guard let metrics else { return .notSpoken }
         let speaker = speaker ?? CueSpeaker.shared
+        let paused = metrics.pauseState != .moving
+        // A man-overboard press holding cues (it can release a fix that passes a distance
+        // alert or ends a run) decides the cue at once: nothing is spoken, and no blocker or
+        // audio route is read before the mark and its haptic. The gate records nothing, as
+        // when the blockers dropped it.
+        if speaker.isHoldingCues {
+            speaker.refreshMuteReason()
+            let due = gate.maySpeak(trigger, at: metrics.elapsed, paused: paused, blockers: .none)
+            return due ? .muted(.manOverboard) : .notSpoken
+        }
         var blockers = speaker.blockers
         // A man-overboard press holding cues counts as man-overboard owning the audio.
         if speaker.isBlocked { blockers.manOverboard = true }
-        guard
-            gate.maySpeak(
-                trigger, at: metrics.elapsed, paused: metrics.pauseState != .moving, blockers: blockers)
-        else { return }
+        guard gate.maySpeak(trigger, at: metrics.elapsed, paused: paused, blockers: blockers) else {
+            // Muted only when the blockers alone held it back: with them clear the gate would
+            // have let it speak. Asking the gate again records nothing. The reason comes from
+            // the speaker: `blockers` above marks any blocker as man overboard.
+            if blockers.isBlocked, let reason = speaker.refreshMuteReason(),
+                gate.maySpeak(trigger, at: metrics.elapsed, paused: paused, blockers: .none)
+            {
+                return .muted(reason)
+            }
+            return .notSpoken
+        }
         let values = SpokenCueValues(
             distance: metrics.distance, speed: metrics.speed, strokeRate: strokes?.strokeRate,
             vmg: metrics.sailing?.vmg, best10s: metrics.maxSpeed10s)
@@ -327,5 +429,7 @@ struct SessionCues {
         // Only a cue actually spoken starts the gap: one dropped for a safety cue speaking
         // must not silence a lap a few seconds later.
         if spoke { gate.recordSpoken(at: metrics.elapsed) }
+        // One `speak` refused is muted only when a blocker began since the gate asked.
+        return spoke ? .spoken : speaker.muteReason.map(CueOutcome.muted) ?? .notSpoken
     }
 }
