@@ -1268,18 +1268,30 @@ spent away from launch, **rests included**:
 - Each step between accepted fixes is read at the **lower** of the trusted Doppler readings
   at its two ends: a speed that rose during the step counts at the old reading, one that fell
   at the new one. A step with an untrusted reading at either end reads 0.
-- That reading is **credited** for at most 5 s of the step, and never for time the engine
-  counted as paused (a manual pause, an auto-pause or a vehicle leg). Within the engine's 5 s
-  gap limit the engine's moving time says how much of the step was not paused. Beyond it, the
-  pause state after the step does.
+- That reading is **credited** for the step only when the step is no longer than 1.5 s
+  (about one fix interval at 1 Hz), and never for time the engine counted as paused (a manual
+  pause, an auto-pause or a vehicle leg; the engine's moving time says how much of the step
+  was not paused). A Doppler reading is one moment: across a longer step the boat may have
+  stopped in between unseen, so a longer step is credited nothing.
 - Every other second away from launch still counts in the time, as stopped. That includes
-  rests, pauses, GPS gaps, the uncredited part of a slow fix cadence, and the time since the
-  last fix.
-- Speeds are Doppler readings only, never position differences.
+  rests, pauses, GPS gaps, every step of a slow fix cadence, and the time since the last fix.
+- **The path cap.** The return speed is at most 0.8 × the path the fixes support ÷ the same
+  away time. That path is the straight lines between fixes at least 30 s apart within each
+  stretch away from launch in the window; a chord is never longer than the path it cuts, and
+  noise in the positions only lengthens it. This is the one use of positions for speed, and
+  it can only lower the return speed: Doppler is still the speed, positions only cap it. It
+  is what stops a receiver that reads a steady bias while the boat sits still from holding
+  the alert off.
 
-**The time home** is the distance to launch ÷ the return speed. It is infinite when the
-return speed is 0. Between fixes, the distance carries on at the last reading. **The
-margin** is the budget − the elapsed time − the time home. The alert is due when the margin
+**Time with no fix.** More than 5 s after the last fix, the boat may have paddled away all
+along: the time home is at least the time since that fix ÷ 0.8, the time home of a straight
+run out at the pace it would come back at. This holds even when the last fix was at launch,
+which no longer counts as at launch: a receiver that stops reporting as the boat leaves
+still alerts, no later than with every fix.
+
+**The time home** is the distance to launch ÷ the return speed, and at least the time with
+no fix ÷ 0.8. It is infinite when the return speed is 0. Between fixes, the distance carries
+on at the last reading. **The margin** is the budget − the elapsed time − the time home. The alert is due when the margin
 is 0 or less, away from launch (more than 50 m). It is checked after every accepted fix and
 once a second, so it still fires when fixes stop. Without any fix, the elapsed time alone is
 held against the budget.
@@ -1292,26 +1304,36 @@ held against the budget.
    only lowers a reading or removes credited time:
    - a stop, which reads near 0;
    - a manual pause or auto-pause, which is not credited;
-   - a GPS gap or a slow fix cadence, credited for 5 s at most;
+   - a GPS gap or a slow fix cadence, whose steps are credited nothing;
    - an untrusted reading, which counts as 0;
    - the lower-of-two rule.
 
-   A lower return speed gives a longer time home and an earlier alert. A property test checks
-   this on random outings with jitter, bias, pauses, gaps and fix cadences of 1–6 s. For the
-   same fixes, an outing with readings lowered, made untrusted or paused, and with each
-   reading credited for at most 5 s, is due at every fix where the same outing with full
-   information is due (`losingInformationOnlyMakesItEarlier`).
-2. **Rests, jitter and bias only make it earlier than the moving pace.** The **moving
+   The path cap depends only on the fixes' positions, so it is the same either way, and
+   taking the lower of the two can only lower the speed. A lower return speed gives a longer
+   time home and an earlier alert. A property test checks this on random outings with
+   jitter, bias, pauses, gaps and fix cadences of 1–6 s. For the same fixes, an outing with
+   readings lowered, made untrusted or paused, and with long steps credited nothing, is due
+   at every fix where the same outing with full information is due
+   (`losingInformationOnlyMakesItEarlier`).
+2. **Fewer fixes only make it earlier.** Thinning the fixes of an outing turns short
+   credited steps into long uncredited ones and moves the path's chords no farther apart
+   than the path. A stop hidden between two fixes that both read under way is therefore not
+   credited. Take a straight run out from launch, with the first fix kept. At every fix
+   kept, the thinned record is due wherever the 1 Hz record is due, because its mean and
+   path cap are no higher and its distance is the same fix's. A property test checks this
+   on stop-and-go outings with fixes 1–8 s apart, and on choppy ones (1–3 s strokes, 1–5 s
+   rests) with fixes only while moving (`thinningTheFixesNeverMakesItLater`).
+3. **Rests, jitter and bias only make it earlier than the moving pace.** The **moving
    pace** is 0.8 × the mean speed under way, rests left out. The expected times in #273 come
-   from it. Suppose no reading at rest is faster than the mean pace under way in the window.
-   The jitter of a still receiver (0.1–0.3 m/s) and a steady bias such as 0.26 m/s meet
-   that for travel at 0.3 m/s or faster. Then the mean with rests included is at most the
-   moving pace, because each rest second adds time and at most that pace. A second property
-   test checks this, at 1 Hz with pauses, untrusted readings and gaps: at every fix where the
-   moving pace is due, this is due
-   (`restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace`).
-3. **A late or missing fix cannot hold it off.** The time since the last fix counts as
-   stopped, and the distance carries on at the last reading.
+   from it. Each rest second adds to the away time but adds no path. So the path cap is at
+   most 0.8 × the path under way ÷ the time under way, which is the moving pace. That holds
+   whatever a still receiver reads: jitter, or a steady bias faster than the paddling
+   itself. A second property test checks this at 1 Hz with pauses, untrusted readings,
+   gaps, travel from 0.05 m/s and readings at rest up to 0.3 m/s. At every fix where the
+   moving pace is due, this is due (`restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace`).
+4. **A late or missing fix cannot hold it off.** The time since the last fix counts as
+   stopped, the distance carries on at the last reading, and after 5 s the time home is at
+   least that time ÷ 0.8, also when the last fix was at launch.
 
 Rests counting is what makes the alert early. A paddler who stops 190 m out on a 30 min
 budget is told to turn back after about 8 minutes of rest (at 11:05). The moving pace would
@@ -1325,15 +1347,17 @@ Only these break the rule above, each for a stated reason:
   break on the beach, not the outing's pace. Ten minutes rigging, then paddling at 0.4 m/s
   on a 30 min budget, alerts at 18:54, not on leaving the beach.
 - **The session's first seconds before its first trusted reading** are left out, for at
-  most 60 s after the first fix. A receiver whose Doppler is not usable yet would otherwise
+  most 60 s of session time after the first fix. A reading missing at launch cannot stretch
+  that. A receiver whose Doppler is not usable yet would otherwise
   read as a boat that has not moved, and alert at once. A motorboat at 10 m/s with no usable
   Doppler for 40 s alerts at 13:20 on a 30 min budget, not at 0:41.
-- **A pause and resume that both fall inside a GPS gap longer than 5 s** are not seen: the
-  reading after them is credited for up to 5 s.
-- **A speed that changed more than once inside one step** is read at the lower of the two
-  ends: a rest shorter than a gap, hidden inside it, can be credited for up to 5 s.
+- **A speed that changed more than once inside a 1.5 s step** is read at the lower of the
+  two ends.
 - **Doppler bias under way** is not modeled. The 0.8 factor covers a bias of up to 20%
-  under way.
+  under way. A bias at rest is covered by the path cap.
+- **Position noise** lengthens the path, so on a real receiver the cap binds less than in
+  the tests. It can only weaken the cap, never make the alert later than the Doppler mean
+  alone.
 - **The distance is a straight line**, which can cross land, and **the pace out may not be
   the pace back** (wind, current, tiredness). These are limits of any estimate that only
   sees the way out.
@@ -1351,11 +1375,14 @@ Only these break the rule above, each for a stated reason:
   afresh.
 - While a man-overboard mark is active, or a man-overboard press is under way, the alert
   waits without using up a repeat. It fires at the first check after.
+- Like the other live banners, it never shows over the watch's controls page.
 - The spoken cue respects the countdown and the anchor alarm. A routine cue never cuts it
   off (see "Spoken cues").
 
 On a mirroring iPhone, each alert the watch fires is shown once (banner and haptic). It is
-not shown again after the phone reconnects or relaunches.
+not shown again after the phone reconnects or relaunches. While a man-overboard mark or the
+anchor alarm holds the screen, nothing plays and nothing is used up. Once it clears, an
+alert passed over shows if the readings still say it is due.
 
 ### Calibration (provisional)
 
@@ -1366,7 +1393,9 @@ not yet from measured trips:
 |---|---|
 | Window | 10 min |
 | Factor | 0.8 |
-| Credit per reading | 5 s |
+| Longest credited step | 1.5 s |
+| Path cap chord | 30 s |
+| Time with no fix before it counts | 5 s |
 | Wait for the first trusted reading | 60 s |
 | Repeat | 5 min |
 | Heading home | 50 m |

@@ -263,14 +263,13 @@ import Testing
 
     /// 7. Good fixes every 6 s, longer than the engine's 5 s gap limit: the alert still fires,
     /// under way (bridged by the engine) and paddling slowly (not bridged), and no later than
-    /// at 1 Hz.
+    /// at 1 Hz. A 6 s step is credited nothing (the boat may have stopped in it unseen), so at
+    /// this cadence the alert comes soon after leaving launch.
     @Test func scenario07ASixSecondCadenceStillFires() throws {
         for speed in [2.0, 0.4] {
             let six = try #require(Self.throughTheEngine(speed: speed, interval: 6, duration: 1800).first)
             let one = try #require(Self.throughTheEngine(speed: speed, interval: 1, duration: 1800).first)
             #expect(six <= one)
-            // Each reading stands for at most 5 s of each 6 s step: 5/6 of the speed.
-            #expect(six >= 600)
         }
     }
 
@@ -301,9 +300,13 @@ import Testing
     }
 
     /// 10. A sustained 0.26 m/s bias at rest only makes the alert earlier than the moving-pace
-    /// reference, and the time home only longer than when the boat stopped.
+    /// reference, and the time home only longer than when the boat stopped, also after an
+    /// approach slower than the bias (the path the fixes support caps the return speed).
     @Test func scenario10BiasAtRest() throws {
-        for travel in [Self.moving(1, 190), Self.moving(0.4, 160)] {
+        let approaches = [
+            Self.moving(1, 190), Self.moving(0.4, 160), Self.moving(0.1, 600), Self.moving(0.05, 1100),
+        ]
+        for travel in approaches {
             let outing = travel + Self.still(1700) { _ in 0.26 }
             let run = Self.simulate(outing)
             let reference = try #require(Self.movingPace(outing).first)
@@ -453,6 +456,82 @@ import Testing
         #expect(first <= full)
     }
 
+    /// Review of #300, 1: the last fix at launch reads 0 m/s or has no usable Doppler, then the
+    /// paddler leaves at 1 m/s and no fix comes again. The time with no fix may all have been
+    /// paddling away, so the alert fires no later than with every fix (about 13:54), not
+    /// never.
+    @Test func fixesLostAtLaunchStillAlert() throws {
+        let outing = Self.still(60) + Self.moving(1, 1740)
+        let full = try #require(Self.simulate(outing).first)
+        for reading in [0.0, nil] {
+            var lost = outing
+            lost[59].reading = reading
+            let run = Self.simulate(lost, hasFix: { $0 <= 60 })
+            let first = try #require(run.first, "reading \(String(describing: reading))")
+            #expect(first <= full)
+        }
+        // A last fix at launch after an outing, with a rest in its window: still alerts.
+        let after = Self.moving(1, 190) + Self.still(300) + (0..<200).map { _ in
+            Second(speed: 1, reading: 1, bearing: 270)
+        } + Self.still(60) + Self.moving(1, 3000)
+        let run = Self.simulate(after, budget: 3600, hasFix: { $0 <= 750 })
+        #expect(run.alerts.contains { $0 > 750 })
+    }
+
+    /// Review of #300, 3: a missing reading at launch never moves the start of the away time
+    /// later than `firstReadingWait` of session time. Fixes at 0:00 (launch) and 0:50 (45 m)
+    /// without Doppler, 108 m at 2:00, then 0.9 m/s at 1 Hz: due as early as with a trusted
+    /// zero at launch (2:00), not about 13:20.
+    @Test func aMissingReadingAtLaunchDoesNotDelayTheStart() throws {
+        func run(trustedAtLaunch: Bool) -> Double? {
+            var alert = TurnaroundAlert(budget: Self.thirtyMinutes)!
+            func fix(_ t: Double, _ distance: Double, _ speed: Double?) {
+                let point = Geo.destination(
+                    lat: Self.launch.lat, lon: Self.launch.lon, bearing: 90, distance: distance)
+                alert.ingest(
+                    GPSFix(
+                        t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: speed ?? -1,
+                        speedAccuracy: speed == nil ? nil : 0.3, course: 90, courseAccuracy: 5),
+                    pauseState: .moving, movingTime: t)
+            }
+            fix(0, 0, trustedAtLaunch ? 0 : nil)
+            fix(50, 45, nil)
+            var first: Double?
+            for t in 51...1800 {
+                if t >= 120 { fix(Double(t), 108 + 0.9 * Double(t - 120), 0.9) }
+                if alert.check(at: Double(t)), first == nil { first = Double(t) }
+            }
+            return first
+        }
+        let trusted = try #require(run(trustedAtLaunch: true))
+        let missing = try #require(run(trustedAtLaunch: false))
+        #expect(trusted == 120)
+        #expect(missing <= trusted)
+    }
+
+    /// Review of #300, 4: a sparse cadence cannot hide stops. 1 m/s for 2 min, then cycles of
+    /// 1 s moving, 3 s stopped, 2 s moving: about 10:44 at 1 Hz. With only each cycle's end
+    /// (both ends read 1 m/s) the 6 s steps are credited nothing, so no later than that, not
+    /// about 16:15.
+    @Test func sparseFixesCannotHideStops() throws {
+        let cycle = Self.moving(1, 1) + Self.still(3) + Self.moving(1, 2)
+        let outing = Self.moving(1, 120) + Array((0..<280).map { _ in cycle }.joined())
+        let full = try #require(Self.simulate(outing).first)
+        #expect(abs(full - 644) <= 3)
+        let sparse = try #require(Self.simulate(outing, hasFix: { $0 <= 120 || ($0 - 120).isMultiple(of: 6) }).first)
+        #expect(sparse <= full)
+    }
+
+    /// Review of #300, 5: 60 m out at 0.10 m/s, then still with a trusted 0.26 m/s bias: no
+    /// later than the moving pace (17:30), not about 25:12.
+    @Test func aBiasFasterThanTheApproach() throws {
+        let outing = Self.moving(0.1, 600) + Self.still(1200) { _ in 0.26 }
+        let reference = try #require(Self.movingPace(outing).first)
+        #expect(abs(Double(reference) - 1050) <= 2)
+        let first = try #require(Self.simulate(outing).first)
+        #expect(first <= Double(reference))
+    }
+
     /// Invalid and out-of-order fixes are ignored.
     @Test func invalidFixesAreIgnored() throws {
         var alert = try #require(TurnaroundAlert(budget: 600))
@@ -465,7 +544,7 @@ import Testing
 
     // MARK: Fails early: property tests
 
-    /// A random outing: legs under way (0.3–3 m/s, 60–600 s, a random heading) and rests
+    /// A random outing: legs under way (0.05–3 m/s, 60–600 s, a random heading) and rests
     /// (10–600 s) whose Doppler reads 0, a steady 0.26 m/s bias, or 0–0.3 m/s jitter.
     /// Some seconds are paused by hand, and some readings are untrusted.
     static func randomOuting(_ random: inout SeededGenerator, duration: Int = 5400) -> [Second] {
@@ -473,7 +552,7 @@ import Testing
         var heading = Double.random(in: 0..<360, using: &random)
         while seconds.count < duration {
             if Bool.random(using: &random) {
-                let speed = Double.random(in: 0.3...3, using: &random)
+                let speed = Double.random(in: 0.05...3, using: &random)
                 heading = (heading + Double.random(in: -60...60, using: &random)).truncatingRemainder(dividingBy: 360)
                 for _ in 0..<Int.random(in: 60...600, using: &random) {
                     seconds.append(Second(speed: speed, reading: speed, bearing: heading))
@@ -513,13 +592,13 @@ import Testing
     }
 
     /// Losing speed information never makes the alert later. For the same fixes, an outing
-    /// with readings lowered or made untrusted, seconds paused, and each reading standing for
-    /// at most 5 s is due at every fix where the same outing with full information (every
-    /// reading as recorded, nothing paused, each reading standing for its whole step) is due,
-    /// so it alerts no later. Random jitter, bias, gaps and cadences; 60 seeds.
+    /// with readings lowered or made untrusted, seconds paused, and long steps credited nothing
+    /// is due at every fix where the same outing with full information (every reading as
+    /// recorded, nothing paused, each reading standing for its whole step) is due, so it alerts
+    /// no later. Random jitter, bias, gaps and cadences; 60 seeds.
     @Test func losingInformationOnlyMakesItEarlier() throws {
         var full = TurnaroundAlert.Config()
-        full.maxStepCredit = .infinity
+        full.maxCreditedStep = .infinity
         for seed: UInt64 in 1...60 {
             var random = SeededGenerator(state: seed)
             let duration = 5400
@@ -550,9 +629,10 @@ import Testing
     }
 
     /// Rests, jitter and bias at rest never make the alert later than the moving-pace
-    /// reference (which leaves rests out), as long as a reading at rest is no faster than the
-    /// slowest travel (0.3 m/s here). At every fix where the reference is due this is due.
-    /// Random outings, pauses, untrusted readings and gaps at 1 Hz; 60 seeds.
+    /// reference (which leaves rests out), even when a reading at rest (up to 0.3 m/s) is
+    /// faster than the travel (from 0.05 m/s): the path the fixes support caps the return
+    /// speed. At every fix where the reference is due this is due. Random outings, pauses,
+    /// untrusted readings and gaps at 1 Hz; 60 seeds.
     @Test func restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace() throws {
         for seed: UInt64 in 1001...1060 {
             var random = SeededGenerator(state: seed)
@@ -572,6 +652,56 @@ import Testing
             if let due = run.fixTimes.first(where: { reference.due[$0] == true }) {
                 #expect((run.first ?? .infinity) <= Double(due), "seed \(seed)")
             }
+        }
+    }
+
+    /// A straight outbound stop-and-go outing at 1 Hz: bursts at 0.05–3 m/s and stops whose
+    /// Doppler reads 0, a steady 0.26 m/s bias, or 0–0.3 m/s jitter. Bursts of 1–30 s and
+    /// stops mostly short (1–5 s, else up to 60 s), or when `choppy`, bursts of 1–3 s and
+    /// stops of 1–5 s, as a paddler resting between a few strokes.
+    static func stopAndGoOuting(_ random: inout SeededGenerator, duration: Int, choppy: Bool = false) -> [Second] {
+        var seconds: [Second] = []
+        while seconds.count < duration {
+            let speed = Double.random(in: 0.05...3, using: &random)
+            seconds += Self.moving(speed, Int.random(in: choppy ? 1...3 : 1...30, using: &random))
+            let kind = Int.random(in: 0..<3, using: &random)
+            let stop = choppy || Double.random(in: 0..<1, using: &random) < 0.7 ? 1...5 : 6...60
+            seconds += Self.still(Int.random(in: stop, using: &random)) { _ in
+                switch kind {
+                case 0: 0
+                case 1: 0.26
+                default: Double.random(in: 0...0.3, using: &random)
+                }
+            }
+        }
+        return Array(seconds.prefix(duration))
+    }
+
+    /// Review of #300, 4, widened: thinning the fixes of a stop-and-go outing never makes the
+    /// alert later. Kept fixes 1–8 s apart; for half the seeds a choppy outing with fixes
+    /// 4–8 s apart only while moving, so the stops fall between fixes unseen. At every kept
+    /// fix where the 1 Hz record is due the thinned one is due, and it alerts no later.
+    /// 60 seeds.
+    @Test func thinningTheFixesNeverMakesItLater() throws {
+        for seed: UInt64 in 2001...2060 {
+            var random = SeededGenerator(state: seed)
+            let duration = 3600
+            let outing = Self.stopAndGoOuting(&random, duration: duration, choppy: seed.isMultiple(of: 2))
+            let onlyMoving = seed.isMultiple(of: 2)
+            var kept: Set<Int> = [0]
+            var t = 0
+            while t < duration {
+                t += Int.random(in: onlyMoving ? 4...8 : 1...8, using: &random)
+                while onlyMoving, t <= duration, outing[t - 1].speed == 0 { t += 1 }
+                if t <= duration { kept.insert(t) }
+            }
+            let budget = Double.random(in: 1200...5400, using: &random)
+            let full = Self.simulate(outing, budget: budget)
+            let thinned = Self.simulate(outing, budget: budget, hasFix: kept.contains)
+            for t in thinned.fixTimes where full.statuses[t]?.isDue == true {
+                #expect(thinned.statuses[t]?.isDue == true, "seed \(seed) t \(t)")
+            }
+            if let first = full.first { #expect((thinned.first ?? .infinity) <= first, "seed \(seed)") }
         }
     }
 
