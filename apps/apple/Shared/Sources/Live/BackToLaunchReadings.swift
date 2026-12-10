@@ -48,32 +48,180 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
     }
 }
 
-/// The words the watch and iPhone show for back to launch.
+/// The words the watch and iPhone show and speak for back to launch. Copy follows the
+/// design glossary: the bearing always says "true" (it is always degrees true; only the
+/// arrow turns with the course), "At launch" appears once, and a rough time home carries
+/// "~" and a "Rough" tag on screen and "about" in speech.
 enum BackToLaunchText {
     static let notForNavigation = "Not for navigation"
+    static let atLaunch = "At launch"
+    /// The tag beside a rough time home.
+    static let rough = "Rough"
+    static let waiting = "Waiting for a current position"
+    static let stale = "Position not current"
+    /// Why a mirrored reading went stale, under "Position not current".
+    static let staleReason =
+        "The watch's last position is too old. Direction and time home are hidden until a new one arrives."
+    /// Shown in Always On instead of the arrow, which could be a minute old.
+    static let raiseWrist = "Raise wrist for direction"
 
-    /// "Launch · 270° true" (or relative to the course, which needs no "true").
+    private static let nbsp = "\u{00A0}"
+
+    /// The bearing as shown: "270°\u{00A0}true", whichever way the arrow points.
+    static func bearingValue(_ readings: BackToLaunchReadings) -> String? {
+        readings.bearing.map { "\(Int($0.rounded()) % 360)°\(nbsp)true" }
+    }
+
+    /// The watch's bearing line: "Launch · 270° true", or "At launch".
     static func bearing(_ readings: BackToLaunchReadings) -> String {
-        guard let bearing = readings.bearing else { return "At launch" }
-        return "Launch · \(Int(bearing.rounded()) % 360)°\(readings.isCourseRelative ? "" : " true")"
+        guard let value = bearingValue(readings) else { return atLaunch }
+        return "Launch · \(value)"
     }
 
-    /// "Home in 25 min", or what is missing.
-    static func timeHome(_ readings: BackToLaunchReadings) -> String {
-        if readings.isAtLaunch { return "At launch" }
-        guard let timeHome = readings.timeHome else { return "Home time not known yet" }
-        // The conservative guess is rough: marked as approximate.
-        let approximate = readings.basis.flatMap(ReturnToLaunch.Basis.init(rawValue:)) == .conservative
-        return "Home in \(approximate ? "~" : "")\(Formatting.duration(timeHome))"
+    /// What the arrow is drawn against, in the man-overboard screen's words; nil at launch
+    /// (no arrow). `short` is the watch's one-line form.
+    static func arrowMode(_ readings: BackToLaunchReadings, short: Bool = false) -> String? {
+        guard readings.arrow != nil else { return nil }
+        if short { return readings.isCourseRelative ? "Arrow: your course" : "Arrow: north up" }
+        return readings.isCourseRelative ? "Arrow relative to your course" : "Arrow points from north"
     }
 
-    /// Where the time home came from.
+    /// Whether the time home is the conservative guess, marked as rough.
+    static func isRough(_ readings: BackToLaunchReadings) -> Bool {
+        readings.basis.flatMap(ReturnToLaunch.Basis.init(rawValue:)) == .conservative
+    }
+
+    /// The time home as a value, "25\u{00A0}min" or "~33\u{00A0}h", with non-breaking spaces so
+    /// it never wraps inside; nil at launch or when unknown. A rough time is rounded up
+    /// (`roughTimeHome`).
+    static func timeHomeValue(_ readings: BackToLaunchReadings) -> String? {
+        guard !readings.isAtLaunch, let timeHome = readings.timeHome else { return nil }
+        let rough = isRough(readings)
+        let text = Formatting.duration(rough ? roughTimeHome(timeHome) : timeHome)
+        return (rough ? "~" : "") + text.replacingOccurrences(of: " ", with: nbsp)
+    }
+
+    /// The watch's time line, "Home in 25 min"; nil at launch, where "At launch" says it.
+    static func timeHome(_ readings: BackToLaunchReadings) -> String? {
+        if readings.isAtLaunch { return nil }
+        guard let value = timeHomeValue(readings) else { return unknownTimeHome }
+        return "Home in \(value)"
+    }
+
+    static let unknownTimeHome = "Time home not known yet"
+
+    /// A rough time home for display, s: rounded up, never down, so a guess reads as one and
+    /// doubt only makes it longer (docs/metrics.md "Back to launch"). To 5 min under 1 h, to
+    /// 15 min under 10 h, to the hour from there.
+    static func roughTimeHome(_ seconds: Double) -> Double {
+        guard seconds.isFinite, seconds > 0 else { return seconds }
+        let step: Double = seconds < 3600 ? 300 : seconds < 36000 ? 900 : 3600
+        return (seconds / step).rounded(.up) * step
+    }
+
+    /// Where the time home came from; nil at launch or with no basis.
     static func basis(_ readings: BackToLaunchReadings) -> String? {
-        switch readings.basis.flatMap(ReturnToLaunch.Basis.init(rawValue:)) {
-        case .returnTravel: "At your speed toward launch"
-        case .outbound: "Guess: \(Int((ReturnToLaunch.Config().outboundFactor * 100).rounded()))% of your speed so far"
-        case .conservative: "Rough guess at a slow pace"
+        if readings.isAtLaunch { return nil }
+        return switch readings.basis.flatMap(ReturnToLaunch.Basis.init(rawValue:)) {
+        case .returnTravel: "From your speed toward launch"
+        case .outbound: "Estimate: \(outboundPercent)% of your speed out"
+        case .conservative: "Assumes a slow pace"
         case nil: nil
         }
+    }
+
+    private static var outboundPercent: Int { Int((ReturnToLaunch.Config().outboundFactor * 100).rounded()) }
+
+    // MARK: VoiceOver
+
+    /// Where the arrow points, for an arrow relative to the course over ground: "ahead,
+    /// along your course", "behind you, relative to your course", "40 degrees left of your
+    /// course". Never in bow terms (port, starboard, astern): the app knows the course,
+    /// not the heading, and a boat drifting sideways points elsewhere. Shared with man
+    /// overboard.
+    static func relativeDirection(arrow: Double) -> String {
+        let relative = (arrow.truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360) - 180
+        let degrees = Int(abs(relative).rounded())
+        if degrees == 0 { return "ahead, along your course" }
+        if degrees == 180 { return "behind you, relative to your course" }
+        return "\(degrees) degrees \(relative < 0 ? "left" : "right") of your course"
+    }
+
+    /// The distance element's spoken value: "2.35 kilometers, launch 40 degrees left of your
+    /// course" (the direction only while the arrow is relative to the course and shown; the
+    /// bearing element says the rest), or "32 meters from launch" at launch.
+    /// Whether the arrow and bearing show: not in Always On (a dimmed screen can be a
+    /// minute old), except at launch, which has no direction.
+    static func showsDirection(_ readings: BackToLaunchReadings, isLuminanceReduced: Bool) -> Bool {
+        !isLuminanceReduced || readings.isAtLaunch
+    }
+
+    /// `showsDirection` false (Always On, `showsDirection(_:isLuminanceReduced:)`) speaks no
+    /// direction, as the screen shows none. It has no default, so every view must decide.
+    static func spokenDistance(
+        _ readings: BackToLaunchReadings, display: LiveDisplay, showsDirection: Bool
+    ) -> String {
+        let distance = spokenQuantity(display.distance(readings.distance))
+        if readings.isAtLaunch { return "\(distance) from launch" }
+        guard showsDirection, readings.isCourseRelative, let arrow = readings.arrow else { return distance }
+        return "\(distance), launch \(relativeDirection(arrow: arrow))"
+    }
+
+    /// The time element's spoken value: "about 25 minutes, rough guess, assumes a slow
+    /// pace". "~" is never left to the speech engine.
+    static func spokenTimeHome(_ readings: BackToLaunchReadings) -> String? {
+        if readings.isAtLaunch { return nil }
+        guard let timeHome = readings.timeHome else { return unknownTimeHome.lowercased() }
+        let rough = isRough(readings)
+        var words = (rough ? "about " : "") + spokenDuration(rough ? roughTimeHome(timeHome) : timeHome)
+        if rough { words += ", rough guess" }
+        if let basis = basis(readings) { words += ", " + basis.lowercased() }
+        return words
+    }
+
+    /// The bearing element's spoken value: "270 degrees true, arrow relative to your course".
+    static func spokenBearing(_ readings: BackToLaunchReadings) -> String? {
+        guard let bearing = readings.bearing else { return nil }
+        let value = "\(Int(bearing.rounded()) % 360) degrees true"
+        guard let mode = arrowMode(readings) else { return value }
+        return "\(value), \(mode.prefix(1).lowercased() + mode.dropFirst())"
+    }
+
+    /// "1 h 47 min" as "1 hour 47 minutes".
+    static func spokenDuration(_ seconds: Double) -> String {
+        Formatting.duration(seconds).split(separator: " ").unitPairs().map { number, unit in
+            let one = number == "1"
+            let word =
+                switch unit {
+                case "h": one ? "hour" : "hours"
+                case "min": one ? "minute" : "minutes"
+                case "s": one ? "second" : "seconds"
+                default: String(unit)
+                }
+            return "\(number) \(word)"
+        }.joined(separator: " ")
+    }
+
+    /// A displayed distance with its unit in words: "1.27 nm" as "1.27 nautical miles".
+    static func spokenQuantity(_ text: String) -> String {
+        let parts = text.split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" }).map(String.init)
+        guard parts.count == 2 else { return text }
+        let unit =
+            switch parts[1] {
+            case "m": "meters"
+            case "km": "kilometers"
+            case "nm": "nautical miles"
+            case "mi": "miles"
+            case "ft": "feet"
+            default: parts[1]
+            }
+        return "\(parts[0]) \(unit)"
+    }
+}
+
+extension Array where Element == Substring {
+    /// Number and unit pairs from "1 h 47 min".
+    fileprivate func unitPairs() -> [(Substring, Substring)] {
+        stride(from: 0, to: count - 1, by: 2).map { (self[$0], self[$0 + 1]) }
     }
 }

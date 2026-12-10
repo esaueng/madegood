@@ -856,7 +856,6 @@ private struct LiveView: View {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         metricCards(display: display, readings: readings, elapsed: context.date.timeIntervalSince(startedAt))
                     }
-                    backToLaunchCard(display: display)
                     motorboatPage(display: display, readings: readings)
                     if first != .map && !DemoFeed.omitMapKit {
                         LiveTrackMap(points: recorder.trackPoints, manOverboard: manOverboard.mark)
@@ -875,7 +874,6 @@ private struct LiveView: View {
                     .font(.footnote)
                 } else {
                     metricCards(display: display, readings: readings, elapsed: readings.elapsed)
-                    backToLaunchCard(display: display)
                     motorboatPage(display: display, readings: readings)
                 }
             }
@@ -937,56 +935,6 @@ private struct LiveView: View {
             session: activeSessionID, readings: recorder?.backToLaunch, mirrorSequence: nil)
     }
 
-    /// Bearing, distance and time back to launch (docs/metrics.md "Back to launch"). Not for
-    /// navigation.
-    private func backToLaunchCard(display: LiveDisplay) -> some View {
-        let card = backToLaunch.card
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Back to launch")
-                .font(.subheadline.weight(.semibold))
-            if let launch = card.launch {
-                HStack(alignment: .center, spacing: 14) {
-                    BackToLaunchArrow(readings: launch, size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(display.distance(launch.distance))
-                            .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
-                            .accessibilityIdentifier("launch.distance")
-                        Text(BackToLaunchText.bearing(launch))
-                            .font(.subheadline.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier("launch.bearing")
-                    }
-                    Spacer(minLength: 0)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(BackToLaunchText.timeHome(launch))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .multilineTextAlignment(.trailing)
-                            .accessibilityIdentifier("launch.timeHome")
-                        if !launch.isAtLaunch, let basis = BackToLaunchText.basis(launch) {
-                            Text(basis).font(.caption).foregroundStyle(.secondary)
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                }
-            } else {
-                // A mirrored reading too old to trust, or none yet: no direction or time home.
-                Text(card.isStale ? "Position not current" : "Waiting for a current position")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("launch.waiting")
-            }
-            Text("Straight line from where the session started. \(BackToLaunchText.notForNavigation).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("launch.notForNavigation")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("live.launch")
-    }
-
     /// The session on screen: this phone's recording, or the watch's mirrored one.
     private var activeSessionID: UUID? {
         if let watchWorkout { return watchWorkout.sessionID }
@@ -1035,6 +983,9 @@ private struct LiveView: View {
                 primaryMetric(primary)
             }
             supportingMetrics(Array(supporting.prefix(3)))
+            // A safety aid: straight after the headline metrics, above the sport cards and
+            // More metrics, so opening either never pushes it down.
+            BackToLaunchCard(card: backToLaunch.card, display: display)
             if sport.isPaddling {
                 // The paddling sport page (PLAN §6): strokes on their own card.
                 supportingMetrics(strokeMetrics(display: display, readings: readings))

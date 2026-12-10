@@ -102,6 +102,9 @@ final class PhoneManOverboardUITests: XCTestCase {
         // The demo boat heads east at 2.5 m/s: the mark falls behind, and the arrow follows
         // the course.
         waitForLabel(app.staticTexts["mob.arrowMode"], "Arrow relative to your course")
+        // Spoken relative to the course, never the bow: the app has no heading (Sol review
+        // of #287).
+        assertCourseRelativeMarkLabel(element("mob.arrow", in: app))
         XCTAssertTrue(app.staticTexts["mob.bearing"].label.hasPrefix("Bearing 27"))
         XCTAssertTrue(element("mob.map", in: app).exists)
         XCTAssertTrue(app.staticTexts["label.notForNavigation"].exists)
@@ -362,4 +365,18 @@ final class PhoneManOverboardUITests: XCTestCase {
         if !confirm.isHittable { scrollTo(confirm, in: app, file: file, line: line) }
         confirm.tap()
     }
+
+    /// The man-overboard arrow's VoiceOver label for a mark behind a boat heading east.
+    func assertCourseRelativeMarkLabel(
+        _ arrow: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let pattern =
+            "Mark (behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)"
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label MATCHES %@", pattern), object: arrow)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: 15), .completed,
+            "arrow label: \(arrow.exists ? arrow.label : "missing")", file: file, line: line)
+    }
+
 }

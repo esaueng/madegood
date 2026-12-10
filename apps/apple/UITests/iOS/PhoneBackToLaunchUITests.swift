@@ -20,15 +20,104 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         start.tap()
         XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
 
+        // Straight after the headline metrics, above More metrics (BTL-10).
         let card = element("live.launch", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        let more = app.buttons["More metrics"].firstMatch
+        if more.exists { XCTAssertLessThan(card.frame.minY, more.frame.minY, "card below More metrics") }
         scrollFullyIntoView(card, in: app, column: 0.1)
         let distance = element("launch.distance", in: app)
         XCTAssertTrue(distance.waitForExistence(timeout: 15))
-        waitForLabel(element("launch.bearing", in: app), "Launch · 270°", timeout: 30)
+        // The bearing always says "true", and the arrow mode is spoken with it (BTL-1).
+        waitForValue(element("launch.bearing", in: app), "270 degrees true, arrow relative to your course")
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
-        waitForLabelPrefix(element("launch.timeHome", in: app), "Home in")
+        // Launch is behind a boat heading east; units are spoken in full.
+        // Relative to the course, never the bow (Sol review of #287).
+        let behind = "(behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)"
+        waitForValue(distance, ".*, launch \(behind)", matches: true)
+        XCTAssertTrue(
+            ["meters", "kilometers"].contains { (distance.value as? String)?.contains($0) == true },
+            "distance: \(String(describing: distance.value))")
+        waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
         attachScreenshot("back to launch")
         endSession(app)
         leaveSavedSession(app)
+    }
+
+    /// Design review BTL-3 / X-3, and Sol's review of #287: at the largest text size the
+    /// distance and time home scale fully (a cap at AX2 kept them at about 154% of the
+    /// default), the card changes layout instead, and scrolling brings each value clear of
+    /// the navigation bar and the pinned controls.
+    func testBackToLaunchValuesScaleFullyAtLargestTextSize() {
+        let normal = launchValueHeights(extraArguments: [])
+        let largest = launchValueHeights(
+            extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+            checkClearOfControls: true)
+        // Caption plus value. Both at full AX5 size are about 2.3 times the default; capped at
+        // AX2 they were about 1.7 times. Each row is checked, so a cap on either one fails.
+        for id in Self.valueIDs {
+            let ratio = (largest[id] ?? 0) / max(normal[id] ?? 0, 1)
+            XCTAssertGreaterThanOrEqual(
+                ratio, 2, "\(id): \(normal[id] ?? 0) pt at default, \(largest[id] ?? 0) pt at AX5")
+        }
+    }
+
+    private static let valueIDs = ["launch.distance", "launch.timeHome"]
+
+    /// The heights of the distance and time home elements (caption and value) once the card
+    /// has a reading.
+    private func launchValueHeights(
+        extraArguments: [String], checkClearOfControls: Bool = false
+    ) -> [String: CGFloat] {
+        let app = launchDemoApp(extraArguments: extraArguments)
+        let start = app.buttons["sport.kayak"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        scrollFullyIntoView(start, in: app, column: 0.5)
+        start.tap()
+        XCTAssertTrue(element("launch.distance", in: app).waitForExistence(timeout: 20))
+        waitForValue(element("launch.bearing", in: app), "270 degrees true", contains: true)
+        waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
+        var heights: [String: CGFloat] = [:]
+        for id in Self.valueIDs { heights[id] = element(id, in: app).frame.height }
+        if checkClearOfControls {
+            let controls = app.buttons["control.lap"]
+            XCTAssertTrue(controls.waitForExistence(timeout: 5))
+            for id in Self.valueIDs {
+                let value = element(id, in: app)
+                scrollClear(value, below: app.navigationBars.firstMatch.frame.maxY, above: controls.frame.minY, in: app)
+                attachScreenshot("\(id) at AX5")
+            }
+        }
+        endSession(app)
+        leaveSavedSession(app)
+        return heights
+    }
+
+    /// Drags the live screen in short steps until `element` sits wholly between `top` and
+    /// `bottom`.
+    private func scrollClear(
+        _ element: XCUIElement, below top: CGFloat, above bottom: CGFloat, in app: XCUIApplication
+    ) {
+        let window = app.windows.firstMatch
+        func clear() -> Bool { element.frame.minY >= top && element.frame.maxY <= bottom }
+        for _ in 0..<20 where !clear() {
+            let down = element.frame.maxY > bottom
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: down ? 0.6 : 0.4))
+            let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: down ? 0.5 : 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(clear(), "\(element) at \(element.frame) not clear between \(top) and \(bottom)")
+    }
+
+    private func waitForValue(
+        _ element: XCUIElement, _ value: String, contains: Bool = false, matches: Bool = false,
+        timeout: TimeInterval = 30
+    ) {
+        let format = matches ? "value MATCHES %@" : contains ? "value CONTAINS %@" : "value == %@"
+        let predicate = NSPredicate(format: format, value)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: timeout), .completed,
+            "\(element) never had value \(value); last: \(String(describing: element.value))")
     }
 }

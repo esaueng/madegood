@@ -16,7 +16,7 @@ final class WatchPageLayoutUITests: XCTestCase {
         kayak.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
 
-        // Pages: controls, metrics, strokes, map.
+        // Pages: controls, metrics, strokes, back to launch, map.
         goToPage(1, app)
         let lap = app.buttons["control.lap"]
         XCTAssertTrue(lap.waitForExistence(timeout: 10))
@@ -24,7 +24,7 @@ final class WatchPageLayoutUITests: XCTestCase {
         assertClearOfPageIndicator(lap, in: app)
         assertClearOfPageIndicator(app.buttons["control.end"], in: app)
 
-        goToPage(4, app)
+        goToPage(5, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
         let label = app.staticTexts["map.notForNavigation"]
         XCTAssertTrue(label.waitForExistence(timeout: 10))
@@ -44,7 +44,7 @@ final class WatchPageLayoutUITests: XCTestCase {
         sailing.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
 
-        // Pages: controls, metrics, sailing, map.
+        // Pages: controls, metrics, sailing, back to launch, map.
         goToPage(3, app)
         XCTAssertTrue(element("page.sailing", in: app).waitForExistence(timeout: 10))
         let axis = app.staticTexts["field.Wind axis"]

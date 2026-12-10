@@ -483,9 +483,9 @@ private struct SessionPages: View {
             if sport == .motorboating {
                 MotorboatPage(recorder: recorder, sport: sport).tag(Page.motorboat)
             }
-            MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
-            // Last, so the pages above keep their places.
+            // Before the map: the safety aid is one swipe nearer than the display-only map.
             BackToLaunchPage(recorder: recorder, sport: sport).tag(Page.launch)
+            MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
         }
         .tabViewStyle(.verticalPage)
         .overlay(alignment: .top) {
@@ -1265,15 +1265,25 @@ struct ManOverboardPage: View {
                             .font(.system(size: 44))
                             .foregroundStyle(.red)
                             .rotationEffect(.degrees(guidance.arrow))
-                            .accessibilityLabel("Bearing \(Int(guidance.bearing.rounded())) degrees")
+                            .accessibilityLabel(
+                                ManOverboardNotes.arrowLabel(
+                                    bearing: guidance.bearing, arrow: guidance.arrow,
+                                    isCourseRelative: guidance.isCourseRelative)
+                            )
+                            .accessibilityIdentifier("mob.arrow")
                         Text(display.distance(guidance.distance))
                             .font(.title2.weight(.semibold).monospacedDigit())
                             .accessibilityIdentifier("mob.distance")
-                        Text(
-                            "Man overboard · \(Int(guidance.bearing.rounded()))°\(guidance.isCourseRelative ? "" : " true")"
-                        )
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.red)
+                        // Always "true": the number is degrees true; only the arrow turns
+                        // with the course.
+                        Text("Man overboard · \(Int(guidance.bearing.rounded()) % 360)°\u{00A0}true")
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("mob.bearing")
+                        Text(guidance.isCourseRelative ? "Arrow: your course" : "Arrow: north up")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("mob.arrowMode")
                     } else {
                         Image(systemName: "location.slash").font(.title).foregroundStyle(.red)
                         Text("Man overboard").font(.headline).foregroundStyle(.red)
