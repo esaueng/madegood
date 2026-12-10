@@ -116,6 +116,28 @@ final class TurnaroundAlertAppTests: XCTestCase {
         XCTAssertFalse(relaunched.claim(session: other, alerts: 2))
     }
 
+    /// Review of #300, 2: the iPhone reconnects after the watch fired a turnaround alert and
+    /// then marked man overboard, and one snapshot carries both. Nothing is shown or claimed
+    /// while the mark holds the screen (the live view plays no haptic then), so the alert is
+    /// not used up unseen: once the mark clears it shows, if it is still due.
+    func testAnAlertHeldByAManOverboardMarkShowsOnceItClears() {
+        let (store, defaults) = delivery()
+        let session = UUID()
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true))
+        XCTAssertTrue(store.shown.isEmpty)
+        // Relaunched during the mark: still nothing claimed.
+        let relaunched = TurnaroundDelivery(defaults: defaults)
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: true))
+        // The mark clears and the boat is still over budget: shown, once.
+        XCTAssertTrue(relaunched.deliver(session: session, alerts: 1, held: false, stillDue: true))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: false, stillDue: true))
+        // Cleared while no longer due (heading home): not shown, and not used up either.
+        let other = UUID()
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: true))
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: false, stillDue: false))
+        XCTAssertTrue(relaunched.deliver(session: other, alerts: 2, held: false))
+    }
+
     /// The store keeps only the latest sessions.
     func testTheStorePrunesItself() {
         let (store, _) = delivery()
