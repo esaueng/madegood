@@ -4,6 +4,34 @@ public struct Voyage: Codable, Identifiable, Sendable {
     public let id: UUID
     public let name: String
     public fileprivate(set) var legs: [VoyageLeg] = []
+    /// Log entries, oldest first. Index version 1 has none.
+    public fileprivate(set) var log: [VoyageLogEntry] = []
+
+    init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, legs, log
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        legs = try container.decode([VoyageLeg].self, forKey: .legs)
+        log = try container.decodeIfPresent([VoyageLogEntry].self, forKey: .log) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(legs, forKey: .legs)
+        // Omitted when empty, so a library without log entries stays version 1.
+        if !log.isEmpty { try container.encode(log, forKey: .log) }
+    }
 }
 
 public struct VoyageLeg: Codable, Identifiable, Sendable {
@@ -19,6 +47,7 @@ public struct VoyageLeg: Codable, Identifiable, Sendable {
 public struct VoyageStore {
     public enum StoreError: LocalizedError {
         case emptyName, unknownVoyage, activeLegExists, noActiveLeg, captureStopped, unsupportedVersion, clockBehind
+        case emptyLogEntry, unknownLogEntry
 
         public var errorDescription: String? {
             switch self {
@@ -30,13 +59,21 @@ public struct VoyageStore {
             case .unsupportedVersion: "This version of MadeGood cannot open the voyage library."
             case .clockBehind:
                 "The iPhone clock is behind the last recorded position. Check Date & Time before resuming."
+            case .emptyLogEntry: "Add a note or a reading to the log entry."
+            case .unknownLogEntry: "This log entry could not be found."
             }
         }
     }
 
+    /// Version 1: voyages and legs. Version 2 (#292) adds each voyage's `log`. A library
+    /// is written as version 1 while no voyage has a log entry, so older builds still open it.
     private struct Index: Codable {
         var version = 1
         var voyages: [Voyage] = []
+
+        static let supportedVersions = 1...2
+
+        var versionToWrite: Int { voyages.contains { !$0.log.isEmpty } ? 2 : 1 }
     }
 
     private let root: URL
@@ -66,7 +103,7 @@ public struct VoyageStore {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             index = Index()
         }
-        guard index.version == 1 else { throw StoreError.unsupportedVersion }
+        guard Index.supportedVersions.contains(index.version) else { throw StoreError.unsupportedVersion }
         if let leg = activeLeg { try recoverTrack(for: leg) }
     }
 
@@ -172,11 +209,47 @@ public struct VoyageStore {
         return finished
     }
 
+    /// Adds a log entry to a voyage, keeping the log in time order.
+    public mutating func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) throws {
+        guard !entry.isEmpty else { throw StoreError.emptyLogEntry }
+        guard let voyageIndex = voyages.firstIndex(where: { $0.id == voyageID }) else { throw StoreError.unknownVoyage }
+        var next = index
+        var log = next.voyages[voyageIndex].log
+        log.insert(entry, at: log.lastIndex { $0.time <= entry.time }.map { $0 + 1 } ?? 0)
+        next.voyages[voyageIndex].log = log
+        try save(next)
+    }
+
+    /// Replaces a log entry with the same ID. The transcript of a spoken entry is kept.
+    public mutating func updateLogEntry(_ entry: VoyageLogEntry, in voyageID: UUID) throws {
+        guard !entry.isEmpty else { throw StoreError.emptyLogEntry }
+        guard let voyageIndex = voyages.firstIndex(where: { $0.id == voyageID }) else { throw StoreError.unknownVoyage }
+        var log = voyages[voyageIndex].log
+        guard let entryIndex = log.firstIndex(where: { $0.id == entry.id }) else { throw StoreError.unknownLogEntry }
+        var updated = entry
+        updated.transcript = log[entryIndex].transcript
+        log.remove(at: entryIndex)
+        log.insert(updated, at: log.lastIndex { $0.time <= updated.time }.map { $0 + 1 } ?? 0)
+        var next = index
+        next.voyages[voyageIndex].log = log
+        try save(next)
+    }
+
+    public mutating func deleteLogEntry(_ entryID: UUID, in voyageID: UUID) throws {
+        guard let voyageIndex = voyages.firstIndex(where: { $0.id == voyageID }) else { throw StoreError.unknownVoyage }
+        guard voyages[voyageIndex].log.contains(where: { $0.id == entryID }) else { throw StoreError.unknownLogEntry }
+        var next = index
+        next.voyages[voyageIndex].log.removeAll { $0.id == entryID }
+        try save(next)
+    }
+
     public func track(for leg: VoyageLeg) throws -> [VoyageTrackPoint] {
         try readTrack(for: leg).points
     }
 
     private mutating func save(_ next: Index) throws {
+        var next = next
+        next.version = next.versionToWrite
         try JSONEncoder().encode(next).write(to: root.appendingPathComponent("index.json"), options: Self.writeOptions)
         index = next
     }
