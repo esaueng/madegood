@@ -114,66 +114,130 @@ extension SportOption {
     }
 }
 
+/// Where Spotlight's sessions go: Core Spotlight in the app, a stand-in in tests.
+protocol SessionSpotlightIndex: Sendable {
+    func index(_ sessions: [SessionEntity]) async throws
+    func remove(_ ids: [UUID]) async throws
+}
+
+struct CoreSpotlightSessionIndex: SessionSpotlightIndex {
+    func index(_ sessions: [SessionEntity]) async throws {
+        try await CSSearchableIndex.default().indexAppEntities(sessions)
+    }
+
+    func remove(_ ids: [UUID]) async throws {
+        try await CSSearchableIndex.default().deleteAppEntities(identifiedBy: ids, ofType: SessionEntity.self)
+    }
+}
+
 /// Keeps Spotlight's sessions in step with History. Spotlight holds only what
 /// `SessionEntity.attributeSet` gives it: the sport, date and distance.
+///
+/// A session counts as indexed or removed only once Spotlight confirms it, so a removal that
+/// fails (Spotlight unavailable) is tried again on the next update. The IDs Spotlight holds
+/// are saved (IDs only), so a later launch removes the sessions deleted since, or whose
+/// removal never went through, without clearing everything else first.
 @MainActor
 final class SessionSpotlight {
-    static let shared = SessionSpotlight()
+    static let shared = SessionSpotlight(
+        index: CoreSpotlightSessionIndex(),
+        savedIDs: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SpotlightSessions.json"),
+        isEnabled: DemoOffWater.storage == nil && RecordingStore.demoNamespace == nil
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
 
     struct Changes: Equatable {
         var index: [SessionDigest] = []
         var remove: [UUID] = []
     }
 
-    /// What this process last sent to Spotlight.
-    private var indexed: [UUID: SessionDigest] = [:]
-    private var clearedEarlierIndex = false
+    private let index: any SessionSpotlightIndex
+    private let savedIDs: URL
+    /// Demo libraries and unit tests never touch the real index.
+    private let isEnabled: Bool
+    /// What Spotlight confirmed it holds: a session's digest, or nil for one an earlier launch
+    /// indexed (its contents unknown here).
+    private var confirmed: [UUID: SessionDigest?]?
     private var work: Task<Void, Never>?
 
-    /// Demo libraries and unit tests never touch the index.
-    private let isEnabled: Bool = {
-        DemoOffWater.storage == nil && RecordingStore.demoNamespace == nil
-            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
-    }()
+    init(index: any SessionSpotlightIndex, savedIDs: URL, isEnabled: Bool = true) {
+        self.index = index
+        self.savedIDs = savedIDs
+        self.isEnabled = isEnabled
+    }
 
     /// What to send Spotlight for History's current items: analyzed sessions that are new or
     /// changed, and the removal of sessions no longer in History (deleted). A session still in
     /// History but between analyses (a trim being applied) stays indexed as it was.
     nonisolated static func changes(
-        indexed: [UUID: SessionDigest], inHistory: Set<UUID>, analyzed: [SessionDigest]
+        indexed: [UUID: SessionDigest?], inHistory: Set<UUID>, analyzed: [SessionDigest]
     ) -> Changes {
         Changes(
-            index: analyzed.filter { inHistory.contains($0.id) && indexed[$0.id] != $0 },
+            index: analyzed.filter { session in
+                guard inHistory.contains(session.id) else { return false }
+                if case .some(.some(let known)) = indexed[session.id] { return known != session }
+                return true
+            },
             remove: indexed.keys.filter { !inHistory.contains($0) }.sorted { $0.uuidString < $1.uuidString })
     }
 
     func update(_ items: [SessionLibrary.Item]) {
-        guard isEnabled else { return }
-        let inHistory = Set(items.compactMap { $0.entry.meta?.sessionId })
-        let analyzed = items.compactMap { SessionDigest(entry: $0.entry, summary: $0.summary) }
-        let changes = Self.changes(indexed: indexed, inHistory: inHistory, analyzed: analyzed)
-        let clearFirst = !clearedEarlierIndex
-        guard clearFirst || !changes.index.isEmpty || !changes.remove.isEmpty else { return }
-        clearedEarlierIndex = true
-        for id in changes.remove { indexed[id] = nil }
-        for session in changes.index { indexed[session.id] = session }
-        let entities = changes.index.map(SessionEntity.init)
+        update(
+            inHistory: Set(items.compactMap { $0.entry.meta?.sessionId }),
+            analyzed: items.compactMap { SessionDigest(entry: $0.entry, summary: $0.summary) })
+    }
+
+    /// Updates run one after another; the task ends when this one has.
+    @discardableResult
+    func update(inHistory: Set<UUID>, analyzed: [SessionDigest]) -> Task<Void, Never>? {
+        guard isEnabled else { return nil }
         let previous = work
-        work = Task {
+        let task = Task {
             await previous?.value
-            let index = CSSearchableIndex.default()
+            await sync(inHistory: inHistory, analyzed: analyzed)
+        }
+        work = task
+        return task
+    }
+
+    private func sync(inHistory: Set<UUID>, analyzed: [SessionDigest]) async {
+        var confirmed = self.confirmed ?? loadSavedIDs()
+        let changes = Self.changes(indexed: confirmed, inHistory: inHistory, analyzed: analyzed)
+        if !changes.remove.isEmpty {
             do {
-                // Once per launch, drop whatever an earlier run left (a delete it never got
-                // to remove), then index History afresh as it is analyzed.
-                if clearFirst {
-                    try await index.deleteAppEntities(ofType: SessionEntity.self)
-                } else if !changes.remove.isEmpty {
-                    try await index.deleteAppEntities(identifiedBy: changes.remove, ofType: SessionEntity.self)
-                }
-                if !entities.isEmpty { try await index.indexAppEntities(entities) }
+                try await index.remove(changes.remove)
+                for id in changes.remove { confirmed[id] = nil }
             } catch {
-                print("SessionSpotlight: could not update the index: \(error)")
+                print("SessionSpotlight: could not remove sessions; will try again: \(error)")
             }
+        }
+        if !changes.index.isEmpty {
+            do {
+                try await index.index(changes.index.map(SessionEntity.init))
+                for session in changes.index { confirmed[session.id] = .some(session) }
+            } catch {
+                print("SessionSpotlight: could not index sessions: \(error)")
+            }
+        }
+        self.confirmed = confirmed
+        if !changes.remove.isEmpty || !changes.index.isEmpty { save(Set(confirmed.keys)) }
+    }
+
+    private func loadSavedIDs() -> [UUID: SessionDigest?] {
+        guard let data = try? Data(contentsOf: savedIDs),
+            let ids = try? JSONDecoder().decode([UUID].self, from: data)
+        else { return [:] }
+        return Dictionary(ids.map { ($0, nil) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private func save(_ ids: Set<UUID>) {
+        do {
+            try FileManager.default.createDirectory(
+                at: savedIDs.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let sorted = ids.sorted { $0.uuidString < $1.uuidString }
+            try JSONEncoder().encode(sorted).write(to: savedIDs, options: .atomic)
+        } catch {
+            print("SessionSpotlight: could not save the indexed sessions: \(error)")
         }
     }
 }

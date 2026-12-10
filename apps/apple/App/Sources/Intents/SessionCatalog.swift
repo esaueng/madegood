@@ -33,11 +33,13 @@ struct SessionDigest: Sendable, Hashable, Identifiable {
         self.maxSpeed10s = maxSpeed10s
     }
 
-    /// A History row with an analysis; nil while it is receiving or analyzing.
+    /// A History row with an analysis; nil while it is receiving or analyzing. Its date is the
+    /// recording's start, which History shows and filters by, even when a trim starts later
+    /// (possibly on the next day).
     init?(entry: RecordingStore.Entry, summary: SessionLibrary.Summary?) {
-        guard let meta = entry.meta, let summary else { return nil }
+        guard let meta = entry.meta, let startedAt = entry.startedAt, let summary else { return nil }
         self.init(
-            id: meta.sessionId, sport: summary.sport, startedAt: summary.startedAt,
+            id: meta.sessionId, sport: summary.sport, startedAt: startedAt,
             distance: summary.metrics.distance, duration: summary.totalTime,
             movingTime: summary.metrics.movingTime, maxSpeed10s: summary.metrics.maxSpeed10s)
     }
@@ -122,6 +124,21 @@ struct SessionCatalog: Sendable {
     var entries: @Sendable () -> [RecordingStore.Entry]
     /// The digest of one recording, or nil when it can't be analyzed (receiving, unreadable).
     var digest: @Sendable (RecordingStore.Entry) -> SessionDigest?
+    /// Whether the recording is still in History once its digest is ready. A delete can move
+    /// it to Recently Deleted while a question is being answered.
+    var isInHistory: @Sendable (RecordingStore.Entry) -> Bool = SessionCatalog.isStillInHistory
+
+    /// The folder is still in the recordings folder with the same session.
+    static func isStillInHistory(_ entry: RecordingStore.Entry) -> Bool {
+        guard let id = entry.meta?.sessionId else { return false }
+        return (try? RawSessionReader.readMeta(folder: entry.folder))?.sessionId == id
+    }
+
+    /// The digest of a recording that is still in History, checked after the (slow) analysis.
+    private func currentDigest(_ entry: RecordingStore.Entry) -> SessionDigest? {
+        guard let digest = digest(entry), isInHistory(entry) else { return nil }
+        return digest
+    }
 
     /// The phone's History.
     static let live = SessionCatalog(entries: { RecordingStore.list() }, digest: { DigestCache.shared.digest(for: $0) })
@@ -134,7 +151,7 @@ struct SessionCatalog: Sendable {
             if let limit, found.count >= limit { break }
             guard let meta = entry.meta, let startedAt = entry.startedAt,
                 filter.includes(sport: meta.sport, startedAt: startedAt),
-                let digest = digest(entry)
+                let digest = currentDigest(entry)
             else { continue }
             found.append(digest)
         }
@@ -149,7 +166,7 @@ struct SessionCatalog: Sendable {
                 guard let id = entry.meta?.sessionId, wanted.contains(id) else { return nil }
                 return (id, entry)
             }, uniquingKeysWith: { first, _ in first })
-        return ids.compactMap { byId[$0].flatMap(digest) }
+        return ids.compactMap { byId[$0].flatMap(currentDigest) }
     }
 
     /// The newest matching session.

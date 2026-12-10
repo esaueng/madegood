@@ -119,12 +119,11 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertEqual(paddling, [kept])
     }
 
-    /// The live digest replays the recording as History does, and reuses the result.
-    func testTheLiveDigestIsHistorysAnalysis() throws {
-        let id = UUID()
+    /// A synthetic 10-minute motorboat run at 2 m/s that History can replay.
+    private func replayableRecording(_ id: UUID = UUID(), startedAt: Double = 946_684_800) throws -> URL {
         let folder = folder(id)
         let meta = RawFormat.Meta(
-            sessionId: id, sport: .motorboating, startedAt: 946_684_800, endedAt: 946_684_800 + 600,
+            sessionId: id, sport: .motorboating, startedAt: startedAt, endedAt: startedAt + 600,
             device: .init(kind: "phone", model: "iPhone0,0", os: "iOS 26.0"), app: .init(version: "0", build: "0"))
         let fixes = (0...600).map { second in
             let point = Geo.destination(lat: 10, lon: -30, bearing: 90, distance: Double(second) * 2)
@@ -133,6 +132,13 @@ final class SessionEntityTests: XCTestCase {
                 course: 90)
         }
         try RawSessionWriter.write(RawSession(meta: meta, gps: fixes, motion: [], hr: [], events: []), to: folder)
+        return folder
+    }
+
+    /// The live digest replays the recording as History does, and reuses the result.
+    func testTheLiveDigestIsHistorysAnalysis() throws {
+        let id = UUID()
+        let folder = try replayableRecording(id)
         let entry = RecordingStore.entry(in: folder)
         let cache = DigestCache()
 
@@ -147,6 +153,59 @@ final class SessionEntityTests: XCTestCase {
         // Unchanged files: the cached digest, even with the recording unreadable.
         try FileManager.default.removeItem(at: folder.appendingPathComponent("gps.ndjson.gz"))
         XCTAssertEqual(cache.digest(for: entry), digest)
+    }
+
+    /// Review of #298: a question lists a session, History moves it to Recently Deleted while
+    /// the question is analyzing it, and the (cached) digest still came back, so all-time
+    /// totals counted a deleted session.
+    func testASessionDeletedWhileAQuestionAnalyzesItIsLeftOut() throws {
+        let kept = try recording(.kayak, at: date(2026, 11, 20))
+        let gone = try recording(.kayak, at: date(2026, 11, 25))
+        let history = history!
+        let deleted = deleted!
+        let goneFolder = folder(gone)
+        let racing = SessionCatalog(
+            entries: { RecordingStore.list(in: history) },
+            digest: { entry in
+                guard let meta = entry.meta else { return nil }
+                if meta.sessionId == gone { _ = try? deleted.moveIn(goneFolder) }
+                return SessionDigest(
+                    id: meta.sessionId, sport: meta.sport, startedAt: Date(timeIntervalSince1970: meta.startedAt),
+                    distance: 1000, duration: 3600, movingTime: 3000)
+            })
+
+        XCTAssertEqual(racing.totals(matching: SessionFilter()).count, 1)
+        XCTAssertEqual(deleted.list().map(\.folderName), [goneFolder.lastPathComponent], "deleted mid-question")
+        XCTAssertEqual(racing.sessions().map(\.id), [kept])
+        XCTAssertEqual(racing.sessions(ids: [gone, kept]).map(\.id), [kept])
+    }
+
+    /// Review of #298: a recording started at 11:55 p.m. Monday and trimmed to start at 12:05
+    /// a.m. Tuesday was filtered as Monday's (the recording start) but labeled Tuesday (the
+    /// trimmed start). Both now use the recording start, which History shows.
+    func testATrimIntoTheNextDayKeepsTheDateHistoryShows() throws {
+        let monday = date(2026, 12, 7, 23).addingTimeInterval(55 * 60)
+        let entry = RecordingStore.entry(in: try replayableRecording(startedAt: monday.timeIntervalSince1970))
+        let source = try XCTUnwrap(SessionLibrary.source(for: entry))
+        let loaded = try XCTUnwrap(source.analyze())
+        var summary = SessionLibrary.Summary(selection: loaded.selection, isTrimmed: true)
+        summary.startedAt = monday.addingTimeInterval(10 * 60)  // 12:05 a.m. Tuesday
+        let trimmed = summary
+
+        let digest = try XCTUnwrap(SessionDigest(entry: entry, summary: trimmed))
+        XCTAssertEqual(digest.startedAt, monday)
+        let history = history!
+        let trimmedCatalog = SessionCatalog(
+            entries: { RecordingStore.list(in: history) }, digest: { SessionDigest(entry: $0, summary: trimmed) })
+        let mondays = trimmedCatalog.sessions(
+            matching: SessionFilter(range: date(2026, 12, 7, 0)..<date(2026, 12, 8, 0)))
+        XCTAssertEqual(mondays.map(\.id), [digest.id])
+        XCTAssertEqual(
+            trimmedCatalog.sessions(matching: SessionFilter(range: date(2026, 12, 8, 0)..<date(2026, 12, 9, 0))), [])
+        let entity = SessionEntity(
+            try XCTUnwrap(mondays.first), display: display(.motorboating), calendar: calendar,
+            locale: Locale(identifier: "en_US"))
+        XCTAssertEqual(entity.date, "Dec 7, 2026")
     }
 
     func testRecordingsStillArrivingAreLeftOut() throws {
@@ -288,7 +347,7 @@ final class SessionEntityTests: XCTestCase {
         let kept = digest
         var gone = digest
         gone.id = UUID()
-        let indexed = [kept.id: kept, gone.id: gone]
+        let indexed: [UUID: SessionDigest?] = [kept.id: kept, gone.id: gone]
 
         // Deleted: out of History.
         let afterDelete = SessionSpotlight.changes(indexed: indexed, inHistory: [kept.id], analyzed: [kept])
@@ -310,5 +369,85 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertEqual(
             SessionSpotlight.changes(indexed: [kept.id: kept], inHistory: [kept.id], analyzed: [trimmed]),
             SessionSpotlight.Changes(index: [trimmed], remove: []))
+    }
+
+    // MARK: Spotlight updates
+
+    private func session(_ id: UUID = UUID(), distance: Double = 1000) -> SessionDigest {
+        SessionDigest(
+            id: id, sport: .kayak, startedAt: date(2026, 12, 1), distance: distance, duration: 3600, movingTime: 3000)
+    }
+
+    /// Review of #298: a deleted session was forgotten before Spotlight confirmed its removal,
+    /// so a removal that failed was never tried again and the session stayed searchable.
+    @MainActor
+    func testAFailedRemovalIsTriedAgainOnTheNextUpdate() async throws {
+        let spotlight = FakeSpotlightIndex()
+        let index = SessionSpotlight(index: spotlight, savedIDs: root.appendingPathComponent("ids.json"))
+        let kept = session()
+        let gone = session()
+
+        await index.update(inHistory: [kept.id, gone.id], analyzed: [kept, gone])?.value
+        await spotlight.setFailsRemovals(true)
+        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
+        await spotlight.setFailsRemovals(false)
+        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
+        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
+
+        let removals = await spotlight.removals
+        XCTAssertEqual(removals, [[gone.id], [gone.id]], "retried once, then done")
+        let indexed = await spotlight.indexed
+        XCTAssertEqual(indexed.map(Set.init), [[kept.id, gone.id]])
+        XCTAssertEqual(try savedIDs(), [kept.id])
+    }
+
+    /// A failed removal survives a relaunch too, and a launch removes only what is stale:
+    /// sessions still in History stay searchable until their new analysis replaces them.
+    @MainActor
+    func testALaunchRemovesOnlySessionsNoLongerInHistory() async throws {
+        let saved = root.appendingPathComponent("ids.json")
+        let kept = session()
+        let gone = session()
+        try JSONEncoder().encode([kept.id, gone.id]).write(to: saved)
+        let spotlight = FakeSpotlightIndex()
+        let index = SessionSpotlight(index: spotlight, savedIDs: saved)
+
+        // History listed, nothing analyzed yet.
+        await index.update(inHistory: [kept.id], analyzed: [])?.value
+        var removals = await spotlight.removals
+        var indexed = await spotlight.indexed
+        XCTAssertEqual(removals, [[gone.id]])
+        XCTAssertEqual(indexed, [])
+        XCTAssertEqual(try savedIDs(), [kept.id])
+
+        // Analyzed: indexed again once, with what this launch knows.
+        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
+        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
+        removals = await spotlight.removals
+        indexed = await spotlight.indexed
+        XCTAssertEqual(removals, [[gone.id]])
+        XCTAssertEqual(indexed, [[kept.id]])
+    }
+
+    private func savedIDs() throws -> [UUID] {
+        try JSONDecoder().decode([UUID].self, from: Data(contentsOf: root.appendingPathComponent("ids.json")))
+    }
+}
+
+/// Records what the app sends Spotlight; removals can be made to fail.
+private actor FakeSpotlightIndex: SessionSpotlightIndex {
+    private(set) var indexed: [[UUID]] = []
+    private(set) var removals: [[UUID]] = []
+    private var failsRemovals = false
+
+    func setFailsRemovals(_ fails: Bool) { failsRemovals = fails }
+
+    func index(_ sessions: [SessionEntity]) async throws {
+        indexed.append(sessions.map(\.id))
+    }
+
+    func remove(_ ids: [UUID]) async throws {
+        removals.append(ids)
+        if failsRemovals { throw CocoaError(.fileWriteUnknown) }
     }
 }
