@@ -961,7 +961,8 @@ private struct LiveView: View {
         let alert = turnaroundAlert
         guard
             TurnaroundDelivery.shared.deliver(
-                session: alert.session, alerts: alert.alerts, held: turnaroundHeld, isDue: alert.isDue)
+                session: alert.session, alerts: alert.alerts, held: turnaroundHeld, isDue: alert.isDue,
+                headedBack: alert.headedBack)
         else { return }
         if watchWorkout != nil { Haptics.play(.turnBack) }
         turnBackBanner = true
@@ -981,14 +982,15 @@ private struct LiveView: View {
         }
     }
 
-    /// The session, its alert count and whether the readings say it is due: a change in any
-    /// of them can make an alert deliverable.
+    /// The session, its alert count, whether the readings say it is due, and whether the
+    /// recording device says "Heading back": a change in any can change what is deliverable.
     private var turnaroundAlert: TurnaroundAlertState {
         let readings = watchWorkout.map { $0.readings.backToLaunch } ?? recorder?.backToLaunch
         return TurnaroundAlertState(
             session: activeSessionID,
             alerts: watchWorkout.map { $0.readings.turnaroundAlerts } ?? recorder?.turnaroundAlerts,
-            isDue: readings?.isTurnaroundDue)
+            isDue: readings?.isTurnaroundDue,
+            headedBack: watchWorkout.map { $0.readings.turnaroundHeadedBack } ?? recorder?.turnaroundHeadedBack)
     }
 
     private var backToLaunchInput: BackToLaunchCardModel.Input {

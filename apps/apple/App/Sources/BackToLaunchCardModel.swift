@@ -1,13 +1,14 @@
 import Foundation
 import Observation
 
-/// The session on screen, its turnaround alert count and whether its readings say the
-/// alert is due, as the live view watches them: a change in any can make an alert
-/// deliverable.
+/// The session on screen, its turnaround alert count, whether its readings say the alert is
+/// due, and whether the recording device says the user tapped "Heading back", as the live
+/// view watches them: a change in any can change whether an alert is deliverable.
 struct TurnaroundAlertState: Equatable {
     var session: UUID?
     var alerts: Int?
     var isDue: Bool?
+    var headedBack: Bool?
 }
 
 /// Which turnaround alerts this iPhone has already shown (docs/metrics.md "Turnaround
@@ -45,10 +46,20 @@ final class TurnaroundDelivery {
     /// false); it is then recorded as shown. A count the phone sees late (the app was
     /// closed, the view away, a hold had the screen, or the snapshot that fired it was
     /// missed) is old news once the boat is no longer over budget. Held or not due, nothing
-    /// is recorded, so the alert can still show later.
-    func deliver(session: UUID?, alerts: Int?, held: Bool, isDue: Bool?) -> Bool {
-        guard !held, isDue != false, !hasHeadedBack(session: session) else { return false }
+    /// is recorded, so the alert can still show later. Nothing is ever shown for a session
+    /// the user said "Heading back" for, here or (`headedBack`, from the snapshot) on the
+    /// watch.
+    func deliver(session: UUID?, alerts: Int?, held: Bool, isDue: Bool?, headedBack: Bool?) -> Bool {
+        guard !held, isDue != false, headedBack != true, !hasHeadedBack(session: session) else { return false }
         return claim(session: session, alerts: alerts)
+    }
+
+    /// Whether to send the watch "Heading back" (again) on a snapshot of `session` with
+    /// `readings`: the user tapped it here (stored, so it survives a relaunch), and the
+    /// watch says it has not taken it yet. Keyed by the session, and harmless to repeat: the
+    /// watch takes it once.
+    func needsHeadingBack(session: UUID, readings: LiveReadings) -> Bool {
+        hasHeadedBack(session: session) && readings.turnaroundHeadedBack == false
     }
 
     /// The user tapped "Heading back" for `session` here: no more of its alerts are shown,

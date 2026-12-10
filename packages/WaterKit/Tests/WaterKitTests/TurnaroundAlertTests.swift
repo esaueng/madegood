@@ -501,17 +501,87 @@ import Testing
         #expect(run.first == 900)
     }
 
-    /// Back at launch the estimate does not fire (before the backstop), and the next outing
-    /// alerts again.
-    @Test func backAtLaunchEndsTheOuting() throws {
-        let home = (0..<200).map { _ in Second(speed: 1, reading: 1, bearing: 270) }
+    /// Back at launch before any alert the estimate does not fire (before the backstop); once
+    /// it has fired, it repeats every 2 min, at launch too, until "Heading back".
+    @Test func atLaunchItWaitsButOnceFiredItRepeats() throws {
+        func back(_ seconds: Int) -> [Second] {
+            (0..<seconds).map { _ in Second(speed: 1, reading: 1, bearing: 270) }
+        }
         let outing =
-            Self.moving(1, 190) + Self.still(600) + home + Self.still(300) + Self.moving(1, 190)
-            + Self.still(1700)
-        let run = Self.simulate(outing, budget: 7200, dismissAt: 700)
-        let atLaunch = run.statuses.filter { $0.key > 990 && $0.key < 1290 }
-        #expect(atLaunch.values.allSatisfy { $0.isAtLaunch && !$0.isDue })
-        #expect(run.alerts.contains { $0 > 1290 })
+            Self.moving(1, 60) + back(60) + Self.still(600) + Self.moving(1, 190) + Self.still(600) + back(190)
+            + Self.still(600)
+        let run = Self.simulate(outing, budget: 7200)
+        #expect((121...720).allSatisfy { run.statuses[$0]?.isAtLaunch == true && run.statuses[$0]?.isDue == false })
+        let first = try #require(run.first)
+        #expect(first > 970 && first < 1570)
+        #expect(run.statuses[outing.count]?.isAtLaunch == true)
+        #expect(run.alerts == stride(from: first, through: Double(outing.count), by: 120).map { $0 })
+    }
+
+    /// Review of #300 (round 6), 1: the GPS cannot cancel the repeats. Fixes 6 m from launch
+    /// report 25 m of accuracy, so the distance bound passes 50 m and the estimate alerts at
+    /// 1:00; from 1:01 they report 5 m, which puts the boat at launch. The alert repeats at
+    /// 3:00, 5:00 and on, with no tap, not silent until 15:00.
+    @Test func betterAccuracyCannotCancelTheRepeats() throws {
+        var alert = try #require(TurnaroundAlert(budget: Self.thirtyMinutes))
+        let point = Self.offset(Self.launch, east: 6, north: 0)
+        var alerts: [Double] = []
+        for t in 0...1000 {
+            let at = t == 0 ? Self.launch : point
+            alert.ingest(
+                GPSFix(
+                    t: Double(t), latitude: at.lat, longitude: at.lon, horizontalAccuracy: t <= 60 ? 25 : 5, speed: 0,
+                    speedAccuracy: 0.3, course: 0, courseAccuracy: 5),
+                pauseState: .moving, movingTime: Double(t))
+            if alert.check(at: Double(t)) { alerts.append(Double(t)) }
+        }
+        #expect(alert.status(at: 1000).isAtLaunch)
+        #expect(alerts == stride(from: 60.0, through: 1000, by: 120).map { $0 })
+    }
+
+    /// Once the alert has fired it stays due until "Heading back", whatever the GPS does: at
+    /// every second after the first alert it is due, and it fires exactly when the 2 min
+    /// repeat and any snooze allow, until "Heading back". Random outings and fix losses,
+    /// positions off by up to three times their reported accuracy, a dismissal each time or
+    /// at a random second, and "Heading back" at a random second or never; 40 seeds.
+    @Test func onceFiredItRepeatsUntilHeadingBack() throws {
+        for seed: UInt64 in 10001...10040 {
+            var random = SeededGenerator(state: seed)
+            let duration = 3600
+            let outing = Self.propertyOuting(&random, seed: seed, duration: duration)
+            let budget = Double(2 * Int.random(in: 900...3600, using: &random))
+            let chance = Double.random(in: 0...0.9, using: &random)
+            let kept = Set((1...duration).filter { _ in Double.random(in: 0..<1, using: &random) >= chance })
+            let reported = Double.random(in: 1...25, using: &random)
+            let shifts = Self.randomShifts(&random, seed: seed / 2, count: duration + 1, radius: 3 * reported)
+            let dismissEach = seed.isMultiple(of: 3)
+            let dismissAt = Int.random(in: 0...duration, using: &random)
+            let headBackAt: Int? = seed.isMultiple(of: 4) ? nil : Int.random(in: 0...duration, using: &random)
+            let run = Self.simulate(
+                outing, budget: budget, hasFix: kept.contains, accuracy: reported, noise: { shifts[$0] },
+                dismissAt: dismissEach ? nil : dismissAt, dismissEach: dismissEach, headBackAt: headBackAt)
+            guard let first = run.first.map({ Int($0) }) else {
+                Issue.record("seed \(seed): no alert by \(duration) s on a \(budget) s budget")
+                continue
+            }
+            #expect((first...duration).allSatisfy { run.statuses[$0]?.isDue == true }, "seed \(seed)")
+            // The alerts the rules allow from the first: each 2 min after the last, and not
+            // before a snooze ends, until "Heading back".
+            var expected = [first]
+            var snoozedUntil = dismissEach ? first + 120 : (dismissAt == first ? first + 120 : -1)
+            // "Heading back" before the first alert has no effect.
+            var t = first + 1
+            while t <= duration {
+                if let headBackAt, headBackAt >= first, t > headBackAt { break }
+                if t >= expected.last! + 120, t >= snoozedUntil {
+                    expected.append(t)
+                    if dismissEach { snoozedUntil = t + 120 }
+                }
+                if !dismissEach, t == dismissAt { snoozedUntil = max(snoozedUntil, t + 120) }
+                t += 1
+            }
+            #expect(run.alerts.map { Int($0) } == expected, "seed \(seed)")
+        }
     }
 
     /// Off without a budget; a budget not positive and finite is off.

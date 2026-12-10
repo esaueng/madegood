@@ -1403,9 +1403,11 @@ the backstop.
 
 - The alert says "Turn back" (spoken as a safety cue), plays a safety haptic and shows a
   banner with a large **Heading back** button and a **Later** button.
-- After any alert, from the estimate or the backstop, it repeats every 2 min while due,
-  which from half the budget on is always. Nothing infers that the boat is heading home: a
-  slow return, or drift, keeps the repeats coming.
+- **Once it has fired it stays due.** After any alert, from the estimate or the backstop,
+  it repeats every 2 min until **Heading back**, whatever the estimate or the GPS does
+  afterward: a better accuracy that puts the boat at launch, a slow return or drift does
+  not cancel a repeat, and nothing infers that the boat is heading home
+  (`onceFiredItRepeatsUntilHeadingBack`).
 - **Later**, or a tap anywhere else on the banner, snoozes it for 2 min; it then repeats as
   above. After a dismissal it fires again by every second, from the end of the snooze, at
   which a continuous 1 Hz record of the same outing is due, whatever fixes were lost
@@ -1413,13 +1415,13 @@ the backstop.
 - **Heading back**, on the watch or on a mirroring iPhone, ends the alert for the rest of
   the session: no more repeats, and the estimate does not re-arm it. It plays a safety
   haptic to confirm. On the iPhone it is sent to the watch over the mirrored workout
-  session, and resent with each snapshot until the watch confirms; the phone shows no more
-  banners for that session either way.
-- Before half the budget, back at launch the estimate does not fire, and a next outing can
-  fire it again.
+  session. Nothing is queued: the phone stores the sessions it was tapped for, and every
+  snapshot of such a session that says the watch has not taken it sends it again, also
+  after the phone relaunches. The phone shows no more banners for that session either way.
+- Before any alert and before half the budget, back at launch the estimate does not fire.
 - While a man-overboard mark is active, or a man-overboard press is under way, the alert
-  waits without using up a repeat, and the banner never covers the man-overboard page or
-  button. It fires at the first check after.
+  (first or repeat) waits without using up a repeat, and the banner never covers the
+  man-overboard page or button. It fires at the first check after.
 - Like the other live banners, it never shows over the watch's controls page.
 - The spoken cue respects the countdown and the anchor alarm. A routine cue never cuts it
   off (see "Spoken cues").
@@ -1427,10 +1429,10 @@ the backstop.
 On a mirroring iPhone, each alert the watch fires is shown once (banner and haptic). It is
 not shown again after the phone reconnects or relaunches. While a man-overboard mark or the
 anchor alarm holds the screen, nothing plays and nothing is used up. An alert shows only
-while the readings still say it is due: one the phone passed over (held, fired while the app
-was closed or the view was away, or counted in a snapshot after the one that was due) is not
-shown at launch. The phone also watches whether it is due, so an alert counted while not due
-shows once a later snapshot says it is.
+while the readings say it is due (from a watch app before this rule, one passed over can
+read not due), and the phone acts on a change in that alone. Nothing shows for a session
+the user said "Heading back" for, on the phone or, as the snapshot says, on the watch: a
+phone that reconnects after the watch's Heading back shows no banner and plays nothing.
 
 ### Calibration (provisional)
 

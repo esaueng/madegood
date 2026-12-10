@@ -131,21 +131,21 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testAnAlertHeldByAManOverboardMarkShowsOnceItClears() {
         let (store, defaults) = delivery()
         let session = UUID()
-        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true))
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true, headedBack: nil))
         XCTAssertTrue(store.shown.isEmpty)
         // Relaunched during the mark: still nothing claimed.
         let relaunched = TurnaroundDelivery(defaults: defaults)
-        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: true, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: true, isDue: true, headedBack: nil))
         // The mark clears and the boat is still over budget: shown, once.
-        XCTAssertTrue(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true))
-        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true))
+        XCTAssertTrue(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true, headedBack: nil))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true, headedBack: nil))
         // Cleared while no longer due (heading home): not shown, and not used up either.
         let other = UUID()
-        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: true, isDue: true))
-        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: false, isDue: false))
-        XCTAssertTrue(relaunched.deliver(session: other, alerts: 2, held: false, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: true, isDue: true, headedBack: nil))
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: false, isDue: false, headedBack: nil))
+        XCTAssertTrue(relaunched.deliver(session: other, alerts: 2, held: false, isDue: true, headedBack: nil))
         // An old mirror without the field still shows.
-        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: nil))
+        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: nil, headedBack: nil))
     }
 
     /// Review of #300 (round 3), 4: a man-overboard mark holds the screen while the phone
@@ -155,11 +155,11 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testAnAlertPassedOverIsNotShownOnAppearWhenNoLongerDue() {
         let (store, defaults) = delivery()
         let session = UUID()
-        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true))
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true, headedBack: nil))
         let reopened = TurnaroundDelivery(defaults: defaults)
-        XCTAssertFalse(reopened.deliver(session: session, alerts: 1, held: false, isDue: false))
+        XCTAssertFalse(reopened.deliver(session: session, alerts: 1, held: false, isDue: false, headedBack: nil))
         XCTAssertTrue(reopened.shown.isEmpty)
-        XCTAssertTrue(reopened.deliver(session: session, alerts: 2, held: false, isDue: true))
+        XCTAssertTrue(reopened.deliver(session: session, alerts: 2, held: false, isDue: true, headedBack: nil))
     }
 
     /// Review of #300 (round 4), 5: an open iPhone view last saw count 0, missed the snapshot
@@ -168,8 +168,8 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testACountSeenLateIsNotShownWhenNoLongerDue() {
         let (store, _) = delivery()
         let session = UUID()
-        XCTAssertFalse(store.deliver(session: session, alerts: 0, held: false, isDue: false))
-        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: false, isDue: false))
+        XCTAssertFalse(store.deliver(session: session, alerts: 0, held: false, isDue: false, headedBack: nil))
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: false, isDue: false, headedBack: nil))
         XCTAssertTrue(store.shown.isEmpty)
     }
 
@@ -182,9 +182,44 @@ final class TurnaroundAlertAppTests: XCTestCase {
         let notDue = TurnaroundAlertState(session: session, alerts: 1, isDue: false)
         let due = TurnaroundAlertState(session: session, alerts: 1, isDue: true)
         XCTAssertNotEqual(notDue, due)
-        XCTAssertFalse(store.deliver(session: notDue.session, alerts: notDue.alerts, held: false, isDue: notDue.isDue))
-        XCTAssertTrue(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue))
-        XCTAssertFalse(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue))
+        XCTAssertFalse(store.deliver(session: notDue.session, alerts: notDue.alerts, held: false, isDue: notDue.isDue, headedBack: nil))
+        XCTAssertTrue(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue, headedBack: nil))
+        XCTAssertFalse(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue, headedBack: nil))
+    }
+
+    /// Review of #300 (round 6), 2: the phone was away when alert 1 fired and the watch user
+    /// tapped "Heading back"; the first snapshot after the reconnect carries count 1, due,
+    /// and headed back. Nothing is shown or played, and nothing for that session after.
+    func testASnapshotThatSaysHeadedBackShowsNothing() {
+        let (store, _) = delivery()
+        let session = UUID()
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: false, isDue: true, headedBack: true))
+        XCTAssertTrue(store.shown.isEmpty)
+        XCTAssertFalse(store.deliver(session: session, alerts: 2, held: false, isDue: true, headedBack: true))
+        XCTAssertTrue(store.shown.isEmpty)
+        // Not headed back on the watch: shown as before.
+        XCTAssertTrue(store.deliver(session: UUID(), alerts: 1, held: false, isDue: true, headedBack: false))
+    }
+
+    /// Review of #300 (round 6), 3: "Heading back" tapped on the phone, the command dropped,
+    /// and the phone relaunched before the next snapshot. Nothing was queued in memory: the
+    /// first snapshot after the relaunch that says the watch has not taken it sends it
+    /// again, and one that says it has, or another session's, sends nothing.
+    func testAHeadingBackTapIsResentAfterARelaunch() {
+        let (store, defaults) = delivery()
+        let session = UUID()
+        store.headBack(session: session)
+        let relaunched = TurnaroundDelivery(defaults: defaults)
+        var readings = LiveReadings(nil, turnaroundAlerts: 1, turnaroundHeadedBack: false)
+        XCTAssertTrue(relaunched.needsHeadingBack(session: session, readings: readings))
+        // Idempotent: the next snapshot that still says not taken sends it again.
+        XCTAssertTrue(relaunched.needsHeadingBack(session: session, readings: readings))
+        XCTAssertFalse(relaunched.needsHeadingBack(session: UUID(), readings: readings))
+        readings.turnaroundHeadedBack = true
+        XCTAssertFalse(relaunched.needsHeadingBack(session: session, readings: readings))
+        // The alert off (or an older watch app): nothing to send.
+        readings.turnaroundHeadedBack = nil
+        XCTAssertFalse(relaunched.needsHeadingBack(session: session, readings: readings))
     }
 
     /// "Heading back" tapped on a mirroring iPhone: no more of that session's alerts show on
@@ -193,13 +228,13 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testHeadingBackOnThePhoneStopsItsBanners() {
         let (store, defaults) = delivery()
         let session = UUID()
-        XCTAssertTrue(store.deliver(session: session, alerts: 1, held: false, isDue: true))
+        XCTAssertTrue(store.deliver(session: session, alerts: 1, held: false, isDue: true, headedBack: nil))
         store.headBack(session: session)
-        XCTAssertFalse(store.deliver(session: session, alerts: 2, held: false, isDue: true))
+        XCTAssertFalse(store.deliver(session: session, alerts: 2, held: false, isDue: true, headedBack: nil))
         let relaunched = TurnaroundDelivery(defaults: defaults)
         XCTAssertTrue(relaunched.hasHeadedBack(session: session))
-        XCTAssertFalse(relaunched.deliver(session: session, alerts: 3, held: false, isDue: true))
-        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 3, held: false, isDue: true, headedBack: nil))
+        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: true, headedBack: nil))
         for _ in 0..<TurnaroundDelivery.limit { relaunched.headBack(session: UUID()) }
         XCTAssertFalse(relaunched.hasHeadedBack(session: session))
     }

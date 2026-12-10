@@ -43,8 +43,10 @@ import Foundation
 /// The estimate does not fire in the first `firstReadingWait` after the first fix (a
 /// receiver's Doppler may not be usable yet), nor within `atLaunchRadius` of launch.
 ///
-/// While due, it repeats every `repeatInterval`. A dismissal snoozes it for `snooze`.
-/// "Heading back" (`headBack(at:)`) ends it for the rest of the session.
+/// **Once it has fired it stays due:** it repeats every `repeatInterval` whatever the
+/// estimate or the GPS does afterward. Only a dismissal (a snooze of `snooze`) and "Heading
+/// back" (`headBack(at:)`, the end of it for the rest of the session) stop a repeat; a
+/// man-overboard mark delays one.
 public struct TurnaroundAlert: Sendable {
     public struct Config: Sendable, Hashable {
         /// The trailing window both paces average over, s. Provisional (docs/metrics.md
@@ -120,8 +122,9 @@ public struct TurnaroundAlert: Sendable {
         /// home is infinite; nil at launch or when the time home is unknown (then the elapsed
         /// time alone is held against the budget for `isDue`).
         public var margin: Double?
-        /// Time to turn back: half the budget has passed (the backstop), or the estimate says
-        /// so (away from launch and the margin at or below 0).
+        /// Time to turn back: half the budget has passed (the backstop), the alert has fired
+        /// (it stays due), or the estimate says so (away from launch and the margin at or
+        /// below 0).
         public var isDue: Bool
 
         public init(
@@ -260,8 +263,9 @@ public struct TurnaroundAlert: Sendable {
 
     /// The estimate at session time `t`, s (at or after the latest fix).
     public func status(at t: Double) -> Status {
-        // The backstop: nothing below can hold it back.
-        let backstopped = t >= self.backstop
+        // The backstop, and once the alert has fired the latch: nothing below can hold
+        // either back.
+        let backstopped = t >= self.backstop || alerts > 0
         guard let last = fixes.last else {
             return Status(
                 distance: nil, isAtLaunch: false, returnSpeed: nil, timeHome: nil, margin: nil, isDue: backstopped)

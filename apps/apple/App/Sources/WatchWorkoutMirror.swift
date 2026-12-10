@@ -19,8 +19,6 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
     private let healthStore = HKHealthStore()
     private var session: HKWorkoutSession?
     private var state = WorkoutMirrorState()
-    /// The session the user tapped "Heading back" for here, until the watch confirms it.
-    private var pendingHeadingBack: UUID?
     nonisolated private let events: AsyncStream<Event>.Continuation
 
     var connectedSnapshot: WorkoutMirrorSnapshot? { state.connectedSnapshot }
@@ -68,28 +66,12 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
         }
     }
 
-    /// Sends "Heading back" for the watch's turnaround alert in `session`. It is resent with
-    /// each new snapshot until one confirms it (`LiveReadings.turnaroundHeadedBack`) or
-    /// another session starts, so a dropped message is not lost.
-    func sendHeadingBack(session: UUID) {
-        pendingHeadingBack = session
-        sendPending()
-    }
-
-    private func sendPending() {
-        guard let pending = pendingHeadingBack else { return }
-        if let latest = state.lastConfirmed {
-            guard latest.sessionID == pending else {
-                pendingHeadingBack = nil
-                return
-            }
-            if latest.readings.turnaroundHeadedBack == true {
-                pendingHeadingBack = nil
-                return
-            }
-        }
+    /// Sends "Heading back" for the watch's turnaround alert in `session`. Nothing is queued:
+    /// each snapshot of a session the phone marked headed back (`TurnaroundDelivery`, stored)
+    /// that says the watch has not taken it sends it again, also after the phone relaunches.
+    func sendHeadingBack(session id: UUID) {
         guard let session,
-            let data = try? JSONEncoder().encode(WorkoutMirrorCommand(sessionID: pending, kind: .turnaroundHeadingBack))
+            let data = try? JSONEncoder().encode(WorkoutMirrorCommand(sessionID: id, kind: .turnaroundHeadingBack))
         else { return }
         Task { try? await session.sendToRemoteWorkoutSession(data: data) }
     }
@@ -98,7 +80,9 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
         let before = state.lastConfirmed
         state.receive(snapshot, from: connection)
         guard let accepted = state.lastConfirmed, accepted != before else { return }
-        sendPending()
+        if TurnaroundDelivery.shared.needsHeadingBack(session: accepted.sessionID, readings: accepted.readings) {
+            sendHeadingBack(session: accepted.sessionID)
+        }
         // A mark on the watch shows on the phone too, and stays until cleared (PLAN §5).
         // ManOverboard keeps, across relaunches, which watch marks it took (with the
         // sequence that delivered each) and which were cleared, by mark ID.
