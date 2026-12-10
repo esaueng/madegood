@@ -8,8 +8,8 @@ public struct DebriefDraft: Sendable, Hashable, Codable {
         case higher
         /// The first value is smaller.
         case lower
-        /// Both values read the same in the user's units.
-        case same
+        // No "same": two values that read the same in one unit or place can read differently
+        // in another (2.01 and 2.04 m/s are 2.0 m/s both, but 3.9 and 4.0 kn).
     }
 
     public enum Observation: Sendable, Hashable, Codable {
@@ -74,8 +74,7 @@ public enum DebriefCheck {
         case differentKinds
         /// Lap numbers are labels, not amounts.
         case notComparable
-        /// The values say otherwise: "higher" for a smaller value, or "same" for values that
-        /// read differently.
+        /// The values say otherwise, or don't differ clearly enough to say either way.
         case relationDoesNotHold
         /// The same observation again, in either order, or a highlight of a fact that a
         /// comparison already shows.
@@ -101,7 +100,7 @@ public enum DebriefCheck {
         (two speeds, two durations, two distances, two stroke rates and so on).
         - For a comparison, give how the first fact's value compares with the second's: \
         higher when the first value is clearly larger (by 5 percent or more), lower when it \
-        is clearly smaller, same when both values read the same.
+        is clearly smaller. Don't compare values that are about the same.
         - Prefer comparisons that show something: between laps, between the two halves.
         - Use only fact IDs from the list, exactly as written.
         - Choose the title laps only when there are at least two laps; otherwise none.
@@ -173,18 +172,13 @@ public enum DebriefCheck {
     /// One observation with its facts, or why it does not hold.
     ///
     /// `format` gives a value as the card prints it; `alsoShown` gives it in every format the
-    /// app uses for values of that kind (the same list, in the same order, for every fact of
-    /// a kind). A comparison is decided on the values as displayed:
-    ///
-    /// - "same" holds only when the two read the same on the card and in every format;
-    /// - "higher" or "lower" holds only when the values differ by at least
-    ///   `minimumDifference`, read differently on the card and in every format, and the raw
-    ///   order agrees. Every formatter rounds monotonically (a larger value never displays
-    ///   as a smaller one), so when two values read differently the raw order is the order
-    ///   the user reads, in every place the app shows them.
-    ///
-    /// Anything in between (values that read the same somewhere and differently elsewhere,
-    /// or a difference too small to count) holds neither way, and the observation is dropped.
+    /// app uses for values of that kind, in every unit setting it offers (the same list, in
+    /// the same order, for every fact of a kind). "Higher" or "lower" holds only when the
+    /// values differ by at least `minimumDifference`, read differently on the card and in
+    /// every one of those formats, and the raw order agrees. Every formatter rounds
+    /// monotonically (a larger value never displays as a smaller one), so when two values
+    /// read differently the raw order is the order the user reads, wherever and in whatever
+    /// units they read it. Anything else is dropped.
     public static func verify(
         _ observation: DebriefDraft.Observation, input: DebriefInput, format: (DebriefInput.Fact) -> String,
         alsoShown: (DebriefInput.Fact) -> [String] = { _ in [] }
@@ -200,14 +194,12 @@ public enum DebriefCheck {
             guard first.kind == second.kind else { return .failure(.differentKinds) }
             guard first.kind != .lapNumber else { return .failure(.notComparable) }
             let (firstShown, secondShown) = ([format(first)] + alsoShown(first), [format(second)] + alsoShown(second))
-            let readSame = firstShown == secondShown
             let readDifferent =
                 firstShown.count == secondShown.count && zip(firstShown, secondShown).allSatisfy { $0 != $1 }
             let clearlyApart =
                 abs(first.value - second.value) >= minimumDifference * max(abs(first.value), abs(second.value))
             let holds =
                 switch relation {
-                case .same: readSame
                 case .higher: readDifferent && clearlyApart && first.value > second.value
                 case .lower: readDifferent && clearlyApart && first.value < second.value
                 }

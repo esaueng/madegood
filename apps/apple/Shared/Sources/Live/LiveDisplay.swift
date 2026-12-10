@@ -36,9 +36,9 @@ struct LiveDisplay {
         return "\(count)"
     }
 
-    static func planing(_ planing: WindsurfAnalysis.Planing?) -> String {
+    static func planing(_ planing: WindsurfAnalysis.Planing?, locale: Locale = .autoupdatingCurrent) -> String {
         guard let planing else { return "–" }
-        return "\(Formatting.elapsed(planing.time)) (\(planingShare(planing.fraction)))"
+        return "\(Formatting.elapsed(planing.time)) (\(planingShare(planing.fraction, locale: locale)))"
     }
 
     /// A share of time planing, 0–1, as a whole percentage in `locale` ("12%"; the format

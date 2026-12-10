@@ -21,7 +21,7 @@ struct DebriefTests {
         case .duration: "\(Int(fact.value.rounded())) s"
         case .speed: String(format: "%.1f m/s", fact.value)
         case .count: "\(Int(fact.value))"
-        case .percent: "\(Int(fact.value.rounded())) %"
+        case .percent: "\(Int((fact.value * 100).rounded())) %"
         case .angle: "\(Int(fact.value.rounded()))°"
         case .strokeRate: "\(Int(fact.value.rounded())) spm"
         case .lapNumber: "lap \(Int(fact.value))"
@@ -220,7 +220,62 @@ struct DebriefTests {
         }
     }
 
-    /// Review of #309: with 0–2 min and 4–10 min kept, the halves were split at 4:00 on the
+    /// Sixth re-check of #309: laps at 5.0 and 5.1 m/s were too close to compare, yet the
+    /// card highlighted the fastest and the slowest lap. A superlative now follows the
+    /// comparison rule: at least 5 % from every other lap, and reading differently from each
+    /// in every unit.
+    @Test(arguments: [
+        ([5.0, 5.1], nil, nil),
+        ([5.0, 5.1, 4.0], nil, 3),  // 5.1 is under 5 % above 5.0; 4.0 is clearly the slowest
+        ([5.0, 5.3, 4.0], 2, 3),  // 6 % above
+        ([5.0, 5.24, 5.6], 3, nil),  // 5.6 is 6 % above 5.24; 5.0 is under 5 % below 5.24
+    ] as [([Double], Int?, Int?)])
+    func superlativesNeedAClearDifference(speeds: [Double], fastest: Int?, slowest: Int?) throws {
+        let input = try Self.lapInput(speeds.map { ($0, 600) })
+        #expect(input.fact("fastest_lap").map { Int($0.value) } == fastest)
+        #expect(input.fact("slowest_lap").map { Int($0.value) } == slowest)
+        for (rank, sign) in [(fastest, 1.0), (slowest, -1.0)] {
+            guard let rank else { continue }
+            let named = speeds[rank - 1]
+            for (index, speed) in speeds.enumerated() where index != rank - 1 {
+                #expect(sign * (named - speed) >= DebriefCheck.minimumDifference * max(named, speed))
+            }
+        }
+    }
+
+    /// Sixth re-check of #309: after the opening strokes were trimmed off, the card said 20 %
+    /// of strokes were on "the side paddled first", while in the displayed selection that
+    /// share was 80 %. The side share is left out.
+    @Test func theSideShareIsLeftOut() throws {
+        let cycles = (0..<40).map { StrokeDetector.Cycle(t: Double($0), period: $0 == 0 ? nil : 1, side: $0 % 5 == 0 ? 0 : 1) }
+        let detection = StrokeAnalysis.Detection(
+            cycles: cycles, strokes: cycles.map { StrokeAnalysis.Stroke(t: $0.t, side: $0.side) })
+        let strokes = StrokeAnalysis(detection: detection, sport: .sup, distance: 200)
+        #expect(strokes.sideBalance != nil)
+        let input = DebriefInput(sport: .sup, metrics: try Self.metrics(), totalTime: 600, strokes: strokes, windsurf: nil)
+        #expect(input.fact("stroke_count") != nil)
+        #expect(!input.facts.contains { $0.id.contains("side") })
+    }
+
+    /// Sixth re-check of #309: 4.6 s planing out of 40 s is 11.5 %; the screen showed 11 %,
+    /// the card 12 %, because the fact was the fraction times 100 and the card divided back
+    /// (0.11500000000000002). The fact is now the analysis's own fraction, unchanged.
+    @Test func thePlaningShareIsTheAnalysisFraction() throws {
+        var course = SyntheticCourse()
+        course.fixes = (0...40).map { time in
+            GPSFix(
+                t: Double(time), latitude: 0, longitude: 0, horizontalAccuracy: 3,
+                speed: (10...14).contains(time) ? 7 : 4, course: 90)
+        }
+        let selection = try SessionSelection(session: course.session(sport: .windsurfing))
+        let planing = try #require(selection.windsurfAnalysis()?.planing)
+        let input = DebriefInput(selection: selection)
+        let share = try #require(input.fact("planing_share"))
+        #expect(share.value.bitPattern == planing.fraction.bitPattern)
+        #expect(share.kind == .percent)
+    }
+
+
     /// replay clock, so paddling at 4:30 (2:30 into the kept time) counted as the second
     /// half. Halves are now of the paddling time itself.
     @Test func strokeRateHalvesSplitTheKeptPaddlingTimeNotTheClock() throws {
@@ -345,7 +400,6 @@ struct DebriefTests {
                     DebriefCheck.verify(.compare(a, b, relation), input: input, format: Self.format)
                         == .failure(.relationDoesNotHold), "\(a) \(relation) than \(b)")
             }
-            #expect((try? DebriefCheck.verify(.compare(a, b, .same), input: input, format: Self.format).get()) != nil)
         }
     }
 
@@ -353,8 +407,7 @@ struct DebriefTests {
     /// Three kayak cycles of 1.9200004, 1.9200004 and 1.9199993 s, then 1.9199996, 1.9199996
     /// and 1.9200007 s, are 62.4999989 then 62.5000011 spm (62 then 63), but computed as 63
     /// then 62. Rates now come from the periods as measured. And a difference that small is
-    /// no direction at all: neither "higher" nor "lower" holds, and "same" doesn't either,
-    /// since they read 62 and 63.
+    /// no direction at all: neither "higher" nor "lower" holds.
     @Test func ratesComeFromThePeriodsAsMeasured() throws {
         let strokes = Self.kayak(periods: [1.920_000_4, 1.920_000_4, 1.919_999_3, 1.919_999_6, 1.919_999_6, 1.920_000_7])
         let halves = try #require(strokes.rateHalves)
@@ -363,7 +416,7 @@ struct DebriefTests {
         #expect(abs(halves.second - 360 / 5.759_999_9) < 1e-6)
         let input = DebriefInput(
             sport: .kayak, metrics: try Self.metrics(), totalTime: 600, strokes: strokes, windsurf: nil)
-        for relation in [DebriefDraft.Relation.higher, .lower, .same] {
+        for relation in [DebriefDraft.Relation.higher, .lower] {
             #expect(
                 DebriefCheck.verify(
                     .compare("stroke_rate_second_half", "stroke_rate_first_half", relation), input: input,
@@ -388,15 +441,14 @@ struct DebriefTests {
         let clock: (DebriefInput.Fact) -> String = { "0:\(String(format: "%02d", Int($0.value)))" }
         let words: (DebriefInput.Fact) -> [String] = { ["\(Int($0.value.rounded())) s"] }
         func verdicts(_ a: Double, _ b: Double) -> [DebriefDraft.Relation] {
-            [.higher, .lower, .same].filter {
+            [.higher, .lower].filter {
                 (try? DebriefCheck.verify(.compare("a", "b", $0), input: input(a, b), format: clock, alsoShown: words).get())
                     != nil
             }
         }
         #expect(verdicts(6.8, 7.2) == [])  // 0:06 and 0:07, but "7 s" both
         #expect(verdicts(7.2, 6.8) == [])
-        #expect(verdicts(20, 20.9) == [])  // 0:20 and 0:20: not the same in words (20 s, 21 s)
-        #expect(verdicts(20, 20.4) == [.same])  // the same everywhere
+        #expect(verdicts(20, 20.9) == [])  // 0:20 and 0:20, and under 5 % apart
         #expect(verdicts(40, 41.6) == [])  // reads differently everywhere, but only 3.8 % apart
         #expect(verdicts(40, 42.2) == [.lower])  // 5.2 % apart, and reads differently everywhere
         #expect(verdicts(42.2, 40) == [.higher])
@@ -457,7 +509,7 @@ struct DebriefTests {
         // A known value pins the hash, so it never silently changes between launches.
         let fixed = DebriefInput(
             sport: .kayak, facts: [.init(id: "distance", label: "Distance", kind: .distance, value: 1000)], notes: [])
-        #expect(fixed.cacheKey == "2611ef75502dba8a")
+        #expect(fixed.cacheKey == "6a3c65065193bdb1")
         #expect(fixed.cacheKey == DebriefInput(sport: .kayak, facts: fixed.facts, notes: []).cacheKey)
         #expect(fixed.cacheKey != DebriefInput(sport: .canoe, facts: fixed.facts, notes: []).cacheKey)
     }
@@ -470,7 +522,7 @@ struct DebriefTests {
             .init(id: "distance", label: "Distance", kind: .distance, value: 8_200),
             .init(id: "tack_count", label: "Tacks", kind: .count, value: 6),
             .init(id: "gybe_count", label: "Gybes", kind: .count, value: 2),
-            .init(id: "tack_average_speed_loss", label: "Speed lost in a tack", kind: .percent, value: 38.4),
+            .init(id: "planing_share", label: "Share of observed time planing", kind: .percent, value: 0.384),
             .init(id: "fastest_lap", label: "Fastest lap", kind: .lapNumber, value: 2),
             .init(id: "slowest_lap", label: "Slowest lap", kind: .lapNumber, value: 1),
             .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.5),
@@ -495,15 +547,12 @@ struct DebriefTests {
             .highlight("distance"),
             .compare("lap_1_average_speed", "lap_2_average_speed", .higher),
             .compare("lap_1_moving_time", "lap_2_moving_time", .lower),
-            // 2.5 and 2.52 m/s both read "2.5 m/s".
-            .compare("lap_1_average_speed", "lap_3_average_speed", .same),
         ]).get()
         #expect(
             debrief.observations == [
                 .highlight(Self.fact("distance")),
                 .compare(Self.fact("lap_1_average_speed"), Self.fact("lap_2_average_speed"), .higher),
                 .compare(Self.fact("lap_1_moving_time"), Self.fact("lap_2_moving_time"), .lower),
-                .compare(Self.fact("lap_1_average_speed"), Self.fact("lap_3_average_speed"), .same),
             ])
     }
 
@@ -511,13 +560,13 @@ struct DebriefTests {
         // The relation is the wrong way round.
         (DebriefDraft.Observation.compare("lap_2_average_speed", "lap_1_average_speed", .higher), .relationDoesNotHold),
         (.compare("lap_1_moving_time", "lap_2_moving_time", .higher), .relationDoesNotHold),
-        // "Higher" for values that read the same; "same" for values that don't.
+        // "Higher" or "lower" for values that read the same, or under 5 % apart (2.5, 2.52).
         (.compare("lap_1_average_speed", "lap_3_average_speed", .higher), .relationDoesNotHold),
-        (.compare("lap_1_average_speed", "lap_2_average_speed", .same), .relationDoesNotHold),
+        (.compare("lap_3_average_speed", "lap_1_average_speed", .lower), .relationDoesNotHold),
         (.compare("lap_1_average_speed", "lap_1_moving_time", .higher), .differentKinds),
         (.compare("distance", "tack_count", .higher), .differentKinds),
         (.compare("fastest_lap", "slowest_lap", .higher), .notComparable),
-        (.compare("lap_1_average_speed", "lap_1_average_speed", .same), .sameFact),
+        (.compare("lap_1_average_speed", "lap_1_average_speed", .higher), .sameFact),
         (.compare("lap_1_average_speed", "lap_9_average_speed", .higher), .unknownFact("lap_9_average_speed")),
         (.highlight("{distance}"), .unknownFact("{distance}")),
         (.highlight("Distance"), .unknownFact("Distance")),
@@ -575,9 +624,9 @@ struct DebriefTests {
     }
 
     /// Fourth re-check of #309: a lap of 10:00 and one of 10:59 both read "10 min" on the
-    /// card, which accepted "were the same" while the session screen's Laps rows show 10:00
-    /// and 10:59. "Same" now has to hold in every way the app shows the values too.
-    @Test func sameMustHoldWhereverTheValuesAreShown() {
+    /// card while the Laps rows show 10:00 and 10:59. A direction has to hold in every way
+    /// the app shows the values.
+    @Test func aDirectionMustHoldWhereverTheValuesAreShown() {
         let input = DebriefInput(
             sport: .kayak,
             facts: [
@@ -587,25 +636,23 @@ struct DebriefTests {
             notes: [])
         let words: (DebriefInput.Fact) -> String = { "\(Int($0.value) / 60) min" }
         let clock: (DebriefInput.Fact) -> [String] = { ["\(Int($0.value) / 60):\(Int($0.value) % 60)"] }
-        let same = DebriefDraft.Observation.compare("lap_1_moving_time", "lap_2_moving_time", .same)
-        #expect((try? DebriefCheck.verify(same, input: input, format: words).get()) != nil)
-        #expect(
-            DebriefCheck.verify(same, input: input, format: words, alsoShown: clock)
-                == .failure(.relationDoesNotHold))
-        // Written the way the Laps rows show them, lap 1 is shorter.
         let shorter = DebriefDraft.Observation.compare("lap_1_moving_time", "lap_2_moving_time", .lower)
+        // "10 min" both: no direction.
+        #expect(DebriefCheck.verify(shorter, input: input, format: words) == .failure(.relationDoesNotHold))
+        // Written the way the Laps rows show them, lap 1 is shorter (by 9 %)...
         #expect((try? DebriefCheck.verify(shorter, input: input, format: { clock($0)[0] }).get()) != nil)
-        // Values that read the same everywhere are still the same.
-        let close = DebriefInput(
-            sport: .kayak,
-            facts: [
-                .init(id: "a", label: "A", kind: .duration, value: 600.2),
-                .init(id: "b", label: "B", kind: .duration, value: 600.7),
-            ],
-            notes: [])
+        // ...but not if the card also had to say it in words.
         #expect(
-            (try? DebriefCheck.verify(.compare("a", "b", .same), input: close, format: words, alsoShown: clock).get())
-                != nil)
+            DebriefCheck.verify(shorter, input: input, format: { clock($0)[0] }, alsoShown: { [words($0)] })
+                == .failure(.relationDoesNotHold))
+    }
+
+    /// Sixth re-check of #309: the card accepted "average and best 10 s were the same" for
+    /// 2.01 and 2.04 m/s (2.0 m/s both), while Ask Your Logbook in knots shows 3.9 and 4.0.
+    /// "Same" can't hold in every unit and place, so the model can't say it at all.
+    @Test func thereIsNoSame() {
+        #expect(DebriefDraft.Relation.allCases == [.higher, .lower])
+        #expect(!DebriefCheck.instructions.contains("same when"))
     }
 
     @Test func fewerThanTwoThatHoldShowNothing() {

@@ -35,15 +35,18 @@ shows, for the displayed selection (after any trim):
   rest, with a note: one set of laps gets both the figures (distance, moving time and
   average speed, for the first 12 of them, with a note when there are more) and the
   ranking, so the model can never compare a lap that the ranking left out. The fastest
-  (slowest) lap is named only when its average speed reads differently from every other
-  lap's in every speed unit the app shows (`SpeedUnit.display`, as the card writes it): a
-  tie at the top, even one only in km/h ("108 km/h" for 30.00 and 30.11 m/s), means no
-  fastest lap. The ranking runs over every lap the session screen lists, short ones and
+  (slowest) lap is named only when it passes the comparison rule against every other lap:
+  its average speed is at least 5 % from each, and reads differently from each in every
+  speed unit the app offers (`SpeedUnit.display`, as the card writes it). Laps at 5.0 and
+  5.1 m/s can't be compared, so neither is fastest; a tie at the top, even one only in km/h
+  ("108 km/h" for 30.00 and 30.11 m/s), means no fastest lap. The ranking runs over every lap the session screen lists, short ones and
   the current lap included, and names a lap only if it has figures: a 40-second lap faster
   than all the others means no fastest lap, never "lap 2" while lap 1 shows faster. It
   takes two laps of a minute or more to name either;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
-  500), planing time and share, and the estimated gybe count;
+  500), planing time, the planing share (the analysis's own fraction, `Planing.fraction`,
+  never scaled to a percentage and back: 4.6 s of 40 s read "12%" that way while Planing
+  time shows "(11%)"), and the estimated gybe count;
 - sailing: nothing beyond the facts every sport has. Tacks, gybes, VMG, pointing and the
   time on each tack depend on the wind direction, and the session screen's Moments
   re-analyze them when an Apple Weather wind arrives, so a figure the debrief took earlier
@@ -52,12 +55,13 @@ shows, for the displayed selection (after any trim):
 - every fact comes from the analysis the session screen shows: its metrics, its stroke
   analysis, and `windsurfAnalysis()` without a wind, as the screen's Planing time and
   Estimated gybes;
-- paddling: stroke count, average stroke rate, distance per stroke, the share of strokes
-  on the side paddled first, and the stroke rate in each half of the paddling time
+- paddling: stroke count, average stroke rate, distance per stroke, and the stroke rate in each half of the paddling time
   (`StrokeAnalysis.rateHalves`). The paddling time is the counted cycles' periods laid end
   to end, so a trim, a pause or a sensor gap never moves the halfway point. Each half's rate
   is its strokes over its time, like the average rate, never an average of rolling rates
-  (which bleed across the split and can reverse a trend). A cycle across the halfway point
+  (which bleed across the split and can reverse a trend). The side balance is left out: the
+  share of strokes "on the side paddled first" depended on which side came first, and after
+  a trim it said 20 % where the displayed selection's share was 80 %. A cycle across the halfway point
   is split by time: its strokes go to each half in proportion to the part of its period in
   that half, so the two halves average to the average rate. The session's average rate and
   both halves are one computation (`StrokeAnalysis.rate(strokes:seconds:)`): strokes over
@@ -82,7 +86,7 @@ prompt contain no session ID, device model, start time or year.
 
 The model writes no text. Guided generation (`@Generable`) returns two to four
 observations, each either a **highlight** of one fact or a **comparison** of two facts with a
-relation from a closed set (`higher`, `lower`, `same`), and a title from a fixed list
+relation from a closed set (`higher`, `lower`), and a title from a fixed list
 (`laps`, or none). Fact IDs are the only strings it returns, and
 they are matched exactly against the input.
 
@@ -99,45 +103,76 @@ those cases by construction.
 
 - every fact ID it names is in the input;
 - a comparison names two different facts of the same kind, and not lap numbers;
-- the relation holds for the values as the user reads them **in every format the app
-  uses for that kind** (`alsoShown`: durations as "10:59" and in words, "10 min", in
-  History and Statistics; percentages as whole percents and as the planing share's locale
-  percentage, which rounds half to even; every other kind has one format):
-  - `same` only when both read the same in every format;
-  - `higher` or `lower` only when they read differently in every format, the first value
-    is larger or smaller, and they differ by at least 5 % (`minimumDifference`). Below that,
-    two figures may be one rounding apart somewhere (62.4999 and 62.5001 spm read 62 and
-    63), so the direction would rest on rounding. Each formatter rounds monotonically, so
-    when two values read differently the raw order is the order the user reads;
-  - anything in between holds neither way and is dropped.
+- the relation holds for the values as the user reads them **in every format and every
+  unit setting the app offers** (`alsoShown`: durations as "10:59" and in words, "10 min",
+  in History and Statistics; speeds in knots, km/h, mph and m/s; distances and short lengths
+  in every distance unit; the planing share as Planing time's locale percentage):
+  `higher` or `lower` only when the two read differently everywhere, the first value is
+  larger or smaller, and they differ by at least 5 % (`minimumDifference`). Below that, two
+  figures may be one rounding apart somewhere (62.4999 and 62.5001 spm read 62 and 63), so
+  the direction would rest on rounding. Each formatter rounds monotonically, so when two
+  values read differently the raw order is the order the user reads. Anything closer is
+  dropped.
+
+There is no "same". Two values that read the same in one place read differently in another:
+2.01 and 2.04 m/s are 2.0 m/s both, but 3.9 and 4.0 kn in Ask Your Logbook. Every claim
+left is a direction that holds in all of them.
 
 Every figure the card prints uses the exact formatter of the session screen's place for that
 fact (`SessionDebriefFormat.text`): durations as the stat tiles and Laps rows ("10:59"), the
-planing share as Planing time's locale percentage ("12%", where whole percents would say
-13 %), the side share as Side balance's first figure, and so on. The figures the screen
-doesn't show (lap average speeds, the stroke-rate halves) use the formatter of their kind.
-One property test (`testEveryAcceptedClaimAgreesWithEveryFormatTheAppShows`) runs random
-sessions and drafts in every unit setting, in en_US and de_DE, against the formatters
-copied from the screens' own code.
+planing share as Planing time's locale percentage, from the same fraction ("12%", where
+whole percents would say 13 %), and so on. The figures the screen doesn't show (lap average
+speeds, the stroke-rate halves) use the formatter of their kind. One property test
+(`testEveryAcceptedClaimAgreesWithTheAppEverywhere`) builds random recordings of every
+sport, half of them trimmed, analyzes them as the session screen does, and checks random
+drafts in every unit setting, in en_US and de_DE. Its expected side never reads a fact: it
+is the screens' own formatter calls on the session's own analysis (`LiveDisplay.planing`,
+`Formatting.elapsed`, `distancePerStroke`, the Laps rows), for highlights, comparisons and
+the fastest and slowest lap.
 
 An observation that fails, or repeats one already kept (the same pair in either order counts
 as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison
 already shows; at most four are kept. With fewer than two left, the
 card shows a quiet "Debrief unavailable". The `laps` title needs at least two laps. The check
-runs when the card is drawn, in the user's units, so "the same" always reads the same on
-screen and a change of units can bring a debrief back without asking the model again. Model errors
+runs when the card is drawn; since a claim holds in every unit setting or in none, a change
+of units never changes the verdict. Model errors
 (guardrails, refusals, an exceeded context, an unsupported language) show the same
 "Debrief unavailable".
 
 The app then writes each observation from a fixed sentence around the fact's label and its
 own formatted value: "Distance: 4.17 km.", "Lap 2 average speed, 7.6 km/h, was faster than
-lap 1 average speed, 7.5 km/h.", "Lap 1 distance and lap 2 distance were the same, 2.36 nm."
-Speeds are faster or slower; distances and durations longer or shorter; counts, percentages,
+lap 1 average speed, 6.9 km/h." Speeds are faster or slower; distances and durations longer or shorter; counts, percentages,
 angles and stroke rates higher or lower. The only title is "Lap session", for a session
 with at least two laps: a title that characterizes the session ("Brisk session") would be a
 claim nothing checks. So every word and number on the card comes from MadeGood: no number
 the app didn't measure, no false comparison, and no advice, safety, health or navigation
 wording. What the model still decides is which facts are worth pointing out.
+
+## What the debrief can say
+
+Two kinds of sentence, about these facts only:
+
+| Fact | Kind | Highlight prints | Compared with |
+|---|---|---|---|
+| Total time, moving time, time under way, planing time, lap moving times | duration | the stat tile's or Laps row's "1:02:03" | other durations, by rule A |
+| Distance, lap distances | distance | the stat tile's or Laps row's distance | other distances, by rule A |
+| Average, best 10 s and 2 s, speed bests, lap average speeds | speed | the tile's speed | other speeds, by rule A |
+| Lap count, estimated gybes, strokes | count | the whole number shown | other counts, by rule A |
+| Planing share | percent | Planing time's "(11%)" | nothing (the only one) |
+| Average stroke rate, rate in each half | stroke rate | "62 spm" | other stroke rates, by rule A |
+| Distance per stroke | short length | the Per stroke tile | nothing (the only one) |
+| Fastest and slowest lap | lap number | "lap 3" | never compared; named only by rule A against every other lap |
+
+- **Rule A (comparisons):** "higher" or "lower" (faster, longer and so on) only when the
+  two values are at least 5 % apart, read differently in every format and every unit
+  setting the app offers, and the raw order agrees.
+- **Rule B (figures):** every figure is printed by the session screen's own formatter for
+  that fact, from the same value the screen shows.
+- **Rule C (sources):** facts come only from the analysis the session screen shows, for the
+  displayed (trimmed) selection; nothing that depends on the wind direction, and no side
+  balance.
+
+The only title is "Lap session", with two laps or more.
 
 ## Availability
 

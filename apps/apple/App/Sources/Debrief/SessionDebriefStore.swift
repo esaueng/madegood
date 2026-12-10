@@ -104,7 +104,6 @@ enum SessionDebriefFormat {
             let x = unbroken(text(first, display: display, locale: locale))
             let y = unbroken(text(second, display: display, locale: locale))
             switch (relation, comparison(first.kind)) {
-            case (.same, _): return String(localized: "\(a) and \(b) were the same, \(x).")
             case (.higher, .speed): return String(localized: "\(a), \(x), was faster than \(b), \(y).")
             case (.lower, .speed): return String(localized: "\(a), \(x), was slower than \(b), \(y).")
             case (.higher, .length): return String(localized: "\(a), \(x), was longer than \(b), \(y).")
@@ -144,9 +143,10 @@ enum SessionDebriefFormat {
         return first.lowercased() + label.dropFirst()
     }
 
-    /// Checks a draft in `display`'s units and `locale`: each value as the card prints it,
-    /// and every comparison in every format the app uses for that kind (see
-    /// `DebriefCheck.verify`).
+    /// Checks a draft: each value as the card prints it in `display`'s units and `locale`,
+    /// and every comparison in every format the app uses for that kind, in every unit
+    /// setting it offers (see `DebriefCheck.verify`), so whether a claim holds never depends
+    /// on the units or the place it is read in.
     static func check(
         _ draft: DebriefDraft, input: DebriefInput, display: LiveDisplay, locale: Locale = .autoupdatingCurrent
     ) -> Result<Debrief, DebriefCheck.Failure> {
@@ -163,8 +163,7 @@ enum SessionDebriefFormat {
     /// | Total, moving, lap, planing and engine time | stat tiles, Laps rows, Planing time, Engine time: `Formatting.elapsed` ("10:59") |
     /// | Distances | tiles and Laps rows: `display.distance` |
     /// | Speeds, bests | tiles and Speed bests: `display.speed` |
-    /// | Planing share | Planing time's "(12%)": `LiveDisplay.planingShare`, a locale percentage |
-    /// | Side share | Side balance's first figure: whole percent |
+    /// | Planing share | Planing time's "(12%)": `LiveDisplay.planingShare` on the analysis's own fraction |
     /// | Stroke rates | Avg stroke rate: `LiveDisplay.strokeRate` |
     /// | Per stroke | `display.distancePerStroke` (`shortLength`) |
     /// | Counts | whole numbers |
@@ -172,13 +171,12 @@ enum SessionDebriefFormat {
     /// Lap average speeds and the stroke-rate halves aren't on the screen; they use the
     /// formatter of their kind.
     static func text(_ fact: DebriefInput.Fact, display: LiveDisplay, locale: Locale = .autoupdatingCurrent) -> String {
-        if fact.id == "planing_share" { return LiveDisplay.planingShare(fact.value / 100, locale: locale) }
         switch fact.kind {
         case .distance: return display.distance(fact.value)
         case .duration: return Formatting.elapsed(fact.value)
         case .speed: return display.speed(fact.value)
         case .count: return "\(Int(fact.value.rounded()))"
-        case .percent: return "\(Int(fact.value.rounded())) %"
+        case .percent: return LiveDisplay.planingShare(fact.value, locale: locale)
         case .angle: return "\(Int(fact.value.rounded()))°"
         case .strokeRate: return LiveDisplay.strokeRate(fact.value)
         case .shortLength: return display.distance.shortLength(fact.value).text
@@ -186,25 +184,26 @@ enum SessionDebriefFormat {
         }
     }
 
-    /// Every format the app uses for values of this kind, in a fixed order for the kind, so
-    /// two facts' lists line up: a comparison must read the same in all of them ("same") or
-    /// differently in all of them ("higher", "lower"). Durations appear as "10:59" on the
-    /// session screen and in words ("10 min", `Formatting.duration`) in History and
-    /// Statistics; percentages as whole percents (Side balance) and as a locale percentage,
-    /// which rounds half to even (the planing share). Every other kind has one format.
+    /// Every format the app uses for values of this kind, in every unit setting it offers, in
+    /// a fixed order for the kind, so two facts' lists line up: a comparison must read
+    /// differently in all of them. Durations appear as "10:59" on the session screen and in
+    /// words ("10 min") in History, Statistics and Ask Your Logbook; distances and speeds in
+    /// each speed and distance unit (as History and Ask Your Logbook may use another sport's
+    /// units); the planing share as the screen's locale percentage.
     static func alsoShown(_ fact: DebriefInput.Fact, display: LiveDisplay, locale: Locale = .autoupdatingCurrent)
         -> [String]
     {
+        let v = fact.value
         switch fact.kind {
-        case .duration: [Formatting.elapsed(fact.value), Formatting.duration(fact.value)]
-        case .percent: ["\(Int(fact.value.rounded())) %", LiveDisplay.planingShare(fact.value / 100, locale: locale)]
-        case .distance: [display.distance(fact.value)]
-        case .speed: [display.speed(fact.value)]
-        case .count: ["\(Int(fact.value.rounded()))"]
-        case .angle: ["\(Int(fact.value.rounded()))°"]
-        case .strokeRate: [LiveDisplay.strokeRate(fact.value)]
-        case .shortLength: [display.distance.shortLength(fact.value).text]
-        case .lapNumber: []
+        case .duration: return [Formatting.elapsed(v), Formatting.duration(v)]
+        case .percent: return [LiveDisplay.planingShare(v, locale: locale)]
+        case .distance: return DistanceUnit.allCases.map { $0.display(v).text }
+        case .speed: return SpeedUnit.allCases.map { $0.display(v).text }
+        case .count: return ["\(Int(v.rounded()))"]
+        case .angle: return ["\(Int(v.rounded()))°"]
+        case .strokeRate: return [LiveDisplay.strokeRate(v)]
+        case .shortLength: return DistanceUnit.allCases.map { $0.shortLength(v).text }
+        case .lapNumber: return []
         }
     }
 }

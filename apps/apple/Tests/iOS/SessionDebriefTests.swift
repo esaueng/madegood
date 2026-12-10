@@ -143,50 +143,47 @@ final class SessionDebriefTests: XCTestCase {
     }
 
     /// Re-check of #309: the store checked a draft in the units it was written in and
-    /// cached the verdict, so a draft rejected in km/h stayed "unavailable" after a switch to
-    /// knots, where it holds. The store now keeps the draft as returned; the card checks it
-    /// in the units it is drawn in.
-    func testDraftsAreKeptAsReturnedAndCheckedInTheUnitsTheyAreDrawnIn() async throws {
+    /// cached the verdict. The store keeps the draft as returned and the card checks it
+    /// when it is drawn; a claim holds in every unit setting or in none, so the verdict
+    /// never changes with the units.
+    func testDraftsAreKeptAsReturnedAndHoldInEveryUnitOrNone() async throws {
         let input = DebriefInput(
             sport: .kayak,
             facts: [
                 .init(id: "distance", label: "Distance", kind: .distance, value: 5_000),
                 .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.0),
                 .init(id: "lap_2_average_speed", label: "Lap 2 average speed", kind: .speed, value: 2.02),
+                .init(id: "lap_3_average_speed", label: "Lap 3 average speed", kind: .speed, value: 2.2),
             ],
             notes: [])
-        // 7.2 and 7.3 km/h (a kayak's standard units), but 3.9 kn both.
-        let draft = DebriefDraft(
-            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_2_average_speed", .same)],
+        // 7.2 and 7.3 km/h, but 3.9 kn both, and only 1 % apart: never "slower".
+        let close = DebriefDraft(
+            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_2_average_speed", .lower)],
             title: nil)
-        let model = CountingModel(result: .success(draft))
-        let store = SessionDebriefStore(model: model)
-        let key = SessionDebriefStore.key(sessionID: UUID(), input: input)
-        let outcome = await store.outcome(for: key, input: input)
-        XCTAssertEqual(outcome, .ready(draft))
-        XCTAssertEqual(store.cached(key), .ready(draft))
-        func check(_ display: LiveDisplay) -> Debrief? {
-            try? SessionDebriefFormat.check(draft, input: input, display: display).get()
+        // 10 % apart, reading differently in every unit.
+        let clear = DebriefDraft(
+            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_3_average_speed", .lower)],
+            title: nil)
+        for draft in [close, clear] {
+            let model = CountingModel(result: .success(draft))
+            let store = SessionDebriefStore(model: model)
+            let key = SessionDebriefStore.key(sessionID: UUID(), input: input)
+            let outcome = await store.outcome(for: key, input: input)
+            XCTAssertEqual(outcome, .ready(draft))
+            XCTAssertEqual(store.cached(key), .ready(draft))
+            _ = await store.outcome(for: key, input: input)
+            let calls = await model.calls.count
+            XCTAssertEqual(calls, 1)
+            for display in Self.displays {
+                let debrief = try? SessionDebriefFormat.check(draft, input: input, display: display).get()
+                XCTAssertEqual(debrief == nil, draft == close, "\(display.speed)/\(display.distance)")
+            }
         }
-        XCTAssertNil(check(LiveDisplay.standard(for: .kayak)))
-        XCTAssertNotNil(check(LiveDisplay(speed: .knots, distance: .nauticalMiles)))
-        // A draft that holds in no unit is kept too, and not asked for again: the card shows
-        // "Debrief unavailable" in every unit.
-        let wrong = DebriefDraft(
-            observations: [.highlight("distance"), .compare("average_speed", "max_speed_10s", .higher)], title: nil)
-        let wrongModel = CountingModel(result: .success(wrong))
-        let wrongStore = SessionDebriefStore(model: wrongModel)
-        let wrongKey = SessionDebriefStore.key(sessionID: UUID(), input: Self.input)
-        _ = await wrongStore.outcome(for: wrongKey, input: Self.input)
-        _ = await wrongStore.outcome(for: wrongKey, input: Self.input)
-        let calls = await wrongModel.calls.count
-        XCTAssertEqual(calls, 1)
-        for speed in SpeedUnit.allCases {
-            let display = LiveDisplay(speed: speed, distance: .metric)
-            XCTAssertNil(
-                try? SessionDebriefFormat.check(wrong, input: Self.input, display: display)
-                    .get())
-        }
+    }
+
+    /// Every unit setting the app offers.
+    private static let displays = SpeedUnit.allCases.flatMap { speed in
+        DistanceUnit.allCases.map { LiveDisplay(speed: speed, distance: $0) }
     }
 
     func testClosingTheScreenCancelsWithoutCaching() async {
@@ -246,10 +243,6 @@ final class SessionDebriefTests: XCTestCase {
                 .compare(fact("average_speed"), fact("max_speed_10s"), .lower),
                 "Average speed, \(u(display.speed(2))), was slower than best 10-second speed, \(u(display.speed(2.5)))."
             ),
-            (
-                .compare(fact("average_speed"), fact("upwind_vmg"), .same),
-                "Average speed and VMG upwind were the same, \(u(display.speed(2)))."
-            ),
         ]
         for (observation, sentence) in sentences {
             XCTAssertEqual(SessionDebriefFormat.sentence(observation, display: display), sentence)
@@ -259,259 +252,388 @@ final class SessionDebriefTests: XCTestCase {
             ["Lap session"])
     }
 
-    /// "The same" is checked in the user's units when the card is drawn, not only in the
-    /// units the model was shown.
-    func testSameIsCheckedAgainInTheUsersUnits() {
+    /// Sixth re-check of #309: the card accepted "average and best 10 s were the same" for
+    /// 2.01 and 2.04 m/s (2.0 m/s both), while Ask Your Logbook in knots shows 3.9 and 4.0.
+    /// There is no "same" any more, and values that close can't be told apart either way,
+    /// in any unit setting.
+    func testValuesThatCloseAreNeverCompared() {
         let input = DebriefInput(
             sport: .kayak,
             facts: [
                 .init(id: "distance", label: "Distance", kind: .distance, value: 5_000),
-                .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.0),
-                .init(id: "lap_2_average_speed", label: "Lap 2 average speed", kind: .speed, value: 2.02),
+                .init(id: "average_speed", label: "Average speed", kind: .speed, value: 2.01),
+                .init(id: "max_speed_10s", label: "Best 10-second speed", kind: .speed, value: 2.04),
             ],
             notes: [])
-        let draft = DebriefDraft(
-            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_2_average_speed", .same)],
-            title: nil)
-        for display in [
-            LiveDisplay(speed: .kilometresPerHour, distance: .metric), LiveDisplay(speed: .knots, distance: .nauticalMiles),
-        ] {
-            // 3.9 kn both; 7.2 and 7.3 km/h.
-            let readSame = display.speed(2.0) == display.speed(2.02)
-            XCTAssertEqual(readSame, display.speed == .knots)
-            let result = SessionDebriefFormat.check(draft, input: input, display: display)
-            XCTAssertEqual((try? result.get()) != nil, readSame, "\(display.speed(2.0)) vs \(display.speed(2.02))")
-        }
-    }
-
-    /// Fourth re-check of #309: a lap of 10:00 and one of 10:59 both read "10 min" on the
-    /// card, which accepted "were the same" while the session screen's Laps rows show 10:00
-    /// and 10:59. For every kind of fact, in every unit, a "same" the card accepts never
-    /// reads differently in any of the ways the session screen shows that kind (listed here
-    /// from the screen's own code, apart from the debrief's).
-    func testSameNeverReadsDifferentlyOnTheSessionScreen() {
-        var state: UInt64 = 0x2545_F491_4F6C_DD1D
-        func random() -> Double {
-            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-            return Double(state >> 11) / Double(1 << 53)
-        }
-        let displays = SpeedUnit.allCases.flatMap { speed in
-            DistanceUnit.allCases.map { LiveDisplay(speed: speed, distance: $0) }
-        }
-        typealias Screen = (Double, LiveDisplay) -> [String]
-        let kinds: [(kind: DebriefInput.Kind, range: ClosedRange<Double>, whole: Bool, screen: Screen)] = [
-            // Stat tiles, Laps rows, splits, tack totals, planing time; session rows and maneuvers.
-            (.duration, 0...8_000, false, { v, _ in [Formatting.elapsed(v), Formatting.duration(v)] }),
-            (.distance, 0...60_000, false, { v, d in [d.distance(v)] }),
-            (.speed, 0...40, false, { v, d in [d.speed(v)] }),
-            (.count, 0...60, true, { v, _ in [LiveDisplay.strokeCount(Int(v)), "\(Int(v))"] }),
-            // Side balance, speed loss; planing share.
-            (
-                .percent, 0...100, false,
-                { v, _ in ["\(Int(v.rounded())) %", (v / 100).formatted(.percent.precision(.fractionLength(0)))] }
-            ),
-            (.angle, 0...180, false, { v, _ in ["\(Int(v.rounded()))°"] }),
-            (.strokeRate, 10...160, false, { v, _ in [LiveDisplay.strokeRate(v)] }),
-            // Per stroke (`LiveDisplay.distancePerStroke`).
-            (.shortLength, 0.3...15, false, { v, d in [d.distance.shortLength(v).text] }),
-        ]
-        // Pairs found by hand: the reviewer's 10:00 and 10:59 ("10 min" both), and a
-        // planing share of 12.5 and 13.2 % ("13 %" both; the screen's percentage rounds half
-        // to even, "12%").
-        let edges: [DebriefInput.Kind: [(Double, Double)]] = [.duration: [(600, 659)], .percent: [(12.5, 13.2)]]
-        for (kind, range, whole, screen) in kinds {
-            var accepted = 0
-            var pairs = edges[kind] ?? []
-            for _ in 0..<400 {
-                var a = range.lowerBound + random() * (range.upperBound - range.lowerBound)
-                let scale = (range.upperBound - range.lowerBound) * pow(10, -1 - 4 * random())
-                var b = a + (random() - 0.5) * scale
-                if whole { (a, b) = (a.rounded(), b.rounded()) }
-                pairs.append((a, max(b, 0)))
-            }
-            for (a, b) in pairs {
-                let input = DebriefInput(
-                    sport: .kayak,
-                    facts: [
-                        .init(id: "a", label: "A", kind: kind, value: a),
-                        .init(id: "b", label: "B", kind: kind, value: b),
-                        .init(id: "distance", label: "Distance", kind: .distance, value: 1_000),
-                    ],
-                    notes: [])
-                let draft = DebriefDraft(observations: [.compare("a", "b", .same), .highlight("distance")], title: nil)
-                for display in displays {
-                    guard (try? SessionDebriefFormat.check(draft, input: input, display: display).get()) != nil
-                    else { continue }
-                    accepted += 1
-                    XCTAssertEqual(
-                        screen(a, display), screen(b, display),
-                        "\(kind) \(a) and \(b) accepted as the same in \(display.speed)/\(display.distance)")
+        let metres = LiveDisplay(speed: .metresPerSecond, distance: .metric)
+        let knots = LiveDisplay(speed: .knots, distance: .metric)
+        XCTAssertEqual(metres.speed(2.01), metres.speed(2.04))
+        XCTAssertNotEqual(knots.speed(2.01), knots.speed(2.04))
+        for relation in DebriefDraft.Relation.allCases {
+            for (a, b) in [("average_speed", "max_speed_10s"), ("max_speed_10s", "average_speed")] {
+                let draft = DebriefDraft(observations: [.highlight("distance"), .compare(a, b, relation)], title: nil)
+                for display in Self.displays {
+                    XCTAssertNil(
+                        try? SessionDebriefFormat.check(draft, input: input, display: display).get(),
+                        "\(a) \(relation) \(b) in \(display.speed)/\(display.distance)")
                 }
             }
-            XCTAssertGreaterThan(accepted, 100, "\(kind): too few accepted pairs to test")
         }
     }
 
-    /// Fifth re-check of #309: 60 s planing in 480 s observed is 12.5 %. The card printed
-    /// "13 %" while the session screen's Planing time shows "(12%)" (en_US rounds half to
-    /// even). The card now prints the share with the screen's own formatter.
+    /// Fifth and sixth re-checks of #309: the card printed a planing share the session
+    /// screen's Planing time doesn't show: 12.5 % as "13 %" against "(12%)", then 4.6 s of
+    /// 40 s as "12%" against "(11%)", the share having gone through ×100 and ÷100. The fact
+    /// now holds the analysis's fraction and the card hands it to the screen's formatter.
     func testThePlaningShareReadsAsTheSessionScreenShowsIt() {
         let display = LiveDisplay(speed: .knots, distance: .nauticalMiles)
-        for locale in [Locale(identifier: "en_US"), Locale(identifier: "de_DE")] {
-            let share = DebriefInput.Fact(
-                id: "planing_share", label: "Share of observed time planing", kind: .percent, value: 12.5)
-            let card = SessionDebriefFormat.text(share, display: display, locale: locale)
-            XCTAssertEqual(card, 0.125.formatted(.percent.precision(.fractionLength(0)).locale(locale)))
-            XCTAssertEqual(
-                SessionDebriefFormat.sentence(.highlight(share), display: display, locale: locale),
-                "Share of observed time planing: \(SessionDebriefFormat.unbroken(card)).")
+        let english = Locale(identifier: "en_US")
+        for (fraction, screen) in [(60.0 / 480, "12%"), (4.6 / 40, "11%")] {
+            XCTAssertEqual(LiveDisplay.planingShare(fraction, locale: english), screen)
+            for locale in [english, Locale(identifier: "de_DE")] {
+                let share = DebriefInput.Fact(
+                    id: "planing_share", label: "Share of observed time planing", kind: .percent, value: fraction)
+                let card = SessionDebriefFormat.text(share, display: display, locale: locale)
+                XCTAssertEqual(card, LiveDisplay.planingShare(fraction, locale: locale))
+                if locale == english { XCTAssertEqual(card, screen) }
+                XCTAssertEqual(
+                    SessionDebriefFormat.sentence(.highlight(share), display: display, locale: locale),
+                    "Share of observed time planing: \(SessionDebriefFormat.unbroken(card)).")
+            }
         }
-        // The screen's own formatter: 12.5 % rounds half to even.
-        XCTAssertEqual(LiveDisplay.planingShare(0.125, locale: Locale(identifier: "en_US")), "12%")
     }
+    // MARK: One property over real sessions
 
-    /// A fact as the app shows it: every place's formatter, the session screen's first.
-    /// Written from the screens' own code (SessionDetailView, MotorboatStats, LiveDisplay,
-    /// HistoryView, StatisticsView), apart from the debrief's formatters.
-    private struct ShownFact {
-        typealias Format = (Double, LiveDisplay, Locale) -> String
-        let id: String
-        let kind: DebriefInput.Kind
-        let range: ClosedRange<Double>
-        var whole = false
-        let formats: [Format]
-    }
-
-    private static let shownFacts: [ShownFact] = {
-        let elapsed: ShownFact.Format = { v, _, _ in Formatting.elapsed(v) }
-        let words: ShownFact.Format = { v, _, _ in Formatting.duration(v) }
-        let distance: ShownFact.Format = { v, d, _ in d.distance(v) }
-        let speed: ShownFact.Format = { v, d, _ in d.speed(v) }
-        let whole: ShownFact.Format = { v, _, _ in "\(Int(v))" }
-        let rate: ShownFact.Format = { v, _, _ in LiveDisplay.strokeRate(v) }
-        var facts: [ShownFact] = [
-            // Moving time: the stat tile; the session's History row and Statistics in words.
-            ShownFact(id: "moving_time", kind: .duration, range: 30...20_000, formats: [elapsed, words]),
-            ShownFact(id: "total_time", kind: .duration, range: 30...30_000, formats: [elapsed]),
-            ShownFact(id: "planing_time", kind: .duration, range: 0...5_000, formats: [elapsed]),
-            ShownFact(id: "under_way_time", kind: .duration, range: 0...20_000, formats: [elapsed]),
-            ShownFact(id: "distance", kind: .distance, range: 0...60_000, formats: [distance]),
-            ShownFact(id: "average_speed", kind: .speed, range: 0...30, formats: [speed]),
-            ShownFact(id: "max_speed_10s", kind: .speed, range: 0...30, formats: [speed]),
-            ShownFact(id: "best_500m", kind: .speed, range: 0...30, formats: [speed]),
-            ShownFact(id: "lap_count", kind: .count, range: 2...40, whole: true, formats: [whole]),
-            ShownFact(id: "estimated_gybes", kind: .count, range: 0...40, whole: true, formats: [whole]),
-            ShownFact(id: "stroke_count", kind: .count, range: 0...6_000, whole: true, formats: [whole]),
-            // Planing time's "(12%)".
-            ShownFact(
-                id: "planing_share", kind: .percent, range: 0...100,
-                formats: [{ v, _, l in (v / 100).formatted(.percent.precision(.fractionLength(0)).locale(l)) }]),
-            // Side balance's first figure, "52 / 48 %".
-            ShownFact(
-                id: "first_side_share", kind: .percent, range: 0...100,
-                formats: [{ v, _, _ in "\(Int(v.rounded())) %" }]),
-            ShownFact(id: "average_stroke_rate", kind: .strokeRate, range: 10...160, formats: [rate]),
-            ShownFact(id: "stroke_rate_first_half", kind: .strokeRate, range: 10...160, formats: [rate]),
-            ShownFact(id: "stroke_rate_second_half", kind: .strokeRate, range: 10...160, formats: [rate]),
-            ShownFact(
-                id: "distance_per_stroke", kind: .shortLength, range: 0.3...15,
-                formats: [{ v, d, _ in d.distance.shortLength(v).text }]),
-        ]
-        for lap in 1...3 {
-            facts += [
-                ShownFact(id: "lap_\(lap)_moving_time", kind: .duration, range: 60...3_000, formats: [elapsed]),
-                ShownFact(id: "lap_\(lap)_distance", kind: .distance, range: 0...10_000, formats: [distance]),
-                // Not on the session screen: the card's speed format is the only one.
-                ShownFact(id: "lap_\(lap)_average_speed", kind: .speed, range: 0...30, formats: [speed]),
-            ]
-        }
-        return facts
-    }()
-
-    /// Fifth re-check of #309: one property over random sessions and random drafts, for every
-    /// fact kind, every unit setting, and a locale with a decimal point and one with a comma.
-    /// Every claim the card accepts agrees with every format the app shows its values in: a
-    /// highlight prints the session screen's own text; "same" reads the same in every format;
-    /// "higher" or "lower" reads differently in every format, in the claimed order.
-    func testEveryAcceptedClaimAgreesWithEveryFormatTheAppShows() {
-        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
-        func random() -> Double {
+    private final class Seeded {
+        private var state: UInt64
+        init(_ seed: UInt64) { state = seed }
+        func next() -> Double {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Double(state >> 11) / Double(1 << 53)
         }
-        func pick<T>(_ items: [T]) -> T { items[min(Int(random() * Double(items.count)), items.count - 1)] }
-        let displays = SpeedUnit.allCases.flatMap { speed in
-            DistanceUnit.allCases.map { LiveDisplay(speed: speed, distance: $0) }
+        func pick<T>(_ items: [T]) -> T { items[min(Int(next() * Double(items.count)), items.count - 1)] }
+        func range(_ range: ClosedRange<Double>) -> Double {
+            range.lowerBound + next() * (range.upperBound - range.lowerBound)
         }
-        let locales = [Locale(identifier: "en_US"), Locale(identifier: "de_DE")]
-        var accepted = (highlights: 0, same: 0, directions: 0)
-        for _ in 0..<300 {
-            // A session: a random set of facts, near one another within each kind (one
-            // spread per kind, from equal to far apart), so rounding edges come up often.
-            var shown: [String: ShownFact] = [:]
-            var facts: [DebriefInput.Fact] = []
-            var base: [DebriefInput.Kind: (value: Double, spread: Double)] = [:]
-            for fact in Self.shownFacts where random() < 0.6 {
-                let kind = base[fact.kind] ?? (
-                    fact.range.lowerBound + random() * (fact.range.upperBound - fact.range.lowerBound),
-                    pick([0, 1e-6, 1e-4, 1e-3, 1e-2, 0.04, 0.06, 0.3]))
-                base[fact.kind] = kind
-                var value = min(max(kind.value * (1 + (random() * 2 - 1) * kind.spread), fact.range.lowerBound), fact.range.upperBound)
-                if fact.whole { value = value.rounded() }
-                if random() < 0.15 { value = (value * 2).rounded() / 2 }  // on a .5 boundary
-                shown[fact.id] = fact
-                facts.append(.init(id: fact.id, label: fact.id, kind: fact.kind, value: value))
+    }
+
+    /// A random recording around a fake origin: GPS at 1 Hz, laps at their own pace (from
+    /// equal to far apart, so near ties come up), sometimes a stop, reaches and turns for
+    /// the sailing sports with planing bursts for windsurfing, and for the paddling sports
+    /// wrist motion whose rate changes halfway by a few percent or not at all, switching
+    /// sides for canoe and SUP.
+    private static func randomSession(_ random: Seeded) -> RawSession {
+        let sport = random.pick(Sport.allCases)
+        let duration = random.range(480...1_200).rounded()
+        let lapTimes = (0..<random.pick([0, 0, 1, 2, 3, 4])).map { _ in random.range(20...(duration - 20)).rounded() }
+            .sorted()
+        let base: Double =
+            switch sport {
+            case .windsurfing: random.range(5...8)
+            case .motorboating: random.range(4...12)
+            case .sailing: random.range(2...4)
+            case .kayak, .canoe, .sup: random.range(1.5...2.5)
             }
-            guard facts.count >= 2 else { continue }
-            let input = DebriefInput(sport: .kayak, facts: facts, notes: [])
-            // A draft: two to four random observations, comparisons within a kind.
-            var observations: [DebriefDraft.Observation] = []
-            for _ in 0..<(2 + Int(random() * 3)) {
-                let first = pick(facts)
-                let partners = facts.filter { $0.kind == first.kind && $0.id != first.id }
-                if random() < 0.25 || partners.isEmpty {
-                    observations.append(.highlight(first.id))
+        let spread = random.pick([0, 0.01, 0.03, 0.05, 0.08, 0.3])
+        let paces = (0...lapTimes.count).map { _ in base * (1 + spread * (random.next() * 2 - 1)) }
+        var stop: Range<Double>?
+        if random.next() < 0.3 {
+            let start = random.range(100...(duration - 200)).rounded()
+            stop = start..<(start + random.range(60...150).rounded())
+        }
+        let leg = random.range(100...200)
+        let heading = random.range(0...359)
+        var (lat, lon) = (10.0, -30.0)
+        var gps: [GPSFix] = []
+        for second in 0...Int(duration) {
+            let t = Double(second)
+            var speed = paces[lapTimes.count { $0 <= t }] * (1 + 0.03 * sin(t / 7))
+            var course = (heading + 40 * sin(t / 300) + 360).truncatingRemainder(dividingBy: 360)
+            if sport == .sailing || sport == .windsurfing {
+                // Reaches back and forth, turning over 6 s.
+                let into = t.truncatingRemainder(dividingBy: leg)
+                let odd = Int(t / leg) % 2 == 1
+                course = heading + (odd ? 180 : 0) - (into < 6 && t >= leg ? (6 - into) / 6 * 180 : 0)
+                course = (course + 720).truncatingRemainder(dividingBy: 360)
+            }
+            if sport == .windsurfing { speed *= t.truncatingRemainder(dividingBy: 140) < 100 ? 1.3 : 0.6 }
+            if stop?.contains(t) == true { speed = 0 }
+            gps.append(GPSFix(t: t, latitude: lat, longitude: lon, horizontalAccuracy: 5, speed: speed, course: course))
+            (lat, lon) = Geo.destination(lat: lat, lon: lon, bearing: course, distance: speed)
+        }
+        let events =
+            [SessionEvent(t: 0, type: .start)] + lapTimes.map { SessionEvent(t: $0, type: .lap) }
+            + [SessionEvent(t: duration, type: .stop)]
+        var motion: [MotionSample] = []
+        if sport.isPaddling {
+            let rate = random.range(40...75)
+            let later = rate * (1 + random.pick([0, 0.02, 0.04, 0.06, 0.1]))
+            let switches = sport != .kayak
+            let segments: [PaddleMotionSimulator.Segment] =
+                if let stop {
+                    [
+                        .init(duration: stop.lowerBound, strokeRate: rate),
+                        .init(duration: stop.upperBound - stop.lowerBound, strokeRate: 0),
+                        .init(duration: duration - stop.upperBound, strokeRate: later, side: switches ? 1 : 0),
+                    ]
                 } else {
-                    observations.append(.compare(first.id, pick(partners).id, pick([.higher, .lower, .same])))
+                    [
+                        .init(duration: (duration / 2).rounded(), strokeRate: rate),
+                        .init(duration: duration - (duration / 2).rounded(), strokeRate: later, side: switches ? 1 : 0),
+                    ]
+                }
+            var simulator = PaddleMotionSimulator(sport: sport, segments: segments)
+            simulator.sampleRate = 25
+            simulator.seed = UInt64(random.next() * 1_000_000)
+            motion = simulator.generate().samples.filter { $0.t >= 0 && $0.t <= duration }
+        }
+        let meta = RawFormat.Meta(
+            sessionId: UUID(), sport: sport, startedAt: 1_000_000, endedAt: 1_000_000 + duration,
+            device: RawFormat.Device(kind: "watch", model: "Test", os: "watchOS"),
+            app: RawFormat.App(version: "0", build: "test"))
+        return RawSession(meta: meta, gps: gps, motion: motion, hr: [], events: events)
+    }
+
+    /// A fact as the app shows it, from the session's analysis the way the screens compute
+    /// it (SessionDetailView, MotorboatStats, LiveDisplay), never from the fact: the value,
+    /// and the session screen's text for it.
+    private struct Shown {
+        let value: Double
+        let screen: (LiveDisplay, Locale) -> String
+    }
+
+    /// Every format the app shows a kind of value in, anywhere (the session screen's tiles,
+    /// rows and Laps, History, Statistics, Ask Your Logbook), for checking a comparison.
+    private static let formats: [DebriefInput.Kind: [(Double, LiveDisplay, Locale) -> String]] = [
+        .duration: [{ v, _, _ in Formatting.elapsed(v) }, { v, _, _ in Formatting.duration(v) }],
+        .distance: [{ v, d, _ in d.distance(v) }],
+        .speed: [{ v, d, _ in d.speed(v) }],
+        .count: [{ v, _, _ in "\(Int(v))" }],
+        .percent: [{ v, _, l in LiveDisplay.planingShare(v, locale: l) }],
+        .angle: [{ v, _, _ in "\(Int(v.rounded()))°" }],
+        .strokeRate: [{ v, _, _ in LiveDisplay.strokeRate(v) }],
+        .shortLength: [{ v, d, _ in d.distance.shortLength(v).text }],
+        .lapNumber: [{ v, _, _ in "lap \(Int(v))" }],
+    ]
+
+    /// What the session screen shows for this selection, keyed by fact ID.
+    private static func shown(selection: SessionSelection, strokes: StrokeAnalysis?) -> [String: Shown] {
+        let metrics = selection.replay.metrics
+        var shown: [String: Shown] = [:]
+        func time(_ id: String, _ value: Double) {
+            shown[id] = Shown(value: value) { _, _ in Formatting.elapsed(value) }
+        }
+        func speed(_ id: String, _ value: Double?) {
+            guard let value else { return }
+            shown[id] = Shown(value: value) { d, _ in d.speed(value) }
+        }
+        func distance(_ id: String, _ value: Double) {
+            shown[id] = Shown(value: value) { d, _ in d.distance(value) }
+        }
+        time("total_time", selection.retainedDuration)
+        time("moving_time", metrics.movingTime)
+        time("under_way_time", metrics.underWayTime)
+        distance("distance", metrics.distance)
+        speed("average_speed", metrics.averageSpeed)
+        speed("max_speed_10s", metrics.maxSpeed10s)
+        speed("max_speed_2s", metrics.maxSpeed2s)
+        if !metrics.laps.isEmpty {
+            let laps = metrics.laps + [metrics.currentLap]
+            shown["lap_count"] = Shown(value: Double(laps.count)) { _, _ in "\(laps.count)" }
+            for lap in laps {
+                distance("lap_\(lap.index)_distance", lap.distance)
+                time("lap_\(lap.index)_moving_time", lap.movingTime)
+                // Not on the session screen: the card's speed format.
+                speed("lap_\(lap.index)_average_speed", lap.averageSpeed)
+            }
+        }
+        if let categories = metrics.speedCategories {
+            speed("best_5x10s", categories.best5x10s)
+            speed("best_100m", categories.best100m?.speed)
+            speed("best_500m", categories.best500m?.speed)
+            speed("best_nautical_mile", categories.nauticalMile?.speed)
+            speed("best_hour", categories.hour?.speed)
+            speed("alpha_500", categories.alpha500?.speed)
+        }
+        if let windsurf = selection.windsurfAnalysis() {
+            if let planing = windsurf.planing {
+                time("planing_time", planing.time)
+                // Planing time's "(11%)".
+                shown["planing_share"] = Shown(value: planing.fraction) { _, locale in
+                    let text = LiveDisplay.planing(planing, locale: locale)
+                    return String(text[text.index(after: text.lastIndex(of: "(")!)...].dropLast())
                 }
             }
-            let draft = DebriefDraft(observations: observations, title: nil)
-            for display in displays {
-                for locale in locales {
-                    guard
-                        let debrief = try? SessionDebriefFormat.check(
-                            draft, input: input, display: display, locale: locale
-                        ).get()
-                    else { continue }
-                    let context = "\(display.speed)/\(display.distance), \(locale.identifier)"
-                    for observation in debrief.observations {
-                        switch observation {
-                        case .highlight(let fact):
-                            accepted.highlights += 1
-                            let screen = shown[fact.id]!.formats[0](fact.value, display, locale)
-                            XCTAssertEqual(
-                                SessionDebriefFormat.text(fact, display: display, locale: locale), screen,
-                                "\(fact.id) \(fact.value), \(context)")
-                        case .compare(let a, let b, let relation):
-                            let formats = shown[a.id]!.formats + shown[b.id]!.formats
-                            let readings = formats.map { ($0(a.value, display, locale), $0(b.value, display, locale)) }
-                            let claim = "\(a.id) \(a.value) \(relation) \(b.id) \(b.value), \(context): \(readings)"
-                            switch relation {
-                            case .same:
-                                accepted.same += 1
-                                XCTAssertTrue(readings.allSatisfy { $0.0 == $0.1 }, claim)
-                            case .higher, .lower:
+            if let gybes = windsurf.estimatedGybeCount {
+                shown["estimated_gybes"] = Shown(value: Double(gybes)) { _, _ in String(gybes) }
+            }
+        }
+        if let strokes, strokes.strokeCount > 0 {
+            shown["stroke_count"] = Shown(value: Double(strokes.strokeCount)) { _, _ in
+                LiveDisplay.strokeCount(strokes.strokeCount)
+            }
+            if let rate = strokes.averageStrokeRate {
+                shown["average_stroke_rate"] = Shown(value: rate) { _, _ in LiveDisplay.strokeRate(rate) }
+            }
+            shown["distance_per_stroke"] = Shown(value: metrics.distance / Double(strokes.strokeCount)) { d, _ in
+                d.distancePerStroke(distance: metrics.distance, strokes: strokes.strokeCount)
+            }
+            // Not on the session screen: the stroke rate's format.
+            if let halves = strokes.rateHalves {
+                shown["stroke_rate_first_half"] = Shown(value: halves.first) { _, _ in LiveDisplay.strokeRate(halves.first) }
+                shown["stroke_rate_second_half"] = Shown(value: halves.second) { _, _ in
+                    LiveDisplay.strokeRate(halves.second)
+                }
+            }
+        }
+        return shown
+    }
+
+    /// Fifth and sixth re-checks of #309: one property over random sessions (every sport,
+    /// half of them trimmed), analyzed as the session screen analyzes them, and random
+    /// drafts, in every unit setting and a locale with a decimal point and one with a comma.
+    /// The expected side never reads a fact: it is the screens' own formatting of the
+    /// session's own analysis.
+    ///
+    /// - Every fact is one the screen shows, with the same value.
+    /// - A highlight the card accepts prints the session screen's text.
+    /// - A comparison the card accepts holds in the session's values, 5 % or more apart,
+    ///   and reads differently in every format the app shows, in every unit setting.
+    /// - A fastest or slowest lap is that lap, a minute or more long, 5 % or more from every
+    ///   other lap the screen lists and reading differently from each in every speed unit.
+    func testEveryAcceptedClaimAgreesWithTheAppEverywhere() throws {
+        let random = Seeded(0x9E37_79B9_7F4A_7C15)
+        let locales = [Locale(identifier: "en_US"), Locale(identifier: "de_DE")]
+        var accepted = (highlights: 0, directions: 0, laps: 0, trimmed: 0)
+        var withheld = 0
+        var factsSeen = Set<String>()
+        for _ in 0..<48 {
+            let session = Self.randomSession(random)
+            let sport = session.meta.sport
+            let duration = try XCTUnwrap(session.meta.elapsed)
+            var trim: SessionTrim?
+            if random.next() < 0.5 {
+                let start = random.range(0...(duration * 0.3)).rounded()
+                trim = try SessionTrim(start: start, end: duration - random.range(0...(duration * 0.3)).rounded())
+            }
+            // As SessionDetailView's analysis: one detection, the selection, its strokes.
+            let detection = sport.isPaddling ? StrokeAnalysis.detect(session: session) : nil
+            let selection = try SessionSelection(session: session, trim: trim, activity: detection?.activity)
+            let strokes = detection.map { StrokeAnalysis(detection: $0, sport: sport, selection: selection) }
+            let input = DebriefInput(selection: selection, strokes: strokes)
+            var shown = Self.shown(selection: selection, strokes: strokes)
+            let context = "\(sport), \(trim.map { "trimmed \($0.range)" } ?? "untrimmed")"
+
+            // Laps as the screen's Laps rows list them.
+            let metrics = selection.replay.metrics
+            let laps = metrics.laps.isEmpty ? [] : metrics.laps + [metrics.currentLap]
+            let speeds = laps.compactMap { lap in lap.averageSpeed.map { (lap: lap, speed: $0) } }
+            let eligible = speeds.filter { $0.lap.movingTime >= DebriefInput.minimumLapTime }
+            for (id, order) in [("fastest_lap", { (a: Double, b: Double) in a > b }), ("slowest_lap", { $0 < $1 })] {
+                guard let fact = input.fact(id) else {
+                    // Two laps of a minute or more, and still none named: a near tie.
+                    if eligible.count >= 2 { withheld += 1 }
+                    continue
+                }
+                accepted.laps += 1
+                let named = Int(fact.value)
+                guard let top = speeds.first(where: { $0.lap.index == named }) else {
+                    XCTFail("\(id) \(named) is no lap the screen lists, \(context)")
+                    continue
+                }
+                XCTAssertGreaterThanOrEqual(top.lap.movingTime, DebriefInput.minimumLapTime, context)
+                for other in speeds where other.lap.index != named {
+                    let claim = "\(id) \(named) \(top.speed) against lap \(other.lap.index) \(other.speed), \(context)"
+                    XCTAssertTrue(order(top.speed, other.speed), claim)
+                    XCTAssertGreaterThanOrEqual(
+                        abs(top.speed - other.speed), DebriefCheck.minimumDifference * max(top.speed, other.speed), claim)
+                    for display in Self.displays {
+                        XCTAssertNotEqual(display.speed(top.speed), display.speed(other.speed), claim)
+                    }
+                }
+                shown[id] = Shown(value: Double(named)) { _, _ in "lap \(named)" }
+            }
+
+            for fact in input.facts {
+                factsSeen.insert(fact.id.replacingOccurrences(of: #"\d+"#, with: "N", options: .regularExpression))
+                guard let screen = shown[fact.id] else {
+                    XCTFail("\(fact.id) is not a figure the session screen shows, \(context)")
+                    continue
+                }
+                XCTAssertEqual(fact.value.bitPattern, screen.value.bitPattern, "\(fact.id), \(context)")
+            }
+
+            // Drafts: two to four observations each, comparisons within a kind, mostly in the
+            // right direction so that many are accepted.
+            for _ in 0..<8 {
+                var observations: [DebriefDraft.Observation] = []
+                for _ in 0..<(2 + Int(random.next() * 3)) {
+                    let first = random.pick(input.facts)
+                    let partners = input.facts.filter { $0.kind == first.kind && $0.id != first.id }
+                    if random.next() < 0.3 || partners.isEmpty {
+                        observations.append(.highlight(first.id))
+                    } else {
+                        let second = random.pick(partners)
+                        let right: DebriefDraft.Relation = first.value > second.value ? .higher : .lower
+                        let wrong: DebriefDraft.Relation = right == .higher ? .lower : .higher
+                        observations.append(.compare(first.id, second.id, random.next() < 0.8 ? right : wrong))
+                    }
+                }
+                let draft = DebriefDraft(observations: observations, title: nil)
+                for display in Self.displays {
+                    for locale in locales {
+                        guard
+                            let debrief = try? SessionDebriefFormat.check(
+                                draft, input: input, display: display, locale: locale
+                            ).get()
+                        else { continue }
+                        if trim != nil { accepted.trimmed += 1 }
+                        let place = "\(display.speed)/\(display.distance), \(locale.identifier), \(context)"
+                        for observation in debrief.observations {
+                            switch observation {
+                            case .highlight(let fact):
+                                accepted.highlights += 1
+                                XCTAssertEqual(
+                                    SessionDebriefFormat.text(fact, display: display, locale: locale),
+                                    shown[fact.id]?.screen(display, locale), "\(fact.id), \(place)")
+                            case .compare(let a, let b, let relation):
                                 accepted.directions += 1
-                                XCTAssertTrue(readings.allSatisfy { $0.0 != $0.1 }, claim)
-                                XCTAssertTrue(relation == .higher ? a.value > b.value : a.value < b.value, claim)
+                                guard let x = shown[a.id]?.value, let y = shown[b.id]?.value else {
+                                    XCTFail("\(a.id) or \(b.id) not shown, \(place)")
+                                    continue
+                                }
+                                let claim = "\(a.id) \(x) \(relation) \(b.id) \(y), \(place)"
+                                XCTAssertTrue(relation == .higher ? x > y : x < y, claim)
+                                XCTAssertGreaterThanOrEqual(
+                                    abs(x - y), DebriefCheck.minimumDifference * max(abs(x), abs(y)), claim)
+                                for format in Self.formats[a.kind] ?? [] {
+                                    for anywhere in Self.displays {
+                                        for anyLocale in locales {
+                                            let (p, q) = (format(x, anywhere, anyLocale), format(y, anywhere, anyLocale))
+                                            let unit = "\(anywhere.speed)/\(anywhere.distance)"
+                                            XCTAssertNotEqual(p, q, "\(claim): \(unit) \(anyLocale.identifier)")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        XCTAssertGreaterThan(accepted.highlights, 100)
-        XCTAssertGreaterThan(accepted.same, 100)
-        XCTAssertGreaterThan(accepted.directions, 100)
+        XCTAssertGreaterThan(accepted.highlights, 500)
+        XCTAssertGreaterThan(accepted.directions, 200)
+        XCTAssertGreaterThan(accepted.trimmed, 100)
+        XCTAssertGreaterThan(accepted.laps, 5)
+        XCTAssertGreaterThan(withheld, 5)
+        print("debrief property: \(accepted), withheld laps \(withheld)")
+        // Every kind of figure came up: planing, strokes, rate halves, laps, speed bests.
+        for id in [
+            "planing_share", "planing_time", "stroke_count", "average_stroke_rate", "distance_per_stroke",
+            "stroke_rate_first_half", "lap_N_average_speed", "best_Nm", "under_way_time", "total_time", "fastest_lap",
+            "slowest_lap",
+        ] {
+            XCTAssertTrue(factsSeen.contains(id), "no session had \(id): \(factsSeen.sorted())")
+        }
     }
 }

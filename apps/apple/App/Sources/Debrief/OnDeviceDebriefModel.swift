@@ -17,7 +17,6 @@ struct OnDeviceDebriefModel: DebriefModel {
     enum Relation {
         case higher
         case lower
-        case same
     }
 
     @Generable
@@ -78,7 +77,6 @@ struct OnDeviceDebriefModel: DebriefModel {
         switch relation {
         case .higher: .higher
         case .lower: .lower
-        case .same: .same
         }
     }
 

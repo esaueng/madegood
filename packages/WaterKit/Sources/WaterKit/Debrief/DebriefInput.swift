@@ -16,7 +16,8 @@ public struct DebriefInput: Sendable, Hashable, Codable {
         case speed
         /// A whole number.
         case count
-        /// 0–100.
+        /// A share, 0–1, written as a percentage. The fraction itself, as the analysis gives
+        /// it: the app formats it with the session screen's own formatter.
         case percent
         /// Degrees.
         case angle
@@ -46,7 +47,7 @@ public struct DebriefInput: Sendable, Hashable, Codable {
     }
 
     /// Bumped when the facts or prompt change, so cached debriefs are not reused.
-    public static let version = 2
+    public static let version = 3
     /// At most this many laps get their own figures, to stay well inside the model's
     /// context. The lap count and the fastest and slowest lap always cover every lap.
     public static let maximumLaps = 12
@@ -153,7 +154,7 @@ extension DebriefInput {
         if let windsurf {
             if let planing = windsurf.planing, planing.observedTime > 0 {
                 builder.add("planing_time", "Time planing", .duration, planing.time)
-                builder.add("planing_share", "Share of observed time planing", .percent, planing.fraction * 100)
+                builder.add("planing_share", "Share of observed time planing", .percent, planing.fraction)
             }
             builder.add("estimated_gybes", "Estimated gybes", .count, windsurf.estimatedGybeCount.map(Double.init))
         }
@@ -168,9 +169,6 @@ extension DebriefInput {
         builder.add("stroke_count", "Strokes", .count, Double(strokes.strokeCount))
         builder.add("average_stroke_rate", "Average stroke rate", .strokeRate, strokes.averageStrokeRate)
         builder.add("distance_per_stroke", "Distance per stroke", .shortLength, strokes.distancePerStroke)
-        if let balance = strokes.sideBalance {
-            builder.add("first_side_share", "Share of strokes on the side paddled first", .percent, balance * 100)
-        }
         // Halves of the paddling time, not of the clock: a trim or a pause doesn't move them.
         if let halves = strokes.rateHalves {
             builder.add("stroke_rate_first_half", "Average stroke rate in the first half", .strokeRate, halves.first)
@@ -183,6 +181,12 @@ extension DebriefInput {
     /// than two laps or a tie as the user would read it, in any unit.
     static func unmatched(_ laps: [(index: Int, speed: Double)], by order: (Double, Double) -> Bool) -> Int? {
         guard laps.count >= 2, let top = laps.min(by: { order($0.speed, $1.speed) }) else { return nil }
+        // The same rule as a comparison (`DebriefCheck.verify`): at least 5 % apart from every
+        // other lap, and reading differently from each in every speed unit.
+        for lap in laps where lap.index != top.index {
+            let gap = abs(top.speed - lap.speed)
+            if gap < DebriefCheck.minimumDifference * max(abs(top.speed), abs(lap.speed)) { return nil }
+        }
         for unit in SpeedUnit.allCases {
             let text = unit.display(top.speed).text
             if laps.contains(where: { $0.index != top.index && unit.display($0.speed).text == text }) { return nil }
