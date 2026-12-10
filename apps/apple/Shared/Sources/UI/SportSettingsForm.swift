@@ -301,9 +301,15 @@ private struct PaddlingTargetsSection: View {
             save(moved)
         }
         let exact = "\(ShortNumber.text(fromStored(current))) \(symbol)"
+        // Each choice as shown ("≈3.9 kn" between steps) and as VoiceOver reads it ("3.89 kn").
+        let choices = options.map { option in
+            BoundChoice(
+                stored: option.stored, label: option.label,
+                exact: "\(ShortNumber.text(fromStored(option.stored))) \(symbol)")
+        }
         #if os(watchOS)
             return BoundListPicker(
-                title: title, options: options, current: current, currentLabel: label(fromStored(current)),
+                title: title, choices: choices, current: current, currentLabel: label(fromStored(current)),
                 select: select
             )
             .accessibilityLabel("\(target) \(title.lowercased())")
@@ -311,8 +317,10 @@ private struct PaddlingTargetsSection: View {
             .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
         #else
             return Picker(selection: Binding(get: { current }, set: { select($0) })) {
-                ForEach(options, id: \.stored) { option in
-                    Text(option.label).tag(option.stored)
+                ForEach(choices, id: \.stored) { choice in
+                    Text(choice.label)
+                        .accessibilityLabel(choice.exact)
+                        .tag(choice.stored)
                 }
             } label: {
                 Text(title).accessibilityLabel("\(target) \(title.lowercased())")
@@ -321,6 +329,14 @@ private struct PaddlingTargetsSection: View {
             .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
         #endif
     }
+}
+
+/// One choice in a bound picker: the stored value, its text, and its exact text for
+/// VoiceOver, which differs only for a bound between the steps ("≈3.9 kn" reads "3.89 kn").
+struct BoundChoice: Hashable {
+    var stored: Double
+    var label: String
+    var exact: String
 }
 
 /// A target bound's text: "55 spm", "2.5 kn", or "≈3.9 kn" for a bound between the
@@ -342,14 +358,14 @@ enum BoundText {
     /// of 121 stroke rates, and goes back once a value is picked.
     private struct BoundListPicker: View {
         let title: String
-        let options: [TargetRange.Option]
+        let choices: [BoundChoice]
         let current: Double
         let currentLabel: String
         let select: (Double) -> Void
 
         var body: some View {
             NavigationLink {
-                BoundList(title: title, options: options, current: current, select: select)
+                BoundList(title: title, choices: choices, current: current, select: select)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
@@ -363,29 +379,30 @@ enum BoundText {
 
     private struct BoundList: View {
         let title: String
-        let options: [TargetRange.Option]
+        let choices: [BoundChoice]
         let current: Double
         let select: (Double) -> Void
         @Environment(\.dismiss) private var dismiss
 
         var body: some View {
             ScrollViewReader { proxy in
-                List(options, id: \.stored) { option in
+                List(choices, id: \.stored) { choice in
                     Button {
-                        select(option.stored)
+                        select(choice.stored)
                         dismiss()
                     } label: {
                         HStack {
-                            Text(option.label)
+                            Text(choice.label)
                             Spacer()
-                            if option.stored == current {
+                            if choice.stored == current {
                                 Image(systemName: "checkmark")
                                     .foregroundStyle(Color.accentColor)
                             }
                         }
                     }
-                    .accessibilityAddTraits(option.stored == current ? .isSelected : [])
-                    .id(option.stored)
+                    .accessibilityLabel(choice.exact)
+                    .accessibilityAddTraits(choice.stored == current ? .isSelected : [])
+                    .id(choice.stored)
                 }
                 .onAppear { proxy.scrollTo(current, anchor: .center) }
             }

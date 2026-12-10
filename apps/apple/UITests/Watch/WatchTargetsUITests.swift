@@ -194,7 +194,10 @@ final class WatchTargetsUITests: XCTestCase {
     /// Design review TGT-6: a bound's list opens at its current value, not at 20 spm, and
     /// goes back once a value is picked. The bounds read "From" and "To" (TGT-9).
     func testBoundListOpensAtTheCurrentValue() {
-        let app = launchDemoApp(extraArguments: ["-settings.targetStrokeRate.kayak", "50,98"])
+        let app = launchDemoApp(extraArguments: [
+            "-settings.targetStrokeRate.kayak", "50,98", "-settings.speedUnit.kayak", "kn",
+            "-settings.targetSpeed.kayak", "1.5,2",
+        ])
         let settings = app.buttons["sportSettings.open.kayak"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         scrollTo(settings, in: app)
@@ -221,5 +224,20 @@ final class WatchTargetsUITests: XCTestCase {
         next.tap()
         XCTAssertTrue(to.waitForExistence(timeout: 10))
         XCTAssertEqual(to.value as? String, "100 spm")
+
+        // Review finding (#286): 2 m/s in knots is off the 0.5 kn steps. It shows as
+        // "≈3.9 kn", and VoiceOver reads it exactly on the row and in the list.
+        let speedTo = app.buttons["sportSettings.targetSpeedHigh"]
+        scrollTo(speedTo, in: app)
+        XCTAssertEqual(speedTo.value as? String, "3.89 kn")
+        speedTo.tap()
+        let exactOption = app.buttons["3.89 kn"]
+        XCTAssertTrue(exactOption.waitForExistence(timeout: 10), "the list's off-grid option is not read exactly")
+        XCTAssertTrue(exactOption.isHittable, "the list did not open at the current value")
+        XCTAssertFalse(app.buttons["≈3.9 kn"].exists)
+        attachScreenshot("speed to list")
+        exactOption.tap()
+        XCTAssertTrue(speedTo.waitForExistence(timeout: 10))
+        XCTAssertEqual(speedTo.value as? String, "3.89 kn")
     }
 }

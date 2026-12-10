@@ -1006,7 +1006,8 @@ These are cues, not metrics, but they follow fixed rules:
   locked, so cues play in Silent mode too; the per-sport setting turns them off.
   Settings has "Play a sample cue", which speaks a made-up cue in the sport's units
   (`SpokenCue.sample`) through the same speaker and blockers, to check volume and the
-  route on shore.
+  route on shore. It is off while the device records or counts down to a session, so a
+  sample never cuts off a live cue.
 
 - **Run callouts** (windsurfing, off by default; `SpokenCueSettings.runCallouts`,
   `RunCallouts`): at the end of each run, a haptic and a sentence with the run's top

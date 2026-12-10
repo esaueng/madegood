@@ -262,4 +262,16 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertEqual(session.activations, 0)
         XCTAssertEqual(session.deactivations, 0)
     }
+
+    /// Review finding (#286): "Play a sample cue" is off while this device records or counts
+    /// down, so a made-up lap never cuts off a live cue.
+    func testSampleCueOnlyWhenNotRecording() {
+        XCTAssertTrue(SpokenCuesSection.canPlaySample(recorder: .idle, countingDown: false))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .idle, countingDown: true))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .starting, countingDown: false))
+        XCTAssertFalse(
+            SpokenCuesSection.canPlaySample(
+                recorder: .recording(sessionId: UUID(), startedAt: Date(), sport: .kayak), countingDown: false))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .stopping, countingDown: false))
+    }
 }

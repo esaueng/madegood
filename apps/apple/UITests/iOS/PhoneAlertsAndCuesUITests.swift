@@ -37,17 +37,30 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         XCTAssertFalse(speakAlerts.isEnabled)
         XCTAssertTrue(speakAlerts.label.contains("Set a distance alert first"), speakAlerts.label)
         XCTAssertTrue(app.buttons["sportSettings.speakEvery"].label.contains("On a timer"))
-        XCTAssertTrue(app.buttons["sportSettings.playCueSample"].exists)
+        // Not recording: the sample can play.
+        XCTAssertTrue(app.buttons["sportSettings.playCueSample"].isEnabled)
         attachScreenshot("alerts and cues")
 
         let from = app.buttons["sportSettings.targetStrokeRateLow"]
         scrollTo(from, in: app)
         XCTAssertEqual(from.label, "Stroke rate target from, 50 spm")
-        // 2 m/s is 3.89 kn: "≈3.9 kn" among the 0.5 kn steps on screen, exact for VoiceOver.
+        // 2 m/s is 3.89 kn: "≈3.9 kn" among the 0.5 kn steps on screen (see the screenshot),
+        // and VoiceOver reads it exactly, in the row's label and value.
         let to = app.buttons["sportSettings.targetSpeedHigh"]
         scrollTo(to, in: app)
-        XCTAssertEqual(to.label, "Speed target to, ≈3.9 kn")
+        XCTAssertEqual(to.label, "Speed target to, 3.89 kn")
         XCTAssertEqual(to.value as? String, "3.89 kn", "value: \(String(describing: to.value))")
+        attachScreenshot("speed to row")
+        // Review finding (#286): inside the menu, the off-grid option reads exactly too.
+        to.tap()
+        let exactOption = app.buttons["3.89 kn"].firstMatch
+        XCTAssertTrue(exactOption.waitForExistence(timeout: 10), "the menu's off-grid option is not read exactly")
+        XCTAssertFalse(app.buttons["≈3.9 kn"].exists)
+        attachScreenshot("speed to menu")
+        // Picking the current value changes nothing and closes the menu.
+        exactOption.tap()
+        XCTAssertTrue(to.waitForExistence(timeout: 10))
+        XCTAssertEqual(to.value as? String, "3.89 kn")
         attachScreenshot("targets")
 
         // Setting a distance alert enables the cue and clears the note.

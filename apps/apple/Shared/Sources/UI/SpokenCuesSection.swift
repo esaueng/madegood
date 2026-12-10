@@ -12,6 +12,9 @@ struct SpokenCuesSection: View {
     var body: some View {
         let settings = store[sport]
         let noDistanceAlert = settings.distanceAlert == nil
+        let controller = SessionController.shared
+        let canSample = Self.canPlaySample(
+            recorder: controller.recorder.state, countingDown: controller.countdown != nil)
         Section {
             Toggle("On each lap", isOn: store.binding(sport, \.spokenCues.onLap))
                 .accessibilityIdentifier("sportSettings.speakLaps")
@@ -45,19 +48,31 @@ struct SpokenCuesSection: View {
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Label("Play a sample cue", systemImage: "speaker.wave.2")
-                    if sampleBlocked {
+                    if !canSample {
+                        Text("Available when not recording")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    } else if sampleBlocked {
                         Text("Can't play right now")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
+            // A made-up lap must never cut off a live cue.
+            .disabled(!canSample)
             .accessibilityIdentifier("sportSettings.playCueSample")
         } header: {
             Text("Spoken cues")
         } footer: {
             Text(footer(on: settings.hasActiveSpokenCues))
         }
+    }
+
+    /// Whether "Play a sample cue" may speak: not while this device records or counts
+    /// down to a session, so a sample never cuts off a live cue.
+    static func canPlaySample(recorder: SessionRecorder.State, countingDown: Bool) -> Bool {
+        recorder == .idle && !countingDown
     }
 
     /// "Off", "Every minute", "Every 5 min".
@@ -100,7 +115,7 @@ struct RunCalloutsSection: View {
                 .accessibilityIdentifier("sportSettings.runCallouts")
         } footer: {
             Text(
-                "At the end of each run above \(planing): a tap, then its top speed and your 10 s best. A new best gets a different tap. Planing speed is set on the \(sport.displayName) page."
+                "At the end of each run of 10 s or more that reaches \(planing): a tap, then its top speed and your 10 s best. A new best gets a different tap. Planing speed is set on the \(sport.displayName) page."
             )
         }
     }
