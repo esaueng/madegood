@@ -32,17 +32,19 @@ shows, for the displayed selection (after any trim):
   time, distance, average speed, best 10 s and 2 s speeds, and time
   under way (motorboating);
 - laps: the lap count, over every lap. Laps shorter than a minute then drop out of the
-  rest, with a note: one set of laps gets both the figures (distance, moving time and
-  average speed, for the first 12 of them, with a note when there are more) and the
-  ranking, so the model can never compare a lap that the ranking left out. The fastest
-  (slowest) lap is named only when it passes the comparison rule against every other lap:
-  its average speed is at least 5 % from each, and reads differently from each in every
-  speed unit the app offers (`SpeedUnit.display`, as the card writes it). Laps at 5.0 and
-  5.1 m/s can't be compared, so neither is fastest; a tie at the top, even one only in km/h
-  ("108 km/h" for 30.00 and 30.11 m/s), means no fastest lap. The ranking runs over every lap the session screen lists, short ones and
-  the current lap included, and names a lap only if it has figures: a 40-second lap faster
-  than all the others means no fastest lap, never "lap 2" while lap 1 shows faster. It
-  takes two laps of a minute or more to name either;
+  rest, with a note: the laps of a minute or more are the ones that get figures (distance,
+  moving time and average speed) and the ones that can be ranked, so the model can never
+  compare a lap that the ranking left out. Figures are capped at the first 12 of them,
+  with a note when there are more; the ranking is not capped, so lap 13 of 21 can be named
+  fastest without figures of its own. The fastest (slowest) lap is named only when it
+  passes the comparison rule against every other lap: its average speed is at least 5 %
+  from each, and reads differently from each in every speed unit the app offers
+  (`SpeedUnit.display`, as the card writes it). Laps at 5.0 and 5.1 m/s can't be compared,
+  so neither is fastest; a tie at the top, even one only in km/h ("108 km/h" for 30.00 and
+  30.11 m/s), means no fastest lap. The ranking runs over every lap the session screen
+  lists, short ones and the current lap included, and names only a lap of a minute or
+  more: a 40-second lap faster than all the others means no fastest lap, never "lap 2"
+  while lap 1 shows faster. It takes two laps of a minute or more to name either;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
   500), planing time, the planing share (the analysis's own fraction, `Planing.fraction`,
   never scaled to a percentage and back: 4.6 s of 40 s read "12%" that way while Planing
