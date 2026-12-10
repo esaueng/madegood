@@ -157,12 +157,11 @@ import Testing
         // Review round 9: "and" right after "hundred" or "thousand" is part of the number.
         ("Barometer one thousand and twelve", VoyageLogFields(barometer: 101_200)),
         ("Course one hundred and twelve true", VoyageLogFields(course: 112)),
-        // Review round 10: a spoken number in one of its value's own forms, and "°".
+        // Review round 10: a spoken number in one of its value's own forms.
         ("Course zero four five true", VoyageLogFields(course: 45)),
         ("Course one hundred twenty true", VoyageLogFields(course: 120)),
         ("Barometer one oh one two", VoyageLogFields(barometer: 101_200)),
         ("Wind one five knots", VoyageLogFields(windSpeed: 15 * knot)),
-        ("Course 270\u{00B0} true", VoyageLogFields(course: 270)),
         ("Course 270 true", VoyageLogFields(course: 270)),
         ("Heading two seven zero degrees true", VoyageLogFields(course: 270)),
         ("Course 360 true", VoyageLogFields(course: 0)),
@@ -179,10 +178,6 @@ import Testing
         ("Calm sea", VoyageLogFields(seaState: .calm)),
         ("Very rough seas", VoyageLogFields(seaState: .veryRough)),
         ("Wind 15 kn. Barometer 1012 hPa.", VoyageLogFields(windSpeed: 15 * knot, barometer: 101_200)),
-        (
-            "Wind 15 knots from southwest\nbarometer 1012",
-            VoyageLogFields(windSpeed: 15 * knot, windDirection: 225, barometer: 101_200)
-        ),
         ("Wind 15 knots!", VoyageLogFields(windSpeed: 15 * knot)),
         // Review round 8: a sentence that is the phrase alone fills; other sentences can say
         // anything that isn't the field's.
@@ -325,6 +320,25 @@ import Testing
         // … and more than one end mark.
         ("Wind 15 knots!!", .windSpeed), ("Wind 15 knots .", .windSpeed), ("Wind from N.E.!", .windDirection),
         ("Wind 15\tknots", .windSpeed),
+        // Round 12: only U+0020 is a space. A tab, a line break or any other whitespace or
+        // control character is a blocking mark, never an end, and is never trimmed.
+        ("Engine off.\tSea calm.", .engine), ("Engine off.\tSea calm.", .seaState), ("Engine off\t", .engine),
+        ("Engine off.\nSea calm.", .engine), ("Engine off.\nSea calm.", .seaState), ("Engine off\r\n", .engine),
+        ("Wind 15 knots from southwest\nbarometer 1012", .windSpeed),
+        ("Wind 15 knots from southwest\nbarometer 1012", .barometer), ("Engine off.\u{000C}", .engine),
+        ("Engine off\u{2028}", .engine), ("Engine off.\u{000B}Sea calm.", .seaState),
+        // … only the documented phrases: "wind force <N>", …
+        ("Wind speed force 5.", .windSpeed), ("Wind speed force five from west", .windSpeed),
+        // … and only the documented spellings
+        ("Wind 15 kns.", .windSpeed), ("Speed 6 kns", .speed), ("Barometer 1012 hectopascal", .barometer),
+        ("Barometer 1012 mbars", .barometer), ("Barometer 1012 millibar", .barometer),
+        ("Barometer 29.92 inch", .barometer), ("Barometer 29.92 inHg", .barometer), ("Baro 1012", .barometer),
+        ("Course 270 deg true", .course), ("Course 270 degree true", .course), ("Course 270\u{00B0} true", .course),
+        ("1 reef", .reefs), ("Wind from southwesterly", .windDirection), ("Seas moderate", .seaState),
+        ("Seas state moderate", .seaState), ("Wind from the 220 true", .windDirection),
+        // The mention scan still counts the other spellings.
+        ("Wind 15 knots. Gusts 20 kns", .windSpeed), ("Barometer 1012. Was 29.8 inHg", .barometer),
+        ("Course 270 true. Or 268 deg", .course),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -352,8 +366,83 @@ import Testing
         #expect(entry.transcript == transcript)
     }
 
+    /// The closed word lists in docs/voyage-log.md are the contract: the code's unit tables
+    /// equal them, and every word of every generated phrase is a documented word, a number
+    /// word or a compass point.
+    @Test func phraseWordsAreExactlyTheDocumentedLists() throws {
+        let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let docs = try String(contentsOf: repository.appendingPathComponent("docs/voyage-log.md"), encoding: .utf8)
+        /// A bullet "- <name>: a, b, c" (it may wrap onto indented lines), lowercased.
+        func list(_ name: String) throws -> Set<String> {
+            let lines = docs.components(separatedBy: "\n")
+            let start = try #require(lines.firstIndex { $0.hasPrefix("- \(name): ") })
+            var text = String(lines[start].dropFirst("- \(name): ".count))
+            for line in lines[(start + 1)...] {
+                guard line.hasPrefix("  "), !line.hasPrefix("  -") else { break }
+                text += " " + line.trimmingCharacters(in: .whitespaces)
+            }
+            return Set(text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+        }
+        let knots = try list("Knot spellings")
+        let pressure = try list("Pressure units")
+        let inches = try list("Inch units")
+        let degrees = try list("Degree units")
+        let magnetic = try list("Magnetic references")
+        let douglas = try list("Douglas names")
+        let keywords = try list("Keywords")
+        #expect(VoyageLogUnits.knotWords == knots)
+        #expect(VoyageLogUnits.hectopascalWords == pressure)
+        #expect(VoyageLogUnits.inchWords == inches)
+        #expect(VoyageLogUnits.degreeWords == degrees)
+        #expect(VoyageLogUnits.magneticWords == magnetic)
+        #expect(Set(VoyageLogExtraction.douglasNames.keys).union(["very rough", "very high"]) == douglas)
+
+        // Every word the round trip can accept.
+        typealias Said = VoyageLogExtraction.Said
+        let directions: [Said.Direction?] = [
+            nil, .compass(225), .compass(22.5), .degrees(220, magnetic: false), .degrees(220, magnetic: true),
+        ]
+        var said: [Said] = directions.flatMap { direction in
+            [Said.wind(speed: .knots(15), from: direction), .wind(speed: .force(5), from: direction)]
+        }
+        said += directions.compactMap { $0.map { Said.wind(speed: nil, from: $0) } }
+        said += [
+            .barometer(1012, inches: false), .barometer(29.92, inches: true), .course(.degrees(270, magnetic: false)),
+            .course(.degrees(45, magnetic: true)), .boatSpeed(6.5), .reefs(2), .engine(on: true), .engine(on: false),
+        ]
+        said += [VoyageSeaState.calm, .smooth, .slight, .moderate, .rough, .veryRough, .high, .veryHigh, .phenomenal]
+            .map(Said.sea)
+        var numberWords = Set((0..<2_000).flatMap(VoyageLogUnits.spokenForms(of:)).flatMap { $0.split(separator: " ") })
+            .map(String.init)
+        numberWords += (0...9).flatMap(VoyageLogUnits.digitNames) + ["point"]
+        let compassWords =
+            VoyageLogUnits.compassParts.union(VoyageLogUnits.compassPointNames)
+            .union(VoyageLogUnits.compassAbbreviations)
+        var words = Set<String>()
+        for reading in said {
+            let forms = VoyageLogExtraction.surfaceForms(reading)
+            #expect(!forms.isEmpty, "\(reading)")
+            for form in forms {
+                for word in form.split(separator: " ") {
+                    // "15kts": the unit after the digits.
+                    let unit = String(word.drop { $0.isNumber || $0 == "." || $0 == "," })
+                    let letters = unit.filter { $0 != "." }
+                    if unit.isEmpty || numberWords.contains(unit) || compassWords.contains(letters) { continue }
+                    words.insert(unit)
+                }
+            }
+        }
+        let documented = keywords.union(knots).union(pressure).union(inches).union(degrees).union(magnetic)
+            .union(douglas.flatMap { $0.split(separator: " ").map(String.init) })
+        #expect(
+            words == documented,
+            "undocumented: \(words.subtracting(documented)), unused: \(documented.subtracting(words))")
+    }
+
     @Test func splitsSentencesAtEndsButNotAbbreviationsOrPoints() {
-        let sentences = VoyageLogExtraction.sentences("Wind approx. 15 kn. Barometer 29.92 inches; Maybe N.E.\nok? .5")
+        let sentences = VoyageLogExtraction.sentences("Wind approx. 15 kn. Barometer 29.92 inches; Maybe N.E.; ok? .5")
         #expect(sentences.count == 5)
         #expect(sentences[0].tokens == [.word("wind"), .word("approx"), .abbreviationEnd, .number(15), .word("kn")])
         #expect(sentences[1].tokens == [.word("barometer"), .number(29.92), .word("inches")])
@@ -634,11 +723,10 @@ import Testing
             "\u{2025}", "\u{2024}", "\u{22EF}", "\u{FE19}", "\u{FF0E}", "\u{3002}", "\u{2022}", "~", "\u{2014}", "*",
             "#",
             "(", "\"", "\u{201C}", "@", "&", "=", ":", "-", "/", "\u{00A0}", "\u{FF37}", "\u{00E9}", "\u{00BA}",
+            "\t", "\n", "\u{2028}",
         ]
         func isAllowed(_ character: Character) -> Bool {
-            (character.isASCII
-                && (character.isLetter || character.isNumber || character.isWhitespace
-                    || ".,?!;'".contains(character)))
+            (character.isASCII && (character.isLetter || character.isNumber || " .,?!;'".contains(character)))
                 || "\u{00B0}\u{2019}\u{2018}\u{02BC}".contains(character)
         }
         /// Whether a sentence's text starts or ends with a character outside the allowlist,
@@ -768,8 +856,10 @@ import Testing
                 !after.isEmpty ? end() : random.chance(65) ? random.pick(["", ".", "!"]) : random.pick(lastEnds)
             transcript += endAfter + after.map { $0 + random.pick(ends) }.joined()
             let question = endAfter.contains("?")
+            // A line break is a blocking mark too, never an end.
             let ellipsisBeside =
-                hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter)
+                hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter) || endBefore.contains("\n")
+                || endAfter.contains("\n")
                 || (before.last.map(endsBlocked) ?? false) || (after.first.map(startsBlocked) ?? false)
 
             // "!!", "?!", "..": the sentence ends with more than its one end mark.
@@ -810,7 +900,7 @@ import Testing
                 said.append(character)
             }
         }
-        said = said.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r"))
+        said = said.trimmingCharacters(in: CharacterSet(charactersIn: " "))
         while said.contains("  ") { said = said.replacingOccurrences(of: "  ", with: " ") }
         if said.reversed().prefix(while: { ".!?;".contains($0) }).count == 1 { said.removeLast() }
         return said

@@ -3,7 +3,8 @@ import Foundation
 /// Fills log entry fields from a spoken transcript with a small closed grammar: one fixed
 /// phrase per field, read by the app. No language model picks words or numbers.
 ///
-/// The phrases (docs/voyage-log.md has the full list):
+/// The phrases (docs/voyage-log.md has the full list and the closed word lists, which a
+/// test checks against `VoyageLogUnits`):
 ///
 /// - wind: "wind [speed] <N> knots" or "wind force <N>", optionally followed by "from
 ///   <direction>"; or "wind from <direction>". A direction is a compass point
@@ -32,10 +33,11 @@ import Foundation
 ///   "magnetic", "reef", "engine", "sea", …), a compass point (for the wind direction) or a
 ///   bare number from 900 to 1100 (for the barometer) appears in any other sentence.
 ///
-/// A sentence ends at a run of . ! ? ; or line breaks (a question when the run has a
-/// "?"), but not at the point in "29.92", ".5" or an abbreviation ("approx.", "N.E.").
-/// Only ASCII letters, digits and spaces, apostrophes, those ends, the comma and "°" are
-/// read. Every other character is a blocking mark: a dash, a slash, an ellipsis ("…", or
+/// A sentence ends at a run of . ! ? ; (a question when the run has a "?"), but not at
+/// the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). Only ASCII letters
+/// and digits, the space (U+0020), apostrophes, those ends, the comma and "°" are read.
+/// Every other character is a blocking mark: a tab, a line break or any other whitespace
+/// or control character, a dash, a slash, an ellipsis ("…", or
 /// two or more points, spaces between them or not: "..", ". . .", "N.E.."), a leader
 /// ("‥"), a full-width or ideographic point, a bullet, "~", any other punctuation or
 /// symbol, and every compatibility character. It blocks the sentence it is in and the
@@ -156,8 +158,9 @@ public enum VoyageLogExtraction {
 
     /// A transcript's sentences as words, numbers and marks, lowercased in ASCII only.
     ///
-    /// Only the characters in `isAllowed` are read: ASCII letters, digits and spaces,
-    /// apostrophes, the ends . ? ! ;, the comma and "°". Every other character (a dash, a
+    /// Only the characters in `isAllowed` are read: ASCII letters and digits, the space,
+    /// apostrophes, the ends . ? ! ;, the comma and "°". Every other character (a tab, a
+    /// line break, any other whitespace or control character, a dash, a
     /// slash, an ellipsis, a leader "‥", a full-width or ideographic point, a bullet, "~",
     /// any other punctuation or symbol, and every compatibility character) is a blocking
     /// mark: it blocks the sentence it is in, the one before when it follows an end, and
@@ -192,16 +195,14 @@ public enum VoyageLogExtraction {
         func isLetter(_ index: Int) -> Bool {
             characters.indices.contains(index) && characters[index].isASCII && characters[index].isLetter
         }
-        func isSpace(_ index: Int) -> Bool {
-            characters.indices.contains(index) && characters[index].isASCII && characters[index].isWhitespace
-        }
+        func isSpace(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index] == " " }
         func isPoint(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index] == "." }
         /// A character that ends a sentence, unless it is a point before digits (".5").
         func isEnd(_ index: Int) -> Bool {
             guard characters.indices.contains(index) else { return false }
             let character = characters[index]
             if character == "." { return !isDigit(index + 1) }
-            return "!?;".contains(character) || (character.isASCII && character.isNewline)
+            return "!?;".contains(character)
         }
 
         var index = 0
@@ -326,15 +327,14 @@ public enum VoyageLogExtraction {
         return sentences
     }
 
-    /// The characters a transcript may hold without blocking: ASCII letters, digits and
-    /// spaces, the apostrophe (curly ones are read as "'" first), the ends . ? ! ;, the
+    /// The characters a transcript may hold without blocking: ASCII letters and digits, the
+    /// space (U+0020 only: a tab or line break blocks), the apostrophe (curly ones are read as "'" first), the ends . ? ! ;, the
     /// comma and "°". An allowlist, so a character nobody listed blocks: every ASCII
     /// character is its own compatibility form, so every compatibility character (a
     /// full-width point, a leader "‥") blocks too, rather than being folded into an
     /// allowed one.
     static func isAllowed(_ character: Character) -> Bool {
-        (character.isASCII
-            && (character.isLetter || character.isNumber || character.isWhitespace || ".,?!;'".contains(character)))
+        (character.isASCII && (character.isLetter || character.isNumber || " .,?!;'".contains(character)))
             || character == "\u{00B0}"
     }
 
@@ -692,6 +692,7 @@ public enum VoyageLogExtraction {
         add([.course, .windDirection], VoyageLogUnits.degreeWords.union(VoyageLogUnits.magneticWords))
         add([.course, .windDirection], ["true", "bearing"])
         add([.barometer], VoyageLogUnits.hectopascalWords.union(VoyageLogUnits.inchWords))
+        for (word, fields) in VoyageLogUnits.unitMentions { words[word, default: []].formUnion(fields) }
         add(
             [.barometer],
             [

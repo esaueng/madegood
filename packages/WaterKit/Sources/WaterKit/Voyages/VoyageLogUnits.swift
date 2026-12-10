@@ -25,14 +25,22 @@ public enum VoyageLogUnits {
 
     // MARK: Units
 
-    static let knotWords: Set<String> = ["knots", "knot", "kn", "kt", "kts", "kns"]
-    static let hectopascalWords: Set<String> = [
-        "hpa", "hectopascal", "hectopascals", "mb", "mbar", "mbars", "millibar", "millibars",
+    // The units a phrase takes: exactly the closed lists in docs/voyage-log.md, which a test
+    // checks. Other spellings ("kns", "inhg", "deg") fill nothing; the mention scan still
+    // counts them (`unitMentions`).
+    static let knotWords: Set<String> = ["knots", "knot", "kn", "kt", "kts"]
+    static let hectopascalWords: Set<String> = ["hpa", "hectopascals", "mb", "mbar", "millibars"]
+    static let inchWords: Set<String> = ["inches"]
+    static let degreeWords: Set<String> = ["degrees"]
+    static let magneticWords: Set<String> = ["magnetic"]
+    static let reefWords: Set<String> = ["reefs"]
+    /// Spellings no phrase takes that still name a field when said in another sentence.
+    static let unitMentions: [String: Set<VoyageLogField>] = [
+        "kns": [.windSpeed, .speed], "hectopascal": [.barometer], "mbars": [.barometer], "millibar": [.barometer],
+        "inch": [.barometer], "inhg": [.barometer], "degree": [.course, .windDirection],
+        "deg": [.course, .windDirection], "degs": [.course, .windDirection], "mag": [.course, .windDirection],
+        "compass": [.course, .windDirection],
     ]
-    static let inchWords: Set<String> = ["inches", "inch", "inhg"]
-    static let degreeWords: Set<String> = ["degrees", "degree", "deg", "degs"]
-    static let magneticWords: Set<String> = ["magnetic", "mag", "compass"]
-    static let reefWords: Set<String> = ["reef", "reefs"]
 
     // MARK: Numbers
 

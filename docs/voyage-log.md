@@ -96,14 +96,30 @@ the note (the whole transcript) for typing.
   ("045"), no trailing zeros after the point ("15.0"), and a thousands comma only in its
   place in a barometer reading ("1,013"; not "0,010", "10,12" or "1,0,12").
 - A direction is a compass point ("southwest", "south west", "south southwest", "SW",
-  "N.E."), with an optional "the", or `<N> [degrees] true`.
-- Knot spellings: knots, knot, kn, kt, kts. Pressure: hPa, hectopascals, mb, mbar,
-  millibars, inches (of mercury). A bare barometer reading from 900 to 1100 is hPa, the
-  only pressure unit with readings in that range; "pressure" always needs its unit.
+  "N.E."), with an optional "the" after "from", or `<N> [degrees] true`.
+- A bare barometer reading from 900 to 1100 is hPa, the only pressure unit with readings
+  in that range; "pressure" always needs its unit. "inches" may be followed by "of
+  mercury".
+- After the number, only the units listed below may follow; any other word leaves the
+  field empty ("Barometer 1012 pascals", "Wind 15 kns").
+
+The closed word lists. A phrase takes these words and no others (a test checks the code
+against this list):
+
+- Keywords: wind, speed, force, from, the, barometer, pressure, course, heading, true,
+  boat, reef, reefs, engine, motor, on, off, running, stopped, sea, seas, state, of,
+  mercury
+- Knot spellings: knots, knot, kn, kt, kts
+- Pressure units: hPa, hectopascals, mb, mbar, millibars
+- Inch units: inches
+- Degree units: degrees
+- Magnetic references: magnetic
 - Douglas names: calm, smooth, slight, moderate, rough, very rough, high, very high,
-  phenomenal.
-- After the number, only the units listed above may follow; any other word leaves the
-  field empty ("Barometer 1012 pascals").
+  phenomenal
+
+"Wind speed force 5", "Wind 15 kns", "Baro 1012", "1 reef", "Wind from southwesterly",
+"Course 270° true" and "Course 270 deg true" fill nothing. Other spellings of a field's
+units ("kns", "inHg", "deg", "mag") still count as naming the field in another sentence.
 
 Never filled by voice: the sail plan, a magnetic course or bearing (MadeGood has no
 declination model), a reef count implied by words ("full main", "second reef"), and any
@@ -139,37 +155,39 @@ A field fills only when all of these hold; otherwise it stays empty:
   writes out every sentence the grammar accepts for exactly that value: each keyword and
   unit spelling, the number in digits, in words and digit by digit, and the compass
   point's names and abbreviations. The sentence as it is in the transcript must be one of
-  them. The only allowed differences are case in A to Z, curly apostrophes, runs of spaces,
-  spaces and a line break at either end, and its end mark (. ! ? or ;) when it ends in
-  exactly one. So "WIND 15 KNOTS FROM
-  SOUTHWEST" fills, but these fill nothing: a lookalike letter (the Kelvin sign "K" in
-  "15 Knots", "ſ", "ﬁ", "ı", "İ", a Cyrillic "о"), "Wind force 0,010", "01 reefs",
-  "Wind 15.0 knots", "Course 0180 true", dotted words other than a compass abbreviation
-  ("Course 180 t.r.u.e.", "Wind 15 k.n.o.t.s.", "Engine o.n."), a tab between words, and
+  them. The only allowed differences are case in A to Z, curly apostrophes, runs of
+  spaces, spaces at either end, and its end mark (. ! ? or ;) when it ends in exactly one.
+  So "WIND 15 KNOTS FROM SOUTHWEST" fills, but these fill nothing: a lookalike letter (the
+  Kelvin sign "K" in "15 Knots", "ſ", "ﬁ", "ı", "İ", a Cyrillic "о"), "Wind force 0,010",
+  "01 reefs", "Wind 15.0 knots", "Course 0180 true", dotted words other than a compass
+  abbreviation ("Course 180 t.r.u.e.", "Wind 15 k.n.o.t.s.", "Engine o.n."), a tab, and
   more than one end mark, an abbreviation's point included ("Wind 15 knots!!", "Wind 15
   knots .", "Wind from N.E.!").
 
-Only these characters are read: ASCII letters, digits and spaces, apostrophes (curly ones
-read as straight), the ends . ; ! ?, the comma and "°". This is an allowlist. Every other
-character is a blocking mark: a dash or slash (also between words), a bracket, a quote, a
-colon, "~", "+", a bullet, an ellipsis, a leader ("‥", "․"), a full-width or ideographic
-point ("．", "。"), a full-width letter, a non-breaking space, an accented letter, and any
-other punctuation or symbol. A blocking mark is never an end. It blocks every sentence it
-touches: the one it is in, and the ones on either side when only ends or spaces separate
-them ("Wind 15 knots… or so", "Wind 15 knots. ‥ or so.", "Engine off. … Sea calm", and
-"Wind 15 knots…" at the very end all fill nothing). Compatibility characters are not
-folded into their plain twins first: "．" blocks rather than ending a sentence. An
-ellipsis is a "…" or any two or more points, with or without spaces between them, and it
-is found before anything else, so it takes the point of an abbreviation, a number or an
-end next to it: "Wind from N.E.. or variable", "Wind 15 knots . . . or so", "Barometer
-1012. . falling" and "Wind 15 knots. ." fill nothing.
+Only these characters are read: ASCII letters and digits, the space (U+0020), apostrophes
+(curly ones read as straight), the ends . ; ! ?, the comma and "°" (read as the word
+"degrees", which no phrase takes). This is an allowlist. Every other character is a
+blocking mark: a tab, a line break or any other whitespace or control character, a dash or
+slash (also between words), a bracket, a quote, a colon, "~", "+", a bullet, an ellipsis,
+a leader ("‥", "․"), a full-width or ideographic point ("．", "。"), a full-width letter, a
+non-breaking space, an accented letter, and any other punctuation or symbol. A blocking
+mark is never an end. It blocks every sentence it touches: the one it is in, and the ones
+on either side when only ends or spaces separate them ("Wind 15 knots… or so", "Wind 15
+knots. ‥ or so.", "Engine off. … Sea calm", "Engine off.", a tab and "Sea calm.", and
+"Wind 15 knots…" or "Engine off" and a tab at the very end all fill nothing).
+Compatibility characters are not folded into their plain twins first: "．" blocks rather
+than ending a sentence. An ellipsis is a "…" or any two or more points, with or without
+spaces between them, and it is found before anything else, so it takes the point of an
+abbreviation, a number or an end next to it: "Wind from N.E.. or variable", "Wind 15 knots
+. . . or so", "Barometer 1012. . falling" and "Wind 15 knots. ." fill nothing.
 
-Sentences end at . ; ! ? and line breaks, not at commas, and not at the point in "29.92",
-".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?", "?!", "!!") is one end,
-and the sentence is a question if the run has a "?"; a phrase's sentence still fills only
-with one end mark. Dotted single letters are joined only into a compass abbreviation
-("N.E.", "s.s.w."); other dotted letters block their sentence. A transcript with no punctuation is
-one sentence.
+Sentences end at . ; ! ?, not at line breaks (which block), not at commas, and not at
+the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?",
+"?!", "!!") is one end, and the sentence is a question if the run has a "?"; a phrase's
+sentence still fills only with one end mark. Dotted single letters are joined only into
+a compass abbreviation ("N.E.", "s.s.w."); other dotted letters block their sentence. A
+transcript with no punctuation is one sentence. The app's speech transcript appends each
+finished result as the recognizer returns it and adds no line breaks of its own.
 
 Rejecting too much is the safe failure: an empty field to type into, with the words in the
 note. "Wind 15 knots, two reefs" fills neither; "Wind 15 knots. Two reefs." fills both.

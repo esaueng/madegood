@@ -3,12 +3,14 @@ import Foundation
 /// The round trip: the last check before a reading fills, trusting no earlier step.
 ///
 /// When a phrase reads a sentence, every surface form the grammar accepts for exactly what
-/// it read is generated (`surfaceForms`): each keyword and unit spelling, the number in
-/// digits, in words (`VoyageLogUnits.spokenForms`) and digit by digit, and the compass
-/// point's names and abbreviations. The sentence, as written in the transcript, must be
-/// one of them. The only folding allowed on it first is A–Z to a–z, every apostrophe to
-/// "'", runs of ASCII spaces to one, trimming, and dropping the end mark (. ! ? ;) when the
-/// sentence ends in exactly one (`canonical`). Its characters must all be in the allowlist before that.
+/// it read is generated (`surfaceForms`): each documented keyword and unit spelling, the
+/// number in digits, in words (`VoyageLogUnits.spokenForms`) and digit by digit, and the
+/// compass point's names and abbreviations. Only what docs/voyage-log.md lists is
+/// generated. The sentence, as written in the transcript, must be one of them. The only
+/// folding allowed on it first is A–Z to a–z, every apostrophe to "'", runs of spaces
+/// (U+0020) to one, trimming spaces, and dropping the end mark (. ! ? ;) when the sentence
+/// ends in exactly one (`canonical`). Its characters must all be in the allowlist before
+/// that, so a tab, a line break or any other whitespace blocks.
 ///
 /// So a lexer or parser step that read something the speaker didn't say (a lookalike
 /// letter, a stray comma, joined dotted letters, a leading zero) can't fill a field: the
@@ -20,14 +22,12 @@ extension VoyageLogExtraction {
     }
 
     /// The sentence with only the allowed folding: A–Z lowercased, apostrophes as "'",
-    /// trimmed of ASCII whitespace (its end may be a line break), runs of ASCII spaces made
-    /// one, and its end mark dropped when it ends in exactly one (. ! ? ;). "Wind from
-    /// N.E.." keeps both points, so it is no form of a compass point.
+    /// trimmed of spaces (U+0020 only), runs of spaces made one, and its end mark dropped
+    /// when it ends in exactly one (. ! ? ;). "Wind from N.E.." keeps both points, so it is
+    /// no form of a compass point.
     static func canonical(_ text: String) -> String {
         let folded = text.map(folded)
-        let isTrimmed = { (character: Character) in character.isASCII && character.isWhitespace }
-        guard let first = folded.firstIndex(where: { !isTrimmed($0) }),
-            let last = folded.lastIndex(where: { !isTrimmed($0) })
+        guard let first = folded.firstIndex(where: { $0 != " " }), let last = folded.lastIndex(where: { $0 != " " })
         else { return "" }
         var sentence = ""
         for character in folded[first...last] where !(character == " " && sentence.last == " ") {
@@ -39,79 +39,81 @@ extension VoyageLogExtraction {
     }
 
     /// Every sentence the grammar accepts for exactly what was said, folded as `canonical`
-    /// folds (lowercase, single spaces, no end mark).
+    /// folds (lowercase, single spaces, no end mark): the phrases of docs/voyage-log.md and
+    /// nothing else.
     static func surfaceForms(_ said: Said) -> Set<String> {
         switch said {
         case .wind(let speed, let from):
             var heads: [String] = []
             switch speed {
             case .knots(let knots):
+                // "wind [speed] <N> knots"
                 let speeds = withUnits(numberForms(knots), VoyageLogUnits.knotWords)
                 heads = ["wind", "wind speed"].flatMap { keyword in speeds.map { "\(keyword) \($0)" } }
             case .force(let force):
-                heads = ["wind", "wind speed"].flatMap { keyword in numberForms(force).map { "\(keyword) force \($0)" }
-                }
+                // "wind force <N>", never "wind speed force <N>"
+                heads = numberForms(force).map { "wind force \($0)" }
             case nil:
                 heads = ["wind"]
             }
             guard let from else { return Set(heads) }
-            let directions = directionForms(from)
-            return Set(
-                heads.flatMap { head in directions.flatMap { ["\(head) from \($0)", "\(head) from the \($0)"] } })
+            let directions = directionForms(from, withThe: true)
+            return Set(heads.flatMap { head in directions.map { "\(head) from \($0)" } })
         case .barometer(let reading, let inches):
+            // "barometer <N> [hPa | millibars | inches]", "pressure <N> (hPa | millibars | inches)"
             let numbers = numberForms(reading, grouped: true)
             if inches {
                 let units = VoyageLogUnits.inchWords.flatMap { [$0, "\($0) of mercury"] }
                 let said = withUnits(numbers, units)
-                return Set(["barometer", "baro", "pressure"].flatMap { keyword in said.map { "\(keyword) \($0)" } })
+                return Set(["barometer", "pressure"].flatMap { keyword in said.map { "\(keyword) \($0)" } })
             }
             let withUnit = withUnits(numbers, VoyageLogUnits.hectopascalWords)
             let bare = (900...1100).contains(reading) ? numbers : []
-            return Set(
-                ["barometer", "baro"].flatMap { keyword in (withUnit + bare).map { "\(keyword) \($0)" } }
-                    + withUnit.map { "pressure \($0)" })
+            return Set((withUnit + bare).map { "barometer \($0)" } + withUnit.map { "pressure \($0)" })
         case .course(let direction):
+            // "course <N> [degrees] true", "heading <N> [degrees] true"
             let directions = directionForms(direction)
             return Set(["course", "heading"].flatMap { keyword in directions.map { "\(keyword) \($0)" } })
         case .boatSpeed(let knots):
+            // "[boat] speed <N> knots"
             let speeds = withUnits(numberForms(knots), VoyageLogUnits.knotWords)
             return Set(["speed", "boat speed"].flatMap { keyword in speeds.map { "\(keyword) \($0)" } })
         case .reefs(let count):
-            let counts = numberForms(count)
-            return Set(counts.flatMap { ["\($0) reefs", "\($0) reef", "reef \($0)"] })
+            // "<N> reefs", "reef <N>"
+            return Set(numberForms(count).flatMap { ["\($0) reefs", "reef \($0)"] })
         case .engine(let on):
+            // "engine (on | off | running | stopped)", "motor …"
             let states = on ? ["on", "running"] : ["off", "stopped"]
             return Set(["engine", "motor"].flatMap { keyword in states.map { "\(keyword) \($0)" } })
         case .sea(let state):
+            // "sea [state] <Douglas name>", "<Douglas name> sea" ("very rough seas")
             guard let name = douglasNames.first(where: { $0.value == state })?.key ?? veryNames[state] else {
                 return []
             }
-            let keywords = ["sea", "seas"]
-            return Set(
-                keywords.flatMap { ["\($0) \(name)", "\($0) state \(name)", "\(name) \($0)"] })
+            return ["sea \(name)", "sea state \(name)", "\(name) sea", "\(name) seas"]
         }
     }
 
     private static let veryNames: [VoyageSeaState: String] = [.veryRough: "very rough", .veryHigh: "very high"]
 
-    /// A direction's forms: a compass point's names and abbreviations, or a bearing in
-    /// degrees with its reference.
-    static func directionForms(_ direction: Said.Direction) -> [String] {
+    /// A direction's forms: a compass point's names and abbreviations (with an optional
+    /// "the" after "from"), or "<N> [degrees] true". A magnetic bearing is recognized, never
+    /// filled.
+    static func directionForms(_ direction: Said.Direction, withThe: Bool = false) -> [String] {
         switch direction {
         case .compass(let bearing):
-            return compassForms(bearing)
+            let forms = compassForms(bearing)
+            return withThe ? forms + forms.map { "the \($0)" } : forms
         case .degrees(let bearing, let magnetic):
             let numbers = numberForms(bearing, padded: true)
-            let degrees =
-                numbers + withUnits(numbers, VoyageLogUnits.degreeWords)
-                + numbers.flatMap { ["\($0)\u{00B0}", "\($0) \u{00B0}"] }
+            let degrees = numbers + withUnits(numbers, VoyageLogUnits.degreeWords)
             let references = magnetic ? Array(VoyageLogUnits.magneticWords) : ["true"]
             return degrees.flatMap { said in references.map { "\(said) \($0)" } }
         }
     }
 
-    /// A compass point's forms: its abbreviation ("sw", "s.w.", "s.w"), its name whole or
-    /// split into parts ("southwest", "south west"), with "erly" on the last word.
+    /// A compass point's forms: its abbreviation ("sw", "s.w.", "s.w") and its name whole
+    /// or split into parts ("southwest", "south west").
     static func compassForms(_ bearing: Double) -> [String] {
         let index = Int(bearing / 22.5)
         guard Double(index) * 22.5 == bearing, VoyageLogUnits.compassPointNames.indices.contains(index) else {
@@ -121,10 +123,7 @@ extension VoyageLogExtraction {
         let dotted = abbreviation.map { "\($0)." }.joined()
         var forms = [abbreviation, dotted, String(dotted.dropLast())]
         let name = VoyageLogUnits.compassPointNames[index]
-        for split in splits(name) + [[name]] {
-            let said = split.joined(separator: " ")
-            forms += [said, said + "erly"]
-        }
+        for split in splits(name) + [[name]] { forms.append(split.joined(separator: " ")) }
         return forms
     }
 
