@@ -50,25 +50,8 @@ struct OnDeviceDebriefModel: DebriefModel {
         var title: Title
     }
 
-    @MainActor var availability: DebriefAvailability {
-        let model = SystemLanguageModel.default
-        return Self.availability(model.availability, supportsLocale: model.supportsLocale())
-    }
-
-    /// The system's answer, plus the language check: the system says `available` even
-    /// when the device's language is one the model does not support.
-    static func availability(
-        _ system: SystemLanguageModel.Availability, supportsLocale: Bool
-    ) -> DebriefAvailability {
-        switch system {
-        case .available:
-            return supportsLocale ? .available : .unavailable(.unsupportedLocale)
-        case .unavailable(.deviceNotEligible): return .unavailable(.deviceNotEligible)
-        case .unavailable(.appleIntelligenceNotEnabled): return .unavailable(.appleIntelligenceNotEnabled)
-        case .unavailable(.modelNotReady): return .unavailable(.modelNotReady)
-        case .unavailable: return .unavailable(.unknown)
-        }
-    }
+    /// The shared mapping (docs/on-device-ai.md), with the language check.
+    @MainActor var availability: OnDeviceModelAvailability { .system }
 
     func draft(instructions: String, prompt: String) async throws -> DebriefDraft {
         // A new session each time: nothing from another session's debrief carries over.

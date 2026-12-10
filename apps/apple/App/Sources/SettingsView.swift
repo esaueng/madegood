@@ -84,10 +84,13 @@ struct SettingsView: View {
 
                 if SessionDebriefGate.showsSetting(DebriefModels.shared.availability) {
                     Section {
-                        Toggle("Session Debrief (On-Device)", isOn: $debriefEnabled)
+                        Toggle("Session Debrief", isOn: $debriefEnabled)
                             .accessibilityIdentifier("settings.sessionDebrief")
                     } header: {
-                        Text("Debrief")
+                        // Under Ask Your Logbook's "On-Device AI" header when that shows.
+                        if !LogbookQuestions.showsSetting(LogbookModels.shared.availability) {
+                            Text("On-Device AI")
+                        }
                     } footer: {
                         Text(
                             "A few sentences about each session. Apple’s on-device model picks what to point out, on this iPhone; MadeGood writes the sentences. "

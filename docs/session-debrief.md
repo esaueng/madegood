@@ -4,7 +4,8 @@ A prototype (#290): the iPhone's session screen can show two to four short sente
 a session. Apple's on-device language model (the Foundation Models framework, iOS 26)
 chooses what to point out among numbers MadeGood has already computed; MadeGood writes
 every sentence. It is off by default, behind
-**Settings → Debrief → Session Debrief (On-Device)**.
+**Settings → On-Device AI → Session Debrief**. It follows the shared rules for on-device
+features in [on-device-ai.md](on-device-ai.md).
 
 ## On-device only
 
@@ -130,7 +131,8 @@ wording. What the model still decides is which facts are worth pointing out.
 
 The setting and the card are hidden, without a prompt or explanation, unless
 `SystemLanguageModel.default.availability` is `.available` and the model supports the
-current locale (`supportsLocale()`). So they never show on a device that isn't eligible,
+current locale (`supportsLocale()`), mapped by the shared `OnDeviceModelAvailability`
+(the same one Ask Your Logbook uses). So they never show on a device that isn't eligible,
 with Apple Intelligence off, while the model is downloading, or in an unsupported language.
 A stored "on" stays stored; the card returns when the model does.
 

@@ -136,7 +136,7 @@ Proposed: **not declared.** The data goes to Apple, not to the developer or a pa
 whose code is in the app, and Apple's guidance says developers aren't responsible for
 disclosing data Apple collects.
 
-**Session debrief on the iPhone (#290).** Off by default (Settings → Debrief). When the
+**Session debrief on the iPhone (#290).** Off by default (Settings → On-Device AI → Session Debrief). When the
 user turns it on, Apple's on-device model (`SystemLanguageModel`, Foundation Models)
 picks what to point out among the session's computed numbers, on the iPhone itself, and
 the app writes the sentences: no Private Cloud Compute, server or network request, and the

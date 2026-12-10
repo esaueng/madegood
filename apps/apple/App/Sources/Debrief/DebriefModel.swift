@@ -1,27 +1,11 @@
 import Foundation
 import WaterKit
 
-/// Whether the on-device model can write a debrief on this iPhone now.
-enum DebriefAvailability: Equatable, Sendable {
-    case available
-    case unavailable(Reason)
-
-    enum Reason: Equatable, Sendable {
-        case deviceNotEligible
-        case appleIntelligenceNotEnabled
-        case modelNotReady
-        case unsupportedLocale
-        case unknown
-    }
-
-    var isAvailable: Bool { self == .available }
-}
-
 /// The model behind the session debrief (docs/session-debrief.md). The app uses Apple's
 /// on-device model (`OnDeviceDebriefModel`); tests and demo launches use `FakeDebriefModel`.
 protocol DebriefModel: Sendable {
     /// Read on the main actor while drawing, so an observable model redraws when it changes.
-    @MainActor var availability: DebriefAvailability { get }
+    @MainActor var availability: OnDeviceModelAvailability { get }
     /// The model's draft for the prompt; throws when generation fails or is refused.
     func draft(instructions: String, prompt: String) async throws -> DebriefDraft
 }
@@ -29,11 +13,11 @@ protocol DebriefModel: Sendable {
 /// When the setting and the card show: never while the model is unavailable, whatever the
 /// setting says, so an iPhone that cannot run it is never asked about it.
 enum SessionDebriefGate {
-    static func showsSetting(_ availability: DebriefAvailability) -> Bool {
+    static func showsSetting(_ availability: OnDeviceModelAvailability) -> Bool {
         availability.isAvailable
     }
 
-    static func showsCard(enabled: Bool, availability: DebriefAvailability) -> Bool {
+    static func showsCard(enabled: Bool, availability: OnDeviceModelAvailability) -> Bool {
         enabled && availability.isAvailable
     }
 
@@ -46,10 +30,10 @@ enum SessionDebriefGate {
 
 /// A model with fixed answers, for unit tests and `-demoDebrief` launches.
 struct FakeDebriefModel: DebriefModel {
-    let fixedAvailability: DebriefAvailability
+    let fixedAvailability: OnDeviceModelAvailability
     let result: Result<DebriefDraft, DebriefModelError>
 
-    @MainActor var availability: DebriefAvailability { fixedAvailability }
+    @MainActor var availability: OnDeviceModelAvailability { fixedAvailability }
 
     func draft(instructions: String, prompt: String) async throws -> DebriefDraft {
         try result.get()

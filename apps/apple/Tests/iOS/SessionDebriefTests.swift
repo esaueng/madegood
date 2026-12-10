@@ -19,7 +19,7 @@ final class SessionDebriefTests: XCTestCase {
         var result: Result<DebriefDraft, DebriefModelError>
         var delay: Duration = .zero
 
-        @MainActor var availability: DebriefAvailability { .available }
+        @MainActor var availability: OnDeviceModelAvailability { .available }
 
         func draft(instructions: String, prompt: String) async throws -> DebriefDraft {
             await calls.add()
@@ -54,20 +54,20 @@ final class SessionDebriefTests: XCTestCase {
     // MARK: Availability hides the setting and the card
 
     func testEveryUnavailableReasonHidesTheSettingAndTheCard() {
-        let unavailable: [(SystemLanguageModel.Availability, Bool, DebriefAvailability.Reason)] = [
+        let unavailable: [(SystemLanguageModel.Availability, Bool, OnDeviceModelAvailability.Reason)] = [
             (.unavailable(.deviceNotEligible), true, .deviceNotEligible),
             (.unavailable(.appleIntelligenceNotEnabled), true, .appleIntelligenceNotEnabled),
             (.unavailable(.modelNotReady), true, .modelNotReady),
             (.available, false, .unsupportedLocale),
         ]
         for (system, supportsLocale, reason) in unavailable {
-            let availability = OnDeviceDebriefModel.availability(system, supportsLocale: supportsLocale)
+            let availability = OnDeviceModelAvailability(system, supportsLocale: supportsLocale)
             XCTAssertEqual(availability, .unavailable(reason))
             XCTAssertFalse(SessionDebriefGate.showsSetting(availability), "\(reason)")
             XCTAssertFalse(SessionDebriefGate.showsCard(enabled: true, availability: availability), "\(reason)")
             XCTAssertFalse(SessionDebriefGate.showsCard(enabled: false, availability: availability), "\(reason)")
         }
-        let available = OnDeviceDebriefModel.availability(.available, supportsLocale: true)
+        let available = OnDeviceModelAvailability(.available, supportsLocale: true)
         XCTAssertEqual(available, .available)
         XCTAssertTrue(SessionDebriefGate.showsSetting(available))
         XCTAssertTrue(SessionDebriefGate.showsCard(enabled: true, availability: available))
