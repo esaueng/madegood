@@ -11,6 +11,12 @@ struct LiveTargets {
         var speed: TargetZone?
     }
 
+    /// A metric with a target.
+    enum Metric: Equatable, Sendable {
+        case strokeRate
+        case speed
+    }
+
     private var strokeRate: TargetRangeMonitor?
     private var speed: TargetRangeMonitor?
     /// A pause began or ended since the last update, possibly between two updates (a
@@ -19,6 +25,8 @@ struct LiveTargets {
     /// The engine's auto-pauses and vehicle legs at the last update. They are dated back,
     /// so a new one may appear only after it ended.
     private var pauseIntervals = 0
+    /// Which metric the last cue returned was for, for the live screens' banner.
+    private(set) var lastCueMetric: Metric?
 
     init(settings: SportSettings, sport: Sport) {
         guard sport.isPaddling else { return }
@@ -74,11 +82,13 @@ struct LiveTargets {
     {
         let active = active && !interrupted
         interrupted = false
-        let cues = [
-            strokeRate?.update(value: rate, at: t, active: active),
-            speed?.update(value: metresPerSecond, at: t, active: active),
+        let cues: [(metric: Metric, cue: TargetCue)] = [
+            strokeRate?.update(value: rate, at: t, active: active).map { (.strokeRate, $0) },
+            speed?.update(value: metresPerSecond, at: t, active: active).map { (.speed, $0) },
         ].compactMap { $0 }
-        return cues.first { $0 != .backInRange } ?? cues.first
+        let played = cues.first { $0.cue != .backInRange } ?? cues.first
+        if let played { lastCueMetric = played.metric }
+        return played?.cue
     }
 }
 

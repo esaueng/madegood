@@ -1051,6 +1051,31 @@ These are cues, not metrics, but they follow fixed rules:
     man-overboard or anchor alarm owns the audio, or the watch speaker is under water
     lock without headphones. It speaks while auto-paused, as laps do.
 
+- **On screen** (display only; nothing here changes what is spoken, when, or which haptic
+  plays). On the device that records, so a haptic always has something to look at:
+  - **Cue status.** While a recording has spoken cues on, a speaker sits in the live
+    status line (iPhone: beside "Recording"; watch: in the metrics and strokes page
+    headers). It shows struck through while cues cannot play, with the reason for
+    VoiceOver ("Spoken cues muted, water lock"): water lock without headphones, a
+    countdown, man overboard or the anchor alarm (`CueSpeaker.muteReason`, checked each
+    second). A target sign shows when paddling targets are set.
+  - **Banners**, in the distance alert's banner for 5 s (watch: bottom, or top on the
+    controls page, clear of the MOB button; iPhone: top): a run
+    callout ("Run 7 · 24.8 kn", "New best · Run 8 · 27.2 kn"), a paddling target cue
+    ("Stroke rate high · 64 spm", "Speed on target") and, for a lap or timed cue held back
+    by one of those blockers, "Cue muted: water lock". A distance alert or run callout
+    whose sentence was held back carries that note as a second line. On the watch a
+    target banner is left out on a page already showing that metric's badge. Within a
+    second of one banner a less important one is dropped, not queued (distance alert, run,
+    target, muted note, most important first).
+  - **Last run.** The speed bests show the last run called out: "Last run 7 · 24.8 kn".
+  - **Safety first.** No banner shows, and none waits to show, while a man-overboard mark
+    is active or the iPhone's anchor alarm is sounding; the countdown has its own screen.
+    Banners take no taps or focus. VoiceOver announces a banner only when nothing was
+    spoken for it, at low priority, so it queues behind VoiceOver's own speech.
+  - The iPhone mirroring a watch session shows none of these yet: the mirror carries no
+    cue events.
+
 ## Paddling targets
 
 Kayak, canoe and SUP can each set two optional target ranges (both off by default): a

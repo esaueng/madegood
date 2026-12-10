@@ -449,7 +449,7 @@ private struct SessionPages: View {
     @State private var page: Page
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
-    @State private var banner: SessionRecorder.DistanceAlertEvent?
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     private let hero: LiveScreen
 
     enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch }
@@ -503,14 +503,14 @@ private struct SessionPages: View {
         }
         .animation(.snappy, value: startLine.warning)
         .animation(.snappy, value: startLine.failedAtStart)
-        .overlay(alignment: .bottom) {
-            if let banner {
-                DistanceAlertBanner(text: UserSettings.display(for: sport).distance(banner.distance))
-                    .accessibilityLabel("Distance alert, \(UserSettings.display(for: sport).distance(banner.distance))")
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: banner)
+        // Distance alerts, run callouts, target cues and muted cues (docs/metrics.md, "On
+        // screen"), never over the man-overboard page, and on the controls page at the top,
+        // clear of the MOB button.
+        .modifier(
+            LiveCueBanners(
+                recorder: recorder, sport: sport, edge: page == .controls ? .top : .bottom,
+                suppressed: manOverboard.isActive, showsTargetBadge: showsTargetBadge)
+        )
         // A new mark from anywhere (the controls or the Action button), including one that
         // replaces an earlier mark, shows the way back.
         .onChange(of: manOverboard.mark?.identity) { old, new in
@@ -521,14 +521,19 @@ private struct SessionPages: View {
             if pressed != nil { Task { @MainActor in page = .manOverboard } }
         }
         .onChange(of: recorder.distanceAlert) { _, alert in
-            guard let alert else { return }
-            Haptics.play(.distanceAlert)
-            banner = alert
+            if alert != nil { Haptics.play(.distanceAlert) }
         }
-        .task(id: banner) {
-            guard banner != nil else { return }
-            try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled { banner = nil }
+    }
+
+    /// Whether the page on screen shows `metric`'s target badge, so a target cue needs no
+    /// banner: the strokes page has the stroke rate's, and the speed's except in always-on;
+    /// the metrics page has the speed's.
+    private func showsTargetBadge(_ metric: LiveTargets.Metric) -> Bool {
+        switch (metric, page) {
+        case (.strokeRate, .strokes): true
+        case (.speed, .metrics): true
+        case (.speed, .strokes): !isLuminanceReduced
+        default: false
         }
     }
 }
@@ -563,6 +568,7 @@ private struct MetricsPage: View {
                     // needs the space. At the largest sizes, where the time needs this line,
                     // each gets a line below.
                     if !largeText { statusOrTitle(metrics: metrics, showsTitle: true, target: heroTarget) }
+                    LiveCueStatus(recorder: recorder)
                     Spacer(minLength: 4)
                     if hero != .time {
                         Text(time).monospacedDigit().foregroundStyle(Theme.Metric.time).layoutPriority(1)
@@ -734,6 +740,7 @@ private struct StrokesPage: View {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
                     if !largeText { strokeRateTitle(metrics) }
+                    LiveCueStatus(recorder: recorder)
                     Spacer(minLength: 4)
                     Text(isLuminanceReduced ? Formatting.duration(elapsed) : Formatting.elapsed(elapsed))
                         .monospacedDigit()
@@ -868,10 +875,24 @@ private struct SpeedPage: View {
         let categories = recorder.metrics?.speedCategories ?? SpeedCategories()
         let rows = SpeedCategoryReadings(categories).rows
         VStack(alignment: .leading, spacing: 4) {
-            Text("Speed bests")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.Metric.speed)
-                .accessibilityIdentifier("page.speed")
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("Speed bests")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.Metric.speed)
+                    .layoutPriority(1)
+                    .accessibilityIdentifier("page.speed")
+                // The last run called out, so a callout's tap can be read back later.
+                if let run = LastRunText(recorder.runCallout, display: display) {
+                    Spacer(minLength: 2)
+                    Text(run.short)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .accessibilityLabel(run.spoken)
+                        .accessibilityIdentifier("live.lastRun")
+                }
+            }
             ForEach(0..<(rows.count + 1) / 2, id: \.self) { line in
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(rows[(line * 2)..<min(rows.count, line * 2 + 2)]) { row in

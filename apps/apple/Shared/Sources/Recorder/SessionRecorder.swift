@@ -61,6 +61,18 @@ final class SessionRecorder {
     /// The latest distance alert (the sport's "alert every N" setting), for a banner and
     /// a haptic. Not recorded: alerts are a display feature, not session data.
     private(set) var distanceAlert: DistanceAlertEvent?
+    /// The latest windsurfing run callout, for a banner and the last run (docs/metrics.md,
+    /// "Run callouts", "On screen"). Not recorded, like distance alerts.
+    private(set) var runCallout: RunCalloutEvent?
+    /// The latest paddling target cue, for a banner where the badge is not on screen. Not
+    /// recorded.
+    private(set) var targetCue: TargetCueEvent?
+    /// The latest lap or timed cue held back by what owns the audio (or water lock), for a
+    /// short note. Distance alerts and run callouts carry their own outcome.
+    private(set) var mutedCue: MutedCueEvent?
+    /// This recording has spoken cues on, or paddling targets set: the live cue status.
+    private(set) var hasSpokenCues = false
+    private(set) var hasTargets = false
     /// Bearing, distance and time back to the launch point while its fix is fresh
     /// (docs/metrics.md "Back to launch"). Not recorded: a display feature, and not for
     /// navigation.
@@ -124,6 +136,45 @@ final class SessionRecorder {
         var id: Int
         /// The milestone reached, m.
         var distance: Double
+        /// What became of its spoken cue.
+        var cue: CueOutcome = .notSpoken
+    }
+
+    /// Runs called out together (normally one).
+    struct RunCalloutEvent: Equatable, Identifiable {
+        /// Counts banner events in the session, so each callout is a change.
+        var id: Int
+        var callouts: [RunCallout]
+        /// What became of the sentence.
+        var cue: CueOutcome
+    }
+
+    /// A target cue as its haptic played.
+    struct TargetCueEvent: Equatable, Identifiable {
+        var id: Int
+        var metric: LiveTargets.Metric
+        var cue: TargetCue
+        /// The metric's value when judged: spm, or m/s.
+        var value: Double?
+    }
+
+    /// A lap or timed cue that was held back.
+    struct MutedCueEvent: Equatable, Identifiable {
+        var id: Int
+        var reason: CueMuteReason
+    }
+
+    /// Numbers the cue events above.
+    private var cueEvents = 0
+    private func nextCueEvent() -> Int {
+        cueEvents += 1
+        return cueEvents
+    }
+
+    /// Notes a lap or timed cue held back, for the live screens.
+    private func noteMuted(_ outcome: CueOutcome?) {
+        guard case .muted(let reason) = outcome else { return }
+        mutedCue = MutedCueEvent(id: nextCueEvent(), reason: reason)
     }
 
     private var distanceAlertTracker: DistanceAlert?
@@ -290,11 +341,15 @@ final class SessionRecorder {
         #endif
         trackPoints = []
         distanceAlert = nil
+        clearCueEvents()
         let settings = UserSettings.settings(for: sport)
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
         cues = SessionCues(sport: sport, settings: settings)
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets
+        hasSpokenCues = cues != nil
+        hasTargets = liveTargets != nil
+        if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         targetZones = LiveTargets.Zones()
         returnToLaunch = ReturnToLaunch()
         backToLaunch = nil
@@ -497,7 +552,7 @@ final class SessionRecorder {
         // The lap this press closes, before the engine moves on to the next.
         let index = metrics?.currentLap.index ?? 1
         userEvent(.lap)
-        cues?.lap(index: index, metrics: metrics, strokes: strokes)
+        noteMuted(cues?.lap(index: index, metrics: metrics, strokes: strokes))
     }
 
     /// Records a man-overboard press (PLAN §5, `SessionController.markManOverboard`) as a
@@ -674,7 +729,9 @@ final class SessionRecorder {
         }
         checkDistanceAlert()
         liveTargets?.observe(snapshot.pauseState)
-        if isRecording { cues?.update(metrics: snapshot) }
+        if isRecording, let runs = cues?.update(metrics: snapshot) {
+            runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+        }
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -699,8 +756,9 @@ final class SessionRecorder {
         guard isRecording, let distance = metrics?.distance,
             let reached = distanceAlertTracker?.update(distance: distance)
         else { return }
-        distanceAlert = DistanceAlertEvent(id: distanceAlertTracker?.count ?? 0, distance: reached)
-        cues?.distanceAlert(reached, metrics: metrics, strokes: strokes)
+        // The cue first, so the banner knows whether it was spoken.
+        let cue = cues?.distanceAlert(reached, metrics: metrics, strokes: strokes) ?? .notSpoken
+        distanceAlert = DistanceAlertEvent(id: distanceAlertTracker?.count ?? 0, distance: reached, cue: cue)
     }
 
     /// Moves the engine's clock to now, so elapsed time and a stale speed update even when
@@ -715,7 +773,8 @@ final class SessionRecorder {
                 return engine.snapshot
             })
         updateStrokes()
-        cues?.tick(metrics: metrics, strokes: strokes)
+        noteMuted(cues?.tick(metrics: metrics, strokes: strokes))
+        if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         updateTargets()
         refreshBackToLaunch()
         #if os(iOS)
@@ -735,7 +794,13 @@ final class SessionRecorder {
             pauseIntervals: engine?.autoPausedIntervals.count ?? 0, isRecording: isRecording)
         liveTargets = targets
         targetZones = targets.zones
-        if let cue { Haptics.play(cue) }
+        guard let cue else { return }
+        Haptics.play(cue)
+        if let metric = targets.lastCueMetric {
+            targetCue = TargetCueEvent(
+                id: nextCueEvent(), metric: metric, cue: cue,
+                value: metric == .strokeRate ? strokes?.strokeRate : metrics.speed)
+        }
     }
 
     /// Live strokes in moving time: not in the engine's auto-pauses or vehicle legs, as
@@ -945,6 +1010,7 @@ final class SessionRecorder {
         monotonicClock = nil
         distanceAlertTracker = nil
         distanceAlert = nil
+        clearCueEvents()
         cues = nil
         liveTargets = nil
         targetZones = LiveTargets.Zones()
@@ -954,6 +1020,14 @@ final class SessionRecorder {
         self.folder = nil
         state = .idle
         if let folder { onFinish?(folder) }
+    }
+
+    private func clearCueEvents() {
+        runCallout = nil
+        targetCue = nil
+        mutedCue = nil
+        hasSpokenCues = false
+        hasTargets = false
     }
 
     private func writeMeta() {

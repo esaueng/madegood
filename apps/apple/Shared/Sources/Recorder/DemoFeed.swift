@@ -46,6 +46,13 @@ enum DemoFeed {
     static func fix(at ts: Double, startUnix: Double, sport: Sport? = nil) -> RawFormat.GPSLine {
         let elapsed = max(0, ts - startUnix)
         if sport == .sailing, tacksEnabled { return beatFix(at: ts, elapsed: elapsed) }
+        if sport == .windsurfing, runsEnabled {
+            let point = Geo.destination(
+                lat: origin.lat, lon: origin.lon, bearing: 90, distance: runDistance(at: elapsed))
+            return RawFormat.GPSLine(
+                ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: runSpeed(at: elapsed), crs: 90,
+                crsacc: courseAccuracy)
+        }
         let speed = speed(for: sport)
         let point = Geo.destination(lat: origin.lat, lon: origin.lon, bearing: 90, distance: speed * elapsed)
         return RawFormat.GPSLine(
@@ -107,6 +114,35 @@ enum DemoFeed {
         let point = Geo.destination(lat: origin.lat, lon: origin.lon, bearing: bearing, distance: distance)
         return RawFormat.GPSLine(
             ts: ts, lat: point.lat, lon: point.lon, hacc: 5, spd: v, crs: course, crsacc: courseAccuracy)
+    }
+
+    // MARK: Runs
+
+    /// With `-demoRuns`, windsurfing stops for a few seconds every half minute, so each run
+    /// ends and is called out (docs/metrics.md, "Run callouts") within a UI test.
+    static let runsArgument = "-demoRuns"
+    /// Planing at the windsurf demo speed, then stopped (under 1 m/s, which ends a run), s.
+    static let runLeg = 30.0
+    static let runStop = 3.0
+    static let stoppedSpeed = 0.5
+
+    static var runsEnabled: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains(runsArgument)
+    }
+
+    /// Doppler speed at `elapsed` on the demo runs, m/s.
+    static func runSpeed(at elapsed: Double) -> Double {
+        elapsed.truncatingRemainder(dividingBy: runLeg + runStop) < runLeg ? speed(for: .windsurfing) : stoppedSpeed
+    }
+
+    /// Distance east of the origin at `elapsed` on the demo runs, m.
+    static func runDistance(at elapsed: Double) -> Double {
+        let period = runLeg + runStop
+        let whole = (elapsed / period).rounded(.down)
+        let into = elapsed - whole * period
+        let perPeriod = runLeg * speed(for: .windsurfing) + runStop * stoppedSpeed
+        let rest = min(into, runLeg) * speed(for: .windsurfing) + max(0, into - runLeg) * stoppedSpeed
+        return whole * perPeriod + rest
     }
 
     // MARK: Start line

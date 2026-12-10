@@ -554,24 +554,37 @@ enum LastSessionText {
     }
 }
 
-/// A short banner for a distance alert, shown over the live session.
+/// A short banner for a distance alert, shown over the live session; also the live banner
+/// for run callouts, target cues and a muted cue (`LiveBanner`).
 struct DistanceAlertBanner: View {
     let text: String
+    var systemImage = "flag.checkered"
+    /// A second, smaller line: "Cue muted: water lock".
+    var note: String?
+    var identifier = "distanceAlert.banner"
 
     var body: some View {
         // Solid, not glass: it must stay readable over numbers, in sunlight and in water lock.
-        Label(text, systemImage: "flag.checkered")
-            .font(.headline.monospacedDigit())
-            .foregroundStyle(Theme.pearl)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Theme.petrol, in: .capsule)
-            .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("distanceAlert.banner")
+        Label {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text)
+                if let note { Text(note).font(.caption.weight(.semibold)) }
+            }
+        } icon: {
+            Image(systemName: systemImage)
+        }
+        .font(.headline.monospacedDigit())
+        .foregroundStyle(Theme.pearl)
+        // A run or target banner wraps rather than lose its value (40 mm watch, large text).
+        .lineLimit(2)
+        .minimumScaleFactor(0.7)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.petrol, in: .capsule)
+        .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
+        .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(identifier)
     }
 }
 

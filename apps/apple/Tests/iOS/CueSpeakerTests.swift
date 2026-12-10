@@ -59,7 +59,51 @@ final class CueSpeakerTests: XCTestCase {
             SessionCues(
                 sport: .windsurfing, settings: settings, speaker: speaker, haptic: { haptics.events.append($0) }))
 
-        // 1 Hz along the equator; positions follow the Doppler speed.
+        var engine = SessionEngine(sport: .windsurfing)
+        var called: [(callouts: [RunCallout], cue: CueOutcome)] = []
+        for fix in Self.twoRunsEndingOnOneFix() {
+            engine.ingest(.gps(fix))
+            if let runs = cues.update(metrics: engine.snapshot) { called.append(runs) }
+        }
+
+        XCTAssertEqual(haptics.events, [.runBest])
+        XCTAssertEqual(
+            synthesizer.spoken,
+            [
+                "New top speed and ten second best. Runs 1 and 2, fastest 17.5 knots. Ten second 17.5."
+            ])
+        // The live banner gets both runs, and knows the sentence was spoken.
+        XCTAssertEqual(called.map { $0.callouts.map(\.number) }, [[1, 2]])
+        XCTAssertEqual(called.map(\.cue), [.spoken])
+    }
+
+    /// Design review CUE-1 and CUE-7: under water lock without headphones the sentence is
+    /// held back, the haptic still plays, and the live banner is told why.
+    func testRunsUnderWaterLockStillPlayTheHapticAndReportTheMutedCue() throws {
+        let speaker = makeSpeaker()
+        let haptics = HapticLog()
+        var settings = SportSettings.standard(for: .windsurfing)
+        settings.spokenCues.runCallouts = true
+        var cues = try XCTUnwrap(
+            SessionCues(
+                sport: .windsurfing, settings: settings, speaker: speaker, haptic: { haptics.events.append($0) }))
+        blockers.speakerUnavailable = true
+
+        var engine = SessionEngine(sport: .windsurfing)
+        var called: [(callouts: [RunCallout], cue: CueOutcome)] = []
+        for fix in Self.twoRunsEndingOnOneFix() {
+            engine.ingest(.gps(fix))
+            if let runs = cues.update(metrics: engine.snapshot) { called.append(runs) }
+        }
+
+        XCTAssertEqual(haptics.events, [.runBest])
+        XCTAssertEqual(synthesizer.spoken, [])
+        XCTAssertEqual(called.map(\.cue), [.muted(.waterLock)])
+    }
+
+    /// Two runs ending on one fix, at 1 Hz along the equator; positions follow the Doppler
+    /// speed. Run 1 heads east, run 2 west, and a stop confirms the turn and ends both.
+    private static func twoRunsEndingOnOneFix() -> [GPSFix] {
         let metresPerDegree = Geo.earthRadius * .pi / 180
         var fixes: [GPSFix] = []
         var x = 0.0
@@ -75,19 +119,81 @@ final class CueSpeakerTests: XCTestCase {
         for _ in 0..<13 { add(9, course: 270, reportsCourse: false) }  // run 2: 9 m/s, no course
         add(4, course: 270, reportsCourse: false)
         add(0.5, course: 270)  // 35 s: the stop confirms the turn and ends run 2 too
+        return fixes
+    }
 
-        var engine = SessionEngine(sport: .windsurfing)
-        for fix in fixes {
-            engine.ingest(.gps(fix))
-            cues.update(metrics: engine.snapshot)
+    // MARK: Mute state for the live screens (design review CUE-1)
+
+    /// Each blocker sets the observable mute reason, the most urgent wins, and it clears once
+    /// the blocker ends.
+    func testEachBlockerSetsTheMuteReasonAndItClears() {
+        let speaker = makeSpeaker()
+        XCTAssertNil(speaker.refreshMuteReason())
+        let cases: [(WritableKeyPath<SpokenCueBlockers, Bool>, CueMuteReason)] = [
+            (\.countdown, .countdown), (\.manOverboard, .manOverboard), (\.anchorAlarm, .anchorAlarm),
+            (\.speakerUnavailable, .waterLock),
+        ]
+        for (blocker, reason) in cases {
+            blockers[keyPath: blocker] = true
+            XCTAssertEqual(speaker.refreshMuteReason(), reason)
+            XCTAssertEqual(speaker.muteReason, reason)
+            blockers[keyPath: blocker] = false
+            XCTAssertNil(speaker.refreshMuteReason())
+            XCTAssertNil(speaker.muteReason, "\(reason) did not clear")
         }
+        // Safety first when several apply.
+        blockers = SpokenCueBlockers(countdown: true, manOverboard: true, speakerUnavailable: true)
+        XCTAssertEqual(speaker.refreshMuteReason(), .manOverboard)
+        blockers.manOverboard = false
+        XCTAssertEqual(speaker.refreshMuteReason(), .countdown)
+    }
 
-        XCTAssertEqual(haptics.events, [.runBest])
-        XCTAssertEqual(
-            synthesizer.spoken,
-            [
-                "New top speed and ten second best. Runs 1 and 2, fastest 17.5 knots. Ten second 17.5."
-            ])
+    /// A cue refused by a blocker updates the mute reason; the next cue once it ends clears it
+    /// and speaks. What is blocked is unchanged.
+    func testSpeakingUpdatesTheMuteReason() {
+        let speaker = makeSpeaker()
+        blockers.speakerUnavailable = true
+        XCTAssertFalse(speaker.speak("Lap 1"))
+        XCTAssertEqual(speaker.muteReason, .waterLock)
+        XCTAssertEqual(synthesizer.spoken, [])
+
+        blockers.speakerUnavailable = false
+        XCTAssertTrue(speaker.speak("Lap 2"))
+        XCTAssertNil(speaker.muteReason)
+        XCTAssertEqual(synthesizer.spoken, ["Lap 2"])
+    }
+
+    func testAPressHoldingCuesCountsAsManOverboard() {
+        let speaker = makeSpeaker()
+        let inside = speaker.holdingCues { speaker.refreshMuteReason() }
+        XCTAssertEqual(inside, .manOverboard)
+        XCTAssertNil(speaker.refreshMuteReason())
+    }
+
+    /// A lap, distance alert or timed cue reports what became of it: spoken, muted by a
+    /// blocker, or not spoken for another reason (the 10 s gap), which is not "muted".
+    func testCueOutcomesTellMutedFromOtherDrops() throws {
+        let speaker = makeSpeaker()
+        var settings = SportSettings(sport: .kayak, reading: { _ in nil })
+        settings.spokenCues = SpokenCueSettings(onLap: true, onDistanceAlert: true)
+        var cues = try XCTUnwrap(SessionCues(sport: .kayak, settings: settings, speaker: speaker))
+        var engine = SessionEngine(sport: .kayak)
+        engine.advance(to: 100)
+
+        blockers.speakerUnavailable = true
+        XCTAssertEqual(cues.lap(index: 1, metrics: engine.snapshot, strokes: nil), .muted(.waterLock))
+        XCTAssertEqual(cues.distanceAlert(1_000, metrics: engine.snapshot, strokes: nil), .muted(.waterLock))
+        blockers.speakerUnavailable = false
+        XCTAssertEqual(cues.lap(index: 2, metrics: engine.snapshot, strokes: nil), .spoken)
+        // Within the 10 s gap, a blocker is not what held it back.
+        blockers.anchorAlarm = true
+        engine.advance(to: 104)
+        XCTAssertEqual(cues.lap(index: 3, metrics: engine.snapshot, strokes: nil), .notSpoken)
+        // Past the gap, it is.
+        engine.advance(to: 115)
+        XCTAssertEqual(cues.lap(index: 4, metrics: engine.snapshot, strokes: nil), .muted(.anchorAlarm))
+        // A timed cue with none due says nothing.
+        XCTAssertEqual(cues.tick(metrics: engine.snapshot, strokes: nil), .notSpoken)
     }
 
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {
