@@ -225,10 +225,10 @@ import Testing
         // Settled as it stands: nothing left to roll back.
         metrics.settled = SettledTotals(through: elapsed, movingTime: movingTime, distance: distance)
         // As the engine reports a fix at `elapsed`: the step to it, and bests ending there.
-        metrics.credited = [MovementCredit(t: elapsed, movingTime: movingTime, distance: distance)]
-        metrics.setMaxSpeeds(
-            max2s, range2s: max2s.map { _ in max(0, elapsed - 2)...elapsed }, max10s,
-            range10s: max10s.map { _ in max(0, elapsed - 10)...elapsed })
+        metrics.credited = [MovementCredit(from: elapsed, t: elapsed, movingTime: movingTime, distance: distance)]
+        metrics.latestFixTime = elapsed
+        metrics.maxSpeed10s = max10s
+        metrics.maxSpeed2s = max2s
         metrics.speed = speed
         metrics.isFinished = finished
         if let best500 {
@@ -467,6 +467,159 @@ import Testing
         }
     }
 
+    /// An independent oracle for the session as it ends (review of #304 at 87f17f5): moving
+    /// time, distance and the fastest 500 m from the fixes, with its own code. It takes from
+    /// the engine only what time the session kept (its pause and resume events and its
+    /// vehicle legs: the engine's decisions, not its sums) and from WaterKit only
+    /// `Geo.distance` between two fixes. Each step counts its chord, spread evenly over the
+    /// part of it that was kept. A 500 m span stays within one unbroken run of kept time (as
+    /// docs/metrics.md defines the fastest distances: never across a pause or a leg).
+    private struct Oracle {
+        /// The kept session's corners, by data time: moving time and distance so far, and
+        /// the first corner of the unbroken run each is in.
+        var corners: [(t: Double, m: Double, d: Double, run: Int)] = [(0, 0, 0, 0)]
+
+        init(_ run: Run) {
+            // Time not kept: from each pause to the resume after it, and every vehicle leg.
+            var removed: [Range<Double>] = run.engine.transportIntervals.map { $0.lowerBound..<$0.upperBound }
+            var pausedAt: Double?
+            for event in run.engine.generatedEvents.sorted(by: { $0.t < $1.t }) {
+                if event.type == .pause, pausedAt == nil { pausedAt = event.t }
+                if event.type == .resume, let since = pausedAt {
+                    removed.append(since..<event.t)
+                    pausedAt = nil
+                }
+            }
+            if let pausedAt { removed.append(pausedAt..<Double.infinity) }
+            removed.sort { $0.lowerBound < $1.lowerBound }
+            for (a, b) in zip(run.fixes, run.fixes.dropFirst()) where b.t > a.t {
+                let chord = Geo.distance(lat1: a.latitude, lon1: a.longitude, lat2: b.latitude, lon2: b.longitude)
+                // The step less the time not kept, in order.
+                var pieces: [ClosedRange<Double>] = [a.t...b.t]
+                for cut in removed where cut.lowerBound < b.t && cut.upperBound > a.t {
+                    pieces = pieces.flatMap { piece -> [ClosedRange<Double>] in
+                        var kept: [ClosedRange<Double>] = []
+                        if cut.lowerBound > piece.lowerBound {
+                            kept.append(piece.lowerBound...min(piece.upperBound, cut.lowerBound))
+                        }
+                        if cut.upperBound < piece.upperBound {
+                            kept.append(max(piece.lowerBound, cut.upperBound)...piece.upperBound)
+                        }
+                        return kept
+                    }
+                }
+                for piece in pieces where piece.upperBound > piece.lowerBound {
+                    let last = corners[corners.count - 1]
+                    let length = piece.upperBound - piece.lowerBound
+                    var run = last.run
+                    if piece.lowerBound > last.t {
+                        // Time left out since: a new run.
+                        run = corners.count
+                        corners.append((piece.lowerBound, last.m, last.d, run))
+                    }
+                    corners.append((piece.upperBound, last.m + length, last.d + chord * length / (b.t - a.t), run))
+                }
+            }
+        }
+
+        var movingTime: Double { corners[corners.count - 1].m }
+        var distance: Double { corners[corners.count - 1].d }
+
+        /// The first corner at or after data time `t`.
+        func next(_ t: Double) -> Int {
+            var low = 0
+            var high = corners.count
+            while low < high {
+                let middle = (low + high) / 2
+                if corners[middle].t < t { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+
+        /// Moving time and distance at data time `t`.
+        func at(_ t: Double) -> (m: Double, d: Double) {
+            let next = next(t)
+            guard next < corners.count else { return (movingTime, distance) }
+            guard next > 0 else { return (0, 0) }
+            let (a, b) = (corners[next - 1], corners[next])
+            let f = b.t > a.t ? (t - a.t) / (b.t - a.t) : 1
+            return (a.m + f * (b.m - a.m), a.d + f * (b.d - a.d))
+        }
+
+        /// The most moving time, within the run starting at corner `run`, at which the
+        /// distance was still at most `d`; nil if the run started past it.
+        func latestMovingTime(atDistance d: Double, inRunFrom run: Int) -> Double? {
+            guard corners[run].d <= d else { return nil }
+            var low = run
+            var high = corners.count
+            while low < high {
+                let middle = (low + high) / 2
+                if corners[middle].d <= d { low = middle + 1 } else { high = middle }
+            }
+            let index = low - 1
+            guard index + 1 < corners.count, corners[index + 1].d > d else { return corners[index].m }
+            let (a, b) = (corners[index], corners[index + 1])
+            return a.m + (d - a.d) / (b.d - a.d) * (b.m - a.m)
+        }
+
+        /// The fastest 500 m ending at data time `t` within its run, s; nil without one.
+        func fastest500(endingAt t: Double) -> Double? {
+            let end = at(t)
+            let index = next(t)
+            let run = index < corners.count && corners[index].t == t ? corners[index].run : corners[max(0, index - 1)].run
+            guard let start = latestMovingTime(atDistance: end.d - 500, inRunFrom: run) else { return nil }
+            return end.m - start
+        }
+
+        /// The data times between which the fastest 500 m ending there changes linearly:
+        /// every corner, and every time the distance is 500 m past one.
+        var spanBreaks: [Double] {
+            var times = corners.map(\.t)
+            var index = 1
+            for corner in corners {
+                let target = corner.d + 500
+                while index < corners.count, corners[index].d < target { index += 1 }
+                guard index < corners.count else { break }
+                let (a, b) = (corners[index - 1], corners[index])
+                if b.d > a.d { times.append(a.t + (target - a.d) / (b.d - a.d) * (b.t - a.t)) }
+            }
+            return Array(Set(times)).sorted()
+        }
+
+        /// The fastest 500 m of the session, s.
+        var best500: Double? { spanBreaks.compactMap { fastest500(endingAt: $0) }.min() }
+
+        /// The first data time at which the session beat `record` (with the records'
+        /// tolerance): moving time and distance as they accrue; the first 500 m span, at its
+        /// end, to take less than the record, whichever span that is.
+        func crossing(of kind: PersonalRecordKind, record: Double) -> Double? {
+            let margin = 1e-9 * max(1, abs(record))
+            switch kind {
+            case .longestTime, .longestDistance:
+                let target = record + margin
+                for (a, b) in zip(corners, corners.dropFirst()) {
+                    let (from, to) = kind == .longestTime ? (a.m, b.m) : (a.d, b.d)
+                    if to > target { return a.t + (target - from) / (to - from) * (b.t - a.t) }
+                }
+                return nil
+            case .paddle500m:
+                let target = record - margin
+                let breaks = spanBreaks
+                for (u, w) in zip(breaks, breaks.dropFirst()) {
+                    guard let start = fastest500(endingAt: u) else { continue }
+                    if start < target { return u }
+                    // Linear in between: from the start and the middle.
+                    let middle = (u + w) / 2
+                    guard let mid = fastest500(endingAt: middle), mid < start else { continue }
+                    let crossing = u + (start - target) / (start - mid) * (middle - u)
+                    if crossing < w { return crossing }
+                }
+                return breaks.last.flatMap { fastest500(endingAt: $0) }.map { $0 < target } == true ? breaks.last : nil
+            default: return nil
+            }
+        }
+    }
+
     /// Live record values at each fix, the alerts by recorder clock, the safety state the
     /// watch was told at each update, and the engine and watch at the end.
     private struct Run {
@@ -478,31 +631,15 @@ import Testing
 
         var announced: Set<PersonalRecordKind> { Set(alerts.flatMap(\.alert.kinds)) }
 
-        /// Brute force: the first data time at which the session as it ends beat `record`,
-        /// from the steps it kept (rolled-back ones are gone; those a resume dated back are
-        /// there at their own times). Moving time and distance at the end of each step; a
-        /// fastest distance at the end of its span, once the steps so far have one.
+        /// The fixes ingested, for the oracle.
+        var fixes: [GPSFix] = []
+        /// Where the watch placed each announced kind's crossing when it announced it.
+        var placedWhenAnnounced: [PersonalRecordKind: PersonalRecordWatch.Improvement] = [:]
+
+        /// The first data time at which the session as it ends beat `record`, from the
+        /// independent oracle.
         func crossing(of kind: PersonalRecordKind, record: Double) -> Double? {
-            let steps = engine.movementIntervals ?? []
-            var totals = (0.0, 0.0)
-            var bests = PaddlingDistanceBestTracker()
-            for step in steps {
-                totals.0 += step.duration
-                totals.1 += step.distance
-                switch kind {
-                case .longestTime, .longestDistance:
-                    let value = kind == .longestTime ? totals.0 : totals.1
-                    // Within rounding of the record, the engine's own sums decide.
-                    if kind.isBetter(value, than: record) { return step.elapsedRange.upperBound }
-                case .paddle500m:
-                    bests.add(step)
-                    if let best = bests.bests.best500m, kind.isBetter(best.time, than: record) {
-                        return best.range.upperBound
-                    }
-                default: return nil
-                }
-            }
-            return nil
+            Oracle(self).crossing(of: kind, record: record)
         }
 
         /// The safety windows as the watch saw them, on the recorder clock: from the first
@@ -534,20 +671,26 @@ import Testing
     /// As the app does: the records as they are at each fix (`recordsAt`), then the update.
     /// Each fix arrives `delay` after its own time (the recorder clock, which `suppressed`
     /// and the alerts go by, has moved on), and `blank` hides the live values of a snapshot
-    /// (its settled ones stay).
+    /// (its settled ones stay). The user closes a lap at each of `laps`, between fixes.
     private func kayak(
         _ fixes: [GPSFix], recordsAt: (Double) -> [PersonalRecordKind: Double],
-        delay: (Double) -> Double = { _ in 0 }, blank: (Double) -> Bool = { _ in false },
+        delay: (Double) -> Double = { _ in 0 }, blank: (Double) -> Bool = { _ in false }, laps: [Double] = [],
         suppressed: (Double) -> Bool = { _ in false }
     ) -> Run {
         var run = Run(
             engine: SessionEngine(sport: .kayak),
             watch: PersonalRecordWatch(sport: .kayak, records: recordsAt(fixes.first?.t ?? 0)))
         var clock = 0.0
+        var laps = laps.sorted()[...]
         for fix in fixes {
             clock = max(clock, fix.t + delay(fix.t))
             run.engine.advance(to: clock)
+            while let lap = laps.first, lap < fix.t {
+                run.engine.ingest(.event(SessionEvent(t: lap, type: .lap)))
+                laps.removeFirst()
+            }
             run.engine.ingest(.gps(fix))
+            run.fixes.append(fix)
             var snapshot = run.engine.snapshot
             run.live.append((fix.t, PersonalRecordSession.values(sport: .kayak, metrics: snapshot)))
             if blank(fix.t) {
@@ -555,12 +698,17 @@ import Testing
                 snapshot.distance = 0
                 snapshot.paddlingBests = nil
                 snapshot.credited = []
-                snapshot.rolledBack = false
+                snapshot.rolledBackTo = nil
             }
             run.watch.replaceRecords(recordsAt(fix.t))
             let quiet = suppressed(clock)
             run.updates.append((clock, quiet))
-            if let alert = run.watch.update(snapshot, suppressed: { quiet }) { run.alerts.append((clock, alert)) }
+            if let alert = run.watch.update(snapshot, suppressed: { quiet }) {
+                run.alerts.append((clock, alert))
+                for kind in alert.kinds {
+                    run.placedWhenAnnounced[kind] = recordsAt(fix.t)[kind].flatMap { run.watch.crossing(of: kind, record: $0) }
+                }
+            }
         }
         return run
     }
@@ -885,6 +1033,40 @@ import Testing
         #expect(announced == [])
     }
 
+    @Test(arguments: [(200.0, 219.5, [Double]()), (150.0, 159.5, [325.5])])
+    func theFirstSpanToBeatARecordPlacesItsCrossingNotTheFastest(
+        mobFrom: Double, mobTo: Double, announced: [Double]
+    ) {
+        // Review of #304 at 87f17f5: a 250 s 500 m record. The kayak covers 499.5 m by 249 s,
+        // then 4 m in the next second: the first 500 m to beat the record ends at 249.125 s,
+        // under a window ending at 249.5 s (man overboard cleared at 219.5 s on the clock,
+        // fixes arriving 0.5 s late). The watch placed it at the end of the fastest span,
+        // 250 s, and announced it. It may have been beaten anywhere after the fix at 249 s, so
+        // it is dropped. Clear of the mark, it is announced once settled.
+        let fixes = route(0...400) { t in t < 249 ? 499.5 / 249 : t < 250 ? 4 : 2 }
+        let run = kayak(
+            fixes, recordsAt: { _ in [.paddle500m: 250] }, delay: { _ in 0.5 },
+            suppressed: { t in t >= mobFrom && t < mobTo })
+        #expect(run.quietWindows.first?.upperBound == mobTo + PersonalRecordWatch.minimumGap)
+        #expect(run.alerts.map(\.t) == announced)
+    }
+
+    @Test(arguments: [(170.0, 175.5, [Double]()), (100.0, 110.0, [281.75])])
+    func aStepARollbackCutsAtALapIsPlacedOverTheWholeStep(mobFrom: Double, mobTo: Double, announced: [Double]) {
+        // Review of #304 at 87f17f5: the kayak stops at 205 s and the user closes a lap at
+        // 205.5 s; the pause is dated back to the lap, keeping half of the step to 206 s, which
+        // beats a 205.25 s moving-time record. The window ends at 205.75 s (fixes 0.75 s late).
+        // The step kept its 206 s time and the record was announced. It was beaten somewhere
+        // in that step, so it is dropped. Clear of the mark, it is announced once settled.
+        let fixes = route(0...400) { t in t < 205 ? 2 : 0 }
+        let run = kayak(
+            fixes, recordsAt: { _ in [.longestTime: 205.25] }, delay: { _ in 0.75 }, laps: [205.5],
+            suppressed: { t in t >= mobFrom && t < mobTo })
+        #expect(run.engine.generatedEvents.contains { $0.type == .pause && $0.t == 205.5 })
+        #expect(run.engine.snapshot.movingTime == 205.5)
+        #expect(run.alerts.map(\.t) == announced)
+    }
+
     /// SplitMix64, so the property test's sessions are the same on every run.
     private struct Seeded: RandomNumberGenerator {
         var state: UInt64
@@ -897,23 +1079,29 @@ import Testing
         }
     }
 
-    @Test func aRecordIsAnnouncedOnlyWhenItsFirstDataCrossingIsClearOfEverySafetyWindow() throws {
-        // Property (reviews of #304 at a357bbd, af0f783 and d61bb59): with random
-        // man-overboard windows, a tow that is rolled back, a stop long enough to pause (its
-        // resume dated back), an accelerating pace, fixes arriving up to 5 s behind the
-        // recorder clock, gaps in the live values, and records that are there from the start,
-        // arrive mid-session into an empty store, or replace others mid-session:
-        // - a record announced was crossed (by brute force over the steps the session kept,
-        //   each at its own data time) at the time the watch holds, outside every safety window
-        //   as the watch saw them on the recorder clock (to 30 s after each cleared);
-        // - without gaps in the live values, every record so crossed is announced.
+    @Test func aRecordIsAnnouncedOnlyWhenWhereverItWasCrossedIsClearOfEverySafetyWindow() throws {
+        // Property (reviews of #304 at a357bbd, af0f783, d61bb59 and 87f17f5), against the
+        // independent `Oracle`: random man-overboard windows (some with an edge within 1 s of
+        // a crossing), a tow that is rolled back, a stop long enough to pause with a lap closed
+        // just after it (the pause dated back to the lap, cutting a step), its resume dated
+        // back, an accelerating pace (500 m spans ending between fixes), fixes up to 5 s
+        // behind the recorder clock, gaps in the live values, and records that are there from
+        // the start, arrive mid-session into an empty store, or replace others mid-session:
+        // - wherever the watch places a crossing it can place, the oracle's first crossing is
+        //   in it;
+        // - a record announced was crossed (by the oracle) where, from that first crossing to
+        //   the watch's interval, no safety window reaches, as the watch saw them on the
+        //   recorder clock (to 30 s after each cleared);
+        // - without gaps in the live values, a record crossed with no window within 10 s is
+        //   announced.
         // Crossings late in the session, which may not settle before it ends, are left out, as
         // are kinds announced against the record replaced since.
         var random = Seeded(state: 0x5EED_0304)
         var checked = 0
         var outcomes = (
-            announced: 0, dropped: 0, never: 0, tows: 0, towCrossingsUnderSafety: 0, late: 0, replaced: 0,
-            windowsBeforeRecords: 0, resumes: 0, seenLate: 0, droppedSeenLate: 0, gapped: 0, announcedWithGaps: 0
+            announced: 0, dropped: 0, never: 0, tows: 0, lapCuts: 0, resumes: 0, spansBetweenFixes: 0, edges: 0,
+            droppedAtEdges: 0, announcedAtEdges: 0, seenLate: 0, gapped: 0, announcedWithGaps: 0, placed: 0,
+            late: 0, replaced: 0
         )
         for scenario in 0..<90 {
             let v0 = Double.random(in: 2.2...2.6, using: &random)
@@ -921,9 +1109,12 @@ import Testing
             let tow = Double(Int.random(in: 150...900, using: &random))
             let ramp = Double(Int.random(in: 0...30, using: &random))
             let fast = Double(Int.random(in: 12...20, using: &random))
-            // A stop long enough to pause: the resume after it is dated back.
+            // A stop long enough to pause, a lap closed just after it stopped: the pause is
+            // dated back to the lap, cutting the step it falls in. The resume after it is
+            // dated back.
             let stop = Double(Int.random(in: 300...1_500, using: &random))
             let stopLength = Double(Int.random(in: 12...40, using: &random))
+            let lap = stop + Double.random(in: 0.05...0.95, using: &random)
             func draw() -> [PersonalRecordKind: Double] {
                 [
                     .paddle500m: Double.random(in: 150...230, using: &random),
@@ -966,82 +1157,101 @@ import Testing
             let delay: (Double) -> Double = { t in delays[Int(t)] }
             let blank: (Double) -> Bool = { t in gaps.contains { $0.contains(t) } }
             // The engine does not depend on safety: a first pass finds the crossings, and some
-            // windows are placed around them, ending on either side of 30 s before them.
-            let unguarded = kayak(fixes, recordsAt: recordsAt, delay: delay, blank: blank)
+            // windows are placed around them: ending (30 s after clearing) or starting within
+            // 1 s of one, or ending on either side of 30 s before it.
+            let unguarded = kayak(fixes, recordsAt: recordsAt, delay: delay, blank: blank, laps: [lap])
+            let oracle = Oracle(unguarded)
             var windows: [Range<Double>] = []
+            var edges: [Double] = []
             for (kind, record) in records.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
-                guard let c = unguarded.crossing(of: kind, record: record), Bool.random(using: &random) else { continue }
-                let start = c - Double(Int.random(in: 0...90, using: &random))
-                let end = max(start + 1, c - 30 + Double(Int.random(in: -3...3, using: &random)))
-                windows.append(start..<end)
+                guard let c = oracle.crossing(of: kind, record: record), Bool.random(using: &random) else { continue }
+                let near = Double.random(in: -1...1, using: &random)
+                switch Int.random(in: 0..<3, using: &random) {
+                case 0:
+                    let end = c + near - PersonalRecordWatch.minimumGap
+                    windows.append((end - Double(Int.random(in: 1...60, using: &random)))..<end)
+                    edges.append(c)
+                case 1:
+                    windows.append((c + near)..<(c + near + Double(Int.random(in: 1...60, using: &random))))
+                    edges.append(c)
+                default:
+                    let start = c - Double(Int.random(in: 0...90, using: &random))
+                    windows.append(start..<max(start + 1, c - 30 + Double(Int.random(in: -3...3, using: &random))))
+                }
             }
-            // One before the records arrive, now and then.
-            if arrival > 0, Bool.random(using: &random) {
-                let start = Double(Int.random(in: 50...max(50, Int(arrival) - 40), using: &random))
-                windows.append(start..<min(arrival - 1, start + Double(Int.random(in: 5...90, using: &random))))
-                outcomes.windowsBeforeRecords += 1
-            }
-            // Others anywhere, often over the tow or the resume.
+            // Others anywhere, often over the tow or the stop.
             for _ in 0..<Int.random(in: 0...3, using: &random) {
-                let near = [tow, stop + stopLength, Double(Int.random(in: 100...1_500, using: &random))]
+                let near = [tow, stop, stop + stopLength, Double(Int.random(in: 100...1_500, using: &random))]
                     .randomElement(using: &random)!
                 let start = near + Double(Int.random(in: -20...20, using: &random))
                 windows.append(start..<(start + Double(Int.random(in: 1...120, using: &random))))
             }
             windows = windows.filter { !$0.isEmpty }
             let run = kayak(
-                fixes, recordsAt: recordsAt, delay: delay, blank: blank,
+                fixes, recordsAt: recordsAt, delay: delay, blank: blank, laps: [lap],
                 suppressed: { t in windows.contains { $0.contains(t) } })
+            let truth = Oracle(run)
+            // The oracle and the engine agree on the session as it ends.
+            #expect(abs(truth.movingTime - run.engine.snapshot.movingTime) < 1e-6, "scenario \(scenario)")
+            #expect(abs(truth.distance - run.engine.snapshot.distance) < 1e-3, "scenario \(scenario)")
+            if let best = run.engine.snapshot.paddlingBests?.best500m?.time, let oracleBest = truth.best500 {
+                #expect(abs(best - oracleBest) < 1e-6, "scenario \(scenario): \(best) vs \(oracleBest)")
+            }
             if !run.engine.transportIntervals.isEmpty { outcomes.tows += 1 }
+            if run.engine.generatedEvents.contains(where: { $0.type == .pause && $0.t == lap }) { outcomes.lapCuts += 1 }
             if run.engine.generatedEvents.contains(where: { $0.type == .resume }) { outcomes.resumes += 1 }
+            let quiet = run.quietWindows
+            func clear(_ span: ClosedRange<Double>) -> Bool {
+                !quiet.contains { $0.lowerBound <= span.upperBound && span.lowerBound < $0.upperBound }
+            }
             for (kind, record) in records {
                 // Announced against the record replaced since: once a session, so the new one
                 // cannot be.
                 if run.alerts.contains(where: { $0.t < arrival && $0.alert.kinds.contains(kind) }) { continue }
-                let crossed = run.crossing(of: kind, record: record)
+                let crossed = truth.crossing(of: kind, record: record)
                 if let crossed, crossed > 2_000 { continue }
-                let clear = crossed.map { !run.isQuiet($0) } ?? false
                 let announced = run.announced.contains(kind)
-                switch (crossed, clear) {
-                case (nil, _): outcomes.never += 1
-                case (_, true): outcomes.announced += 1
-                case (_, false): outcomes.dropped += 1
-                }
-                // Seen by the watch only later on the recorder clock than it happened (a late
-                // fix, a resume dated back).
-                if let crossed, let seen = run.updates.indices.first(where: { index in
-                    run.live[index].values[kind].map { kind.isBetter($0, than: record) } == true
-                }), run.updates[seen].clock >= crossed + 1 {
-                    outcomes.seenLate += 1
-                    if !clear { outcomes.droppedSeenLate += 1 }
-                }
-                // A crossing the tow made and the rollback took back.
-                let towEnd = tow + 3 + ramp + fast
-                if run.live.contains(where: { sample in
-                    sample.t >= tow && sample.t < towEnd && windows.contains { $0.contains(sample.t) }
-                        && sample.values[kind].map { kind.isBetter($0, than: record) } == true
-                }), crossed.map({ $0 >= towEnd }) ?? true {
-                    outcomes.towCrossingsUnderSafety += 1
-                }
+                let placed = run.watch.crossing(of: kind, record: record).flatMap { $0.known ? $0 : nil }
                 let context =
-                    "\(kind) \(record): crossed at \(crossed.map { "\($0)" } ?? "never"), quiet \(run.quietWindows), gaps \(gaps), tow at \(tow), stop at \(stop), alerts \(run.alerts.map { ($0.t, $0.alert.kinds) })"
+                    "\(kind) \(record): crossed at \(crossed.map { "\($0)" } ?? "never"), placed \(placed.map { "\($0.from)...\($0.t)" } ?? "nowhere"), quiet \(quiet), gaps \(gaps), tow at \(tow), stop at \(stop), lap at \(lap), alerts \(run.alerts.map { ($0.t, $0.alert.kinds) })"
+                if let placed, let crossed {
+                    outcomes.placed += 1
+                    #expect(placed.from <= crossed + 1e-6 && crossed <= placed.t + 1e-6, "\(context)")
+                }
                 if announced {
-                    // Only ever at its first data crossing, clear of every window.
-                    #expect(clear, "\(context)")
-                    #expect(run.watch.crossing(of: kind, record: record)?.t == crossed, "\(context)")
+                    let crossed = try #require(crossed, "\(context)")
+                    let placed = try #require(run.placedWhenAnnounced[kind], "\(context)")
+                    #expect(placed.known, "\(context)")
+                    #expect(placed.from <= crossed + 1e-6 && crossed <= placed.t + 1e-6, "\(context)")
+                    #expect(clear(min(crossed, placed.from)...max(crossed, placed.t)), "\(context)")
                     if !gaps.isEmpty { outcomes.announcedWithGaps += 1 }
                 }
-                if gaps.isEmpty { #expect(announced == clear, "\(context)") }
+                guard let crossed else {
+                    outcomes.never += 1
+                    continue
+                }
+                if announced { outcomes.announced += 1 } else { outcomes.dropped += 1 }
+                if kind == .paddle500m, crossed != crossed.rounded() { outcomes.spansBetweenFixes += 1 }
+                if edges.contains(where: { abs($0 - crossed) < 1e-9 }) {
+                    outcomes.edges += 1
+                    if announced { outcomes.announcedAtEdges += 1 } else { outcomes.droppedAtEdges += 1 }
+                }
+                if let seen = run.live.firstIndex(where: { $0.values[kind].map { kind.isBetter($0, than: record) } == true }),
+                    run.updates[seen].clock >= crossed + 1
+                {
+                    outcomes.seenLate += 1
+                }
+                if gaps.isEmpty, clear((crossed - 10)...(crossed + 10)) { #expect(announced, "\(context)") }
                 checked += 1
             }
         }
         // Every side of the property is exercised.
         #expect(checked > 120)
-        #expect(outcomes.tows == 90 && outcomes.resumes >= 80)
+        #expect(outcomes.tows == 90 && outcomes.lapCuts >= 80 && outcomes.resumes >= 80, "\(outcomes)")
         #expect(
-            outcomes.announced >= 30 && outcomes.dropped >= 30 && outcomes.never >= 5
-                && outcomes.towCrossingsUnderSafety >= 5 && outcomes.windowsBeforeRecords >= 10
-                && outcomes.seenLate >= 20 && outcomes.droppedSeenLate >= 5 && outcomes.gapped >= 30
+            outcomes.announced >= 30 && outcomes.dropped >= 30 && outcomes.never >= 5 && outcomes.placed >= 100
+                && outcomes.spansBetweenFixes >= 20 && outcomes.edges >= 40 && outcomes.droppedAtEdges >= 15
+                && outcomes.announcedAtEdges >= 5 && outcomes.seenLate >= 20 && outcomes.gapped >= 30
                 && outcomes.announcedWithGaps >= 10, "\(outcomes)")
     }
 

@@ -1694,17 +1694,21 @@ It is on by default per sport (Alerts and cues → New personal best).
   once. A paddling distance record is announced up to about 75 s after the span ended
   (the vehicle leg and portage windows), and a tow or portage rolled back in that time
   never sets one.
-- **Crossing.** Each kind keeps the times at which its value improved, counting any
-  strict improvement (no tolerance). These are data times, never the time the
-  improvement was noticed: moving time and distance improve at the end of each step the
-  engine credits (a resume dated back credits each step since the boat moved again at its
-  own end), and a best at the end of its winning window or span. A fix that arrives after
-  the session clock has moved on is placed at its own time. A rollback only lowers them:
-  each improvement after the value it rolled back to is lowered to that value, and kept
-  only while it still improves on the one before. A record's crossing is the first data
-  time whose value, so corrected, beats it (with the tolerance records use). It is known
-  for any record, including one the iPhone sends mid-session or the first one to arrive;
-  a rollback that still beats the record leaves its crossing where it was, and one that
+- **Crossing.** Each kind keeps where its value improved, counting any strict
+  improvement (no tolerance), in data time, never when the improvement was noticed. A
+  value is only known to have improved within an interval: moving time and distance
+  within the step that added them (a resume dated back credits each step since the boat
+  moved again as its own), and a best between the fix before and the fix that revealed
+  it, since its span or window can end anywhere in between and the first span to beat a
+  record need not be the fastest. A fix that arrives after the session clock has moved on
+  is placed at its own time. A rollback only lowers them: each improvement after the value
+  it rolled back to is lowered to that value, and kept only while it still improves on
+  the one before; the first one kept keeps an interval that covers its whole step and the
+  time rolled back to (a pause dated back to a lap boundary inside a step). A record's
+  crossing is the interval of the first value, so corrected, that beats it (with the
+  tolerance records use), reaching back as far as any later value's does. It is known for
+  any record, including one the iPhone sends mid-session or the first one to arrive; a
+  rollback that still beats the record leaves its crossing where it was, and one that
   takes it back lets a later crossing count afresh. This history is kept from the start
   of the session, whether or not there are records yet. A live value that goes missing
   (other than by a rollback taking it back) leaves what happened meanwhile unknown: no
@@ -1715,15 +1719,16 @@ It is on by default per sport (Alerts and cues → New personal best).
   settled value beats it; alerts are at least 30 s apart, and records settled in between
   are announced together at the next one. Nothing is announced after the session ends.
 - **Safety first.** While a countdown, a man-overboard mark (or a press setting one), a
-  safety cue (such as the turnaround alert) or, on the iPhone, its own anchor watch (armed,
-  sounding or not) owns the user's attention, and for 30 s after the first fix at which it
-  no longer does, nothing is announced: no haptic, banner or speech. A record whose
-  crossing (its data time) falls in that time is dropped, not queued: it is not announced
-  later in the session, even once that value settles. One crossed before it began is announced after
-  it. The safety owners are read at every fix from the start of the session, so the 30 s
-  can run up to one fix longer than from the moment it cleared. The spoken sentence also
-  follows the spoken cue rules (10 s gap, water lock); the haptic and banner play under
-  water lock, the banner then noting "Cue muted: water lock".
+  safety cue (such as the turnaround alert) or, on the iPhone, its own anchor watch
+  (armed, sounding or not) owns the user's attention, and for 30 s after the first fix at
+  which it no longer does, nothing is announced: no haptic, banner or speech. A record
+  whose crossing (its interval in data time) touches that time anywhere is dropped, not
+  queued: it is not announced later in the session, even once that value settles. One
+  crossed wholly before it began is announced after it. The safety owners are read at
+  every fix from the start of the session, so the 30 s can run up to one fix longer than
+  from the moment it cleared. The spoken sentence also follows the spoken cue rules (10 s
+  gap, water lock); the haptic and banner play under water lock, the banner then noting
+  "Cue muted: water lock".
 - **Each device, its own safety.** The iPhone reads its anchor watch locally at every
   fix. The watch follows its own man overboard, countdown and safety cues and ignores
   the iPhone's anchor alarm, which it could learn only late, if at all, over

@@ -313,7 +313,11 @@ final class TurnaroundAlertAppTests: XCTestCase {
 
     func testAlertsSummaryShowsTheBudget() {
         var settings = SportSettings.standard(for: .kayak)
+        // The new record alert is on by default: named only while nothing else is on.
+        XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Records")
+        settings.recordAlert = false
         XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Off")
+        settings.recordAlert = true
         settings.turnaroundMinutes = 90
         XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Turn back 1 h 30 min")
     }

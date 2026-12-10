@@ -161,7 +161,8 @@ final class PersonalRecordsAppTests: XCTestCase {
         let through = settledThrough ?? elapsed
         metrics.settled = SettledTotals(through: through, movingTime: movingTime, distance: distance)
         // As the engine reports a fix at `elapsed`: the step to it.
-        metrics.credited = [MovementCredit(t: elapsed, movingTime: movingTime, distance: distance)]
+        metrics.credited = [MovementCredit(from: elapsed, t: elapsed, movingTime: movingTime, distance: distance)]
+        metrics.latestFixTime = elapsed
         if let best500 {
             let end = best500Ends ?? best500
             let best = PaddlingDistanceBests(
@@ -406,7 +407,8 @@ final class PersonalRecordsAppTests: XCTestCase {
                 snapshot.movingTime = t
                 snapshot.distance = 2 * t
                 snapshot.settled = SettledTotals(through: t, movingTime: t, distance: 2 * t)
-                snapshot.credited = [MovementCredit(t: t, movingTime: t, distance: 2 * t)]
+                snapshot.credited = [MovementCredit(from: t - 1, t: t, movingTime: t, distance: 2 * t)]
+                snapshot.latestFixTime = t
                 recorder.checkPersonalRecords(snapshot)
             }
         }
