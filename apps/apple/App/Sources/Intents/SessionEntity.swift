@@ -1,6 +1,7 @@
 import AppIntents
 import CoreSpotlight
 import Foundation
+import UIKit
 import WaterKit
 
 /// A session in History, as Siri, Shortcuts and Spotlight see it (#293). It holds the
@@ -147,15 +148,25 @@ struct CoreSpotlightSessionIndex: SessionSpotlightIndex {
 struct SpotlightManifest: Sendable {
     enum Contents: Equatable {
         case ids(Set<UUID>)
-        /// Never written, or unreadable: what Spotlight holds is unknown.
+        /// Never written, or not a list (damaged): what Spotlight holds is unknown.
         case unknown
+        /// There but unreadable for now (file protection before the first unlock, a permission
+        /// error): try again later rather than start over.
+        case unavailable
     }
 
     let url: URL
 
     func load() -> Contents {
-        guard let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([UUID].self, from: data)
-        else { return .unknown }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return .unknown
+        } catch {
+            return FileManager.default.fileExists(atPath: url.path) ? .unavailable : .unknown
+        }
+        guard let ids = try? JSONDecoder().decode([UUID].self, from: data) else { return .unknown }
         return .ids(Set(ids))
     }
 
@@ -169,6 +180,28 @@ struct SpotlightManifest: Sendable {
     }
 }
 
+/// Keeps the app running briefly in the background while Spotlight work is under way.
+protocol BackgroundActivity: Sendable {
+    /// Starts an activity; `expired` runs if iOS ends it first.
+    @MainActor func begin(expired: @escaping @MainActor @Sendable () -> Void) -> Int
+    @MainActor func end(_ id: Int)
+}
+
+struct UIKitBackgroundActivity: BackgroundActivity {
+    @MainActor func begin(expired: @escaping @MainActor @Sendable () -> Void) -> Int {
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask(withName: "Spotlight sessions") {
+            MainActor.assumeIsolated { expired() }
+        }
+        return task.rawValue
+    }
+
+    @MainActor func end(_ id: Int) {
+        let task = UIBackgroundTaskIdentifier(rawValue: id)
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+    }
+}
+
 /// Keeps Spotlight's sessions in step with History. Spotlight holds only what
 /// `SessionEntity.attributeSet` gives it: the sport, date and distance.
 ///
@@ -176,8 +209,14 @@ struct SpotlightManifest: Sendable {
 /// it removes every listed session History no longer has (removal is safe to repeat), then
 /// indexes analyzed sessions that History has now. Passes run one at a time and coalesce. A
 /// pass that fails is tried again with backoff, and again when the app comes to the front.
-/// When the list of indexed sessions is missing or unreadable, a pass first removes all of
-/// this app's sessions from Spotlight and indexes History afresh.
+/// When the list of indexed sessions is missing or damaged, a pass first removes all of this
+/// app's sessions from Spotlight and indexes History afresh; when it is only unreadable for
+/// now, the pass waits for it.
+///
+/// While a pass runs or a retry waits, the app holds a background task, so work started just
+/// before it leaves the screen can finish. iOS ends that after about 30 seconds: if Spotlight
+/// is still failing when the app is suspended, the next launch or return to the front cleans
+/// up (only a deleted session's sport, date and distance can linger until then).
 @MainActor
 final class SessionSpotlight {
     static let shared = SessionSpotlight(
@@ -185,7 +224,8 @@ final class SessionSpotlight {
         manifest: SpotlightManifest(
             url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("SpotlightSessions.json")),
-        membership: { Set(RecordingStore.list().compactMap { $0.meta?.sessionId }) },
+        membership: { SessionCatalog.liveMembership() },
+        background: UIKitBackgroundActivity(),
         isEnabled: DemoOffWater.storage == nil && RecordingStore.demoNamespace == nil
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
 
@@ -199,6 +239,7 @@ final class SessionSpotlight {
     /// The session IDs in History right now.
     private let membership: @Sendable () -> Set<UUID>
     private let retryDelay: @Sendable (Int) -> Duration
+    private let background: (any BackgroundActivity)?
     private let isEnabled: Bool
 
     /// The latest analysis of each session History listed.
@@ -211,17 +252,23 @@ final class SessionSpotlight {
     private var worker: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var failures = 0
+    /// Spotlight was cleared after the list was found missing or damaged, but the new, empty
+    /// list isn't written yet: a retry writes it without clearing Spotlight again.
+    private var clearedAwaitingList = false
+    private var activity: Int?
 
     init(
         index: any SessionSpotlightIndex, manifest: SpotlightManifest,
         membership: @escaping @Sendable () -> Set<UUID>,
         retryDelay: @escaping @Sendable (Int) -> Duration = SessionSpotlight.backoff(attempt:),
+        background: (any BackgroundActivity)? = nil,
         isEnabled: Bool = true
     ) {
         self.index = index
         self.manifest = manifest
         self.membership = membership
         self.retryDelay = retryDelay
+        self.background = background
         self.isEnabled = isEnabled
     }
 
@@ -251,7 +298,31 @@ final class SessionSpotlight {
                 await pass()
             }
             worker = nil
+            holdBackgroundActivity()
         }
+        holdBackgroundActivity()
+    }
+
+    /// Holds a background task while a pass runs or a retry waits, and ends it at once after.
+    private func holdBackgroundActivity() {
+        guard let background else { return }
+        let busy = worker != nil || retry != nil
+        if busy, activity == nil {
+            activity = background.begin { [weak self] in self?.endBackgroundActivity() }
+        } else if !busy {
+            endBackgroundActivity()
+        }
+    }
+
+    private func endBackgroundActivity() {
+        guard let id = activity else { return }
+        activity = nil
+        background?.end(id)
+    }
+
+    /// History's sessions, read off the main actor (it lists the recordings folder).
+    private nonisolated static func read(_ membership: @Sendable () -> Set<UUID>) async -> Set<UUID> {
+        membership()
     }
 
     /// Waits until no pass is running or waiting to retry.
@@ -262,7 +333,10 @@ final class SessionSpotlight {
     private func pass() async {
         do {
             var listed = try await loadListed()
-            let stale = listed.subtracting(membership()).sorted { $0.uuidString < $1.uuidString }
+            // Read once per pass. A delete after this read starts another pass, and anything
+            // this pass indexes is listed first, so that pass removes it.
+            let inHistory = await Self.read(membership)
+            let stale = listed.subtracting(inHistory).sorted { $0.uuidString < $1.uuidString }
             if !stale.isEmpty {
                 try await index.remove(stale)
                 listed.subtract(stale)
@@ -270,7 +344,6 @@ final class SessionSpotlight {
                 self.listed = listed
                 try manifest.save(listed)
             }
-            let inHistory = membership()
             let fresh = analyzed.values.filter { inHistory.contains($0.id) && indexed[$0.id] != $0 }
                 .sorted { $0.startedAt > $1.startedAt }
             if !fresh.isEmpty {
@@ -288,21 +361,30 @@ final class SessionSpotlight {
         }
     }
 
+    struct ListUnavailable: Error {}
+
     /// The manifest's IDs. When they are unknown, Spotlight is cleared of this app's sessions
-    /// first, so nothing it holds goes unlisted.
+    /// first, so nothing it holds goes unlisted. When the list is only unreadable for now, the
+    /// pass fails and is tried again later.
     private func loadListed() async throws -> Set<UUID> {
         if let listed { return listed }
-        switch manifest.load() {
-        case .ids(let ids):
-            listed = ids
-            return ids
-        case .unknown:
-            try await index.removeAll()
-            try manifest.save([])
-            indexed = [:]
-            listed = []
-            return []
+        if !clearedAwaitingList {
+            switch manifest.load() {
+            case .ids(let ids):
+                listed = ids
+                return ids
+            case .unavailable:
+                throw ListUnavailable()
+            case .unknown:
+                try await index.removeAll()
+                indexed = [:]
+                clearedAwaitingList = true
+            }
         }
+        try manifest.save([])
+        clearedAwaitingList = false
+        listed = []
+        return []
     }
 
     private func scheduleRetry() {
@@ -313,6 +395,8 @@ final class SessionSpotlight {
             try? await Task.sleep(for: delay)
             retry = nil
             requestPass()
+            holdBackgroundActivity()
         }
+        holdBackgroundActivity()
     }
 }

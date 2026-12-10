@@ -64,7 +64,13 @@ final class SessionEntityTests: XCTestCase {
                 return SessionDigest(
                     id: meta.sessionId, sport: meta.sport, startedAt: Date(timeIntervalSince1970: meta.startedAt),
                     distance: distance, duration: 3600, movingTime: 3000)
-            })
+            },
+            membership: Self.membership(of: history))
+    }
+
+    /// The session IDs in a test History folder.
+    private static func membership(of history: URL) -> @Sendable () -> Set<UUID> {
+        { Set(RecordingStore.list(in: history).compactMap { $0.meta?.sessionId }) }
     }
 
     private func folder(_ id: UUID) -> URL {
@@ -171,7 +177,40 @@ final class SessionEntityTests: XCTestCase {
                 return SessionDigest(
                     id: meta.sessionId, sport: meta.sport, startedAt: Date(timeIntervalSince1970: meta.startedAt),
                     distance: 1000, duration: 3600, movingTime: 3000)
-            })
+            },
+            membership: Self.membership(of: history))
+    }
+
+    /// Second re-check of #298: the final check went session by session, so the newest could
+    /// pass, be deleted while the next one was checked, and still be returned. History is now
+    /// read once for the whole answer: every session returned is in that one reading.
+    func testTheAnswerChecksHistoryOnceSoADeleteCantLandBetweenChecks() throws {
+        let older = try recording(.kayak, at: date(2026, 11, 20))
+        let newer = try recording(.kayak, at: date(2026, 11, 25))
+        let history = history!
+        let deleted = deleted!
+        let newerFolder = folder(newer)
+        let checks = Counter()
+        let readings = Counter()
+        let membership = Self.membership(of: history)
+        var interleaving = catalog
+        // A delete of the newer session that lands during a second check of the older one.
+        interleaving.isInHistory = { entry in
+            if entry.meta?.sessionId == older, checks.increment() == 2 { _ = try? deleted.moveIn(newerFolder) }
+            return SessionCatalog.isStillInHistory(entry)
+        }
+        interleaving.membership = {
+            readings.increment()
+            return membership()
+        }
+
+        // Each answer is checked as it is given: a later question's delete is not this one's.
+        let all = interleaving.sessions().map(\.id)
+        XCTAssertTrue(Set(all).isSubset(of: membership()), "returned a session deleted while checking")
+        let byID = interleaving.sessions(ids: [newer, older]).map(\.id)
+        XCTAssertTrue(Set(byID).isSubset(of: membership()), "returned a session deleted while checking")
+        XCTAssertEqual(byID, [older])
+        XCTAssertEqual(readings.value, 2, "History read once per answer")
     }
 
     /// Review of #298: a question lists a session, History moves it to Recently Deleted while
@@ -227,7 +266,8 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertEqual(digest.startedAt, monday)
         let history = history!
         let trimmedCatalog = SessionCatalog(
-            entries: { RecordingStore.list(in: history) }, digest: { SessionDigest(entry: $0, summary: trimmed) })
+            entries: { RecordingStore.list(in: history) }, digest: { SessionDigest(entry: $0, summary: trimmed) },
+            membership: Self.membership(of: history))
         let mondays = trimmedCatalog.sessions(
             matching: SessionFilter(range: date(2026, 12, 7, 0)..<date(2026, 12, 8, 0)))
         XCTAssertEqual(mondays.map(\.id), [digest.id])
@@ -385,10 +425,17 @@ final class SessionEntityTests: XCTestCase {
 
     /// A Spotlight sync over a History whose membership the test sets; retries are immediate.
     @MainActor
-    private func spotlight(_ index: FakeSpotlightIndex, history: Membership) -> SessionSpotlight {
+    private func spotlight(
+        _ index: FakeSpotlightIndex, history: Membership, background: FakeBackgroundActivity? = nil,
+        retryDelay: @escaping @Sendable (Int) -> Duration = { _ in .zero }
+    ) -> SessionSpotlight {
         SessionSpotlight(
             index: index, manifest: SpotlightManifest(url: manifestURL), membership: { history.ids },
-            retryDelay: { _ in .zero })
+            retryDelay: retryDelay, background: background)
+    }
+
+    private func setPermissions(_ url: URL, _ mode: Int) {
+        try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
     }
 
     private func savedIDs() -> SpotlightManifest.Contents {
@@ -534,9 +581,132 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertEqual(indexed, [[slow.id]])
     }
 
+    /// Second re-check of #298: Spotlight work stopped when the app left the screen, so a retry
+    /// just after a failure waited for the next launch. A background task now covers a running
+    /// pass and a waiting retry, and ends as soon as they do.
+    @MainActor
+    func testABackgroundTaskCoversAPassAndItsRetryAndEndsAfter() async throws {
+        let fake = FakeSpotlightIndex()
+        let background = FakeBackgroundActivity()
+        let kept = session()
+        let gone = session()
+        let history = Membership([kept.id, gone.id])
+        let sync = spotlight(fake, history: history, background: background)
+
+        await fake.holdNextIndex()
+        sync.update(analyzed: [kept, gone], listed: [kept.id, gone.id])
+        await fake.waitForHeldIndex()
+        XCTAssertEqual(background.active, 1, "held while the pass runs")
+        await fake.release()
+        await sync.settled()
+        XCTAssertEqual(background.active, 0, "ended once the pass is done")
+
+        await fake.failNextRemovals(1)
+        history.ids = [kept.id]
+        sync.update(analyzed: [kept], listed: [kept.id])
+        await sync.settled()
+        let removals = await fake.removals
+        XCTAssertEqual(removals, [[gone.id], [gone.id]])
+        XCTAssertEqual(background.begun, 2, "one for each burst of work, the retry included")
+        XCTAssertEqual(background.active, 0)
+    }
+
+    /// Second re-check of #298: a list that was there but unreadable for now (file protection
+    /// before the first unlock) was taken for a missing one, clearing Spotlight. Now the pass
+    /// waits for it.
+    @MainActor
+    func testAListUnreadableForNowIsWaitedForNotReset() async throws {
+        let fake = FakeSpotlightIndex()
+        let kept = session()
+        let gone = session()
+        try SpotlightManifest(url: manifestURL).save([kept.id, gone.id])
+        let manifest = manifestURL
+        setPermissions(manifest, 0o000)
+        defer { setPermissions(manifest, 0o644) }
+        XCTAssertEqual(SpotlightManifest(url: manifest).load(), .unavailable)
+        let sync = spotlight(
+            fake, history: Membership([kept.id]),
+            retryDelay: { attempt in
+                if attempt >= 2 {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path)
+                }
+                return .zero
+            })
+
+        sync.update(analyzed: [kept], listed: [kept.id])
+        await sync.settled()
+
+        let removedAll = await fake.removeAllCount
+        let removals = await fake.removals
+        XCTAssertEqual(removedAll, 0)
+        XCTAssertEqual(removals, [[gone.id]])
+        XCTAssertEqual(savedIDs(), .ids([kept.id]))
+    }
+
+    /// Second re-check of #298: when Spotlight was cleared but the new list couldn't be
+    /// written, every retry cleared Spotlight again. It is cleared once; retries write the list.
+    @MainActor
+    func testSpotlightIsClearedOnceWhileItsNewListWaitsToBeWritten() async throws {
+        let fake = FakeSpotlightIndex()
+        let kept = session()
+        let folder = manifestURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        setPermissions(folder, 0o555)
+        defer { setPermissions(folder, 0o755) }
+        let sync = spotlight(
+            fake, history: Membership([kept.id]),
+            retryDelay: { attempt in
+                if attempt >= 3 {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+                }
+                return .zero
+            })
+
+        sync.update(analyzed: [kept], listed: [kept.id])
+        await sync.settled()
+
+        let removedAll = await fake.removeAllCount
+        let indexed = await fake.indexed
+        XCTAssertEqual(removedAll, 1)
+        XCTAssertEqual(indexed, [[kept.id]])
+        XCTAssertEqual(savedIDs(), .ids([kept.id]))
+    }
+
     func testTheListIsNotBackedUp() throws {
         try SpotlightManifest(url: manifestURL).save([UUID()])
         XCTAssertEqual(try manifestURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+}
+
+final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int { lock.withLock { count } }
+
+    @discardableResult
+    func increment() -> Int {
+        lock.withLock {
+            count += 1
+            return count
+        }
+    }
+}
+
+/// Background tasks begun and ended, on the main actor as UIKit's are.
+@MainActor
+private final class FakeBackgroundActivity: BackgroundActivity {
+    private(set) var begun = 0
+    private(set) var active = 0
+
+    func begin(expired: @escaping @MainActor @Sendable () -> Void) -> Int {
+        begun += 1
+        active += 1
+        return begun
+    }
+
+    func end(_ id: Int) {
+        active -= 1
     }
 }
 

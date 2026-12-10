@@ -124,9 +124,17 @@ struct SessionCatalog: Sendable {
     var entries: @Sendable () -> [RecordingStore.Entry]
     /// The digest of one recording, or nil when it can't be analyzed (receiving, unreadable).
     var digest: @Sendable (RecordingStore.Entry) -> SessionDigest?
-    /// Whether the recording is still in History once its digest is ready. A delete can move
-    /// it to Recently Deleted while a question is being answered.
+    /// The session IDs in History at one moment, read where deletes can't interleave.
+    var membership: @Sendable () -> Set<UUID>
+    /// A quick check that a recording is still in History once its digest is ready, so a
+    /// deleted one doesn't take a place under `limit`.
     var isInHistory: @Sendable (RecordingStore.Entry) -> Bool = SessionCatalog.isStillInHistory
+
+    /// History's session IDs, read under the lock History deletes and recovers under, so the
+    /// set is History at one instant.
+    static func liveMembership() -> Set<UUID> {
+        RecordingTransfer.storageLock.withLock { Set(RecordingStore.list().compactMap { $0.meta?.sessionId }) }
+    }
 
     /// The folder is still in the recordings folder with the same session.
     static func isStillInHistory(_ entry: RecordingStore.Entry) -> Bool {
@@ -140,14 +148,19 @@ struct SessionCatalog: Sendable {
         return digest
     }
 
-    /// The found sessions that are still in History as the answer is returned: another
-    /// recording's analysis can take long enough for an earlier one to be deleted meanwhile.
+    /// The found sessions that are in History as the answer is returned: another recording's
+    /// analysis can take long enough for an earlier one to be deleted meanwhile. History is
+    /// read once, after all analysis, so no delete lands between the checks. A delete after
+    /// this read can still reach the answer given now; the next question leaves it out.
     private func stillInHistory(_ found: [(entry: RecordingStore.Entry, digest: SessionDigest)]) -> [SessionDigest] {
-        found.filter { isInHistory($0.entry) }.map(\.digest)
+        let inHistory = membership()
+        return found.map(\.digest).filter { inHistory.contains($0.id) }
     }
 
     /// The phone's History.
-    static let live = SessionCatalog(entries: { RecordingStore.list() }, digest: { DigestCache.shared.digest(for: $0) })
+    static let live = SessionCatalog(
+        entries: { RecordingStore.list() }, digest: { DigestCache.shared.digest(for: $0) },
+        membership: { SessionCatalog.liveMembership() })
 
     /// The matching sessions, newest first, up to `limit`. Sessions are analyzed only when
     /// their sport and date match.
