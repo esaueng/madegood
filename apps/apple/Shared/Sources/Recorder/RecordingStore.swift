@@ -64,8 +64,13 @@ enum RecordingStore {
 
     /// All recordings, newest first.
     static func list() -> [Entry] {
+        list(in: root)
+    }
+
+    /// The recordings in `directory`, newest first.
+    static func list(in directory: URL) -> [Entry] {
         let fm = FileManager.default
-        let folders = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        let folders = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return folders.compactMap { folder -> Entry? in
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: folder.path, isDirectory: &isDirectory), isDirectory.boolValue else {
