@@ -43,12 +43,12 @@ enum Haptics {
         case targetHigh
         case targetBack
 
-        /// Man overboard and the anchor alarm are safety haptics; everything else is
-        /// routine (`HapticGate`). A new safety haptic, such as the planned turnaround
-        /// alert (#273), is added to the first case.
+        /// Man overboard, the anchor alarm and the turnaround alert are safety haptics;
+        /// everything else is routine (`HapticGate`). A new safety haptic is added to the
+        /// first case.
         var priority: HapticPriority {
             switch self {
-            case .manOverboard, .manOverboardRefused, .anchorAlarm:
+            case .manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack:
                 .safety
             case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
                 .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow,
@@ -120,7 +120,7 @@ enum HapticPriority: Comparable {
 /// UIKit feedback generator (`HapticGateTests` scans the sources) (docs/metrics.md, "Haptic priority"). On the watch a
 /// second `WKInterfaceDevice.play` can cut off a haptic still playing, so a routine haptic
 /// (a distance alert, run callout, target, lap or countdown buzz) must never follow a
-/// safety one (man overboard, the anchor alarm) too closely:
+/// safety one (man overboard, the anchor alarm, the turnaround alert) too closely:
 ///
 /// - A safety haptic always plays at once, even over a routine one still playing.
 /// - A routine haptic is dropped, not queued, while man overboard is active (a mark is set

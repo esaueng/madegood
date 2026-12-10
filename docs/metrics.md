@@ -1550,10 +1550,11 @@ approximate. A press still waiting for a fix stores no position.
 Every haptic goes through one gate (`HapticGate`), on the watch and the iPhone, because on
 the watch a second haptic can cut off one still playing. Man overboard (a mark, a
 press waiting for a fix, the refusal at the mark limit, a watch mark reaching the
-iPhone) and the anchor alarm (the iPhone's warning that its system alarm could not be
-set) are **safety** haptics; everything else is **routine**: the countdown, sync,
-recording start, Pause and Resume (the watch's controls and Action + Side), laps, marks,
-distance alerts, run callouts, paddling targets and the start line's buzzes. Nothing
+iPhone), the anchor alarm (the iPhone's warning that its system alarm could not be set)
+and the turnaround alert's "Turn back" are **safety** haptics; everything else is
+**routine**: the countdown, sync, recording start, Pause and Resume (the watch's controls
+and Action + Side), laps, marks, distance alerts, run callouts, paddling targets and the
+start line's buzzes. Nothing
 plays a haptic around the gate (`HapticGateTests` scans the sources).
 
 - A safety haptic always plays at once, even over a routine one.
