@@ -12,8 +12,13 @@ struct HistoryView: View {
     @State private var deleteFailed = false
     /// The session a swipe asked to delete, until the confirmation is answered.
     @State private var pendingDelete: SessionLibrary.Item?
-    @State private var path: [SessionLibrary.Item] = []
     @State private var navigator = SessionNavigator.shared
+    @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
+    /// The question being typed in the logbook field.
+    @State private var question = ""
+    /// Sessions and logbook answers pushed by value, so a session opened from an answer
+    /// goes on top of it.
+    @State private var path = NavigationPath()
 
     private var isFiltered: Bool { sport != nil || dates != .all }
 
@@ -118,6 +123,17 @@ struct HistoryView: View {
             .navigationDestination(for: SessionLibrary.Item.self) { item in
                 SessionDetailView(item: item, library: library)
             }
+            .navigationDestination(for: LogbookQuestion.self) { asked in
+                LogbookAnswerView(question: asked, library: library, model: LogbookModels.shared)
+            }
+            .logbookField(
+                isShown: LogbookQuestions.showsField(
+                    enabled: logbookQuestions, availability: LogbookModels.shared.availability),
+                text: $question
+            ) {
+                let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty { path.append(LogbookQuestion(text: text)) }
+            }
             .sheet(isPresented: $choosingDates) {
                 HistoryDateRangePicker(range: dates.range(on: DemoClock.now, calendar: calendar)) { start, end in
                     dates = .custom(start: start, end: end)
@@ -199,7 +215,7 @@ struct HistoryView: View {
     private func openRequested() {
         guard let request = navigator.request else { return }
         if let item = library.items.first(where: { $0.entry.meta?.sessionId == request.sessionId }) {
-            path = [item]
+            path = NavigationPath([item])
             navigator.finish(request)
         } else if library.hasLoaded {
             navigator.finish(request)
@@ -383,6 +399,18 @@ struct FilterPill: View {
 }
 
 extension View {
+    /// History's "Ask your logbook" field, while the on-device setting is on and the model
+    /// can run (docs/on-device-ai.md); `submit` runs on Return.
+    @ViewBuilder
+    fileprivate func logbookField(isShown: Bool, text: Binding<String>, submit: @escaping () -> Void) -> some View {
+        if isShown {
+            searchable(text: text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Ask your logbook")
+                .onSubmit(of: .search, submit)
+        } else {
+            self
+        }
+    }
+
     /// A list row that draws its own card: no row background, separator or insets.
     func cardRow() -> some View {
         listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))

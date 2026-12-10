@@ -30,6 +30,10 @@ enum UserSettings {
         static let localWeather = "weather.enabled"
         /// iPhone only, device-local: the last conditions fetched, for a quick first draw.
         static let lastWeather = "weather.appleLast"
+        /// iPhone only, device-local: whether History offers questions to the logbook,
+        /// read by Apple's on-device model (docs/on-device-ai.md). Off unless the user turns
+        /// it on; not synced, since whether the model can run depends on the device.
+        static let logbookQuestions = "logbookQuestions.enabled"
     }
 
     /// Posted on the main queue when settings arrive from the other device.
@@ -201,7 +205,7 @@ enum UserSettings {
             var keys =
                 SettingsSync.storedKeys + [
                     SettingsSync.Key.highestSeen, Key.appearance, Key.showManOverboardButton, Key.startOrder,
-                    Key.localWeather, Key.lastWeather,
+                    Key.localWeather, Key.lastWeather, Key.logbookQuestions,
                 ]
             for sport in Sport.allCases {
                 keys += [Key.lastUsed(sport), Key.lastDistance(sport), Key.lastDate(sport)]

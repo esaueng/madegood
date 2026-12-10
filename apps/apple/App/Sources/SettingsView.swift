@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Key.appearance) private var appearance: Appearance = .system
     /// Absent until the user changes it: then the button shows for the boat sports only.
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
+    @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -63,6 +64,21 @@ struct SettingsView: View {
                         "Wind and weather where you are, rated for your sports, on the start screen. Your position "
                             + "is rounded to about 11 km and sent to Apple Weather. A guide only, not a marine forecast."
                     )
+                }
+
+                // Only where the on-device model can run: no setting to explain away otherwise.
+                if LogbookQuestions.showsSetting(LogbookModels.shared.availability) {
+                    Section {
+                        Toggle("Ask Your Logbook", isOn: $logbookQuestions)
+                            .accessibilityIdentifier("settings.logbookQuestions")
+                    } header: {
+                        Text("On-Device AI")
+                    } footer: {
+                        Text(
+                            "Ask History questions in your own words, such as “How far did I paddle this month?” "
+                                + "Apple’s on-device model reads only the question, and this iPhone works out the "
+                                + "answer from your sessions. Nothing is sent anywhere.")
+                    }
                 }
 
                 Section {
