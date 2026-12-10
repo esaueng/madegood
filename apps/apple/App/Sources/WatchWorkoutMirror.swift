@@ -17,6 +17,9 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
     }
 
     private let healthStore = HKHealthStore()
+    private let delivery: TurnaroundDelivery
+    /// Set by tests: commands go here instead of to the watch.
+    @ObservationIgnored private let send: (@MainActor (WorkoutMirrorCommand) -> Void)?
     private var session: HKWorkoutSession?
     private var state = WorkoutMirrorState()
     nonisolated private let events: AsyncStream<Event>.Continuation
@@ -31,6 +34,8 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
     private override init() {
         let (stream, events) = AsyncStream.makeStream(of: Event.self)
         self.events = events
+        delivery = .shared
+        send = nil
         super.init()
         guard HKHealthStore.isHealthDataAvailable(), !DemoFeed.isEnabled else { return }
         // Keep one ordered handoff from the HealthKit callbacks to the main actor.
@@ -44,6 +49,20 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
             events.yield(.attached(session))
             session.delegate = self
         }
+    }
+
+    /// For tests: a mirror with no HealthKit that reads which sessions were headed back from
+    /// `delivery` and hands each command to `send`. Snapshots arrive through `connect` and
+    /// `receive`.
+    init(delivery: TurnaroundDelivery, send: @escaping @MainActor (WorkoutMirrorCommand) -> Void) {
+        events = AsyncStream.makeStream(of: Event.self).continuation
+        self.delivery = delivery
+        self.send = send
+        super.init()
+    }
+
+    func connect(_ connection: ObjectIdentifier) {
+        state.connect(connection)
     }
 
     private func handle(_ event: Event) {
@@ -66,10 +85,23 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
         }
     }
 
-    private func receive(_ snapshot: WorkoutMirrorSnapshot, from connection: ObjectIdentifier) {
+    /// Sends "Heading back" for the watch's turnaround alert in `session`. Nothing is queued:
+    /// each snapshot of a session the phone marked headed back (`TurnaroundDelivery`, stored)
+    /// that says the watch has not taken it sends it again, also after the phone relaunches.
+    func sendHeadingBack(session id: UUID) {
+        let command = WorkoutMirrorCommand(sessionID: id, kind: .turnaroundHeadingBack)
+        if let send { return send(command) }
+        guard let session, let data = try? JSONEncoder().encode(command) else { return }
+        Task { try? await session.sendToRemoteWorkoutSession(data: data) }
+    }
+
+    func receive(_ snapshot: WorkoutMirrorSnapshot, from connection: ObjectIdentifier) {
         let before = state.lastConfirmed
         state.receive(snapshot, from: connection)
         guard let accepted = state.lastConfirmed, accepted != before else { return }
+        if delivery.needsHeadingBack(session: accepted.sessionID, readings: accepted.readings) {
+            sendHeadingBack(session: accepted.sessionID)
+        }
         // A mark on the watch shows on the phone too, and stays until cleared (PLAN §5).
         // ManOverboard keeps, across relaunches, which watch marks it took (with the
         // sequence that delivered each) and which were cleared, by mark ID.
@@ -102,6 +134,13 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
             var readings = LiveReadings(nil)
             readings.speed = 5
             readings.pauseState = .manuallyPaused
+            // `-demoWatchTurnaround`: the watch has fired its turnaround alert, and the user
+            // taps "Heading back" on the watch 6 s later, while the phone's banner is up.
+            let turnaround = ProcessInfo.processInfo.arguments.contains("-demoWatchTurnaround")
+            if turnaround {
+                readings.turnaroundAlerts = 1
+                readings.turnaroundHeadedBack = false
+            }
             // `-demoWatchMOB`: the watch has marked man-overboard 150 m north of the demo
             // origin (a fake position, like the rest of the demo).
             var mark: ManOverboard.Mark?
@@ -111,13 +150,27 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
                 mark = ManOverboard.Mark(
                     latitude: point.lat, longitude: point.lon, markedAt: .now, positionAt: .now, positionAge: 0)
             }
-            state.connect(connection)
+            connect(connection)
             let sessionID = UUID()
             receive(
                 WorkoutMirrorSnapshot(
                     sessionID: sessionID, sequence: 1, sport: .canoe, sentAt: .now, readings: readings,
                     manOverboard: mark, manOverboardMarks: mark.map { [$0] } ?? [], manOverboardCleared: []),
                 from: connection)
+            if turnaround {
+                var headedBack = readings
+                headedBack.turnaroundHeadedBack = true
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(6))
+                    withExtendedLifetime(source) {
+                        self?.receive(
+                            WorkoutMirrorSnapshot(
+                                sessionID: sessionID, sequence: 2, sport: .canoe, sentAt: .now, readings: headedBack,
+                                manOverboard: nil, manOverboardMarks: [], manOverboardCleared: []),
+                            from: connection)
+                    }
+                }
+            }
             // `-demoWatchMOBAfterPress`: the watch marks 5 s after a MOB press on the phone,
             // so a test can see a new target arrive while the phone's Clear card is open.
             guard ProcessInfo.processInfo.arguments.contains("-demoWatchMOBAfterPress") else { return }

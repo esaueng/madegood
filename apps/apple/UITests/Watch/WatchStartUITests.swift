@@ -184,6 +184,58 @@ final class WatchStartUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// The turnaround alert (#273) with a 1 min budget: half the budget passes at 0:30, so
+    /// the backstop fires then (the estimate cannot, in the first minute). The banner shows
+    /// over the back to launch page, which says "Turn back now" and "Not for navigation",
+    /// with a large Heading back button, and Later dismisses it.
+    func testTurnBackBanner() {
+        let app = startTurnaroundDemo()
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
+        XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
+        let headingBack = app.buttons["turnaround.headingBack"]
+        XCTAssertTrue(headingBack.exists)
+        XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
+        waitForLabel(app.staticTexts["launch.turnaround"], "Turn back now", timeout: 15)
+        XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
+        sleep(1)  // let it finish sliding in
+        attachScreenshot("turn back")
+        app.buttons["turnaround.later"].tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        endWatchSession(app)
+    }
+
+    /// "Heading back" on the banner ends the alert for the session: the banner closes, the
+    /// back to launch page says "Heading back", and no repeat comes 2 min later although
+    /// the alert is still due.
+    func testHeadingBackEndsTheAlert() {
+        let app = startTurnaroundDemo()
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
+        let alertedAt = Date()
+        let headingBack = app.buttons["turnaround.headingBack"]
+        XCTAssertTrue(headingBack.isHittable)
+        headingBack.tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        waitForLabel(app.staticTexts["launch.turnaround"], "Heading back", timeout: 15)
+        attachScreenshot("heading back")
+        // The repeat would come 2 min after the alert.
+        let quiet = 135 - Date().timeIntervalSince(alertedAt)
+        XCTAssertFalse(banner.waitForExistence(timeout: max(quiet, 0)), "a repeat after Heading back")
+        endWatchSession(app)
+    }
+
+    /// The demo kayak with a 1 min turnaround budget, recording.
+    private func startTurnaroundDemo() -> XCUIApplication {
+        let app = launchDemoApp(extraArguments: ["-settings.turnaround.kayak", "1"])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        return app
+    }
+
     /// At the largest text size, "Not for navigation" stays on screen with the bearing,
     /// without scrolling (design review X-12).
     func testBackToLaunchPageAtLargestTextSize() {

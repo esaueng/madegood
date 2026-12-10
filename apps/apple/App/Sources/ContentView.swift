@@ -87,7 +87,8 @@ struct ContentView: View {
             }
             // A watch session from launch, with no phone recording (so no recent position).
             .onAppear {
-                if ProcessInfo.processInfo.arguments.contains("-demoWatchMOBAfterPress") {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-demoWatchMOBAfterPress") || arguments.contains("-demoWatchTurnaround") {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()
                 }
             }
@@ -783,6 +784,10 @@ private struct LiveView: View {
     let sport: Sport
     let library: SessionLibrary
     @State private var backToLaunch = BackToLaunchCardModel()
+    /// The turnaround alert's banner is up.
+    @State private var turnBackBanner = false
+    /// The session the visible turnaround banner was shown for.
+    @State private var turnBackBannerSession: UUID?
     let showManOverboard: () -> Void
     /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
@@ -829,7 +834,7 @@ private struct LiveView: View {
             watchWorkout?.readings
             ?? LiveReadings(
                 recorder?.metrics, strokes: recorder?.strokes, targets: recorder?.targetZones,
-                backToLaunch: recorder?.backToLaunch)
+                backToLaunch: recorder?.backToLaunch, turnaroundAlerts: recorder?.turnaroundAlerts)
         ScrollView {
             VStack(spacing: 16) {
                 if let watchWorkout {
@@ -905,12 +910,48 @@ private struct LiveView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Distance alerts, run callouts, target cues and muted cues from this phone's
         // recording (docs/metrics.md, "On screen"); never over a man-overboard mark or the
-        // anchor alarm.
+        // anchor alarm, nor under the turnaround alert's banner.
         .modifier(
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .top,
-                suppressed: manOverboard.isActive || anchorWatch.ownsAudio)
+                suppressed: turnaroundHeld || turnBackBanner)
         )
+        .overlay(alignment: .top) {
+            // Never over a man-overboard mark or the anchor alarm.
+            if turnBackBanner, !turnaroundHeld {
+                TurnBackBanner(snoozes: recorder != nil) {
+                    headBackFromTurnaround()
+                } dismiss: {
+                    recorder?.dismissTurnaround()
+                    turnBackBanner = false
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .padding(.top, 8)
+            }
+        }
+        .animation(.snappy, value: turnBackBanner)
+        // Each turnaround alert once, from this phone's recording or the watch's mirror, also
+        // after a reconnect or relaunch (`TurnaroundDelivery`). This phone's recorder plays
+        // its own haptic and speech; a mirrored alert gets the haptic here (the watch speaks).
+        // While a man-overboard mark or the anchor alarm holds the screen nothing plays or is
+        // claimed. An alert shows only while the readings still say it is due, also when the
+        // view appears, the hold clears, or the count arrives after a missed snapshot. A
+        // visible banner goes (and its timer with it) once a snapshot says "Heading back" or
+        // no longer due.
+        .onChange(of: turnaroundAlert, initial: true) { _, alert in
+            if turnBackBanner, !TurnaroundDelivery.shared.keepsBanner(shownFor: turnBackBannerSession, now: alert) {
+                turnBackBanner = false
+            }
+            deliverTurnaround()
+        }
+        .onChange(of: turnaroundHeld) { _, held in
+            if held { turnBackBanner = false } else { deliverTurnaround() }
+        }
+        .task(id: turnBackBanner) {
+            guard turnBackBanner else { return }
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { turnBackBanner = false }
+        }
         .onChange(of: recorder?.distanceAlert) { _, alert in
             SessionRecorder.DistanceAlertEvent.changed(to: alert)
         }
@@ -918,6 +959,49 @@ private struct LiveView: View {
         // model decides whether the reading is current.
         .onChange(of: backToLaunchInput, initial: true) { _, input in backToLaunch.update(input) }
         .onDisappear { backToLaunch.stop() }
+    }
+
+    /// A man-overboard mark or the anchor alarm owns the screen: no turnaround banner or
+    /// haptic.
+    private var turnaroundHeld: Bool { manOverboard.isActive || anchorWatch.ownsAudio }
+
+    /// Shows the turnaround alert's banner, with the haptic for a mirrored one, when it has an
+    /// alert not shown yet and nothing holds the screen (`TurnaroundDelivery.deliver`).
+    private func deliverTurnaround() {
+        let alert = turnaroundAlert
+        guard
+            TurnaroundDelivery.shared.deliver(
+                session: alert.session, alerts: alert.alerts, held: turnaroundHeld, isDue: alert.isDue,
+                headedBack: alert.headedBack)
+        else { return }
+        if watchWorkout != nil { Haptics.play(.turnBack) }
+        turnBackBannerSession = alert.session
+        turnBackBanner = true
+    }
+
+    /// "Heading back": ends the alert for the session on this phone's recording, or sends it
+    /// to the watch it mirrors (resent until the watch confirms). Either way this phone shows
+    /// no more banners for the session.
+    private func headBackFromTurnaround() {
+        turnBackBanner = false
+        if let recorder {
+            recorder.headBackFromTurnaround()
+        } else if let session = watchWorkout?.sessionID {
+            TurnaroundDelivery.shared.headBack(session: session)
+            WatchWorkoutMirror.shared.sendHeadingBack(session: session)
+            Haptics.play(.headingBack)
+        }
+    }
+
+    /// The session, its alert count, whether the readings say it is due, and whether the
+    /// recording device says "Heading back": a change in any can change what is deliverable.
+    private var turnaroundAlert: TurnaroundAlertState {
+        let readings = watchWorkout.map { $0.readings.backToLaunch } ?? recorder?.backToLaunch
+        return TurnaroundAlertState(
+            session: activeSessionID,
+            alerts: watchWorkout.map { $0.readings.turnaroundAlerts } ?? recorder?.turnaroundAlerts,
+            isDue: readings?.isTurnaroundDue,
+            headedBack: watchWorkout.map { $0.readings.turnaroundHeadedBack } ?? recorder?.turnaroundHeadedBack)
     }
 
     private var backToLaunchInput: BackToLaunchCardModel.Input {

@@ -150,14 +150,36 @@ final class HapticGateTests: XCTestCase {
         XCTAssertEqual(played, [.manOverboardRefused])
     }
 
+    /// The turnaround alert's "Turn back" is a safety haptic (#273): inside the guard window
+    /// after another safety haptic it still plays at once, never dropped as routine, and it
+    /// starts a guard window of its own.
+    func testTurnBackPlaysInsideTheGuardWindowAfterAnotherSafetyHaptic() {
+        let gate = makeGate()
+        gate.play(.anchorAlarm)
+        now += 1
+        XCTAssertTrue(gate.isHoldingRoutine)
+        XCTAssertTrue(gate.play(.turnBack))
+        // While man overboard is active too (the recorder holds the alert back then, but the
+        // gate never drops it).
+        safetyActive = true
+        now += 0.5
+        XCTAssertTrue(gate.play(.turnBack))
+        safetyActive = false
+        now += HapticGate.guardWindow - 0.1
+        XCTAssertFalse(gate.play(.distanceAlert))
+        now += 0.1
+        XCTAssertTrue(gate.play(.distanceAlert))
+        XCTAssertEqual(played, [.anchorAlarm, .turnBack, .turnBack, .distanceAlert])
+    }
+
     func testAPressWithoutAMarkOrSafetyHapticLeavesRoutineHapticsAlone() {
         let gate = makeGate()
         gate.holdingRoutine {}
         XCTAssertTrue(gate.play(.distanceAlert))
     }
 
-    func testOnlyManOverboardAndTheAnchorAlarmAreSafety() {
-        let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm]
+    func testOnlyManOverboardTheAnchorAlarmAndTheTurnaroundAlertAreSafety() {
+        let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack]
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
             .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,

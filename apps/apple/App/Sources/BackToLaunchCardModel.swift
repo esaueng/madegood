@@ -1,6 +1,104 @@
 import Foundation
 import Observation
 
+/// The session on screen, its turnaround alert count, whether its readings say the alert is
+/// due, and whether the recording device says the user tapped "Heading back", as the live
+/// view watches them: a change in any can change whether an alert is deliverable.
+struct TurnaroundAlertState: Equatable {
+    var session: UUID?
+    var alerts: Int?
+    var isDue: Bool?
+    var headedBack: Bool?
+}
+
+/// Which turnaround alerts this iPhone has already shown (docs/metrics.md "Turnaround
+/// alert"), so each is shown once: the latest for a session when the phone first sees it
+/// (a mirror reconnecting after the watch fired), and never again when a view is recreated
+/// or the app relaunches during the same workout. Stored in UserDefaults as the alert count
+/// shown per session, keeping only the latest `limit` sessions.
+@MainActor
+final class TurnaroundDelivery {
+    static let key = "turnaround.shownAlerts"
+    /// Sessions the user tapped "Heading back" for on this phone, oldest first.
+    static let headedBackKey = "turnaround.headedBack"
+    static let limit = 20
+    static let shared = TurnaroundDelivery(defaults: .standard)
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// Sessions and the alert count shown for each, oldest first.
+    var shown: [(session: UUID, alerts: Int)] {
+        (defaults.stringArray(forKey: Self.key) ?? []).compactMap { entry in
+            let parts = entry.split(separator: "=")
+            guard parts.count == 2, let session = UUID(uuidString: String(parts[0])), let alerts = Int(parts[1])
+            else { return nil }
+            return (session, alerts)
+        }
+    }
+
+    /// Whether to show the session's turnaround alert now: true when `alerts` (its count so
+    /// far) includes one not shown yet, nothing `held` the screen (a man-overboard mark or the
+    /// anchor alarm), and the latest reading does not say it is no longer due (`isDue` not
+    /// false); it is then recorded as shown. A count the phone sees late (the app was
+    /// closed, the view away, a hold had the screen, or the snapshot that fired it was
+    /// missed) is old news once the boat is no longer over budget. Held or not due, nothing
+    /// is recorded, so the alert can still show later. Nothing is ever shown for a session
+    /// the user said "Heading back" for, here or (`headedBack`, from the snapshot) on the
+    /// watch.
+    func deliver(session: UUID?, alerts: Int?, held: Bool, isDue: Bool?, headedBack: Bool?) -> Bool {
+        guard !held, isDue != false, headedBack != true, !hasHeadedBack(session: session) else { return false }
+        return claim(session: session, alerts: alerts)
+    }
+
+    /// Whether a banner shown for `session` stays up given the latest `state`: not when a
+    /// snapshot for that session says the watch took "Heading back" (or the user tapped it
+    /// here), or that it is no longer due. A banner the alert no longer stands behind goes
+    /// straight away rather than staying tappable for the rest of its timer.
+    func keepsBanner(shownFor session: UUID?, now state: TurnaroundAlertState) -> Bool {
+        state.session == session && state.headedBack != true && state.isDue != false
+            && !hasHeadedBack(session: session)
+    }
+
+    /// Whether to send the watch "Heading back" (again) on a snapshot of `session` with
+    /// `readings`: the user tapped it here (stored, so it survives a relaunch), and the
+    /// watch says it has not taken it yet. Keyed by the session, and harmless to repeat: the
+    /// watch takes it once.
+    func needsHeadingBack(session: UUID, readings: LiveReadings) -> Bool {
+        hasHeadedBack(session: session) && readings.turnaroundHeadedBack == false
+    }
+
+    /// The user tapped "Heading back" for `session` here: no more of its alerts are shown,
+    /// also after a relaunch, even before the watch confirms it.
+    func headBack(session: UUID) {
+        var sessions = (defaults.stringArray(forKey: Self.headedBackKey) ?? []).filter { $0 != session.uuidString }
+        sessions.append(session.uuidString)
+        defaults.set(Array(sessions.suffix(Self.limit)), forKey: Self.headedBackKey)
+    }
+
+    func hasHeadedBack(session: UUID?) -> Bool {
+        guard let session else { return false }
+        return (defaults.stringArray(forKey: Self.headedBackKey) ?? []).contains(session.uuidString)
+    }
+
+    /// True when `alerts` (the session's count so far) includes one not shown yet; it is then
+    /// recorded as shown.
+    func claim(session: UUID?, alerts: Int?) -> Bool {
+        guard let session, let alerts, alerts > 0 else { return false }
+        var entries = shown
+        if let index = entries.firstIndex(where: { $0.session == session }) {
+            guard alerts > entries[index].alerts else { return false }
+            entries.remove(at: index)
+        }
+        entries.append((session, alerts))
+        defaults.set(entries.suffix(Self.limit).map { "\($0.session.uuidString)=\($0.alerts)" }, forKey: Self.key)
+        return true
+    }
+}
+
 /// What the iPhone's Back to launch card shows (docs/metrics.md "Back to launch"). The live
 /// view only renders it.
 ///

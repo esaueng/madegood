@@ -13,10 +13,10 @@ import WaterKit
 /// alarm owns the audio, and a cue never waits for them: it is dropped. One that starts
 /// owning the audio mid-cue cuts the cue off at the next word.
 ///
-/// A safety cue (`CuePriority.safety`, for safety alerts such as the planned turnaround
-/// alert, #273) is never cut off by a routine one: a routine cue that arrives while a safety
-/// cue is speaking or queued is dropped, and a safety cue cuts off a routine one. The
-/// blockers above still win over both.
+/// A safety cue (`CuePriority.safety`, such as the turnaround alert's "Turn back") is never
+/// cut off by a routine one: a routine cue that arrives while a safety cue is speaking or
+/// queued is dropped, and a safety cue cuts off a routine one. The blockers above still win
+/// over both.
 ///
 /// Observable for the live screens: `muteReason` says why cues cannot play right now, for the
 /// cue status glyph. It only reports the blockers; it changes nothing about what they block.
@@ -199,7 +199,7 @@ enum CueOutcome: Equatable, Sendable {
 enum CuePriority: Int, Comparable {
     /// A scheduled cue: a lap, a distance alert, the timer.
     case routine
-    /// A safety alert: never cut off by a routine cue.
+    /// A safety alert, such as "Turn back": never cut off by a routine cue.
     case safety
 
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }

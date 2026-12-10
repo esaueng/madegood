@@ -3,7 +3,8 @@ import WatchKit
 import WaterKit
 
 /// Bearing, distance and time back to where the session started (docs/metrics.md "Back to
-/// launch"). Not for navigation: a straight line, which can cross land.
+/// launch"), and the turnaround alert's margin when it is on ("Turnaround alert"). Not for
+/// navigation: a straight line, which can cross land.
 ///
 /// Titled, so it is never taken for the man-overboard page, with "Not for navigation"
 /// right under the bearing so it stays on screen at large text. VoiceOver reads the
@@ -94,6 +95,12 @@ struct BackToLaunchPage: View {
             .padding(.vertical, 2)
         if let time = BackToLaunchText.timeHome(readings) {
             timeHome(time, readings: readings)
+        }
+        if let turnaround = BackToLaunchText.turnaround(readings) {
+            Text(turnaround)
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .foregroundStyle(readings.isTurnaroundDue == true ? Theme.coral : .primary)
+                .accessibilityIdentifier("launch.turnaround")
         }
         // Spoken with the bearing; below the time home, which matters more at a glance.
         if showsDirection, let mode = BackToLaunchText.arrowMode(readings, short: true) {

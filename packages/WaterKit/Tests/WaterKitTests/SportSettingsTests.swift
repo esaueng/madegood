@@ -48,6 +48,7 @@ import Testing
         settings.countdownMinutes = 5
         settings.isHidden = true
         settings.actionButton = .manOverboard
+        settings.turnaroundMinutes = 120
         settings.write(sport: .sailing, to: store.write)
         #expect(SportSettings(sport: .sailing, reading: store.read) == settings)
         // Other sports are untouched.
@@ -103,6 +104,37 @@ import Testing
         store.values[SportSettings.Key.countdown(.sup)] = 600
         #expect(SportSettings(sport: .sup, reading: store.read) == .standard(for: .sup))
         #expect(SportSettings(sport: .canoe, reading: store.read).speedUnit == nil)
+    }
+
+    /// The turnaround alert is off by default for every sport, and a stored value from a build
+    /// without it (none) reads as off (#273).
+    @Test func turnaroundBudget() {
+        let store = Store()
+        for sport in Sport.allCases {
+            #expect(SportSettings(sport: sport, reading: store.read).turnaroundMinutes == nil)
+            #expect(SportSettings.standard(for: sport).turnaroundSeconds == nil)
+        }
+        #expect(SportSettings.Key.all(.sup).contains("settings.turnaround.sup"))
+
+        var settings = SportSettings.standard(for: .kayak)
+        settings.turnaroundMinutes = 90
+        settings.write(sport: .kayak, to: store.write)
+        #expect(store.values["settings.turnaround.kayak"] as? Int == 90)
+        let read = SportSettings(sport: .kayak, reading: store.read)
+        #expect(read.turnaroundMinutes == 90)
+        #expect(read.turnaroundSeconds == 5400)
+        // Off is not stored.
+        settings.turnaroundMinutes = nil
+        settings.write(sport: .kayak, to: store.write)
+        #expect(store.values["settings.turnaround.kayak"] == nil)
+
+        // Launch arguments arrive as strings; nonsense is ignored.
+        store.values["settings.turnaround.sup"] = "30"
+        #expect(SportSettings(sport: .sup, reading: store.read).turnaroundMinutes == 30)
+        for bad: Any in [0, -30, 1.5, 100_000, 1e300, Double.nan, "soon", true] {
+            store.values["settings.turnaround.canoe"] = bad
+            #expect(SportSettings(sport: .canoe, reading: store.read).turnaroundMinutes == nil)
+        }
     }
 
     @Test func distanceAlertUsesTheSportsUnit() {

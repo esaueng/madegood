@@ -21,9 +21,25 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
     /// How old the estimate's fix was when these readings were made, s. Nil from older
     /// watch apps (taken as 0).
     var fixAge: Double?
+    /// The turnaround alert's margin, s (docs/metrics.md "Turnaround alert"): the budget less
+    /// the elapsed time and its own, more cautious time home; never below -24 h, so it stays
+    /// finite. Nil when the alert is off or its time home is not known yet, and from older
+    /// watch apps.
+    var turnaroundMargin: Double?
+    /// Time to turn back: half the budget has passed, or the turnaround alert's estimate
+    /// says so. Nil when the alert is off, and from older watch apps.
+    var isTurnaroundDue: Bool?
+    /// The user tapped "Heading back" on the turnaround alert. Nil when the alert is off, and
+    /// from older watch apps.
+    var isTurnaroundHeadedBack: Bool?
 
-    /// `elapsed` is the session's elapsed time now, s, which dates the estimate's fix.
-    init(_ estimate: ReturnToLaunch.Estimate, elapsed: Double) {
+    /// `elapsed` is the session's elapsed time now, s, which dates the estimate's fix;
+    /// `turnaround` the turnaround alert's status now, when it is on, and `headedBack`
+    /// whether the user tapped "Heading back".
+    init(
+        _ estimate: ReturnToLaunch.Estimate, elapsed: Double, turnaround: TurnaroundAlert.Status? = nil,
+        headedBack: Bool? = nil
+    ) {
         distance = estimate.distance
         isAtLaunch = estimate.isAtLaunch
         bearing = estimate.bearing
@@ -32,13 +48,19 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
         timeHome = estimate.timeHome
         basis = estimate.basis?.rawValue
         fixAge = max(0, elapsed - estimate.t)
+        turnaroundMargin = turnaround?.margin.map { max(-86_400, $0) }
+        isTurnaroundDue = turnaround?.isDue
+        isTurnaroundHeadedBack = turnaround == nil ? nil : headedBack
     }
 
     /// The latest estimate's readings at session time `t`, s (the engine's clock), with the
-    /// fix's age at `t`; nil before a fix or once it is older than `freshFor`.
-    init?(_ tracker: ReturnToLaunch?, at t: Double) {
+    /// fix's age at `t` and the turnaround alert's status at `t`; nil before a fix or once
+    /// it is older than `freshFor`.
+    init?(_ tracker: ReturnToLaunch?, at t: Double, turnaround: TurnaroundAlert? = nil) {
         guard let estimate = tracker?.estimate(at: t) else { return nil }
-        self.init(estimate, elapsed: t)
+        self.init(
+            estimate, elapsed: t, turnaround: turnaround?.status(at: t),
+            headedBack: turnaround.map { $0.headedBackAt != nil })
     }
 
     /// Whether the fix is still within `ReturnToLaunch.Config.freshFor` once the readings
@@ -48,7 +70,7 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
     }
 }
 
-/// The words the watch and iPhone show and speak for back to launch. Copy follows the
+/// The words the watch and iPhone show and speak for back to launch and the turnaround alert. Copy follows the
 /// design glossary: the bearing always says "true" (it is always degrees true; only the
 /// arrow turns with the course), "At launch" appears once, and a rough time home carries
 /// "~" and a "Rough" tag on screen and "about" in speech.
@@ -64,6 +86,29 @@ enum BackToLaunchText {
         "The watch's last position is too old. Direction and time home are hidden until a new one arrives."
     /// Shown in Always On instead of the arrow, which could be a minute old.
     static let raiseWrist = "Raise wrist for direction"
+    static let turnBack = "Turn back"
+    /// The turnaround alert's button that ends it for the session, and what the screens say
+    /// after it.
+    static let headingBack = "Heading back"
+    /// The turnaround alert's button that snoozes it.
+    static let later = "Later"
+
+    /// "Heading back" once the user said so, else "Turn back now", "Turn back in 12 min", or
+    /// nil: with the alert off, at launch (there is nowhere to turn back to), or before its
+    /// time home is known.
+    static func turnaround(_ readings: BackToLaunchReadings) -> String? {
+        guard !readings.isAtLaunch else { return nil }
+        if readings.isTurnaroundHeadedBack == true { return headingBack }
+        if readings.isTurnaroundDue == true { return "Turn back now" }
+        guard let margin = readings.turnaroundMargin, margin > 0 else { return nil }
+        return "Turn back in \(Formatting.duration(margin))"
+    }
+
+    /// Budget choices in the settings: "Off", "30 min", "1 h 30 min".
+    static func budget(minutes: Int?) -> String {
+        guard let minutes else { return "Off" }
+        return Formatting.duration(Double(minutes) * 60)
+    }
 
     private static let nbsp = "\u{00A0}"
 
