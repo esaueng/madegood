@@ -102,20 +102,20 @@ struct SpokenCuesSection: View {
     }
 }
 
-/// Windsurfing run callouts (docs/metrics.md, "Run callouts"), in `AlertsAndCuesForm`.
+/// Windsurfing run callouts (docs/metrics.md, "Run callouts"), in `AlertsAndCuesForm`. The
+/// footer names the planing speed rather than a rounded figure, which could sit just above a
+/// top speed that counts (5 m/s is 9.719 kn, shown as 9.7 kn).
 struct RunCalloutsSection: View {
     let sport: Sport
     @State private var store = SettingsStore.shared
 
     var body: some View {
-        let settings = store[sport]
-        let planing = settings.resolvedSpeedUnit(for: sport).display(settings.planingSpeedThreshold).text
         Section {
             Toggle("Run callouts", isOn: store.binding(sport, \.spokenCues.runCallouts))
                 .accessibilityIdentifier("sportSettings.runCallouts")
         } footer: {
             Text(
-                "At the end of each run of 10 s or more that reaches \(planing): a tap, then its top speed and your 10 s best. A new best gets a different tap. Planing speed is set on the \(sport.displayName) page."
+                "At the end of each run of 10 s or more that reaches your planing speed: a tap, then its top speed and your 10 s best. A new best gets a different tap. Planing speed is set on the \(sport.displayName) page."
             )
         }
     }

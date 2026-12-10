@@ -48,12 +48,12 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         // and VoiceOver reads it exactly, in the row's label and value.
         let to = app.buttons["sportSettings.targetSpeedHigh"]
         scrollTo(to, in: app)
-        XCTAssertEqual(to.label, "Speed target to, 3.89 kn")
+        XCTAssertEqual(to.label, "Speed target to, Current, 3.89 kn")
         XCTAssertEqual(to.value as? String, "3.89 kn", "value: \(String(describing: to.value))")
         attachScreenshot("speed to row")
         // Review finding (#286): inside the menu, the off-grid option reads exactly too.
         to.tap()
-        let exactOption = app.buttons["3.89 kn"].firstMatch
+        let exactOption = app.buttons["Current, 3.89 kn"].firstMatch
         XCTAssertTrue(exactOption.waitForExistence(timeout: 10), "the menu's off-grid option is not read exactly")
         XCTAssertFalse(app.buttons["≈3.9 kn"].exists)
         attachScreenshot("speed to menu")
@@ -80,5 +80,36 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertTrue(row.label.contains("alert 1 km · cues · targets"), row.label)
+    }
+
+    /// Review finding (#286): 1.8 m/s is 3.49892 kn, beside the 3.5 kn step. The menu offers
+    /// both, so VoiceOver must not read both as "3.5 kn": the bound reads "Current, 3.499 kn",
+    /// and picking it keeps it.
+    func testOffGridBoundBesideAStepReadsDistinctly() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.speedUnit.kayak", "kn", "-settings.targetSpeed.kayak", "1.5,1.8",
+        ])
+        app.tabBars.buttons["Settings"].tap()
+        let row = app.buttons["settings.sport.kayak"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let alertsAndCues = app.buttons["sportSettings.alertsAndCues"]
+        XCTAssertTrue(alertsAndCues.waitForExistence(timeout: 10))
+        scrollTo(alertsAndCues, in: app)
+        alertsAndCues.tap()
+
+        let to = app.buttons["sportSettings.targetSpeedHigh"]
+        XCTAssertTrue(app.buttons["sportSettings.distanceAlert"].waitForExistence(timeout: 10))
+        scrollTo(to, in: app)
+        XCTAssertEqual(to.value as? String, "3.499 kn")
+        to.tap()
+        let current = app.buttons["Current, 3.499 kn"].firstMatch
+        XCTAssertTrue(current.waitForExistence(timeout: 10), "the off-grid bound does not read distinctly")
+        let step = app.buttons.matching(NSPredicate(format: "label == %@", "3.5 kn"))
+        XCTAssertEqual(step.count, 1, "the bound and the 3.5 kn step read the same")
+        attachScreenshot("speed to menu beside a step")
+        current.tap()
+        XCTAssertTrue(to.waitForExistence(timeout: 10))
+        XCTAssertEqual(to.value as? String, "3.499 kn", "keeping the bound changed it")
     }
 }

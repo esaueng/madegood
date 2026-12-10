@@ -300,12 +300,13 @@ private struct PaddlingTargetsSection: View {
             guard value != current, let moved = range.moving(bound, to: value) else { return }
             save(moved)
         }
-        let exact = "\(ShortNumber.text(fromStored(current))) \(symbol)"
-        // Each choice as shown ("≈3.9 kn" between steps) and as VoiceOver reads it ("3.89 kn").
+        let exact = BoundText.value(fromStored(current), grid: grid, symbol: symbol)
+        // Each choice as shown ("≈3.5 kn" between steps) and as VoiceOver reads it: a step as
+        // "3.5 kn", the current bound between steps as "Current, 3.499 kn", never as a step.
         let choices = options.map { option in
             BoundChoice(
                 stored: option.stored, label: option.label,
-                exact: "\(ShortNumber.text(fromStored(option.stored))) \(symbol)")
+                exact: BoundText.spoken(fromStored(option.stored), grid: grid, symbol: symbol))
         }
         #if os(watchOS)
             return BoundListPicker(
@@ -331,8 +332,8 @@ private struct PaddlingTargetsSection: View {
     }
 }
 
-/// One choice in a bound picker: the stored value, its text, and its exact text for
-/// VoiceOver, which differs only for a bound between the steps ("≈3.9 kn" reads "3.89 kn").
+/// One choice in a bound picker: the stored value, its text, and what VoiceOver reads, which
+/// differs only for a bound between the steps ("≈3.9 kn" reads "Current, 3.89 kn").
 struct BoundChoice: Hashable {
     var stored: Double
     var label: String
@@ -342,14 +343,45 @@ struct BoundChoice: Hashable {
 /// A target bound's text: "55 spm", "2.5 kn", or "≈3.9 kn" for a bound between the
 /// picker's steps (set in another unit or on the other device), so it does not read as
 /// two decimals among 0.5 steps. Display only: the stored bound is never rounded, and
-/// VoiceOver reads it exactly.
+/// VoiceOver reads it with enough decimals to tell it from every step.
 enum BoundText {
     static func text(_ value: Double, grid: [Double], symbol: String) -> String {
-        let onGrid = grid.contains { abs($0 - value) <= 1e-6 * max(1, abs($0)) }
-        guard !onGrid else { return "\(ShortNumber.text(value)) \(symbol)" }
-        let rounded = value.formatted(
-            .number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US_POSIX")))
-        return "≈\(rounded) \(symbol)"
+        guard !onGrid(value, grid) else { return "\(ShortNumber.text(value)) \(symbol)" }
+        return "≈\(number(value, decimals: 1)) \(symbol)"
+    }
+
+    /// A bound as VoiceOver reads it in a picker's options: "3.5 kn" for a step, and
+    /// "Current, 3.499 kn" for the current bound between steps, so it never sounds like the
+    /// step beside it (1.8 m/s is 3.49892 kn, next to the 3.5 kn step).
+    static func spoken(_ value: Double, grid: [Double], symbol: String) -> String {
+        guard !onGrid(value, grid) else { return "\(ShortNumber.text(value)) \(symbol)" }
+        return "Current, \(exact(value, grid: grid)) \(symbol)"
+    }
+
+    /// A bound as VoiceOver reads it as the row's value: "3.5 kn", or "3.499 kn" between steps.
+    static func value(_ value: Double, grid: [Double], symbol: String) -> String {
+        guard !onGrid(value, grid) else { return "\(ShortNumber.text(value)) \(symbol)" }
+        return "\(exact(value, grid: grid)) \(symbol)"
+    }
+
+    /// A bound between steps with as many decimals (2 to 6) as it takes to differ from every
+    /// step's text: "3.89", "3.499". A value within 1e-6 of a step counts as that step.
+    static func exact(_ value: Double, grid: [Double]) -> String {
+        let steps = Set(grid.map(ShortNumber.text))
+        for decimals in 2..<6 {
+            let text = number(value, decimals: decimals)
+            if !steps.contains(text) { return text }
+        }
+        return number(value, decimals: 6)
+    }
+
+    static func onGrid(_ value: Double, _ grid: [Double]) -> Bool {
+        grid.contains { abs($0 - value) <= 1e-6 * max(1, abs($0)) }
+    }
+
+    private static func number(_ value: Double, decimals: Int) -> String {
+        value.formatted(
+            .number.precision(.fractionLength(0...decimals)).locale(Locale(identifier: "en_US_POSIX")))
     }
 }
 

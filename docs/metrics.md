@@ -1059,7 +1059,9 @@ sport's speed unit and stored in m/s. Each range is one setting holding both bou
 when the two devices edit a range at once, sync keeps the newer edit's whole range, never
 one bound from each. A bound between the picker's steps (after a unit change, or set on
 the other device) is never rounded just by viewing it; it shows as "≈3.9 kn" among the
-steps, and VoiceOver reads the exact value. The pickers, "From" and "To",
+steps. VoiceOver reads it with as many decimals as it takes to differ from every step,
+marked as the current value ("Current, 3.499 kn" for 1.8 m/s, beside the 3.5 kn step).
+The pickers, "From" and "To",
 compare in m/s and offer no value that would meet or pass the other bound, and a step
 that reads the same as the current value is left out. They are cues,
 not session data: nothing is recorded. While recording, each target's live value is judged against its range
