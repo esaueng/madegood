@@ -521,7 +521,7 @@ private struct SessionPages: View {
             if pressed != nil { Task { @MainActor in page = .manOverboard } }
         }
         .onChange(of: recorder.distanceAlert) { _, alert in
-            if alert != nil { Haptics.play(.distanceAlert) }
+            SessionRecorder.DistanceAlertEvent.changed(to: alert)
         }
     }
 
@@ -1213,7 +1213,7 @@ private struct ControlsPage: View {
                     symbol: recorder.isPaused ? "play.fill" : "pause.fill", tint: .yellow
                 ) {
                     if recorder.isPaused { recorder.resume() } else { recorder.pause() }
-                    WKInterfaceDevice.current().play(recorder.isPaused ? .stop : .start)
+                    Haptics.play(recorder.isPaused ? .paused : .resumed)
                 }
                 ControlButton(title: "Lap", symbol: "stopwatch", tint: .blue, style: .quiet) {
                     SessionController.shared.lap()
@@ -1232,7 +1232,7 @@ private struct ControlsPage: View {
             GridRow {
                 ControlButton(title: "Mark", symbol: "flag.fill", tint: .teal, style: .quiet) {
                     recorder.mark()
-                    WKInterfaceDevice.current().play(.click)
+                    Haptics.play(.mark)
                 }
                 ControlButton(title: "End", symbol: "xmark", tint: .red) { confirmEnd = EndRequest(opener: endSpan) }
                     .reportsOpenerSpan($endSpan)

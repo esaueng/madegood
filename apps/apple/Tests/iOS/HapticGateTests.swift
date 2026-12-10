@@ -73,10 +73,18 @@ final class HapticGateTests: XCTestCase {
 
         guard case .marked = result else { return XCTFail("the press should mark the released fix: \(result)") }
         XCTAssertEqual(alert?.distance, 1_000, "the released fix should pass the milestone")
-        // As the live screen's `.onChange(of: recorder.distanceAlert)`, on its next update.
+        // The live screens' `.onChange(of: recorder.distanceAlert)`, on their next update
+        // (`testTheLiveScreensPlayTheDistanceAlertThroughTheSharedHandler` checks the wiring).
         now += 0.1
-        if alert != nil { gate.play(.distanceAlert) }
+        SessionRecorder.DistanceAlertEvent.changed(to: alert, haptics: gate)
         XCTAssertEqual(played, [.manOverboard])
+        // Without a press, the same handler plays the alert.
+        now += HapticGate.guardWindow
+        manOverboard.clear()
+        XCTAssertFalse(manOverboard.isActive)
+        SessionRecorder.DistanceAlertEvent.changed(to: alert, haptics: gate)
+        SessionRecorder.DistanceAlertEvent.changed(to: nil, haptics: gate)
+        XCTAssertEqual(played, [.manOverboard, .distanceAlert])
     }
 
     // MARK: The gate
@@ -151,10 +159,67 @@ final class HapticGateTests: XCTestCase {
     func testOnlyManOverboardAndTheAnchorAlarmAreSafety() {
         let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm]
         let routine: [Haptics.Event] = [
-            .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .lap, .distanceAlert,
-            .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,
+            .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
+            .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,
         ]
         XCTAssertTrue(safety.allSatisfy { $0.priority == .safety })
         XCTAssertTrue(routine.allSatisfy { $0.priority == .routine })
+    }
+
+    // MARK: Every haptic goes through the gate
+
+    /// The app's sources, from this file's path: Tests/iOS/ → apps/apple.
+    private static let appleRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    private static func sources() throws -> [(path: String, text: String)] {
+        let fileManager = FileManager.default
+        var found: [(String, String)] = []
+        for folder in ["App", "Shared", "Watch", "Widgets", "WatchWidgets", "Integrations"] {
+            let url = appleRoot.appendingPathComponent(folder)
+            guard let walker = fileManager.enumerator(at: url, includingPropertiesForKeys: nil) else { continue }
+            for case let file as URL in walker where file.pathExtension == "swift" {
+                let path = String(file.path.dropFirst(appleRoot.path.count + 1))
+                found.append((path, try String(contentsOf: file, encoding: .utf8)))
+            }
+        }
+        return found
+    }
+
+    /// Review of #308: the watch's Pause/Resume and Mark buttons and the Action + Side pause
+    /// intent called `WKInterfaceDevice.play` themselves, so a pause could cut off the
+    /// man-overboard haptic. Only `Haptics.perform` may touch the Taptic Engine.
+    func testNoHapticBypassesTheGate() throws {
+        let sources = try Self.sources()
+        XCTAssertTrue(sources.contains { $0.path == "Watch/Sources/WatchContentView.swift" }, "sources not found")
+        let raw = [
+            #"WKInterfaceDevice\s*(\.current\(\))?\s*\.play\s*\("#, #"\.current\(\)\s*\.play\s*\("#,
+            "FeedbackGenerator", #"\.sensoryFeedback\s*\("#, "AudioServicesPlay", "kSystemSoundID_Vibrate",
+            "CHHapticEngine",
+        ].map { try! Regex($0) }
+        let bypasses = sources.filter { $0.path != "Shared/Sources/Session/Haptics.swift" }.flatMap { file in
+            file.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().compactMap {
+                index, line -> String? in
+                let code = line.split(separator: "//", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+                return raw.contains { code.contains($0) } ? "\(file.path):\(index + 1): \(line)" : nil
+            }
+        }
+        XCTAssertEqual(bypasses, [], "play haptics with Haptics.play so HapticGate can drop them")
+    }
+
+    /// Both live screens play a distance alert's haptic through the shared handler the
+    /// regression test drives, not by themselves.
+    func testTheLiveScreensPlayTheDistanceAlertThroughTheSharedHandler() throws {
+        let sources = Dictionary(uniqueKeysWithValues: try Self.sources().map { ($0.path, $0.text) })
+        let handler = try Regex(
+            #"\.onChange\(of: recorder\??\.distanceAlert\) \{ _, alert in\s*SessionRecorder\.DistanceAlertEvent\.changed\(to: alert\)\s*\}"#
+        )
+        for path in ["Watch/Sources/WatchContentView.swift", "App/Sources/ContentView.swift"] {
+            let text = try XCTUnwrap(sources[path], path)
+            XCTAssertEqual(text.matches(of: try Regex(#"\.distanceAlert\)"#)).count, 1, path)
+            XCTAssertNotNil(text.firstMatch(of: handler), path)
+        }
+        let played = sources.values.map { $0.matches(of: try! Regex(#"play\(\.distanceAlert\)"#)).count }
+        XCTAssertEqual(played.reduce(0, +), 1, "only DistanceAlertEvent.changed plays the distance alert")
     }
 }

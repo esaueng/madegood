@@ -16,6 +16,9 @@ enum Haptics {
         case countdownSecond
         case sync
         case recordingStarted
+        /// A Pause or Resume press during a recording (watch controls, Action + Side).
+        case paused
+        case resumed
         case lap
         case distanceAlert
         case mark
@@ -45,9 +48,9 @@ enum Haptics {
             switch self {
             case .manOverboard, .manOverboardRefused, .anchorAlarm:
                 .safety
-            case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .lap,
-                .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh,
-                .targetBack:
+            case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
+                .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow,
+                .targetHigh, .targetBack:
                 .routine
             }
         }
@@ -66,7 +69,8 @@ enum Haptics {
         #if os(watchOS)
             let type: WKHapticType =
                 switch event {
-                case .countdownStarted, .recordingStarted: .start
+                case .countdownStarted, .recordingStarted, .resumed: .start
+                case .paused: .stop
                 case .countdownMinute, .distanceAlert, .manOverboard, .runEnd, .anchorAlarm: .notification
                 case .countdownSecond, .lap, .mark: .click
                 case .runBest: .success
@@ -81,7 +85,7 @@ enum Haptics {
             switch event {
             case .countdownStarted, .recordingStarted, .distanceAlert, .runBest:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            case .runEnd:
+            case .runEnd, .paused, .resumed:
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             case .manOverboard:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -109,7 +113,8 @@ enum HapticPriority: Comparable {
     case safety
 }
 
-/// The one place haptics are played (docs/metrics.md, "Haptic priority"). On the watch a
+/// The one place haptics are played; nothing else calls `WKInterfaceDevice.play` or a
+/// UIKit feedback generator (`HapticGateTests` scans the sources) (docs/metrics.md, "Haptic priority"). On the watch a
 /// second `WKInterfaceDevice.play` can cut off a haptic still playing, so a routine haptic
 /// (a distance alert, run callout, target, lap or countdown buzz) must never follow a
 /// safety one (man overboard, the anchor alarm) too closely:

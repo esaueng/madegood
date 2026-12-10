@@ -138,6 +138,14 @@ final class SessionRecorder {
         var distance: Double
         /// What became of its spoken cue.
         var cue: CueOutcome = .notSpoken
+
+        /// What the watch's and the iPhone's live screens do when `distanceAlert` changes:
+        /// play the alert's haptic, through `HapticGate`, which drops it after a
+        /// man-overboard press that released the fix passing the milestone (#296).
+        @MainActor
+        static func changed(to alert: Self?, haptics: HapticGate = .shared) {
+            if alert != nil { haptics.play(.distanceAlert) }
+        }
     }
 
     /// Runs called out together (normally one).

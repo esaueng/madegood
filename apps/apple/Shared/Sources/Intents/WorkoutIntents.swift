@@ -86,6 +86,6 @@
         let recorder = SessionController.shared.recorder
         guard recorder.isRecording else { return }
         if recorder.isPaused { recorder.resume() } else { recorder.pause() }
-        WKInterfaceDevice.current().play(recorder.isPaused ? .stop : .start)
+        Haptics.play(recorder.isPaused ? .paused : .resumed)
     }
 #endif
