@@ -562,6 +562,47 @@ the user chooses; its name, notes and trim go with it unless another copy of the
 session still uses them. A folder with an unknown `version` is left alone. Deleted
 recordings are not uploaded or exported.
 
+## Voyage library (iPhone)
+
+Voyages exist only in Debug builds (`MADEGOOD_VOYAGES`, #138). WaterKit's `VoyageStore`
+keeps them in an app-owned `Voyages` directory in Application Support, excluded from
+backup: an `index.json` with every voyage and leg, and one newline-delimited position
+journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
+
+```json
+{"version":2,"voyages":[{"id":"…","name":"Synthetic passage",
+  "legs":[{"id":"…","startedAt":100,"endedAt":200}],
+  "log":[{"id":"…","time":150,"text":"Saw dolphins","transcript":"wind 15 knots southwest, barometer 1012, saw dolphins",
+    "fields":{"windSpeed":7.7167,"windDirection":225,"barometer":101200},
+    "unconfirmed":["barometer","note","windDirection","windSpeed"]}]}]}
+```
+
+- **Version 1** has voyages and legs. **Version 2** (#292) adds each voyage's optional
+  `log`, oldest first. The reader accepts both and rejects any other version. A voyage
+  without a `log` (every voyage in version 1) has no entries.
+- The writer writes version 1 while no voyage has a log entry, and version 2 once one
+  does. The bump is needed although `log` is optional: a version 1 reader that ignored
+  `log` would drop the entries the next time it rewrote the index.
+- A log entry has `id` (UUID), `time` (Unix seconds), `text` (the free-text note, may be
+  empty) and `fields`, plus optional `position` (the active leg's last saved position, as in
+  the journal: `timestamp`, `latitude`, `longitude`, `horizontalAccuracy`, `speed`, `course`),
+  `transcript` (the raw on-device transcript of a spoken entry, never edited) and
+  `unconfirmed` (sorted field names the on-device model filled that the user has not
+  confirmed: `windSpeed`, `windDirection`, `barometer`, `sails`, `reefs`, `engine`,
+  `course`, `speed`, `seaState`, `note`).
+- Every `fields` value is optional and SI: `windSpeed` and `speed` in m/s, `windDirection`
+  (where the wind blows from) and `course` in degrees true from 0 to 360, `barometer` in
+  pascals, `reefs` as a count (0 is a full main), `engineOn` as a boolean, `sails` as
+  words, and `seaState` as a Douglas name (`calm` for codes 0 and 1, `smooth`, `slight`,
+  `moderate`, `rough`, `veryRough`, `high`, `veryHigh`, `phenomenal`).
+- `windBeaufort` (0 to 12) records that the wind was given as a Beaufort force. `windSpeed`
+  is then the midpoint of that force's WMO range, an approximate converted value; force 12
+  uses its lower bound, 32.7 m/s.
+
+The library stays on the device. Log entries are not part of track v1, private voyage sync
+or live sharing. How spoken entries are read is in
+[voyage-log.md](voyage-log.md).
+
 ---
 
 ## Boundary pack v1

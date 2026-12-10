@@ -388,6 +388,13 @@ needed: nothing uses those APIs.
 | `NSHealthShareUsageDescription` | Both | See [HealthKit](#healthkit). |
 | `NSHealthUpdateUsageDescription` | Both | See [HealthKit](#healthkit). |
 
+Debug builds of the iPhone app also carry `NSMicrophoneUsageDescription` and
+`NSSpeechRecognitionUsageDescription` for spoken voyage log entries ([voyage-log.md](voyage-log.md)).
+`Project.swift` adds them to the Debug configuration only, and the voice code is compiled
+only with `MADEGOOD_VOYAGES`, so Release neither has the strings nor links the microphone
+and speech APIs. When Voyages ships, move both strings into this table. Audio and
+transcripts stay on the device, so neither changes the privacy label.
+
 ## Background audio
 
 The iPhone app also declares `UIBackgroundModes: audio`, only for spoken cues

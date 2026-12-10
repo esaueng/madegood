@@ -37,6 +37,17 @@ let iPhoneEntitlements: Entitlements = .dictionary(
     ]) { _, new in new }
 )
 
+/// Voice log entries (#292) are part of Voyages, which is Debug-only (#138), so their
+/// purpose strings are added to Debug builds of the iPhone app only: Xcode merges these
+/// generated keys into the Info.plist. Release keeps no microphone or speech strings.
+let voiceLogUsageSettings: SettingsDictionary = [
+    "GENERATE_INFOPLIST_FILE": "YES",
+    "INFOPLIST_KEY_NSMicrophoneUsageDescription":
+        "MadeGood listens only while you hold the button to speak a voyage log entry, and turns it into text on this iPhone. The audio isn’t saved or sent anywhere.",
+    "INFOPLIST_KEY_NSSpeechRecognitionUsageDescription":
+        "MadeGood transcribes spoken voyage log entries on this iPhone, without sending audio to a server. The transcript is saved with the log entry.",
+]
+
 func plist(_ parts: [String: Plist.Value]...) -> InfoPlist {
     .extendingDefault(with: parts.reduce(into: [:]) { result, part in
         result.merge(part) { _, new in new }
@@ -106,7 +117,11 @@ let project = Project(
                 .external(name: "OpenAPIRuntime"),
                 .external(name: "HTTPTypes"),
                 .external(name: "HTTPTypesFoundation"),
-            ]
+            ],
+            settings: .settings(configurations: [
+                .debug(name: .debug, settings: voiceLogUsageSettings),
+                .release(name: .release),
+            ]),
         ),
         .target(
             name: "MadeGoodWatch",
