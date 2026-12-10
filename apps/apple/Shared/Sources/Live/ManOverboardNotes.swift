@@ -3,6 +3,12 @@ import Foundation
 /// Plain-language notes on how much to trust a man-overboard mark and the current
 /// position, shared by the watch and phone screens.
 enum ManOverboardNotes {
+    /// The man-overboard arrow's VoiceOver label.
+    static func arrowLabel(bearing: Double, arrow: Double, isCourseRelative: Bool) -> String {
+        guard isCourseRelative else { return "Mark bears \(Int(bearing.rounded()) % 360) degrees true" }
+        return "Mark \(BackToLaunchText.relativeDirection(arrow: arrow))"
+    }
+
     /// Why the marked position may not be where MOB was pressed, or nil when it is a
     /// fresh fix from the moment of the press. An approximate pin always says so.
     static func markQuality(_ mark: ManOverboard.Mark) -> String? {

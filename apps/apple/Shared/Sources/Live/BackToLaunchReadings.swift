@@ -61,7 +61,7 @@ enum BackToLaunchText {
     static let stale = "Position not current"
     /// Why a mirrored reading went stale, under "Position not current".
     static let staleReason =
-        "No update from the watch for over 10\u{00A0}s. Direction and time home are hidden until it updates."
+        "The watch's last position is too old. Direction and time home are hidden until a new one arrives."
     /// Shown in Always On instead of the arrow, which could be a minute old.
     static let raiseWrist = "Raise wrist for direction"
 
@@ -134,23 +134,36 @@ enum BackToLaunchText {
 
     // MARK: VoiceOver
 
-    /// Where the arrow points from the bow, for an arrow relative to the course: "dead
-    /// ahead", "astern", "40 degrees to port". Shared with man overboard.
+    /// Where the arrow points, for an arrow relative to the course over ground: "ahead,
+    /// along your course", "behind you, relative to your course", "40 degrees left of your
+    /// course". Never in bow terms (port, starboard, astern): the app knows the course,
+    /// not the heading, and a boat drifting sideways points elsewhere. Shared with man
+    /// overboard.
     static func relativeDirection(arrow: Double) -> String {
         let relative = (arrow.truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360) - 180
         let degrees = Int(abs(relative).rounded())
-        if degrees == 0 { return "dead ahead" }
-        if degrees == 180 { return "astern" }
-        return "\(degrees) degrees to \(relative < 0 ? "port" : "starboard")"
+        if degrees == 0 { return "ahead, along your course" }
+        if degrees == 180 { return "behind you, relative to your course" }
+        return "\(degrees) degrees \(relative < 0 ? "left" : "right") of your course"
     }
 
-    /// The distance element's spoken value: "2.35 kilometers, launch 40 degrees to port"
-    /// (the direction only while the arrow is relative to the course; the bearing element
-    /// says the rest), or "32 meters from launch" at launch.
-    static func spokenDistance(_ readings: BackToLaunchReadings, display: LiveDisplay) -> String {
+    /// The distance element's spoken value: "2.35 kilometers, launch 40 degrees left of your
+    /// course" (the direction only while the arrow is relative to the course and shown; the
+    /// bearing element says the rest), or "32 meters from launch" at launch.
+    /// Whether the arrow and bearing show: not in Always On (a dimmed screen can be a
+    /// minute old), except at launch, which has no direction.
+    static func showsDirection(_ readings: BackToLaunchReadings, isLuminanceReduced: Bool) -> Bool {
+        !isLuminanceReduced || readings.isAtLaunch
+    }
+
+    /// `showsDirection` false (Always On, `showsDirection(_:isLuminanceReduced:)`) speaks no
+    /// direction, as the screen shows none.
+    static func spokenDistance(
+        _ readings: BackToLaunchReadings, display: LiveDisplay, showsDirection: Bool = true
+    ) -> String {
         let distance = spokenQuantity(display.distance(readings.distance))
         if readings.isAtLaunch { return "\(distance) from launch" }
-        guard readings.isCourseRelative, let arrow = readings.arrow else { return distance }
+        guard showsDirection, readings.isCourseRelative, let arrow = readings.arrow else { return distance }
         return "\(distance), launch \(relativeDirection(arrow: arrow))"
     }
 

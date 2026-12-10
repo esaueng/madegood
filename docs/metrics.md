@@ -1195,7 +1195,12 @@ mark it as rough.
 - **Stale or no fix:** "Position not current" (a mirrored reading too old to trust, with a
   warning icon and the reason) is distinct from "Waiting for a current position".
 - **Always On (watch):** the arrow and bearing give way to "Raise wrist for direction",
-  since a dimmed screen can be a minute old; distance and time home stay.
+  since a dimmed screen can be a minute old; distance and time home stay, and VoiceOver
+  speaks no direction either.
+- **VoiceOver direction:** a course-relative arrow is spoken relative to the course ("launch
+  40 degrees left of your course", "behind you, relative to your course"), never in bow
+  terms such as port or astern: the app knows the course over ground, not the heading, and
+  a boat can point one way while drifting another. Man overboard uses the same words.
 
 ## Heart rate
 

@@ -204,15 +204,8 @@ struct ManOverboardScreen: View {
     }
 
     private func arrowLabel(_ guidance: ManOverboard.Guidance) -> String {
-        guard guidance.isCourseRelative else {
-            return "Mark bears \(Int(guidance.bearing.rounded()) % 360) degrees true"
-        }
-        let relative =
-            (guidance.arrow.truncatingRemainder(dividingBy: 360) + 540).truncatingRemainder(dividingBy: 360)
-            - 180
-        let degrees = Int(abs(relative).rounded())
-        if degrees == 0 { return "Mark dead ahead" }
-        return "Mark \(degrees) degrees to \(relative < 0 ? "port" : "starboard")"
+        ManOverboardNotes.arrowLabel(
+            bearing: guidance.bearing, arrow: guidance.arrow, isCourseRelative: guidance.isCourseRelative)
     }
 }
 

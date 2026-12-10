@@ -32,7 +32,9 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         waitForValue(element("launch.bearing", in: app), "270 degrees true, arrow relative to your course")
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
         // Launch is behind a boat heading east; units are spoken in full.
-        waitForValue(distance, ".*, launch (astern|1[5-9][0-9] degrees to (port|starboard))", matches: true)
+        // Relative to the course, never the bow (Sol review of #287).
+        let behind = "(behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)"
+        waitForValue(distance, ".*, launch \(behind)", matches: true)
         XCTAssertTrue(
             ["meters", "kilometers"].contains { (distance.value as? String)?.contains($0) == true },
             "distance: \(String(describing: distance.value))")
@@ -42,27 +44,59 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         leaveSavedSession(app)
     }
 
-    /// Design review BTL-3 / X-3: at the largest text size the card was 793 pt tall and
-    /// broke words mid-way, so it could never be seen whole. It stacks and must fit between
+    /// Design review BTL-3 / X-3, and Sol's review of #287: at the largest text size the
+    /// distance and time home scale fully (a cap at AX2 kept them at about 154% of the
+    /// default), the card changes layout instead, and scrolling brings each value clear of
     /// the navigation bar and the pinned controls.
-    func testBackToLaunchCardFitsAtLargestTextSize() {
-        let app = launchDemoApp(extraArguments: [
-            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-        ])
+    func testBackToLaunchValuesScaleFullyAtLargestTextSize() {
+        let normal = launchDistanceHeight(extraArguments: [])
+        let largest = launchDistanceHeight(
+            extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+            checkClearOfControls: true)
+        // Caption plus value. Both at full AX5 size are about 2.3 times the default; capped at
+        // AX2 they were about 1.7 times.
+        XCTAssertGreaterThanOrEqual(largest / normal, 2, "distance \(normal) pt at default, \(largest) pt at AX5")
+    }
+
+    /// The height of the distance element (caption and value) once the card has a reading.
+    private func launchDistanceHeight(extraArguments: [String], checkClearOfControls: Bool = false) -> CGFloat {
+        let app = launchDemoApp(extraArguments: extraArguments)
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         scrollFullyIntoView(start, in: app, column: 0.5)
         start.tap()
-        let card = element("live.launch", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        let distance = element("launch.distance", in: app)
+        XCTAssertTrue(distance.waitForExistence(timeout: 20))
         waitForValue(element("launch.bearing", in: app), "270 degrees true", contains: true)
-        let controls = app.buttons["control.lap"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 5))
-        let room = controls.frame.minY - app.navigationBars.firstMatch.frame.maxY
-        XCTAssertLessThanOrEqual(
-            card.frame.height, room, "card \(card.frame) taller than the \(room) pt above the controls")
+        let height = distance.frame.height
+        if checkClearOfControls {
+            let controls = app.buttons["control.lap"]
+            XCTAssertTrue(controls.waitForExistence(timeout: 5))
+            for id in ["launch.distance", "launch.timeHome"] {
+                let value = element(id, in: app)
+                scrollClear(value, below: app.navigationBars.firstMatch.frame.maxY, above: controls.frame.minY, in: app)
+                attachScreenshot("\(id) at AX5")
+            }
+        }
         endSession(app)
         leaveSavedSession(app)
+        return height
+    }
+
+    /// Drags the live screen in short steps until `element` sits wholly between `top` and
+    /// `bottom`.
+    private func scrollClear(
+        _ element: XCUIElement, below top: CGFloat, above bottom: CGFloat, in app: XCUIApplication
+    ) {
+        let window = app.windows.firstMatch
+        func clear() -> Bool { element.frame.minY >= top && element.frame.maxY <= bottom }
+        for _ in 0..<20 where !clear() {
+            let down = element.frame.maxY > bottom
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: down ? 0.6 : 0.4))
+            let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: down ? 0.5 : 0.5))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(clear(), "\(element) at \(element.frame) not clear between \(top) and \(bottom)")
     }
 
     private func waitForValue(

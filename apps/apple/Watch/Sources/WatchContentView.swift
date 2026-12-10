@@ -1266,17 +1266,24 @@ struct ManOverboardPage: View {
                             .foregroundStyle(.red)
                             .rotationEffect(.degrees(guidance.arrow))
                             .accessibilityLabel(
-                                guidance.isCourseRelative
-                                    ? "Mark \(BackToLaunchText.relativeDirection(arrow: guidance.arrow))"
-                                    : "Mark bears \(Int(guidance.bearing.rounded()) % 360) degrees true")
+                                ManOverboardNotes.arrowLabel(
+                                    bearing: guidance.bearing, arrow: guidance.arrow,
+                                    isCourseRelative: guidance.isCourseRelative)
+                            )
+                            .accessibilityIdentifier("mob.arrow")
                         Text(display.distance(guidance.distance))
                             .font(.title2.weight(.semibold).monospacedDigit())
                             .accessibilityIdentifier("mob.distance")
                         // Always "true": the number is degrees true; only the arrow turns
                         // with the course.
                         Text("Man overboard · \(Int(guidance.bearing.rounded()) % 360)°\u{00A0}true")
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.red)
+                            .font(.footnote.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("mob.bearing")
+                        Text(guidance.isCourseRelative ? "Arrow: your course" : "Arrow: north up")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("mob.arrowMode")
                     } else {
                         Image(systemName: "location.slash").font(.title).foregroundStyle(.red)
                         Text("Man overboard").font(.headline).foregroundStyle(.red)

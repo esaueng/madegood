@@ -36,6 +36,9 @@ struct RoughTag: View {
             .padding(.vertical, 1)
             .background(Theme.Launch.caution, in: .capsule)
             .fixedSize()
+            // A label beside the time home's caption: it stops growing at AX2 so it stays
+            // beside "Time home" rather than wrapping it.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .accessibilityHidden(true)
     }
 }

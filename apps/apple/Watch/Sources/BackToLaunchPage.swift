@@ -51,13 +51,16 @@ struct BackToLaunchPage: View {
 
     @ViewBuilder
     private func reading(_ readings: BackToLaunchReadings, display: LiveDisplay) -> some View {
-        let showsDirection = !isLuminanceReduced || readings.isAtLaunch
+        let showsDirection = BackToLaunchText.showsDirection(readings, isLuminanceReduced: isLuminanceReduced)
         let distance = Text(display.distance(readings.distance).replacingOccurrences(of: " ", with: "\u{00A0}"))
             .font(.title2.weight(.semibold).monospacedDigit())
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .accessibilityLabel(readings.isAtLaunch ? BackToLaunchText.atLaunch : "Distance to launch")
-            .accessibilityValue(BackToLaunchText.spokenDistance(readings, display: display))
+            // No direction in Always On, where the arrow is hidden.
+            .accessibilityValue(
+                BackToLaunchText.spokenDistance(readings, display: display, showsDirection: showsDirection)
+            )
             .accessibilityIdentifier("launch.distance")
         if dynamicTypeSize.isAccessibilitySize {
             // Side by side at the largest sizes, so the bearing and "Not for navigation"

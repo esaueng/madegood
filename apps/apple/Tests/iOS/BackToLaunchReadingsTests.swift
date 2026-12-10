@@ -87,7 +87,8 @@ final class BackToLaunchReadingsTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(rounded, seconds, "never shorter")
         }
         // 23.8 km at 0.2 m/s was "~33 h 3 min": now "~34 h".
-        let far = BackToLaunchReadings(estimate(distance: 23_800, timeHome: 118_980, basis: .conservative), elapsed: 1200)
+        let far = BackToLaunchReadings(
+            estimate(distance: 23_800, timeHome: 118_980, basis: .conservative), elapsed: 1200)
         XCTAssertEqual(BackToLaunchText.timeHome(far), "Home in ~34\u{00A0}h")
         // Only the rough basis is rounded.
         let measured = BackToLaunchReadings(estimate(timeHome: 6420, basis: .outbound), elapsed: 1200)
@@ -104,7 +105,8 @@ final class BackToLaunchReadingsTests: XCTestCase {
                 speedTowardLaunch: nil, returnSpeed: 0.2, basis: .conservative, timeHome: 870, isObserved: true),
             elapsed: 1200)
         XCTAssertEqual(
-            BackToLaunchText.spokenDistance(port, display: nautical), "1.27 nautical miles, launch 40 degrees to port")
+            BackToLaunchText.spokenDistance(port, display: nautical),
+            "1.27 nautical miles, launch 40 degrees left of your course")
         XCTAssertEqual(
             BackToLaunchText.spokenTimeHome(port), "about 15 minutes, rough guess, assumes a slow pace")
         XCTAssertFalse(BackToLaunchText.spokenTimeHome(port)!.contains("~"))
@@ -118,10 +120,70 @@ final class BackToLaunchReadingsTests: XCTestCase {
         XCTAssertEqual(BackToLaunchText.spokenDuration(6420), "1 hour 47 minutes")
         XCTAssertEqual(BackToLaunchText.spokenDuration(7200), "2 hours")
 
-        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 0), "dead ahead")
-        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 180), "astern")
-        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 90), "90 degrees to starboard")
-        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: -120), "120 degrees to port")
+    }
+
+    /// Sol review of #287: the arrow is relative to the course over ground, not the bow (the
+    /// app has no heading). A boat pointing north while drifting east, with launch due west,
+    /// has launch to port, but the words said "astern". Speak direction relative to the
+    /// course, never in bow terms, on back to launch and man overboard.
+    func testSpokenDirectionIsRelativeToTheCourseNotTheBow() {
+        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 0), "ahead, along your course")
+        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 180), "behind you, relative to your course")
+        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: 90), "90 degrees right of your course")
+        XCTAssertEqual(BackToLaunchText.relativeDirection(arrow: -120), "120 degrees left of your course")
+        XCTAssertEqual(
+            ManOverboardNotes.arrowLabel(bearing: 270, arrow: 180, isCourseRelative: true),
+            "Mark behind you, relative to your course")
+        XCTAssertEqual(
+            ManOverboardNotes.arrowLabel(bearing: 270, arrow: 320, isCourseRelative: true),
+            "Mark 40 degrees left of your course")
+        XCTAssertEqual(
+            ManOverboardNotes.arrowLabel(bearing: 270.4, arrow: 270.4, isCourseRelative: false),
+            "Mark bears 270 degrees true")
+
+        let display = LiveDisplay(speed: .knots, distance: .nauticalMiles)
+        let bowTerms = ["port", "starboard", "astern", "stern", "bow", "dead ahead", "abeam"]
+        for arrow in stride(from: 0.0, to: 360, by: 5) {
+            let launch = BackToLaunchReadings(
+                ReturnToLaunch.Estimate(
+                    t: 1200, distance: 2400, isAtLaunch: false, bearing: 270, arrow: arrow, isCourseRelative: true,
+                    speedTowardLaunch: nil, returnSpeed: 1, basis: .outbound, timeHome: 1500, isObserved: true),
+                elapsed: 1200)
+            let spoken = [
+                BackToLaunchText.spokenDistance(launch, display: display),
+                ManOverboardNotes.arrowLabel(bearing: 270, arrow: arrow, isCourseRelative: true),
+            ]
+            for words in spoken {
+                XCTAssertTrue(words.contains("your course"), "\(arrow)°: \(words)")
+                for term in bowTerms {
+                    XCTAssertFalse(words.lowercased().contains(term), "\(arrow)°: \(words)")
+                }
+            }
+        }
+    }
+
+    /// Sol review of #287: in Always On the watch hides the arrow and bearing ("Raise wrist
+    /// for direction"), but VoiceOver on the distance still spoke the cached direction.
+    /// No direction words while the luminance is reduced; at launch there is none anyway.
+    func testAlwaysOnSpeaksNoDirection() {
+        let metric = LiveDisplay(speed: .kilometresPerHour, distance: .metric)
+        let moving = BackToLaunchReadings(estimate(bearing: 270, courseRelative: true), elapsed: 1200)
+        XCTAssertTrue(BackToLaunchText.showsDirection(moving, isLuminanceReduced: false))
+        XCTAssertFalse(BackToLaunchText.showsDirection(moving, isLuminanceReduced: true))
+        let dimmed = BackToLaunchText.spokenDistance(
+            moving, display: metric,
+            showsDirection: BackToLaunchText.showsDirection(moving, isLuminanceReduced: true))
+        XCTAssertEqual(dimmed, "2.40 kilometers")
+        XCTAssertFalse(dimmed.contains("launch"), dimmed)
+        XCTAssertFalse(dimmed.contains("course"), dimmed)
+        XCTAssertEqual(
+            BackToLaunchText.spokenDistance(moving, display: metric, showsDirection: true),
+            "2.40 kilometers, launch 90 degrees left of your course")
+
+        let home = BackToLaunchReadings(estimate(distance: 32, bearing: nil, timeHome: 0), elapsed: 1200)
+        XCTAssertTrue(BackToLaunchText.showsDirection(home, isLuminanceReduced: true))
+        XCTAssertEqual(
+            BackToLaunchText.spokenDistance(home, display: metric, showsDirection: false), "32 meters from launch")
     }
 
     /// Review regression (#268): a mirrored card kept its last bearing and time home forever

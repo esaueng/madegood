@@ -176,7 +176,9 @@ final class WatchStartUITests: XCTestCase {
         // Spoken with "true" and what the arrow is drawn against (BTL-1, BTL-4).
         waitForValue(
             app.staticTexts["launch.bearing"], "270 degrees true, arrow relative to your course", timeout: 30)
-        waitForValue(distance, ".*, launch (astern|1[5-9][0-9] degrees to (port|starboard))", matches: true)
+        // Relative to the course, never the bow (Sol review of #287).
+        let behind = "(behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)"
+        waitForValue(distance, ".*, launch \(behind)", matches: true)
         waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
         attachScreenshot("back to launch")
         endWatchSession(app)
@@ -237,6 +239,17 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
         action.tap()
         XCTAssertTrue(app.staticTexts["mob.distance"].waitForExistence(timeout: 10))
+        // The bearing says "true", the arrow mode is shown, and the arrow is spoken relative
+        // to the course, never the bow (Sol review of #287).
+        waitForLabel(app.staticTexts["mob.arrowMode"], "Arrow: your course")
+        XCTAssertTrue(app.staticTexts["mob.bearing"].label.hasSuffix("true"), app.staticTexts["mob.bearing"].label)
+        let markLabel = NSPredicate(
+            format: "label MATCHES %@",
+            "Mark (behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)")
+        let arrow = element("mob.arrow", in: app)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: markLabel, object: arrow)], timeout: 15),
+            .completed, "arrow label: \(arrow.exists ? arrow.label : "missing")")
         attachScreenshot("action button man overboard")
         // Regression check from review: a press while a mark exists adds a second mark (the
         // first is kept, never discarded) and shows the way back again, even from another

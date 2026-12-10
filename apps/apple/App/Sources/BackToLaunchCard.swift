@@ -4,11 +4,12 @@ import SwiftUI
 /// launch"), from this phone's recording or the watch's mirror. Not for navigation.
 ///
 /// Laid out like the metric cards: a coloured caption over a large number with a small
-/// unit. At the accessibility text sizes the row stacks, so no value or word is broken, and
-/// the text stops growing at AX2 (still over twice the default size) so the whole card fits
-/// above the pinned controls.
+/// unit. At the accessibility text sizes the layout changes instead of the text: the arrow,
+/// the distance and the time home each take a row, and grow fully with the text size;
+/// only the secondary lines (arrow mode, basis, footer, the "Rough" tag) stop at AX2. The
+/// live screen scrolls, so a taller card stays reachable above the pinned controls.
 /// VoiceOver reads it in card order as a few whole elements: the distance (with where
-/// launch is relative to the boat), the time home (with how rough it is), and the bearing.
+/// launch is relative to the course), the time home (with how rough it is), and the bearing.
 struct BackToLaunchCard: View {
     let card: BackToLaunchCardModel.Card
     let display: LiveDisplay
@@ -20,6 +21,7 @@ struct BackToLaunchCard: View {
             Text("Back to launch")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
+                .dynamicTypeSize(...Self.secondaryLimit)
                 .accessibilityAddTraits(.isHeader)
             if let launch = card.launch {
                 if launch.isAtLaunch {
@@ -33,25 +35,28 @@ struct BackToLaunchCard: View {
                 Label(BackToLaunchText.waiting, systemImage: "location.slash")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...Self.secondaryLimit)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("launch.waiting")
             }
             Text("Straight line from where the session started. Not\u{00A0}for\u{00A0}navigation.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .dynamicTypeSize(...Self.secondaryLimit)
                 .accessibilityIdentifier("launch.notForNavigation")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.launch")
     }
 
-    /// The arrow, grown with the text; smaller beside the distance at the accessibility
-    /// sizes.
-    private var arrow: CGFloat { min(arrowSize, dynamicTypeSize.isAccessibilitySize ? 56 : 72) }
+    /// Where the secondary lines stop growing. The distance, time home and bearing never do.
+    private static let secondaryLimit = DynamicTypeSize.accessibility2
+
+    /// The arrow, grown with the text, up to 72 pt.
+    private var arrow: CGFloat { min(arrowSize, 72) }
 
     /// Within 50 m: the house and the distance, "At launch" once, no time or bearing.
     private func atLaunch(_ launch: BackToLaunchReadings) -> some View {
@@ -88,11 +93,9 @@ struct BackToLaunchCard: View {
         .accessibilitySortPriority(2)
         return VStack(alignment: .leading, spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
-                // Stacked: the arrow beside the distance, the time home under them.
-                HStack(alignment: .center, spacing: 10) {
-                    BackToLaunchArrow(readings: launch, size: arrow)
-                    distance
-                }
+                // One per row, so each value has the full width at its full size.
+                BackToLaunchArrow(readings: launch, size: arrow)
+                distance
                 time
             } else {
                 HStack(alignment: .center, spacing: 14) {
@@ -114,12 +117,14 @@ struct BackToLaunchCard: View {
                 Text(basis)
                     .font(.caption.weight(rough ? .semibold : .regular))
                     .foregroundStyle(rough ? .primary : .secondary)
+                    .dynamicTypeSize(...Self.secondaryLimit)
                     .accessibilityHidden(true)
             }
             if launch.timeHome == nil {
                 Text(BackToLaunchText.unknownTimeHome)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .dynamicTypeSize(...Self.secondaryLimit)
                     .accessibilityHidden(true)
             }
         }
@@ -135,6 +140,7 @@ struct BackToLaunchCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 value
                 Text(mode).font(.caption).foregroundStyle(.secondary)
+                    .dynamicTypeSize(...Self.secondaryLimit)
             }
         } else if let mode {
             Text("\(value)\(Text(" · \(mode)").font(.subheadline).foregroundStyle(.secondary))")
@@ -155,6 +161,7 @@ struct BackToLaunchCard: View {
             Text(BackToLaunchText.staleReason)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .dynamicTypeSize(...Self.secondaryLimit)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("launch.waiting")
