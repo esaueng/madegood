@@ -3,7 +3,7 @@
 public struct SportProfile: Sendable, Hashable {
     public var sport: Sport
     public var autoPause: AutoPause.Config
-    /// Close a lap automatically every this many metres; nil for manual laps only.
+    /// Close a lap automatically every this many meters; nil for manual laps only.
     public var autoLapDistance: Double?
     /// Whether the session is saved to Apple Health as a workout by default.
     public var savesWorkoutByDefault: Bool

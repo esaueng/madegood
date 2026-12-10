@@ -10,7 +10,7 @@ are published by the **Esau History Privacy** GitHub App from one protected job,
 | `commit-privacy` | Author and committer of every new commit | An identity is not a GitHub noreply address or an approved bot, or the protected account uses anything but its own noreply |
 
 They back up the local `git-privacy-guard` hooks, which stay the first line of
-defence: CI runs after GitHub already has the push, so it blocks the merge but
+defense: CI runs after GitHub already has the push, so it blocks the merge but
 cannot retract a pushed branch. They also cover commits that never pass through
 those hooks (GitHub web edits, cloud agents, bots). Neither check looks for
 general secrets such as API keys.

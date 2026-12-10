@@ -1,6 +1,6 @@
 import Foundation
 
-// All values are SI: metres, seconds, m/s, m/s², rad/s, degrees true (0–360, clockwise
+// All values are SI: meters, seconds, m/s, m/s², rad/s, degrees true (0–360, clockwise
 // from north). `t` is seconds since the session's start (`startedAt`). Optional
 // values are nil when the sensor reported them as invalid.
 

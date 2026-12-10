@@ -136,7 +136,7 @@ final class VoyageSyncAppDelegate: VoyageLaunchDelegate {
     ) -> Bool {
         let result = super.application(application, didFinishLaunchingWithOptions: options)
         // Session sync's background session and delegate exist from launch, and uploads the
-        // settings no longer allow are cancelled before anything else runs.
+        // settings no longer allow are canceled before anything else runs.
         if DemoOffWater.storage == nil { SessionSync.shared?.launch() }
         return result
     }

@@ -37,7 +37,7 @@ export const parsePeriod = (value: unknown): Period =>
 /**
  * Statistics: distance, moving time and fastest 10 s per week, month or year, and the totals
  * by sport. The API has no per-period totals yet, so the bars come from the loaded sessions
- * (labelled as such); the by-sport table is the account's totals from GET /me/stats.
+ * (labeled as such); the by-sport table is the account's totals from GET /me/stats.
  */
 export function SessionStatisticsView({
   period,

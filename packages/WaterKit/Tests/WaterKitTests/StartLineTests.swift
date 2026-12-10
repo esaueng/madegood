@@ -11,7 +11,7 @@ import Testing
         StartLinePing(end: end, latitude: point.lat, longitude: point.lon, time: 0, fixes: 3, accuracy: 4)
     }
 
-    /// A line of `length` m centred on `centre`, pin → boat along `bearing`.
+    /// A line of `length` m centered on `centre`, pin → boat along `bearing`.
     static func line(
         centre: (lat: Double, lon: Double), bearing: Double, length: Double = 200
     ) throws -> StartLine {
@@ -20,7 +20,7 @@ import Testing
         return try #require(StartLine(pin: ping(.pin, pin), boat: ping(.boat, boat)))
     }
 
-    /// A point `ahead` m towards the course side (left of pin → boat) of the line's centre
+    /// A point `ahead` m towards the course side (left of pin → boat) of the line's center
     /// and `along` m towards the boat end, built with great-circle steps.
     static func point(
         centre: (lat: Double, lon: Double), bearing: Double, ahead: Double, along: Double = 0
@@ -52,7 +52,7 @@ import Testing
         for (ahead, along) in [(-150.0, 0.0), (-25, 60), (-3, -40), (0.5, 0), (40, 90), (300, -20)] {
             let p = Self.point(centre: centre, bearing: bearing, ahead: ahead, along: along)
             let position = line.position(latitude: p.lat, longitude: p.lon)
-            // Within a centimetre over a few hundred metres.
+            // Within a centimeter over a few hundred meters.
             #expect(abs(position.distance - -ahead) < 0.01, "ahead \(ahead) along \(along): \(position.distance)")
             #expect(abs(position.along - (100 + along)) < 0.05, "along \(along): \(position.along)")
             #expect(position.isOver == (ahead > 0))
@@ -77,7 +77,7 @@ import Testing
 
     @Test func distanceAgreesWithFlatGeometryOverAFewHundredMetres() throws {
         // Line due east at the fake origin; north is the course side. A point 120 m south
-        // and 50 m east of the centre is 120 m behind the line.
+        // and 50 m east of the center is 120 m behind the line.
         let centre = (lat: 10.0, lon: -30.0)
         let line = try Self.line(centre: centre, bearing: 90, length: 400)
         let east = Geo.destination(lat: centre.lat, lon: centre.lon, bearing: 90, distance: 50)

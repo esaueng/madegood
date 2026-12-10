@@ -380,7 +380,7 @@ Each GET to `weatherkit.apple.com/api/v1/weather/en/<latitude>/<longitude>` send
   locally and retains the private key in its secret binding.
 
 The request carries no MadeGood account or session ID, track, title, exact fix
-coordinates or exact fix timestamps. Apple Weather supplies modelled values for
+coordinates or exact fix timestamps. Apple Weather supplies modeled values for
 the area. The session page displays these with Apple Weather attribution and the
 not-for-navigation label.
 

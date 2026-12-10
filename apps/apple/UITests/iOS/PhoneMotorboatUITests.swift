@@ -58,7 +58,7 @@ final class PhoneMotorboatUITests: XCTestCase {
         let fuelLabel = fuel.label
         XCTAssertGreaterThan(seconds, 0, engineLabel)
         guard let observed = litres(in: fuelLabel) else {
-            XCTFail("Expected litres, got \(fuelLabel)")
+            XCTFail("Expected liters, got \(fuelLabel)")
             return
         }
         // Fuel is rounded to 0.1 L and engine time to whole seconds.

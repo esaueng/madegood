@@ -472,7 +472,7 @@ final class ManOverboardTests: XCTestCase {
         manOverboard.stopOwnUpdates()
     }
 
-    /// Cancelling a waiting press keeps a mark that arrived while the confirmation was open.
+    /// Canceling a waiting press keeps a mark that arrived while the confirmation was open.
     func testCancellingAWaitingPressKeepsAMarkThatArrivedSince() throws {
         let manOverboard = makeManOverboard()
         XCTAssertEqual(manOverboard.press(), .awaitingFix)

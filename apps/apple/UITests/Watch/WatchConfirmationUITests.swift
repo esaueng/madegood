@@ -95,7 +95,7 @@ final class WatchConfirmationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 10))
     }
 
-    /// A press still waiting for a position is cancelled, not "cleared": its own words, and
+    /// A press still waiting for a position is canceled, not "cleared": its own words, and
     /// Keep Waiting under the finger.
     func testWaitingPressAsksToCancel() {
         let app = launchDemoApp(extraArguments: ["-uiTestManOverboardPress", "-demoLocationIssue", "unavailable"])

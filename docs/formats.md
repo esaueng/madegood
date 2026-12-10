@@ -12,7 +12,7 @@ through the same types the readers use.
 WaterKit also exports tracks as **GPX 1.1** for other apps (see [GPX export](#gpx-export)).
 GPX is output only: nothing reads it back.
 
-All values are SI: metres, seconds, m/s, m/s², rad/s, and degrees true (0–360,
+All values are SI: meters, seconds, m/s, m/s², rad/s, and degrees true (0–360,
 clockwise from north). Convert units only for display, with WaterKit's `SpeedUnit`
 (kn, km/h, mph, m/s) and `DistanceUnit` (m/km, nm, mi). They use the exact
 definitions 1 nm = 1852 m, 1 mi = 1609.344 m and 1 h = 3600 s.
@@ -400,7 +400,7 @@ How it is built:
 - The input is the track as the viewer would get it: for the owner, every valid fix; for
   everyone else, the [shared copy](#shared-copies) with the privacy zones cut out (and
   fixes beyond Web Mercator's latitude limit left out, for both).
-- Each run is simplified with Douglas–Peucker in a local metre frame (longitude the short
+- Each run is simplified with Douglas–Peucker in a local meter frame (longitude the short
   way round), taking the farthest point first across all runs until 128 points or until no
   point is farther than 0.1 % of the route's extent (at least 1 m) from the line. Below 64
   points, the stretch with the most skipped fixes is split in the middle, so straight runs
@@ -591,7 +591,7 @@ cosine of the maximum absolute latitude of the rectangle per degree of longitude
 inside coverage, these scales bound the WGS84 metric from below. Paths leaving the rectangle
 must first reach its edge, which also caps the reported distance. The adapter also caps clearance
 by every polygon ring, including internal seams and holes, then subtracts the combined source,
-processing and quantization uncertainty and one millimetre for floating-point roundoff. Fixes
+processing and quantization uncertainty and one millimeter for floating-point roundoff. Fixes
 in or within that allowance of masks or water edges yield ambiguous evidence. Unverified areas
 and the exterior and uncertainty band of coverage yield unknown, including where another layer
 offers evidence. See the [local validation commands](off-water-suggestions.md#local-boundary-pack-prototype).

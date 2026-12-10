@@ -35,7 +35,7 @@
         private var sharingEnabled = true
         private var shared: [[String: Any]] = [
             [
-                "id": "00000000-0000-4000-8000-000000000001", "sport": "sailing", "title": "Harbour race",
+                "id": "00000000-0000-4000-8000-000000000001", "sport": "sailing", "title": "Harbor race",
                 "visibility": "public", "startedAt": "2000-01-02T10:00:00.000Z",
             ],
             [

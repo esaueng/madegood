@@ -515,7 +515,7 @@ private struct SceneDrawing {
         let sailColor = Theme.pearl
         let masthead = CGPoint(x: 0, y: -s * 1.02)
         let gooseneck = CGPoint(x: 0, y: -s * 0.16)
-        // The boom swings out to leeward when the sail draws; centred when slack or furled.
+        // The boom swings out to leeward when the sail draws; centered when slack or furled.
         let boomEnd = CGPoint(x: s * 0.5, y: rig == .slack || rig == .furled ? -s * 0.16 : -s * 0.2)
 
         boat.stroke(

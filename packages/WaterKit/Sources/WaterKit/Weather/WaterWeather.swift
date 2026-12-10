@@ -1,6 +1,6 @@
 import Foundation
 
-/// Current conditions and the next few hours at one place, in °C, m/s, metres,
+/// Current conditions and the next few hours at one place, in °C, m/s, meters,
 /// and degrees true (wind *from*).
 public struct WeatherNow: Sendable, Equatable, Codable {
     public struct Hour: Sendable, Equatable, Codable {
@@ -34,7 +34,7 @@ public struct WeatherNow: Sendable, Equatable, Codable {
     public var windFrom: Double
     /// Percent, 0–100.
     public var cloudCover: Double?
-    /// Metres.
+    /// Meters.
     public var visibility: Double?
     public var isDay: Bool
     /// Hours from the current one on, in time order.

@@ -43,7 +43,7 @@ final class ReplayRouteLinesTests: XCTestCase {
     }
 
     /// Review regression: the color followed the number of fixes, so two slow steps of
-    /// half a metre outvoted a fast 15 m step in the same line.
+    /// half a meter outvoted a fast 15 m step in the same line.
     func testColorFollowsDistanceNotFixCount() {
         func point(_ metres: Double) -> CLLocationCoordinate2D {
             CLLocationCoordinate2D(latitude: 0, longitude: metres / 111_319.5)

@@ -833,7 +833,7 @@ final class AnchorGPSWatchdogTests: XCTestCase {
     }
 
     /// Review re-check 2: time spent reading AlarmKit's state counts once. An alarm 25 s
-    /// out with an 8 s state read still has 17 s, so the obsolete alarm is cancelled; one
+    /// out with an 8 s state read still has 17 s, so the obsolete alarm is canceled; one
     /// 30 s out with an 8 s read and a 13 s cancel finishes 9 s early, so it is not late.
     func testTimeBeforeTheGuardIsNotCountedTwice() {
         let checked = Date(timeIntervalSince1970: 10_000)

@@ -177,7 +177,7 @@ public struct PackedWaterBoundarySource: WaterBoundarySource {
 
         func evidence(at point: BoundaryPoint) -> WaterBoundaryEvidence? {
             let longitudeScale = coverage.longitudeScale
-            // Subtract one millimetre beyond the source allowance for arithmetic roundoff.
+            // Subtract one millimeter beyond the source allowance for arithmetic roundoff.
             let allowance = manifest.uncertaintyMeters + 0.001
             var clearance = coverage.clearance(to: point, longitudeScale: longitudeScale)
             guard clearance > allowance else { return nil }

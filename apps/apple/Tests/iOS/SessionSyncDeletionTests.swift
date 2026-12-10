@@ -4,7 +4,7 @@ import XCTest
 @testable import MadeGood
 
 /// Delete Account turns sync off for the whole DELETE request (review of #78, finding 4): the
-/// cancelled drain's own restart, Retry, a library change or a network change must not
+/// canceled drain's own restart, Retry, a library change or a network change must not
 /// upload anything to the account that is going away, and a failed deletion turns sync back on.
 @MainActor
 final class SessionSyncDeletionTests: XCTestCase {
@@ -82,7 +82,7 @@ final class SessionSyncDeletionTests: XCTestCase {
         sync.recordingsChanged()
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(Array(transport.calls.dropFirst(atDelete)), [], "no request may follow DELETE")
-        XCTAssertTrue(transport.cancelledAllUploads, "background uploads are cancelled before DELETE")
+        XCTAssertTrue(transport.cancelledAllUploads, "background uploads are canceled before DELETE")
 
         transport.releaseDelete(status: 202)
         try await deletion.value
@@ -110,13 +110,13 @@ final class SessionSyncDeletionTests: XCTestCase {
         sync.retry()
         try await waitUntil { self.sync.outbox.queuedIDs.isEmpty }
         try await waitUntil { self.transport.trackKept != nil }
-        XCTAssertEqual(transport.trackKept, false, "the upload of the deleted session is cancelled")
+        XCTAssertEqual(transport.trackKept, false, "the upload of the deleted session is canceled")
         XCTAssertEqual(transport.calls.filter { $0 == "track" }.count, 1, "the track is not sent again")
     }
 
     /// Review finding: a queued session whose recording left History is dropped by the
     /// scan, and background uploads are reconciled again, so a track upload a previous
-    /// process left running for it is cancelled rather than left to finish.
+    /// process left running for it is canceled rather than left to finish.
     func testDroppingADeletedSessionReconcilesBackgroundUploads() async throws {
         try queueSession()
         XCTAssertFalse(sync.outbox.queuedIDs.isEmpty)
@@ -217,7 +217,7 @@ private final class GatedTransport: SessionSyncTransport {
         if request.httpMethod == "PUT" {
             calls.append("PUT")
             if holdUploads {
-                // Waits until cancelled, as a request in flight does when its task is cancelled.
+                // Waits until canceled, as a request in flight does when its task is canceled.
                 while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
                 throw URLError(.cancelled)
             }

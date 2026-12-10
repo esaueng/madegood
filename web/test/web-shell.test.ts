@@ -349,7 +349,7 @@ describe("following the chosen theme", () => {
     expect(html.match(/alt="Apple Weather attribution"/g)).toHaveLength(2);
   });
 
-  it("leaves prefers-color-scheme to styles.css, which also honours data-theme", () => {
+  it("leaves prefers-color-scheme to styles.css, which also honors data-theme", () => {
     const sources = import.meta.glob("../src/client/**/*.{ts,tsx}", {
       query: "?raw",
       import: "default",

@@ -178,7 +178,7 @@ public struct TargetRangeMonitor: Sendable {
             return nil
         }
         // Unsettled zone: the first one after a gap starts its hold too, so a brief
-        // reading never sets the colour.
+        // reading never sets the color.
         if pending?.zone != seen { pending = (seen, t) }
         guard let pending, t - pending.since >= config.hold else { return nil }
         self.pending = nil

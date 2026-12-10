@@ -329,7 +329,7 @@ enum AnchorCancelResult: Equatable {
     /// The alarm was not pending, or was too close to due to cancel safely.
     case notCancelled
     case cancelled
-    /// Cancelled, but iOS ran the cancel so long after the check that the alarm may
+    /// Canceled, but iOS ran the cancel so long after the check that the alarm may
     /// already have started ringing: the caller sounds it again.
     case cancelledLate
 }

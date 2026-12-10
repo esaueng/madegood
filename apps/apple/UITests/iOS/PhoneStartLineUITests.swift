@@ -2,7 +2,7 @@ import XCTest
 
 /// The start line on the iPhone's sailing countdown, with the demo's fixed ends (see
 /// WatchStartLineUITests): ping both ends, read distance, time to the line, time to burn
-/// and the favoured end, and get the OCS warning when over at the gun.
+/// and the favored end, and get the OCS warning when over at the gun.
 final class PhoneStartLineUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false

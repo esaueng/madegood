@@ -135,7 +135,7 @@ final class TransferPartsTests: XCTestCase {
         let units = RecordingTransfer.units(
             local: local, holds: holds, inFlight: [.init(motion[2])], partSize: partSize)
         // gps differs in size on the phone, so it goes. The phone holds meta.json, and the
-        // acknowledgements of what goes now say what else it holds, so meta.json stays.
+        // acknowledgments of what goes now say what else it holds, so meta.json stays.
         XCTAssertEqual(names(units), ["gps.ndjson.gz", "motion.ndjson.gz#1"])
         // Without meta.json on the phone, it goes last.
         var noMeta = holds
@@ -145,7 +145,7 @@ final class TransferPartsTests: XCTestCase {
             ["motion.ndjson.gz#2", "gps.ndjson.gz", "motion.ndjson.gz#1", "meta.json"])
     }
 
-    /// meta.json went whenever it was not in flight, and each acknowledgement of it that did
+    /// meta.json went whenever it was not in flight, and each acknowledgment of it that did
     /// not complete the recording sent the watch round again: while the last parts were still
     /// in flight, meta.json went back and forth between the devices until they arrived.
     func testMetaIsNotSentAgainWhileThePhoneHoldsItAndPartsAreInFlight() {
@@ -161,14 +161,14 @@ final class TransferPartsTests: XCTestCase {
         XCTAssertEqual(
             names(RecordingTransfer.units(local: local, holds: noMeta, inFlight: inFlight, partSize: partSize)),
             ["meta.json"])
-        // A stale list that claims everything: meta.json goes alone, and its acknowledgement
+        // A stale list that claims everything: meta.json goes alone, and its acknowledgment
         // says what the phone really holds.
         let everything = RecordingTransfer.PhoneHolds(files: local)
         XCTAssertEqual(
             names(RecordingTransfer.units(local: local, holds: everything, inFlight: [], partSize: partSize)),
             ["meta.json"])
-        // Parts handed over and waiting for their acknowledgements also hold meta.json back
-        // once the phone has it: those acknowledgements say what else it holds.
+        // Parts handed over and waiting for their acknowledgments also hold meta.json back
+        // once the phone has it: those acknowledgments say what else it holds.
         let handedOver: Set<RecordingTransfer.UnitKey> = [.init(motion[2])]
         XCTAssertEqual(
             RecordingTransfer.units(
@@ -250,7 +250,7 @@ final class TransferPartsTests: XCTestCase {
         XCTAssertEqual(names(last), ["events.ndjson.gz", "gps.ndjson.gz", "motion.ndjson.gz#1", "meta.json"])
     }
 
-    /// Re-check of #167, finding 1: a part that just finished but whose acknowledgement has
+    /// Re-check of #167, finding 1: a part that just finished but whose acknowledgment has
     /// not come in is not queued again, or the window would cycle through the same parts
     /// and meta.json would never go.
     func testAPartJustHandedOverIsNotSentAgainAndMetaStillGoes() {
@@ -341,7 +341,7 @@ final class TransferPartsTests: XCTestCase {
         XCTAssertEqual(TransferParts.complete(in: phone).count, 1)
     }
 
-    /// The phone held every part but had no time to join them, so its acknowledgement
+    /// The phone held every part but had no time to join them, so its acknowledgment
     /// listed the parts, not the file. Those parts, handed over minutes earlier, must not hold
     /// meta.json back: meta.json is what brings the phone back to the join.
     func testPartsThePhoneListsDoNotHoldMetaBack() {
@@ -354,7 +354,7 @@ final class TransferPartsTests: XCTestCase {
                 RecordingTransfer.units(
                     local: local, holds: allParts, inFlight: [], handedOver: handedOver, partSize: partSize)),
             ["meta.json"])
-        // While one of them is not listed yet, its acknowledgement is still on the way.
+        // While one of them is not listed yet, its acknowledgment is still on the way.
         var twoParts = allParts
         twoParts.parts["motion.ndjson.gz|25|10"] = [0, 1]
         XCTAssertEqual(
@@ -423,7 +423,7 @@ final class TransferPartsTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: slice.path))
     }
 
-    /// A transfer lost when the watch restarted, or cancelled, left its slice behind: one
+    /// A transfer lost when the watch restarted, or canceled, left its slice behind: one
     /// slice per part, for as long as the recording stayed on the watch.
     func testSlicesNoTransferUsesAreFoundForRemoval() throws {
         let watch = try folder("watch")

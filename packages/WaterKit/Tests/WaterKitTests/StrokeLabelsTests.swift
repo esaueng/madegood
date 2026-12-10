@@ -4,7 +4,7 @@ import Testing
 @testable import WaterKit
 
 /// Stroke-by-stroke labels (fixtures/README.md): the truth they give, their checks, and the
-/// labelling tool's draft, score and review page.
+/// labeling tool's draft, score and review page.
 @Suite struct StrokeLabelsTests {
     static func strokes(from start: Double, every interval: Double, count: Int) -> [StrokeLabels.Stroke] {
         (0..<count).map { StrokeLabels.Stroke(t: start + Double($0) * interval) }
@@ -71,7 +71,7 @@ import Testing
     /// 7.1 s either side of it, against 3 s around them) raised its limit to 8.1 s and
     /// counted as paddling: 38.03 spm. Only the cycles next to the gap's own count now.
     @Test func aShortBoutKeepsItsOwnCycles() throws {
-        // Re-check of the neighbour rule: with no cycle next to a gap's own, its limit fell
+        // Re-check of the neighbor rule: with no cycle next to a gap's own, its limit fell
         // to 4 s and a steady 20 spm kayak bout split into pairs (no rate).
         for count in [3, 4] {
             let labels = StrokeLabels(strokes: Self.strokes(from: 0, every: 3, count: count))
@@ -213,7 +213,7 @@ import Testing
         #expect(score.matched + score.missed == score.truthCount)
         #expect(score.matched + score.extra == score.appCount)
 
-        // Five per cent more labelled strokes than the app found fails the count.
+        // Five per cent more labeled strokes than the app found fails the count.
         let extra = (0..<(strokes.count / 20)).map { StrokeLabels.Stroke(t: 0.05 + Double($0) * 0.001) }
         let more = try StrokeScore(labels: StrokeLabels(strokes: strokes + extra), session: session)
         #expect(!more.countPasses)

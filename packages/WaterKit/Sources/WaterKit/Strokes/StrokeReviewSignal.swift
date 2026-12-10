@@ -12,7 +12,7 @@ import Foundation
 public struct StrokeReviewSignal: Sendable {
     /// Bin width, s.
     public static let interval = 0.04
-    /// Time of bin 0's centre, s since the session start.
+    /// Time of bin 0's center, s since the session start.
     public var start: Double
     /// Main-axis projection per bin; NaN where the recording has no motion.
     public var main: [Double]
@@ -143,7 +143,7 @@ public struct StrokeReviewSignal: Sendable {
         self.rotation = rotation
     }
 
-    /// Time of bin `index`'s centre, s.
+    /// Time of bin `index`'s center, s.
     public func time(ofBin index: Int) -> Double { start + Double(index) * Self.interval }
 
     // MARK: Filters

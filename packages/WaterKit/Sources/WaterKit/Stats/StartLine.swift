@@ -4,7 +4,7 @@ import Foundation
 //
 // The geometry is exact on a sphere (unit vectors, the same Earth model as `Geo`), so it
 // needs no local projection and works across ±180° and close to the poles. It is not for
-// navigation: GPS on the wrist is a few metres off the bow.
+// navigation: GPS on the wrist is a few meters off the bow.
 
 /// One end of a start line.
 public enum StartLineEnd: String, Sendable, Hashable, Codable, CaseIterable {
@@ -133,7 +133,7 @@ public struct StartLine: Sendable, Hashable, Codable {
     public static let minimumLength = 10.0
     /// Longer than any start line, m: two pings this far apart are a mistake.
     public static let maximumLength = 5_000.0
-    /// Within this many degrees of square, neither end is favoured.
+    /// Within this many degrees of square, neither end is favored.
     public static let squareTolerance = 2.0
     /// Below this Doppler speed the course is not trusted for time to the line, m/s.
     public static let minimumSpeed = 0.3
@@ -270,10 +270,10 @@ public struct StartLinePosition: Sendable, Hashable {
 
 /// The line's angle to the wind.
 public struct LineBias: Sendable, Hashable {
-    /// Degrees off square to the wind: positive when the boat end is upwind (favoured),
+    /// Degrees off square to the wind: positive when the boat end is upwind (favored),
     /// negative for the pin.
     public var degrees: Double
-    /// How much further upwind the favoured end is, m.
+    /// How much further upwind the favored end is, m.
     public var advantage: Double
     /// The upwind end, or nil within `StartLine.squareTolerance` of square.
     public var favoured: StartLineEnd?

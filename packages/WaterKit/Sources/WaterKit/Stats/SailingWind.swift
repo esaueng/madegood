@@ -403,7 +403,7 @@ public struct SailingTackTotals: Sendable, Hashable {
 /// tacks and gybes show. Each turn's direction (`SailingTurn.through`) is a local sample
 /// of the wind's axis. A sample further than `maximumTurnOffset` from the starting axis
 /// (most likely a mark rounding) is ignored, and so is one beyond `deadband` without a
-/// neighbouring sample within `agreement` or a course-histogram axis (a pair of
+/// neighboring sample within `agreement` or a course-histogram axis (a pair of
 /// sustained legs) within `agreement`. Consecutive samples within `agreement` form a
 /// regime; each turn's offset is the median of its own and up to `neighbours` samples
 /// either side in its regime, and offsets within `deadband` are taken as no shift. Between turns the offset is interpolated; before the first and after the last
@@ -448,7 +448,7 @@ public struct SailingWindTrace: Sendable, Hashable {
             offsets = []
             return
         }
-        // A sample counts when its neighbour agrees, when it agrees with the start, or
+        // A sample counts when its neighbor agrees, when it agrees with the start, or
         // when two sustained legs either side of the same axis back it.
         let confirmed = samples.indices.filter { i in
             abs(samples[i].offset) <= Self.deadband
@@ -560,7 +560,7 @@ public struct SailingAnalysis: Sendable {
 extension SessionSelection {
     /// Wind, maneuvers and VMG for a sailing selection. A user direction (degrees true,
     /// 0...360) is the starting direction; otherwise the track's estimate, with
-    /// `windPrior` (for example a modelled weather direction) choosing between axes and
+    /// `windPrior` (for example a modeled weather direction) choosing between axes and
     /// between each axis's two opposite directions. Persistent shifts seen in the turns
     /// move either (`SailingWindTrace`).
     public func sailingAnalysis(windFromDegreesTrue userWind: Double? = nil, windPrior: Double? = nil)

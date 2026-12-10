@@ -442,6 +442,6 @@ jobs:
         run: |
           echo "Job results: $RESULTS"
           if echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'; then
-            echo "A required job failed or was cancelled."
+            echo "A required job failed or was canceled."
             exit 1
           fi

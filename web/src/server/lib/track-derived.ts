@@ -42,7 +42,7 @@ export function lonRange(lons: Float64Array): { west: number; east: number } | n
   lons.sort();
   const first = lons[0] as number;
   const last = lons[n - 1] as number;
-  // The gap that wraps through ±180, then each gap between neighbours.
+  // The gap that wraps through ±180, then each gap between neighbors.
   let gap = first + 360 - last;
   let west = first;
   let east = last;

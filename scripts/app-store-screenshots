@@ -159,7 +159,7 @@ def png_size(path: Path) -> tuple:
 def png_has_alpha(path: Path) -> bool:
     with path.open("rb") as file:
         header = file.read(26)
-    return header[25] in (4, 6)  # colour types with an alpha channel
+    return header[25] in (4, 6)  # color types with an alpha channel
 
 
 def remove_alpha(path: Path) -> None:

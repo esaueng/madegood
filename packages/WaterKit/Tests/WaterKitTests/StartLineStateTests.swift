@@ -19,7 +19,7 @@ import Testing
 
     static var line: StartLine { StartLine(pin: ping(.pin, at: 0), boat: ping(.boat, at: 0))! }
 
-    /// A fix `north` m from the centre (positive: over), heading north at `speed`.
+    /// A fix `north` m from the center (positive: over), heading north at `speed`.
     static func fix(t: Double, north: Double, speed: Double? = nil, hacc: Double = 3) -> GPSFix {
         let p = Geo.destination(lat: centre.lat, lon: centre.lon, bearing: north >= 0 ? 0 : 180, distance: abs(north))
         return GPSFix(

@@ -73,14 +73,14 @@ public struct StrokeReview: Sendable {
 }
 
 /// Scores the app against reviewed stroke labels the way the accuracy tests do: the count
-/// and average rate session detail shows against the labelled truth (PLAN §5).
+/// and average rate session detail shows against the labeled truth (PLAN §5).
 public struct StrokeScore: Sendable, Hashable {
     /// PLAN §5: stroke count within ±3 %.
     public static let countTolerance = 0.03
     /// PLAN §5: stroke rate within ±2 SPM.
     public static let rateTolerance = 2.0
-    /// Longest matching window for the per-stroke breakdown, s. Each labelled stroke matches
-    /// within 0.45 × the time to its nearest labelled neighbour, at most this: kayak's
+    /// Longest matching window for the per-stroke breakdown, s. Each labeled stroke matches
+    /// within 0.45 × the time to its nearest labeled neighbor, at most this: kayak's
     /// second stroke is placed half a cycle after the first, which can be several tenths of
     /// a second from where the other blade went in.
     public static let matchWindow = 0.6
@@ -89,16 +89,16 @@ public struct StrokeScore: Sendable, Hashable {
     public var truthRate: Double?
     public var appCount: Int
     public var appRate: Double?
-    /// Labelled strokes with a session-detail stroke within `matchWindow`, one to one.
+    /// Labeled strokes with a session-detail stroke within `matchWindow`, one to one.
     public var matched: Int
-    /// Labelled strokes session detail does not have.
+    /// Labeled strokes session detail does not have.
     public var missed: Int
-    /// Session-detail strokes with no labelled stroke.
+    /// Session-detail strokes with no labeled stroke.
     public var extra: Int
     /// Session-detail strokes inside excluded segments (counted while not paddling).
     public var extraInExcluded: Int
 
-    /// (app − truth) / truth; nil without labelled strokes.
+    /// (app − truth) / truth; nil without labeled strokes.
     public var countError: Double? {
         truthCount > 0 ? Double(appCount - truthCount) / Double(truthCount) : nil
     }

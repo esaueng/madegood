@@ -228,7 +228,7 @@ final class SessionRecorder {
         cancelPrepared()
     }
 
-    /// Ends any prepared workout session (the countdown was cancelled).
+    /// Ends any prepared workout session (the countdown was canceled).
     func cancelPrepared() {
         prepareID = nil
         prepared?.workout.cancel()

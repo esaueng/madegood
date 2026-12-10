@@ -127,7 +127,7 @@ final class CueSpeaker {
             // An alarm or a man-overboard mark that began mid-cue owns the audio now.
             if isBlocked { stop() }
         case .ended:
-            // A cancelled utterance can end after the next one was queued; the session
+            // A canceled utterance can end after the next one was queued; the session
             // stays while anything is queued. A queued utterance stopped before it started
             // reports no end at all, so `stop()` releases the session itself.
             releaseSessionIfIdle()
@@ -209,7 +209,7 @@ enum CuePriority: Int, Comparable {
 enum CueSynthesizerEvent: Equatable {
     /// About to speak a word.
     case word
-    /// An utterance finished or was cancelled while speaking.
+    /// An utterance finished or was canceled while speaking.
     case ended
 }
 
@@ -259,7 +259,7 @@ final class SystemCueSynthesizer: NSObject, CueSynthesizer, AVSpeechSynthesizerD
         engine?.stopSpeaking(at: .immediate)
     }
 
-    /// The cues are English with British spellings ("kilometres"); an English system voice
+    /// The cues are English with American spellings ("kilometers"); an English system voice
     /// reads them, otherwise a British English one.
     private static var voice: AVSpeechSynthesisVoice? {
         let current = AVSpeechSynthesisVoice.currentLanguageCode()

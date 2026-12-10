@@ -59,12 +59,12 @@ public enum SpeedUnit: String, Sendable, Hashable, Codable, CaseIterable {
 
 /// A unit system for showing distances.
 public enum DistanceUnit: String, Sendable, Hashable, Codable, CaseIterable {
-    /// Metres below 1 km, kilometres from 1 km.
+    /// Meters below 1 km, kilometers from 1 km.
     case metric = "m"
     case nauticalMiles = "nm"
     case statuteMiles = "mi"
 
-    /// One of this unit's main unit in metres (km for `metric`).
+    /// One of this unit's main unit in meters (km for `metric`).
     public var metres: Double {
         switch self {
         case .metric: 1000
@@ -82,17 +82,17 @@ public enum DistanceUnit: String, Sendable, Hashable, Codable, CaseIterable {
         }
     }
 
-    /// Converts a distance in metres to this unit's main unit (km, nm or mi).
+    /// Converts a distance in meters to this unit's main unit (km, nm or mi).
     public func fromSI(_ metres: Double) -> Double {
         metres / self.metres
     }
 
-    /// Converts a distance in this unit's main unit (km, nm or mi) to metres.
+    /// Converts a distance in this unit's main unit (km, nm or mi) to meters.
     public func toSI(_ value: Double) -> Double {
         value * metres
     }
 
-    /// A distance in metres, ready to show. Metric shows whole metres below 1 km
+    /// A distance in meters, ready to show. Metric shows whole meters below 1 km
     /// (850 m); every unit then shows two decimals below 10 (1.25 nm), one below 100
     /// (12.5 km) and whole numbers above (125 mi).
     public func display(_ metres: Double) -> DisplayQuantity {
@@ -106,13 +106,13 @@ public enum DistanceUnit: String, Sendable, Hashable, Codable, CaseIterable {
     }
 }
 
-/// A unit for showing fuel volumes. WaterKit keeps fuel in litres (1 L = 0.001 m³, the
+/// A unit for showing fuel volumes. WaterKit keeps fuel in liters (1 L = 0.001 m³, the
 /// unit every fuel gauge and burn-rate table uses); 1 US gal = 3.785411784 L exactly.
 public enum VolumeUnit: String, Sendable, Hashable, Codable, CaseIterable {
     case litres = "l"
     case usGallons = "galUS"
 
-    /// One of this unit in litres.
+    /// One of this unit in liters.
     public var litres: Double {
         switch self {
         case .litres: 1
@@ -132,14 +132,14 @@ public enum VolumeUnit: String, Sendable, Hashable, Codable, CaseIterable {
 
     public func toLitres(_ value: Double) -> Double { value * litres }
 
-    /// A volume in litres, ready to show: one decimal below 100 (12.3 L), whole above.
+    /// A volume in liters, ready to show: one decimal below 100 (12.3 L), whole above.
     public func display(_ litres: Double) -> DisplayQuantity {
         DisplayQuantity.rounded(fromLitres(litres), symbol: symbol) { magnitude in magnitude < 100 ? 1 : 0 }
     }
 }
 
 extension DistanceUnit {
-    /// A short length such as distance per stroke: metres with one decimal (4.2 m), or
+    /// A short length such as distance per stroke: meters with one decimal (4.2 m), or
     /// feet for statute miles (13.8 ft; 1 ft = 0.3048 m).
     public func shortLength(_ metres: Double) -> DisplayQuantity {
         switch self {

@@ -338,7 +338,7 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     // MARK: HKWorkoutSessionDelegate
 
     /// The generation of `session` if it is the current one. Callbacks from a session that
-    /// was replaced, cancelled or stopped are not interruptions.
+    /// was replaced, canceled or stopped are not interruptions.
     private nonisolated func currentGeneration(of session: HKWorkoutSession) -> Int? {
         state.withLock { state in state.session === session ? generation.withLock { $0 } : nil }
     }

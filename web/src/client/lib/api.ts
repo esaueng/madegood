@@ -53,7 +53,7 @@ export type Session = {
    * lib/route-preview's parseRoutePreview, which ignores versions it doesn't know.
    */
   preview?: RoutePreview | null;
-  /** Modelled wind, for public and unlisted sessions only. */
+  /** Modeled wind, for public and unlisted sessions only. */
   wind: {
     source: "weatherkit";
     directionDeg: number | null;

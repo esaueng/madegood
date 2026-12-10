@@ -445,7 +445,7 @@ enum BoundText {
 
 #if os(iOS)
     /// Burn rates for the motorboat fuel estimate, entered in the chosen unit per hour and
-    /// stored in litres per hour.
+    /// stored in liters per hour.
     private struct FuelSettingsSection: View {
         let sport: Sport
         @State private var store = SettingsStore.shared
@@ -464,7 +464,7 @@ enum BoundText {
                 Text("Fuel estimate")
             } footer: {
                 Text(
-                    "Your engine's burn per hour at cruising speed, and while idling or manoeuvring (0 if you shut it down). Fuel is shown as an estimate, never a measurement."
+                    "Your engine's burn per hour at cruising speed, and while idling or maneuvering (0 if you shut it down). Fuel is shown as an estimate, never a measurement."
                 )
             }
         }

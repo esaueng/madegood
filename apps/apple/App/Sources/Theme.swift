@@ -1,11 +1,11 @@
 import SwiftUI
 
-// Back to launch's colour roles, kept apart from the metric and target roles.
+// Back to launch's color roles, kept apart from the metric and target roles.
 extension Theme {
     /// Back to launch: the arrow, the house and the watch page's title share one role, the
     /// brand petrol (8.4:1 on the white card in light mode, 6.7:1 on the dark card), so
     /// the way to launch never reads as man overboard's red. The bearing text itself is
-    /// primary, not coloured as a distance.
+    /// primary, not colored as a distance.
     enum Launch {
         static let direction = dynamic(light: 0x0B5470, dark: 0x4AAED4)
         /// The "Rough" tag's fill and the stale warning icon: an amber that holds 4.5:1 for

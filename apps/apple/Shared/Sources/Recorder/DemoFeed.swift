@@ -85,7 +85,7 @@ enum DemoFeed {
     }
 
     /// Integrates the beat in 0.25 s steps (on a flat local plane, fine over a demo's
-    /// few kilometres), using whole periods so a long session stays cheap.
+    /// few kilometers), using whole periods so a long session stays cheap.
     private static func beatOffset(at elapsed: Double) -> (north: Double, east: Double) {
         func integrate(_ duration: Double) -> (north: Double, east: Double) {
             var (north, east) = (0.0, 0.0)
@@ -153,7 +153,7 @@ enum DemoFeed {
     static let noPingFixArgument = "-demoNoPingFix"
 
     /// The demo start line: 200 m long, pin → boat 84° (6° off square to the demo wind, so
-    /// the boat end is favoured), centred 30 m south of the origin. The recorded route
+    /// the boat end is favored), centered 30 m south of the origin. The recorded route
     /// starts at the origin, on the course side.
     static let startLineBearing = 84.0
     static var startLineCentre: (lat: Double, lon: Double) {

@@ -594,7 +594,7 @@ describe("sessions page", () => {
 });
 
 describe("statistics page", () => {
-  it("charts the loaded sessions, labelled as such, with the by-sport table", async () => {
+  it("charts the loaded sessions, labeled as such, with the by-sport table", async () => {
     const recent = new Date(Date.now() - 2 * 86_400_000).toISOString();
     const html = await renderPage("/sessions/statistics", {
       stats: STATS,

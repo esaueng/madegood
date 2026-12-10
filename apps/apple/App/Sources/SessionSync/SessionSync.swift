@@ -178,9 +178,9 @@ final class SessionSync {
     /// device. On failure the sign-in is kept (unless its token could not be refreshed).
     func deleteAccount() async throws {
         // Sync is off for the whole request: nothing may be uploaded to an account that is
-        // going away. `deletingAccount` keeps the cancelled worker's own restart (its defer
+        // going away. `deletingAccount` keeps the canceled worker's own restart (its defer
         // calls kick) and any retry or scan from starting a drain, and background track
-        // uploads are cancelled before DELETE is sent. A failure turns sync back on.
+        // uploads are canceled before DELETE is sent. A failure turns sync back on.
         deletingAccount = true
         stopWork()
         await worker?.value
@@ -230,7 +230,7 @@ final class SessionSync {
         }
     }
 
-    /// Cancels the scan, drain and retry timer. A cancelled drain or scan restarts itself
+    /// Cancels the scan, drain and retry timer. A canceled drain or scan restarts itself
     /// when it ends if sync is still active (a settings change), so two never overlap.
     private func stopWork() {
         worker?.cancel()

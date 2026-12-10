@@ -81,7 +81,7 @@ final class StartLineController {
     /// A ping that failed at the gun or just before it, for the session screens.
     var failedAtStart: StartLineEnd? { state.failedAtStart }
 
-    /// Both ends are pinged but make no line (the same spot twice, or kilometres apart).
+    /// Both ends are pinged but make no line (the same spot twice, or kilometers apart).
     var hasUnusableEnds: Bool { state.pin != nil && state.boat != nil && state.line == nil }
 
     /// The pings to record with a session starting now.
@@ -313,7 +313,7 @@ final class StartLineController {
 }
 
 extension LiveDisplay {
-    /// Distance to the start line in whole metres (feet with statute miles), unsigned.
+    /// Distance to the start line in whole meters (feet with statute miles), unsigned.
     func lineDistance(_ metres: Double) -> String {
         let value = abs(metres)
         return distance == .statuteMiles ? "\(Int((value / 0.3048).rounded())) ft" : "\(Int(value.rounded())) m"

@@ -587,7 +587,7 @@ MadeGood records your time on the water with Apple Watch, iPhone, or both. Start
 SAILING
 • Tacks and gybes, a wind direction estimate, and VMG upwind and downwind
 • Start countdown with a start line: ping the pin and the boat end, then see distance to the line, time to burn, line bias and an OCS warning at the gun
-• Compare a session's wind estimate with modelled wind from Apple Weather
+• Compare a session's wind estimate with modeled wind from Apple Weather
 
 WINDSURFING
 • Speedsurfing bests: 2 s, 10 s, 5×10 s, 500 m, nautical mile and alpha 500

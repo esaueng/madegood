@@ -327,7 +327,7 @@ between fixes more than 5 seconds apart when the GPS filter did not re-anchor.
 A complete split ends where accumulated distance crosses 1,000 m, interpolating time
 in proportion to distance along the last step. A final positive-distance remainder is
 reported as incomplete and ends at the last contributing fix. Average speed is
-distance over moving time. The result uses metres and seconds. Format distance and
+distance over moving time. The result uses meters and seconds. Format distance and
 average speed with the selected sport's display units without changing split boundaries.
 
 Each result exposes its index, completion flag, exact elapsed bounds and contributing
@@ -388,7 +388,7 @@ paddling much gentler than before (below 35 % of the earlier strokes' lobe) is l
 for at most 5 minutes, and swell during a longer drift counts again. The 35 % and the
 5 minutes are provisional and need real rough-water recordings.
 
-**Distance per stroke.** Distance (moving, as above) over the strokes in moving time. Shown in metres
+**Distance per stroke.** Distance (moving, as above) over the strokes in moving time. Shown in meters
 with one decimal, or feet with statute-mile units.
 
 **Sides (canoe, SUP).** Each cycle's mean gravity direction in the device frame (from the
@@ -416,7 +416,7 @@ not depend on the side of the stretch just before it, and a brief marginal orien
 forgotten once 10 cycles pass without it. This narrows how far a marginal decision reaches
 but does not remove it: paddling that comes back near a marginal orientation within those
 10 cycles still takes its side, and with three or more orientations far apart (no two-side
-labelling fits) which one is "paddled most" can itself hinge on a marginal stretch. Because a cycle's gravity is
+labeling fits) which one is "paddled most" can itself hinge on a marginal stretch. Because a cycle's gravity is
 averaged from the end of the cycle before, the first stroke after a real switch mixes both
 orientations and may stay on the old side. On synthetic switches the switch is counted
 live by the fourth stroke on the new side, and after the session every stroke from the
@@ -579,11 +579,11 @@ have not been checked against light-air recordings yet.
 | Speed dip | The lowest speed in the turn at least 10 % below the slower leg's mean |
 | Dead-run gybe | Only when the wind's side is known (entered, or chosen by a forecast). A turn of 60° or less across dead downwind counts when 10 s legs either side (12° band) have mean courses 8–30° from dead downwind on opposite sides, more than 20° apart, with the usual dip and 20 s limit |
 
-The 10 % dip has not been checked against labelled recordings: a well-rolled tack at
+The 10 % dip has not been checked against labeled recordings: a well-rolled tack at
 1 Hz may lose less, and is then missed. Dead-run gybes without a dip are not counted,
 since GPS course alone cannot tell them from heading up on the same gybe or from
 sailing by the lee; a 10 s leg either side keeps wave wobbles out. Their thresholds
-have not been checked against labelled recordings either.
+have not been checked against labeled recordings either.
 
 Each maneuver reports:
 
@@ -661,7 +661,7 @@ gybe. Starting from the entered or estimated direction:
 | Rule | Value |
 |---|---|
 | Sample | Each turn's direction as an offset from the starting axis (either end), ignored beyond 70° (most likely a mark rounding) |
-| Confirmed | A sample within ±10° of the starting axis counts; otherwise it needs a neighbouring sample (the turn before or after) within 15°, or, when the start is the estimate (not a direction the user entered), a candidate axis of the course histogram (two sustained legs, step 2 above) within 15°. A lone sample with neither is ignored, and so is an oscillation that swings back each tack unless sustained legs back each swing |
+| Confirmed | A sample within ±10° of the starting axis counts; otherwise it needs a neighboring sample (the turn before or after) within 15°, or, when the start is the estimate (not a direction the user entered), a candidate axis of the course histogram (two sustained legs, step 2 above) within 15°. A lone sample with neither is ignored, and so is an oscillation that swings back each tack unless sustained legs back each swing |
 | Regime | Consecutive confirmed samples within 15° of each other |
 | Local offset | The median of the confirmed sample and up to two confirmed samples either side in the same regime; within ±10° it is taken as no shift |
 | Between turns | The offset is interpolated linearly in time; before the first and after the last confirmed turn it is held |
@@ -675,15 +675,15 @@ entered axis it is not counted. The session's direction stays
 the one shown (the estimate, or the user's). When a shift is found during a leg, the
 interpolation spreads it between the turns either side, an approximation. Shift tracking
 has been checked on synthetic persistent and oscillating shifts only; how it behaves
-on real races still needs labelled recordings.
+on real races still needs labeled recordings.
 
-**Accuracy.** No labelled real sailing recordings exist yet. `SailingWindTests` and
+**Accuracy.** No labeled real sailing recordings exist yet. `SailingWindTests` and
 `SailingWindReviewTests` check the PLAN §5 targets (wind within ±10°, ≥ 95 % of
 maneuvers found, < 5 % false positives) on synthetic beats and downwind runs with
 course noise, uneven tacks and directions across north; a beat next to a reach; a
 one-sided beat followed by a run; windward–leeward laps; a 60° persistent veer;
 oscillating shifts; light-air tacks; and dead-run gybes, with hand-computed VMG and
-tack totals. Real labelled sessions still have to confirm them.
+tack totals. Real labeled sessions still have to confirm them.
 
 **VMG.** True wind angle (TWA) is the wind's direction relative to the course over
 ground, positive with the wind over the starboard side (starboard tack). VMG =
@@ -738,7 +738,7 @@ sailing recordings (it has no prior).
 
 ### Apple Weather
 
-The iPhone fetches hourly modelled wind only when the user taps “Compare with Apple
+The iPhone fetches hourly modeled wind only when the user taps “Compare with Apple
 Weather” in a sailing session. The button discloses that the request shares the
 approximate area and hourly time range with Apple. The mean position of the selected
 fixes is snapped to a 0.1° × 0.1° grid (about 11 km per side at the equator).
@@ -758,7 +758,7 @@ converted to the viewer's units for display. See [what is sent to Apple Weather]
 ## Start line
 
 `StartLine` in WaterKit (`Stats/StartLine.swift`), shown on the sailing countdown screens.
-Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
+Not for navigation: the GPS is on the wrist or phone, a few meters from the bow.
 
 - **Pings.** Pressing Pin or Boat averages the fixes from 3 s before to 2 s after the
   press with accuracy ≤ 15 m; it needs at least two. Each fix is first moved to the press
@@ -784,7 +784,7 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
 - **Time to burn.** Countdown time left − time to the line: positive is early, negative
   late.
 - **Bias.** With a wind estimate, degrees the line is off square to the wind at its
-  middle, and which end is upwind (favoured); within 2° it is square. The countdown's
+  middle, and which end is upwind (favored); within 2° it is square. The countdown's
   estimate comes from its own sailing (the course histogram of "Sailing wind and VMG"),
   which knows only the axis; the wind is then taken from the course side of the line.
   Bias stays blank until the countdown collects a 70–110° leg pair with at least 20 s
@@ -829,12 +829,12 @@ Not for navigation: the GPS is on the wrist or phone, a few metres from the bow.
   time nor idle time. It follows the same pauses, roll-backs and GPS gaps. A bridged gap
   has a trusted under-way speed at both ends, so it is always engine time.
 - **Fuel (estimate):** `(burn under way × E + max(burn under way, idle burn) × U +
-  idle burn × I) / 3600`, with times in seconds and rates in litres per hour, giving
-  litres, where `E = max(0, engine time)`, `U = max(0, min(time without speed, moving
+  idle burn × I) / 3600`, with times in seconds and rates in liters per hour, giving
+  liters, where `E = max(0, engine time)`, `U = max(0, min(time without speed, moving
   time − E))` and `I = max(0, moving time − E − U)`.
   Time without speed is charged at the higher of the two rates (usually the under-way
   one) so that an estimate that cannot tell does not run short; the screens say how
-  much time that was. Users enter rates in litres or US gallons per hour (1 US gal =
+  much time that was. Users enter rates in liters or US gallons per hour (1 US gal =
   3.785411784 L); they are stored as L/h, and the estimate is converted to the user's
   unit for display only. Idle defaults to 0. Without an
   under-way rate there is no estimate. It is always labeled an estimate.
@@ -910,7 +910,7 @@ The 2 s, 10 s, 100 m, 500 m, nautical mile and hour may include turns.
 The score is the span's Doppler distance over its time. The end is at a fix, so the 50 m
 check is against a recorded position; the start may be anywhere, its position
 interpolated between fixes (the short way round across the antimeridian) and measured
-on a local flat projection (within millimetres of great-circle distance at 50 m). It may
+on a local flat projection (within millimeters of great-circle distance at 50 m). It may
 start at a GPS re-anchor, where position jumped, but not before it; when the anchor fix
 has no speed, at the first reading after it. GPS cannot tell a gybe from a tack without
 the wind; coming back within 50 m after a reversal on a reach is a gybe in practice. The
@@ -982,7 +982,7 @@ These are cues, not metrics, but they follow fixed rules:
 
   A lap cue leads with the lap it closes ("Lap 2, …"), a timed cue with the session time
   in whole minutes ("1 hour 5 minutes, …"), and a distance alert cue says the milestone
-  reached instead of the live distance: "2 kilometres, 7.4 kilometres an hour, 62
+  reached instead of the live distance: "2 kilometers, 7.4 kilometers an hour, 62
   strokes a minute". Values not known yet (no speed, stroke rate or wind) are left out.
   A negative value (VMG away from the wind) is said with "minus": "VMG minus 2.3 knots".
   A cue within 10 s of the last one spoken is dropped (`SpokenCueGate.minimumGap`), so a
@@ -1171,7 +1171,7 @@ old bearing and time home.
 the one before it. The step counts as **travel** when all of these hold:
 - it is continuous, as the engine counts it: at most 5 s long, or longer but a GPS gap the
   engine bridged (see "Distance": under way at both ends and moved all the way). A boat
-  whose receiver reports a fix every 6 s while under way still counts as travelling. One
+  whose receiver reports a fix every 6 s while under way still counts as traveling. One
   below the under-way speed at that cadence does not, and gets the conservative estimate
   below, which still updates with each fix;
 - the engine is moving after it (not paused by hand, auto-pause or a vehicle leg);
@@ -1278,7 +1278,7 @@ breakdown.
 
 The iPhone measures great-circle distance (m) and initial bearing (degrees true)
 from the most recent position to the selected anchor point. Bearing is omitted at
-the anchor itself. The swing radius is stored in metres and displayed in metres or
+the anchor itself. The swing radius is stored in meters and displayed in meters or
 feet according to the motorboat distance setting. The circle is not for navigation.
 
 Each usable fix is placed against the swing radius using its horizontal accuracy:
@@ -1316,7 +1316,7 @@ GPS", distinct from "Anchor dragging". After drift is confirmed, no fix renews t
 fallback deadline until a confidently inside fix clears drift. After the first eligible
 fix, renewals are coalesced to one per 30 s of fix time. Each renewal sets a deadline
 150 s after its fix, giving the latest eligible fix at least 120 s and up to 150 s before
-the backup is due. The app installs the replacement before cancelling the previous
+the backup is due. The app installs the replacement before canceling the previous
 scheduled alarm. Alarm changes and a once-per-minute foreground check restore missing
 coverage. An alarm that disappears before it has been observed ringing is restored at
 its original deadline, or as soon as AlarmKit can schedule it if overdue. Significant
@@ -1328,7 +1328,7 @@ GPS backup snoozes it for 120 s. The next eligible fix can renew it immediately.
 Stopping an older GPS backup leaves the current deadline in place.
 Stopping the drift alarm schedules another alert after 120 s of elapsed time if
 drift is still confirmed. A confidently inside fix clears the scheduled drift
-re-alert when it can still be safely cancelled, and a new alert requires drift
+re-alert when it can still be safely canceled, and a new alert requires drift
 to be confirmed again. Automatic cancellation requires more than 10 s until the
 pending alarm is due, allowing for app preemption and AlarmKit processing time.
 AlarmKit reads state and cancels in separate calls, with no atomic check-and-cancel.
@@ -1351,7 +1351,7 @@ Known limits:
   corrections in both directions within seconds of a cancel could still defeat the
   estimates; no reading of the clocks can rule that out.
 - The anchor point is the selected map point or a single fix; its own error is not
-  known to the alarm. A centre set from a fix 8 m off moves every distance by up to 8 m.
+  known to the alarm. A center set from a fix 8 m off moves every distance by up to 8 m.
 - Three confidently outside fixes can be correlated GPS error (multipath near a quay),
   and the 5 m margin and three-fix count are not yet calibrated against measured false
   alarms.

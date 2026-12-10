@@ -107,7 +107,7 @@ final class SessionController {
             guard let self,
                 let prepareID = await self.recorder.prepare(sport: sport, startWorkout: fromActionButton)
             else { return }
-            // Cancelled before the session was ready: don't leave it running. Only this
+            // Canceled before the session was ready: don't leave it running. Only this
             // preparation is ended; a newer countdown's is left alone.
             if self.countdown?.id != countdownID { self.recorder.cancelPrepared(prepareID) }
         }

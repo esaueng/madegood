@@ -6,7 +6,7 @@ import Testing
 @Suite struct FixtureAccuracyTests {
     typealias Labels = FixtureLabelsFile
 
-    /// A labelled fixture folder in `fixtures/` or the fetched corpus (`fixtures/.corpus/`).
+    /// A labeled fixture folder in `fixtures/` or the fetched corpus (`fixtures/.corpus/`).
     struct Fixture: Sendable, CustomTestStringConvertible {
         var folder: URL
         var sport: Sport
@@ -67,12 +67,12 @@ import Testing
         }
     }
 
-    /// PLAN §5 stroke count (±3 %) and rate (±2 SPM) on each labelled paddling recording,
+    /// PLAN §5 stroke count (±3 %) and rate (±2 SPM) on each labeled paddling recording,
     /// scored on session detail's path. Skipped until the first one is added.
     @Test(
         .enabled(
             if: !FixtureAccuracyTests.paddlingFixtures.isEmpty,
-            "No labelled paddling fixture yet (fixtures/README.md, \"How to label a session\")"),
+            "No labeled paddling fixture yet (fixtures/README.md, \"How to label a session\")"),
         arguments: FixtureAccuracyTests.paddlingFixtures)
     func labeledPaddlingRecordingsMeetStrokeThresholds(_ fixture: Fixture) throws {
         try Self.score(fixture)

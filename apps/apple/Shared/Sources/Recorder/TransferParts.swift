@@ -2,7 +2,7 @@ import Foundation
 
 /// Large recording files go from the watch to the phone in parts of `partSize`, each its
 /// own file transfer. WatchConnectivity sends one file at a time, slowly (a 35 MB motion
-/// stream took about 17 minutes with the app open), and starts a cancelled or failed
+/// stream took about 17 minutes with the app open), and starts a canceled or failed
 /// transfer over from the beginning. In parts, an interruption costs one part, the parts
 /// already received stay on the phone, and the phone says which it holds, so the watch
 /// sends only the rest.
@@ -20,7 +20,7 @@ import Foundation
 ///   large file needs little extra space on the watch.
 ///
 /// `.parts` is never a recording file (`RecordingStore.isRecordingFileName`), so listing,
-/// exporting, the phone's acknowledgements and the watch's delete decision ignore it. The
+/// exporting, the phone's acknowledgments and the watch's delete decision ignore it. The
 /// recording's own files are never changed; parts are copies.
 enum TransferParts {
     /// The size of every part but the last. Files up to this size go whole.
@@ -124,7 +124,7 @@ enum TransferParts {
     }
 
     /// The slices in `recording` that no outstanding transfer uses (`inUse`, their file
-    /// names): left by a transfer lost when the watch restarted, or cancelled before it
+    /// names): left by a transfer lost when the watch restarted, or canceled before it
     /// finished. Removed before queuing; a part that has to go again is sliced again.
     static func staleSlices(in recording: URL, inUse: Set<String>) -> [URL] {
         let folder = recording.appendingPathComponent(folderName, isDirectory: true)
@@ -137,7 +137,7 @@ enum TransferParts {
 
     /// A file's parts are kept per layout (its total size and part size), so parts cut
     /// differently (a file that changed, or a build with another part size) never join with
-    /// each other; acknowledgements name the layout, so the watch skips only parts it cut the
+    /// each other; acknowledgments name the layout, so the watch skips only parts it cut the
     /// same way.
     static func layoutKey(_ part: Part) -> String {
         "\(part.file)|\(part.total)|\(part.partSize)"

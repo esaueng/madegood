@@ -22,10 +22,10 @@ public struct SportSettings: Sendable, Hashable {
     public var countdownMinutes: Int
     /// Hidden sports are left out of the start screen.
     public var isHidden: Bool
-    /// Fuel burn under way for the fuel estimate, litres per hour; nil for no estimate.
+    /// Fuel burn under way for the fuel estimate, liters per hour; nil for no estimate.
     /// Offered for motorboating (docs/PLAN.md §5).
     public var fuelBurnRate: Double?
-    /// Fuel burn for the rest of the moving time, litres per hour; nil for none.
+    /// Fuel burn for the rest of the moving time, liters per hour; nil for none.
     public var idleFuelBurnRate: Double?
     /// The unit fuel is shown and entered in.
     public var fuelUnit: VolumeUnit
@@ -85,7 +85,7 @@ public struct SportSettings: Sendable, Hashable {
         distanceUnit ?? .automatic(for: sport)
     }
 
-    /// The distance alert interval in metres, or nil when off.
+    /// The distance alert interval in meters, or nil when off.
     public func distanceAlertMetres(for sport: Sport) -> Double? {
         guard let distanceAlert, distanceAlert > 0, distanceAlert.isFinite else { return nil }
         return resolvedDistanceUnit(for: sport).toSI(distanceAlert)
@@ -98,7 +98,7 @@ public struct SportSettings: Sendable, Hashable {
         return model.isValid ? model : nil
     }
 
-    /// Burn rates above this are treated as typing mistakes, litres per hour.
+    /// Burn rates above this are treated as typing mistakes, liters per hour.
     public static let maxFuelBurnRate = 2_000.0
 
     /// The countdown in seconds, or nil when off.

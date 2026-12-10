@@ -9,10 +9,10 @@ export type MapCenter = { lat: number; lon: number };
 /** A zone being placed, before it is saved. */
 export type Draft = { lat: number; lon: number; radiusM: number };
 
-/** The radius a new zone starts with, in metres. */
+/** The radius a new zone starts with, in meters. */
 export const DEFAULT_ZONE_RADIUS_M = 500;
 
-/** The radii offered for a new zone, in metres. */
+/** The radii offered for a new zone, in meters. */
 export const ZONE_RADII_M = [100, 200, 500, 1000, 2000, 5000];
 
 export const formatRadius = (radiusM: number) =>

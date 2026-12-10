@@ -145,7 +145,7 @@ import Testing
     @Test func oscillatingShiftsStayBoundedAndAnOddTurnIsIgnored() throws {
         // Each tack in a wind 12° either side of 000°, alternately, the course lifting or
         // heading along each leg between them. Then one 64° bear-away with a dip
-        // (centred 65° off the wind): a lone sample, ignored. Each tack's legs are in the
+        // (centered 65° off the wind): a lone sample, ignored. Each tack's legs are in the
         // course histogram, so the trace may follow the swings, but never further.
         let winds = (0..<7).map { $0 % 2 == 0 ? 12.0 : -12.0 }
         var segments: [ProbeTrack.Segment] = []
@@ -275,10 +275,10 @@ import Testing
         #expect(SailingManeuverDetector.detect(in: unresolved.sailingObservationRuns(), windFrom: 0).isEmpty)
     }
 
-    // MARK: F8: the speed-dip gate (needs labelled recordings)
+    // MARK: F8: the speed-dip gate (needs labeled recordings)
 
     @Test func rollTacksWithLessThanATenPercentDipAreNotCountedYet() throws {
-        // A known limit until labelled recordings show what a roll tack looks like at 1 Hz.
+        // A known limit until labeled recordings show what a roll tack looks like at 1 Hz.
         let track = ProbeTrack(
             [
                 .leg(315, 2.0, 60), .turn(315, 405, 2.0, dip: 0.92, seconds: 4), .leg(45, 2.0, 60),
@@ -505,7 +505,7 @@ import Testing
 }
 
 /// A 1 Hz track from segments of linearly changing course and Doppler speed, with
-/// deterministic course noise and the true maneuvers labelled at their middles.
+/// deterministic course noise and the true maneuvers labeled at their middles.
 struct ProbeTrack {
     struct Segment {
         var course: Double
@@ -597,7 +597,7 @@ struct ProbeTrack {
             meta: meta, gps: fixes, events: [.init(t: 0, type: .start), .init(t: duration, type: .stop)])
     }
 
-    /// PLAN §5: every labelled maneuver found within 2 s (one-to-one), no false
+    /// PLAN §5: every labeled maneuver found within 2 s (one-to-one), no false
     /// positives. The type is checked only when the analysis knew the wind's side.
     func expectMatches(
         _ maneuvers: [SailingManeuver], checkTypes: Bool = true, sourceLocation: SourceLocation = #_sourceLocation

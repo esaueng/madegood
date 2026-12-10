@@ -16,26 +16,26 @@ import WaterKit
 ///   starting a large file over.
 /// - The phone stores each file durably (atomic replace for duplicates) and only then
 ///   acknowledges it with `transferUserInfo`, which is queued, delivered in order and
-///   delivered even if the watch app isn't running. Each acknowledgement lists every
+///   delivered even if the watch app isn't running. Each acknowledgment lists every
 ///   recording file the phone holds for that session right then, with its size.
-/// - The watch deletes a recording only when one acknowledgement shows the phone holding
-///   **every** file of it at the same size (`isDelivered`). Acknowledgements are not added
+/// - The watch deletes a recording only when one acknowledgment shows the phone holding
+///   **every** file of it at the same size (`isDelivered`). Acknowledgments are not added
 ///   up over time: if the phone loses a file it acknowledged earlier (the user deletes a
 ///   half-received recording, or a replace fails), the next list shows it, and the watch
-///   keeps the recording and sends it again on the next launch. An acknowledgement without
+///   keeps the recording and sends it again on the next launch. An acknowledgment without
 ///   a list (a phone build from before it) never deletes anything.
 /// - The recording in progress is never sent or deleted (`markActive`).
 /// - WatchConnectivity can leave a transfer outstanding forever without calling back. Each
 ///   transfer carries the time it was queued. A recording whose transfers are moving is
-///   never cancelled; one whose transfers have not moved (`shouldRequeue`) is cancelled and
+///   never canceled; one whose transfers have not moved (`shouldRequeue`) is canceled and
 ///   queued again, at launch once queued for `stuckAfter`, on "Send again" right away.
-///   Cancelling never touches the recording's files, and the phone keeps duplicates.
-/// - Each acknowledgement also lists the parts the phone holds of files still arriving. The
+///   Canceling never touches the recording's files, and the phone keeps duplicates.
+/// - Each acknowledgment also lists the parts the phone holds of files still arriving. The
 ///   watch keeps the latest list (`PhoneHolds`) across launches and sends only what the
-///   phone lacks; it never deletes on that list, only on a live acknowledgement.
-/// - Progress in the background (docs/watch-transfer.md): every acknowledgement that does
+///   phone lacks; it never deletes on that list, only on a live acknowledgment.
+/// - Progress in the background (docs/watch-transfer.md): every acknowledgment that does
 ///   not complete a recording sends the watch round again, which tops up its window of
-///   parts; acknowledgements wake a suspended watch app (`finishBackgroundDelivery`). While
+///   parts; acknowledgments wake a suspended watch app (`finishBackgroundDelivery`). While
 ///   recordings wait the watch keeps a background app refresh scheduled
 ///   (`TransferPolicy.nextRefresh`, `resumeFromRefresh`), and a failed transfer goes again
 ///   after a backoff (`TransferPolicy.retryDelay`). Sends run one at a time on a serial
@@ -88,7 +88,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     }
 
     /// The recording files in `folder` and their sizes; nil if the folder cannot be read.
-    /// The phone sends this with each acknowledgement, and the watch compares it with its own.
+    /// The phone sends this with each acknowledgment, and the watch compares it with its own.
     static func recordingFiles(in folder: URL) -> [String: Int64]? {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return nil }
@@ -104,7 +104,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         return files
     }
 
-    /// The phone's list of stored files from an acknowledgement; nil if it has none (a phone
+    /// The phone's list of stored files from an acknowledgment; nil if it has none (a phone
     /// build from before the list) or it is malformed.
     static func phoneFiles(fromAcknowledgement userInfo: [String: Any]) -> [String: Int64]? {
         guard let raw = userInfo[Key.files] as? [String: Any] else { return nil }
@@ -147,7 +147,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
     }
 
-    /// What the phone said it holds of a recording in its latest acknowledgement: whole files
+    /// What the phone said it holds of a recording in its latest acknowledgment: whole files
     /// with their sizes, and the parts of files still arriving. The watch keeps it across
     /// launches to send only what the phone lacks; it never deletes on it.
     struct PhoneHolds: Codable, Equatable, Sendable {
@@ -155,13 +155,13 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         var parts: [String: [Int]] = [:]
     }
 
-    /// The raw versions the phone build that sent an acknowledgement reads. Builds that
+    /// The raw versions the phone build that sent an acknowledgment reads. Builds that
     /// leave them out predate version 3 and read at most 1 and 2.
     static func phoneRawVersions(fromAcknowledgement userInfo: [String: Any]) -> Set<Int> {
         (userInfo[Key.rawVersions] as? [Int]).map(Set.init) ?? [1, 2]
     }
 
-    /// The phone's parts of files still arriving, from an acknowledgement; empty when it has
+    /// The phone's parts of files still arriving, from an acknowledgment; empty when it has
     /// none (or is from a build before parts).
     static func phoneParts(fromAcknowledgement userInfo: [String: Any]) -> [String: [Int]] {
         guard let raw = userInfo[Key.parts] as? [String: Any] else { return [:] }
@@ -204,11 +204,11 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     /// there, and a large file never holds up the small ones. Files over a part's size go in
     /// parts. Leaves out what is in flight (a whole file in flight covers its parts) and what
     /// `holds` says the phone has (parts only of the same layout), and what is in `handedOver`
-    /// (delivered, the phone's acknowledgement not in yet). `meta.json` goes unless it is in
+    /// (delivered, the phone's acknowledgment not in yet). `meta.json` goes unless it is in
     /// flight or the phone holds it at this size while something else of the recording is
-    /// in flight, handed over or queued (their acknowledgements tell the watch what the phone
+    /// in flight, handed over or queued (their acknowledgments tell the watch what the phone
     /// holds). So when `holds` claims everything, `meta.json` goes alone and its
-    /// acknowledgement corrects a stale `holds`; and an acknowledgement of `meta.json` that
+    /// acknowledgment corrects a stale `holds`; and an acknowledgment of `meta.json` that
     /// arrives while the last parts are still on their way does not queue it again, and
     /// again. At most `window` parts are in flight at once; `meta.json` waits until
     /// everything else is queued or handed over.
@@ -258,7 +258,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
         let meta = RawFormat.metaFileName
         let metaHeld = local[meta].map { holds?.files[meta] == $0 } ?? false
-        // Handed-over parts the phone already lists are not waiting for an acknowledgement
+        // Handed-over parts the phone already lists are not waiting for an acknowledgment
         // (for example all parts held while the join waits for background time on the phone:
         // meta.json then goes, and brings the phone back to the join).
         let awaitingAcknowledgement = handedOver.contains { key in
@@ -343,7 +343,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         return abs(now.timeIntervalSince(oldestQueuedAt)) >= stuckAfter
     }
 
-    /// Whether a transfer ended because it was cancelled (by `send` restarting it or by
+    /// Whether a transfer ended because it was canceled (by `send` restarting it or by
     /// the recording being delivered), which is no reason to retry.
     static func isCancellation(_ error: NSError) -> Bool {
         error.domain == NSCocoaErrorDomain && error.code == NSUserCancelledError
@@ -456,11 +456,11 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     /// side).
     private let progress = Mutex<[String: ProgressTracker]>(RecordingTransfer.loadProgress())
     private static let progressDefaultsKey = "transferProgress"
-    /// Parts each recording handed to the phone whose acknowledgement is not in yet, and when
+    /// Parts each recording handed to the phone whose acknowledgment is not in yet, and when
     /// (watch side). Not sent again for `handoverGrace`: queuing a just-delivered part again
-    /// would cycle the window through the same parts while the acknowledgements lag.
+    /// would cycle the window through the same parts while the acknowledgments lag.
     private let handedOver = Mutex<[String: [UnitKey: Date]]>([:])
-    /// How long a delivered part waits for the phone's acknowledgement before it may go again.
+    /// How long a delivered part waits for the phone's acknowledgment before it may go again.
     static let handoverGrace: TimeInterval = 10 * 60
     /// Failed rounds in a row per recording, and when the pending retry is due (watch side).
     private let retries = Mutex<[String: Retry]>(RecordingTransfer.loadRetries())
@@ -528,7 +528,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     /// A recording's failed rounds in a row and its pending retry (watch side). The retry's
     /// time gates every send of the recording: until it is due, nothing of the recording is
     /// queued (other transfers in flight carry on), so the backoff holds however often
-    /// finished parts, acknowledgements and refreshes ask to send.
+    /// finished parts, acknowledgments and refreshes ask to send.
     struct Retry: Codable, Equatable, Sendable {
         var failures = 0
         var at: Date?
@@ -594,7 +594,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
 
         /// Its callback was handled (after the retry or the handover it records), or it was
-        /// cancelled.
+        /// canceled.
         mutating func finished(id: String) {
             entries[id] = nil
         }
@@ -726,10 +726,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     // MARK: Watch: sending
 
     #if os(watchOS)
-        /// Queues what the phone still lacks of `folder` and is not in flight, after cancelling
+        /// Queues what the phone still lacks of `folder` and is not in flight, after canceling
         /// the recording's outstanding transfers if `requeue` and `shouldRequeue` say so. Runs
         /// on the send queue after any send asked for earlier, so two callers (the UI, an
-        /// acknowledgement, a finished part, a retry, a background wake) never queue the same
+        /// acknowledgment, a finished part, a retry, a background wake) never queue the same
         /// part twice.
         func send(folder: URL, requeue: Requeue = .none) {
             busy.withLock { $0 += 1 }
@@ -788,12 +788,12 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                     requeue: requeue)
                 {
                     for transfer in outstanding { transfer.cancel() }
-                    // Cancelled: not waited for.
+                    // Canceled: not waited for.
                     let ids = outstanding.compactMap { Self.transferID(metadata: $0.file.metadata) }
                     submitted.withLock { all in for id in ids { all[sessionId]?.finished(id: id) } }
                     let age = oldest.map { "\(Int(now.timeIntervalSince($0) / 60)) min" } ?? "since an earlier build"
                     log.add(
-                        "Cancelled \(outstanding.count) transfers that had not moved (queued \(age)) to send again",
+                        "Canceled \(outstanding.count) transfers that had not moved (queued \(age)) to send again",
                         sessionId: sessionId)
                     outstanding = []
                     updateProgress { $0[sessionId] = nil }
@@ -807,7 +807,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 }
             }
 
-            // Slices no transfer uses (lost when the watch restarted, or cancelled above).
+            // Slices no transfer uses (lost when the watch restarted, or canceled above).
             let inUse = Set(outstanding.map { $0.file.fileURL.lastPathComponent })
             for stale in TransferParts.staleSlices(in: folder, inUse: inUse) {
                 try? FileManager.default.removeItem(at: stale)
@@ -1192,8 +1192,8 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
 
         /// The phone stored the unit: it counts as handed over, like a file transfer that
-        /// finished, until the phone's acknowledgement says what it holds. A file transfer of
-        /// the same unit that has not started has nothing left to do and is cancelled; one
+        /// finished, until the phone's acknowledgment says what it holds. A file transfer of
+        /// the same unit that has not started has nothing left to do and is canceled; one
         /// that has started is left alone.
         private func fastPathDelivered(_ run: FastRun) {
             let now = Date()
@@ -1328,7 +1328,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
 
         /// Keeps a background app refresh asked for while recordings wait
         /// (`TransferPolicy.nextRefresh`), so a suspended app wakes to send even when no
-        /// acknowledgement wakes it.
+        /// acknowledgment wakes it.
         private func scheduleRefresh(hasPending: Bool) {
             let now = Date()
             let retryAt = retries.withLock { $0.values.compactMap(\.at).filter { $0 > now }.min() }
@@ -1392,7 +1392,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             scheduleRefresh(hasPending: pending)
         }
 
-        /// A WatchConnectivity background task: the phone's acknowledgements woke the app.
+        /// A WatchConnectivity background task: the phone's acknowledgments woke the app.
         /// Returns once the session is active, has delivered everything, and what it delivered
         /// has been handled, including the sends that topped up the window
         /// (`TransferPolicy.backgroundWorkDone`), or when the task's time runs out.
@@ -1442,7 +1442,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
 
         private func finished(_ fileTransfer: WCSessionFileTransfer, error: (any Error)?) {
-            // Delivery is not storage: only the phone's acknowledgement allows deleting.
+            // Delivery is not storage: only the phone's acknowledgment allows deleting.
             let sessionId = fileTransfer.file.metadata?[Key.sessionId] as? String
             // Last, once the retry or handover below is recorded (`Submitted`).
             defer {
@@ -1461,7 +1461,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             if let error {
                 let nsError = error as NSError
                 var line = "Sending \(name) failed: \(error.localizedDescription) (\(nsError.domain) \(nsError.code))"
-                // Not at once: it could fail again at once. Cancelled ones were sent again.
+                // Not at once: it could fail again at once. Canceled ones were sent again.
                 if !Self.isCancellation(nsError), let sessionId, let folder, exists,
                     let delay = scheduleRetry(sessionId: sessionId, folder: folder)
                 {
@@ -1474,12 +1474,12 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             let now = Date()
             updateProgress { $0[sessionId, default: ProgressTracker()].finished(at: now) }
             updateRetries { $0[sessionId]?.succeeded(now: now) }
-            // Not sent again while its acknowledgement is on the way (`handoverGrace`).
+            // Not sent again while its acknowledgment is on the way (`handoverGrace`).
             if let part { handedOver.withLock { $0[sessionId, default: [:]][UnitKey(part)] = now } }
             // Keeps the window of parts full (`TransferPolicy.window`).
             if isPart, exists, let folder { send(folder: folder) }
             if !isPart {
-                // Not for every part: the phone's acknowledgements show those.
+                // Not for every part: the phone's acknowledgments show those.
                 log.add("Handed \(name) to iPhone; waiting for it to confirm", sessionId: sessionId)
             }
         }
@@ -1513,7 +1513,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 sessionId: sessionId, phone: phone, phoneReads: Self.phoneRawVersions(fromAcknowledgement: userInfo),
                 logsWhyKept: isMeta)
             // Sends what the phone lacks and is not in flight: the next parts of the window
-            // (this is what keeps a suspended watch app sending, since acknowledgements wake
+            // (this is what keeps a suspended watch app sending, since acknowledgments wake
             // it and finished transfers do not), or, once meta.json is in, what the phone lost
             // or never got.
             if !delivered {
@@ -1687,7 +1687,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             // Joins every file whose parts are all here: the one just completed, or one whose
             // join was cut short (the app stopped) and that no further part would trigger.
             let joined = joinCompleteFiles(in: folder, sessionId: sessionId) { time.hasTime }
-            // A legacy sender retries when it receives an acknowledgement without meta.
+            // A legacy sender retries when it receives an acknowledgment without meta.
             // A duplicate that changes nothing needs no wake-up.
             if !repeatedLegacyMeta || !joined.isEmpty {
                 acknowledge(folder: folder, sessionId: sessionId, file: name, session: session, via: via)
@@ -1699,7 +1699,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         /// staging file, and the reply says how much of the unit the phone holds. Once the unit
         /// is complete and its checksum matches, it is checked like a received file
         /// (`meta.json`'s version) and stored through `store`; the reply says `done` only
-        /// after that, and the acknowledgement follows as for a file. Every path replies once.
+        /// after that, and the acknowledgment follows as for a file. Every path replies once.
         nonisolated func session(
             _ session: WCSession, didReceiveMessageData messageData: Data, replyHandler: @escaping (Data) -> Void
         ) {
@@ -1739,8 +1739,8 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             Self.storageLock.lock()
             defer { Self.storageLock.unlock() }
             // Stored already (by a file, or a reply that was lost): nothing more to take. The
-            // acknowledgement goes again: the watch asks again when the earlier one was lost
-            // (the app quit before sending it), and only an acknowledgement lets it finish.
+            // acknowledgment goes again: the watch asks again when the earlier one was lost
+            // (the app quit before sending it), and only an acknowledgment lets it finish.
             if Self.holds(chunk, in: folder),
                 chunk.file != RawFormat.metaFileName || RecordingStore.hasTransferManifest(chunk.expectedFiles, in: folder)
             {
@@ -1806,7 +1806,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         /// parts when it no longer is: its staged copy is removed and its parts stay, to be
         /// joined at the next file, the next activation, or when the app comes to the
         /// foreground (`finishInterruptedJoins`). Placing a joined file is one rename, and
-        /// the acknowledgement lists only what is in place, so running out of time never
+        /// the acknowledgment lists only what is in place, so running out of time never
         /// leaves a half-placed file or acknowledges one.
         @discardableResult
         func joinCompleteFiles(in folder: URL, sessionId: String, hasTime: () -> Bool) -> [String] {
@@ -1843,7 +1843,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
 
         /// Tells the watch what the phone holds of the recording in `folder` now (after
         /// storing `file`): every recording file with its size, so a file it lost since an
-        /// earlier acknowledgement keeps the watch's copy, and the parts of files still
+        /// earlier acknowledgment keeps the watch's copy, and the parts of files still
         /// arriving. The caller holds `storageLock`, so the list is what is stored.
         private func acknowledge(
             folder: URL, sessionId: String, file: String, session: WCSession, via: String? = nil
@@ -2031,7 +2031,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
 
     /// Applies a settings snapshot from the other device (unless this launch keeps its
     /// settings to itself, `syncsSettings`) and returns whether to push this device's context.
-    /// An isolated launch still honours `alwaysPush`: its push carries no settings, but the
+    /// An isolated launch still honors `alwaysPush`: its push carries no settings, but the
     /// phone's still tells the watch which recording formats it can receive.
     @MainActor
     func applyReceivedSettings(_ snapshot: [String: Any]?, alwaysPush: Bool = false) -> Bool {

@@ -26,7 +26,7 @@ export function ThemeSwitch({
 }: {
   variant?: "compact" | "labelled";
   className?: string;
-  /** Extra segment classes for the labelled variant (tighter padding in a narrow column). */
+  /** Extra segment classes for the `labelled` variant (tighter padding in a narrow column). */
   itemClassName?: string;
 }) {
   const [preference, setPreference] = useThemePreference();

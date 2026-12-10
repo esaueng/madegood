@@ -215,7 +215,7 @@ final class ExportFilesTests: XCTestCase {
         XCTAssertEqual(current.deletingLastPathComponent().lastPathComponent, ZipExport.cacheKey(of: folder))
     }
 
-    /// Finding 5: cancelling the export stops it and leaves no zip or staging copy.
+    /// Finding 5: canceling the export stops it and leaves no zip or staging copy.
     func testCancellingTheExportLeavesNothing() async throws {
         let library = root.appendingPathComponent("Recordings", isDirectory: true)
         for _ in 0..<3 { _ = try v1Recording(in: library) }
@@ -227,7 +227,7 @@ final class ExportFilesTests: XCTestCase {
         handle.set(task)
         do {
             _ = try await task.value
-            XCTFail("a cancelled export must not finish")
+            XCTFail("a canceled export must not finish")
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
@@ -298,7 +298,7 @@ final class ExportFilesTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
-    /// Finding 3: an export cancelled while it waits for a recording's turn gives the turn
+    /// Finding 3: an export canceled while it waits for a recording's turn gives the turn
     /// up without preparing that recording.
     func testCancelledWhileWaitingForATurnPreparesNothing() async throws {
         let library = root.appendingPathComponent("Recordings", isDirectory: true)
@@ -307,7 +307,7 @@ final class ExportFilesTests: XCTestCase {
         let waiting = LockedTask()
         let changedKey = LockedValues()
         try await ZipExport.withPreparedRecording(folder: folder, root: cacheURL) { _ in
-            // A new revision, then an export that has to wait for this turn, cancelled meanwhile.
+            // A new revision, then an export that has to wait for this turn, canceled meanwhile.
             try Data("{}\n".utf8).write(to: folder.appendingPathComponent("hr.ndjson"))
             changedKey.append(1)
             waiting.set(Task { try await ZipExport.zipAllRecordings(root: library, in: exportsURL, cache: cacheURL) })
@@ -317,13 +317,13 @@ final class ExportFilesTests: XCTestCase {
         }
         do {
             _ = try await waiting.value()
-            XCTFail("a cancelled export must not finish")
+            XCTFail("a canceled export must not finish")
         } catch {
             XCTAssertTrue(error is CancellationError, "\(error)")
         }
         let entry = cache.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
             .appendingPathComponent(ZipExport.cacheKey(of: folder), isDirectory: true)
-        XCTAssertFalse(exists(entry), "the cancelled export prepared the new revision anyway")
+        XCTAssertFalse(exists(entry), "the canceled export prepared the new revision anyway")
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: exports.path)) ?? [], [])
         // The turn was given back: the recording can be prepared now.
         let prepared = try await ZipExport.preparedRecording(folder: folder, root: cache)
@@ -395,7 +395,7 @@ private final class LockedValues: @unchecked Sendable {
     var values: [Double] { lock.withLock { stored } }
 }
 
-/// The export task, cancelled from its own progress callback.
+/// The export task, canceled from its own progress callback.
 private final class LockedTask: @unchecked Sendable {
     private let lock = NSLock()
     private var task: Task<ZipExport.AllRecordings?, any Error>?
