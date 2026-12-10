@@ -125,14 +125,16 @@ public enum DebriefCheck {
 
     /// The observations that hold, at most `maximumObservations`, and the title if it
     /// fits; or a failure when fewer than `minimumObservations` hold. `format` gives a
-    /// value as the user reads it: "same" means the two read the same.
+    /// value as the card writes it, and `alsoShown` every other way the app shows a value of
+    /// that kind (see `verify`).
     public static func check(
-        _ draft: DebriefDraft, input: DebriefInput, format: (DebriefInput.Fact) -> String
+        _ draft: DebriefDraft, input: DebriefInput, format: (DebriefInput.Fact) -> String,
+        alsoShown: (DebriefInput.Fact) -> [String] = { _ in [] }
     ) -> Result<Debrief, Failure> {
         var checked: [Debrief.Observation] = []
         var rejected: [Rejection] = []
         for observation in draft.observations {
-            switch verify(observation, input: input, format: format) {
+            switch verify(observation, input: input, format: format, alsoShown: alsoShown) {
             case .success(let observation):
                 if checked.contains(where: { same($0, observation) }) {
                     rejected.append(.duplicate)
@@ -165,13 +167,17 @@ public enum DebriefCheck {
 
     /// One observation with its facts, or why it does not hold.
     ///
-    /// Every comparison is decided on the values as displayed, for every kind: "same" when
-    /// the two formatted values are identical, "higher" or "lower" only when they differ.
-    /// When they differ, the raw order is the displayed order, because every formatter the
-    /// app passes rounds monotonically (a larger value never displays as a smaller one), so
-    /// the card can never say one figure beat another that it shows as equal or larger.
+    /// Every comparison is decided on the values as displayed, for every kind. "Same" holds
+    /// only when the two values read the same on the card (`format`) and in every other way
+    /// the app shows them (`alsoShown`, such as the session screen's "10:00" and "10:59" for
+    /// two durations the words "10 min" would merge), so it never contradicts a figure shown
+    /// elsewhere. "Higher" or "lower" holds only when the card's values differ. When they
+    /// differ, the raw order is the displayed order, because every formatter the app passes
+    /// rounds monotonically (a larger value never displays as a smaller one), so the card can
+    /// never say one figure beat another that it shows as equal or larger.
     public static func verify(
-        _ observation: DebriefDraft.Observation, input: DebriefInput, format: (DebriefInput.Fact) -> String
+        _ observation: DebriefDraft.Observation, input: DebriefInput, format: (DebriefInput.Fact) -> String,
+        alsoShown: (DebriefInput.Fact) -> [String] = { _ in [] }
     ) -> Result<Debrief.Observation, Rejection> {
         switch observation {
         case .highlight(let id):
@@ -186,7 +192,7 @@ public enum DebriefCheck {
             let readSame = format(first) == format(second)
             let holds =
                 switch relation {
-                case .same: readSame
+                case .same: readSame && alsoShown(first) == alsoShown(second)
                 case .higher: !readSame && first.value > second.value
                 case .lower: !readSame && first.value < second.value
                 }

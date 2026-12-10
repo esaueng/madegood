@@ -55,9 +55,7 @@ final class SessionDebriefStore {
             try Task.checkCancellation()
             outcome = .ready(draft)
             #if DEBUG
-                let checked = DebriefCheck.check(draft, input: input) {
-                    SessionDebriefFormat.text($0, display: display)
-                }
+                let checked = SessionDebriefFormat.check(draft, input: input, display: display)
                 Self.debugDump("DRAFT \(draft) -> \(checked)")
             #endif
         } catch {
@@ -137,6 +135,20 @@ enum SessionDebriefFormat {
     }
 
     /// "Lap 2 average speed" → "lap 2 average speed"; "VMG upwind" stays as it is.
+    /// Every other way the app shows a value of this kind, beyond `text`: "same" must hold
+    /// in each of them too, so the card never calls two values the same that read
+    /// differently anywhere. Durations also appear in words (`Formatting.duration`: session
+    /// rows, maneuvers); a planing share appears as a locale percentage
+    /// (`LiveDisplay.planing`), which rounds half to even. Distances, speeds, counts,
+    /// angles, stroke rates and lengths per stroke appear only as `text` writes them.
+    static func alsoShown(_ fact: DebriefInput.Fact, display: LiveDisplay) -> [String] {
+        switch fact.kind {
+        case .duration: [Formatting.duration(fact.value)]
+        case .percent: [(fact.value / 100).formatted(.percent.precision(.fractionLength(0)))]
+        case .distance, .speed, .count, .angle, .strokeRate, .shortLength, .lapNumber: []
+        }
+    }
+
     static func lowercasedLabel(_ label: String) -> String {
         guard let first = label.first, first.isUppercase else { return label }
         let second = label.dropFirst().first
@@ -144,10 +156,23 @@ enum SessionDebriefFormat {
         return first.lowercased() + label.dropFirst()
     }
 
+    /// Checks a draft in `display`'s units: the card's own values, and "same" also in every
+    /// other way the app shows a value of that kind.
+    static func check(
+        _ draft: DebriefDraft, input: DebriefInput, display: LiveDisplay
+    ) -> Result<Debrief, DebriefCheck.Failure> {
+        DebriefCheck.check(
+            draft, input: input, format: { text($0, display: display) },
+            alsoShown: { alsoShown($0, display: display) })
+    }
+
+    /// A value as the card writes it: as the session screen shows it, so the card never
+    /// reads coarser than the screen. Durations are "10:59" like the Laps rows and stat
+    /// tiles, not "10 min", which would merge 10:00 and 10:59.
     static func text(_ fact: DebriefInput.Fact, display: LiveDisplay) -> String {
         switch fact.kind {
         case .distance: return display.distance(fact.value)
-        case .duration: return Formatting.duration(fact.value)
+        case .duration: return Formatting.elapsed(fact.value)
         case .speed: return display.speed(fact.value)
         case .count: return "\(Int(fact.value.rounded()))"
         case .percent: return "\(Int(fact.value.rounded())) %"

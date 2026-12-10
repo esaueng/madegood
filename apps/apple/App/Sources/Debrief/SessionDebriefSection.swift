@@ -32,7 +32,7 @@ struct SessionDebriefSection: View {
                 .accessibilityIdentifier("debrief.writing")
             case .ready(let input, let draft):
                 // Checked again in the current units: "the same" must read the same here.
-                if case .success(let debrief) = DebriefCheck.check(draft, input: input, format: format) {
+                if case .success(let debrief) = SessionDebriefFormat.check(draft, input: input, display: display) {
                     observations(debrief.observations.map { SessionDebriefFormat.sentence($0, display: display) })
                     if offersTitle, let title = debrief.suggestedTitle.map(SessionDebriefFormat.title) {
                         Button {
@@ -82,10 +82,6 @@ struct SessionDebriefSection: View {
         Text("Debrief unavailable")
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("debrief.unavailable")
-    }
-
-    private func format(_ fact: DebriefInput.Fact) -> String {
-        SessionDebriefFormat.text(fact, display: display)
     }
 
     /// The debrief for a selection: from the cache when these numbers were debriefed

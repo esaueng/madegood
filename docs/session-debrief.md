@@ -55,10 +55,12 @@ shows, for the displayed selection (after any trim):
   is its strokes over its time, like the average rate, never an average of rolling rates
   (which bleed across the split and can reverse a trend). A cycle across the halfway point
   is split by time: its strokes go to each half in proportion to the part of its period in
-  that half, so the two halves average to the average rate. Both halves are computed the
-  same way (whole cycles' strokes and periods summed, plus the share of the split cycle) and
-  rounded to a millionth of a stroke per minute, so a steady cadence gives identical halves:
-  float noise (67.49999999999999 for 67.5) would otherwise show as 68 then 67 spm.
+  that half, so the two halves average to the average rate. The session's average rate and
+  both halves are one computation: strokes over summed cycle periods in whole microseconds
+  (`StrokeAnalysis.rate(strokes:micros:)`). With exact strokes and times, a steady cadence
+  gives the same quotient in the whole session and in each half, and one correctly rounded
+  division gives the same value for all three. Float noise (67.49999999999999 for 67.5)
+  would otherwise show a steady cadence as 68 spm in a half and 67 spm overall.
 
 Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `tack_count`), a
 label, a kind (distance, duration, speed, count, percent, angle, stroke rate, short length,
@@ -96,6 +98,14 @@ those cases by construction.
   the same, `higher` or `lower` only when they read differently and the first value is
   larger or smaller. This holds for every kind: each formatter rounds monotonically, so
   when two values read differently, the raw order is the order the user reads.
+- `same` also holds wherever else the app shows values of that kind (`alsoShown`), so it
+  never contradicts the session screen. The card writes each value the way the session
+  screen does (durations as "10:59", like the Laps rows and stat tiles, never "10 min",
+  which would merge 10:00 and 10:59), and `same` must also hold in words
+  (`Formatting.duration`, on session rows and maneuvers) and, for percentages, in the
+  planing share's locale percentage, which rounds half to even. Distances, speeds, counts,
+  angles, stroke rates and lengths per stroke appear on the screen only as the card writes
+  them.
 
 An observation that fails, or repeats one already kept (the same pair in either order counts
 as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison

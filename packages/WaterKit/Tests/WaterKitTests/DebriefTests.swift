@@ -309,31 +309,47 @@ struct DebriefTests {
         #expect(faster.second >= faster.first - 1e-9)
         let slower = Self.kayak(periods: periods.sorted()).rateHalves!
         #expect(slower.second <= slower.first + 1e-9)
-        // A steady cadence reads the same in both halves.
-        let steady = Self.kayak(periods: Array(repeating: periods[0], count: periods.count)).rateHalves!
+        // A steady cadence reads the same in both halves and in the whole session.
+        let steadily = Self.kayak(periods: Array(repeating: periods[0], count: periods.count))
+        let steady = steadily.rateHalves!
         #expect(steady.first == steady.second)
+        #expect(steady.first == steadily.averageStrokeRate)
     }
+
+    /// The three stroke-rate facts, in every ordered pair.
+    private static let strokeRatePairs: [(String, String)] = {
+        let ids = ["average_stroke_rate", "stroke_rate_first_half", "stroke_rate_second_half"]
+        return ids.flatMap { a in ids.filter { $0 != a }.map { (a, $0) } }
+    }()
 
     /// Third re-check of #309: six kayak cycles of 120/67.5 s gave halves of 67.5 and
     /// 67.49999999999999 spm, which the card shows as 68 and 67 spm, so "the stroke rate
-    /// fell" passed the check. A steady cadence now gives identical halves.
-    @Test func aSteadyCadenceGivesIdenticalHalves() throws {
-        let halves = try #require(Self.kayak(periods: Array(repeating: 120 / 67.5, count: 6)).rateHalves)
-        #expect(halves.first == 67.5)
-        #expect(halves.second == 67.5)
+    /// fell" passed the check. Fourth re-check: the halves then read 68 spm but the
+    /// session's average, computed apart, still read 67, so "the first half, 68 spm, was
+    /// higher than the average, 67 spm" passed. All three are now one computation.
+    @Test(arguments: [67.5, 67.499_999_75])
+    func aSteadyCadenceGivesIdenticalRates(rate: Double) throws {
+        let strokes = Self.kayak(periods: Array(repeating: 120 / rate, count: 6))
+        let halves = try #require(strokes.rateHalves)
+        let average = try #require(strokes.averageStrokeRate)
+        #expect(halves.first == average)
+        #expect(halves.second == average)
         let input = DebriefInput(
-            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil,
-            strokes: Self.kayak(periods: Array(repeating: 120 / 67.5, count: 6)), windsurf: nil)
-        let second = DebriefDraft.Observation.compare("stroke_rate_second_half", "stroke_rate_first_half", .lower)
-        #expect(
-            DebriefCheck.verify(second, input: input, format: Self.format)
-                == .failure(.relationDoesNotHold))
-        let same = DebriefDraft.Observation.compare("stroke_rate_second_half", "stroke_rate_first_half", .same)
-        #expect((try? DebriefCheck.verify(same, input: input, format: Self.format).get()) != nil)
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil, strokes: strokes,
+            windsurf: nil)
+        for (a, b) in Self.strokeRatePairs {
+            for relation in [DebriefDraft.Relation.higher, .lower] {
+                #expect(
+                    DebriefCheck.verify(.compare(a, b, relation), input: input, format: Self.format)
+                        == .failure(.relationDoesNotHold), "\(a) \(relation) than \(b)")
+            }
+            #expect((try? DebriefCheck.verify(.compare(a, b, .same), input: input, format: Self.format).get()) != nil)
+        }
     }
 
     /// Steady cadences, many of them on a .5 boundary of the displayed spm, never read as
-    /// a higher or lower rate in the second half, with an even or odd number of cycles.
+    /// a higher or lower rate between any two of the average and the two halves, with an
+    /// even or odd number of cycles.
     @Test(arguments: 0..<200)
     func aSteadyCadenceNeverReadsHigherOrLower(seed: Int) throws {
         var state = UInt64(seed + 7) &* 0x9E37_79B9_7F4A_7C15
@@ -341,21 +357,31 @@ struct DebriefTests {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Double(state >> 11) / Double(1 << 53)
         }
-        // Half the seeds land on k + 0.5 spm (20.5 to 149.5), the rest anywhere from 20 to 150.
-        let rate = seed % 2 == 0 ? Double(20 + Int(random() * 130)) + 0.5 : 20 + random() * 130
+        // A third of the seeds land on k + 0.5 spm (20.5 to 149.5), a third a hair below it,
+        // the rest anywhere from 20 to 150.
+        let whole = Double(20 + Int(random() * 130))
+        let rate =
+            switch seed % 3 {
+            case 0: whole + 0.5
+            case 1: whole + 0.499_999_75
+            default: 20 + random() * 130
+            }
         let count = 4 + Int(random() * 200)
         let strokes = Self.kayak(periods: Array(repeating: 120 / rate, count: count))
         let halves = try #require(strokes.rateHalves)
-        #expect(halves.first == halves.second, "\(rate) spm, \(count) cycles: \(halves.first) vs \(halves.second)")
+        let average = try #require(strokes.averageStrokeRate)
+        #expect(
+            halves.first == average && halves.second == average,
+            "\(rate) spm, \(count) cycles: \(halves.first), \(halves.second), average \(average)")
         let input = DebriefInput(
             sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil, strokes: strokes,
             windsurf: nil)
-        for relation in [DebriefDraft.Relation.higher, .lower] {
-            let observation = DebriefDraft.Observation.compare(
-                "stroke_rate_second_half", "stroke_rate_first_half", relation)
-            #expect(
-                DebriefCheck.verify(observation, input: input, format: Self.format)
-                    == .failure(.relationDoesNotHold), "\(rate) spm, \(count) cycles, \(relation)")
+        for (a, b) in Self.strokeRatePairs {
+            for relation in [DebriefDraft.Relation.higher, .lower] {
+                #expect(
+                    DebriefCheck.verify(.compare(a, b, relation), input: input, format: Self.format)
+                        == .failure(.relationDoesNotHold), "\(rate) spm, \(count) cycles, \(a) \(relation) \(b)")
+            }
         }
     }
 
@@ -491,6 +517,40 @@ struct DebriefTests {
                 .highlight(Self.fact("distance")),
                 .compare(Self.fact("lap_4_average_speed"), Self.fact("lap_1_average_speed"), .higher),
             ])
+    }
+
+    /// Fourth re-check of #309: a lap of 10:00 and one of 10:59 both read "10 min" on the
+    /// card, which accepted "were the same" while the session screen's Laps rows show 10:00
+    /// and 10:59. "Same" now has to hold in every way the app shows the values too.
+    @Test func sameMustHoldWhereverTheValuesAreShown() {
+        let input = DebriefInput(
+            sport: .kayak,
+            facts: [
+                .init(id: "lap_1_moving_time", label: "Lap 1 moving time", kind: .duration, value: 600),
+                .init(id: "lap_2_moving_time", label: "Lap 2 moving time", kind: .duration, value: 659),
+            ],
+            notes: [])
+        let words: (DebriefInput.Fact) -> String = { "\(Int($0.value) / 60) min" }
+        let clock: (DebriefInput.Fact) -> [String] = { ["\(Int($0.value) / 60):\(Int($0.value) % 60)"] }
+        let same = DebriefDraft.Observation.compare("lap_1_moving_time", "lap_2_moving_time", .same)
+        #expect((try? DebriefCheck.verify(same, input: input, format: words).get()) != nil)
+        #expect(
+            DebriefCheck.verify(same, input: input, format: words, alsoShown: clock)
+                == .failure(.relationDoesNotHold))
+        // Written the way the Laps rows show them, lap 1 is shorter.
+        let shorter = DebriefDraft.Observation.compare("lap_1_moving_time", "lap_2_moving_time", .lower)
+        #expect((try? DebriefCheck.verify(shorter, input: input, format: { clock($0)[0] }).get()) != nil)
+        // Values that read the same everywhere are still the same.
+        let close = DebriefInput(
+            sport: .kayak,
+            facts: [
+                .init(id: "a", label: "A", kind: .duration, value: 600.2),
+                .init(id: "b", label: "B", kind: .duration, value: 600.7),
+            ],
+            notes: [])
+        #expect(
+            (try? DebriefCheck.verify(.compare("a", "b", .same), input: close, format: words, alsoShown: clock).get())
+                != nil)
     }
 
     @Test func fewerThanTwoThatHoldShowNothing() {

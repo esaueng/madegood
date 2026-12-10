@@ -22,44 +22,47 @@ public struct StrokeAnalysis: Sendable, Hashable {
         public var second: Double
     }
 
-    /// See `rateHalves`: strokes over time in each half of `periods` laid end to end. Each
-    /// half's rate is its own strokes over its own summed time, computed the same way for
-    /// both halves, so a steady cadence gives the same rate in each. A cycle that ends
-    /// within a billionth of the total from the halfway point counts as ending on it, so
-    /// rounding never splits off a sliver of a cycle. The rates are rounded to a millionth
-    /// of a stroke per minute: that removes floating-point noise (67.49999999999999 for
-    /// 67.5), which would otherwise show a steady cadence as 68 then 67 spm.
-    static func rateHalves(periods: [Double], strokesPerCycle: Int) -> RateHalves? {
-        let total = periods.reduce(0, +)
+    /// Strokes per minute for `strokes` over `micros` microseconds. Every stroke rate in
+    /// this analysis (the session's and each half's) goes through here with whole
+    /// microseconds, so a steady cadence gives bit-identical rates: with exact strokes and
+    /// times, n strokes in t and kn strokes in kt are the same quotient, and one correctly
+    /// rounded division gives the same Double for both.
+    static func rate(strokes: Double, micros: Double) -> Double { 60_000_000 * strokes / micros }
+
+    /// See `rateHalves`: strokes over time in each half of `micros` (cycle periods in whole
+    /// microseconds) laid end to end. Each half's rate is its own strokes over its own summed
+    /// time, the same way as `averageStrokeRate`, so a steady cadence gives the same rate in
+    /// each half and in the whole session (67.5 and 67.49999999999999 spm read as 68 then 67).
+    static func rateHalves(micros: [Double], strokesPerCycle: Int) -> RateHalves? {
+        let total = micros.reduce(0, +)
         guard total > 0 else { return nil }
         let half = total / 2
-        let snap = total * 1e-9
         let strokes = Double(strokesPerCycle)
         var first = (strokes: 0.0, time: 0.0)
         var second = (strokes: 0.0, time: 0.0)
         var start = 0.0
-        for period in periods {
+        for period in micros {
             let end = start + period
-            if end <= half + snap {
+            if end <= half {
                 first.strokes += strokes
                 first.time += period
-            } else if start >= half - snap {
+            } else if start >= half {
                 second.strokes += strokes
                 second.time += period
             } else {
+                // Exact for a steady cadence: the split is half a period, a share of 0.5.
                 let share = (half - start) / period
                 first.strokes += strokes * share
-                first.time += period * share
+                first.time += half - start
                 second.strokes += strokes * (1 - share)
-                second.time += period * (1 - share)
+                second.time += end - half
             }
             start = end
         }
         guard first.time > 0, second.time > 0 else { return nil }
-        func rate(_ half: (strokes: Double, time: Double)) -> Double {
-            (60 * half.strokes / half.time * 1e6).rounded() / 1e6
-        }
-        return RateHalves(first: rate(first), second: rate(second))
+        return RateHalves(
+            first: rate(strokes: first.strokes, micros: first.time),
+            second: rate(strokes: second.strokes, micros: second.time))
     }
 
     public struct RatePoint: Sendable, Hashable {
@@ -260,10 +263,10 @@ public struct StrokeAnalysis: Sendable, Hashable {
         let strokes = detection.strokes.filter { isRetained($0.t) }.map { Stroke(t: clock($0.t), side: $0.side) }
 
         var rates: [RatePoint] = []
-        // Each counted cycle's period, in order, for `rateHalves`.
-        var countedPeriods: [Double] = []
+        // Each counted cycle's period in whole microseconds, in order: the session's rate and
+        // `rateHalves` are both computed from these (see `rate(strokes:micros:)`).
+        var countedMicros: [Double] = []
         var recent: [Double] = []
-        var countedTime = 0.0
         var countedStrokes = 0
         for var cycle in detection.cycles {
             if let retained {
@@ -271,8 +274,7 @@ public struct StrokeAnalysis: Sendable, Hashable {
                 if let period = cycle.period, !owner.contains(cycle.t - period) { cycle.period = nil }
             }
             if let period = cycle.period {
-                countedPeriods.append(period)
-                countedTime += period
+                countedMicros.append((period * 1_000_000).rounded())
                 countedStrokes += strokesPerCycle
                 recent.append(period)
                 if recent.count > 4 { recent.removeFirst() }
@@ -285,11 +287,14 @@ public struct StrokeAnalysis: Sendable, Hashable {
         }
         self.sport = sport
         self.strokes = strokes
-        averageStrokeRate = countedStrokes >= 2 * strokesPerCycle ? 60 * Double(countedStrokes) / countedTime : nil
+        let countedMicroseconds = countedMicros.reduce(0, +)
+        averageStrokeRate =
+            countedStrokes >= 2 * strokesPerCycle && countedMicroseconds > 0
+            ? Self.rate(strokes: Double(countedStrokes), micros: countedMicroseconds) : nil
         rateSeries = rates
         rateHalves =
             countedStrokes < 2 * strokesPerCycle
-            ? nil : Self.rateHalves(periods: countedPeriods, strokesPerCycle: strokesPerCycle)
+            ? nil : Self.rateHalves(micros: countedMicros, strokesPerCycle: strokesPerCycle)
         if let distance, distance > 0, !strokes.isEmpty {
             distancePerStroke = distance / Double(strokes.count)
         } else {

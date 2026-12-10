@@ -166,7 +166,7 @@ final class SessionDebriefTests: XCTestCase {
         XCTAssertEqual(outcome, .ready(draft))
         XCTAssertEqual(store.cached(key), .ready(draft))
         func check(_ display: LiveDisplay) -> Debrief? {
-            try? DebriefCheck.check(draft, input: input) { SessionDebriefFormat.text($0, display: display) }.get()
+            try? SessionDebriefFormat.check(draft, input: input, display: display).get()
         }
         XCTAssertNil(check(LiveDisplay.standard(for: .kayak)))
         XCTAssertNotNil(check(LiveDisplay(speed: .knots, distance: .nauticalMiles)))
@@ -184,7 +184,7 @@ final class SessionDebriefTests: XCTestCase {
         for speed in SpeedUnit.allCases {
             let display = LiveDisplay(speed: speed, distance: .metric)
             XCTAssertNil(
-                try? DebriefCheck.check(wrong, input: Self.input) { SessionDebriefFormat.text($0, display: display) }
+                try? SessionDebriefFormat.check(wrong, input: Self.input, display: display)
                     .get())
         }
     }
@@ -211,9 +211,7 @@ final class SessionDebriefTests: XCTestCase {
         XCTAssertEqual(SessionDebriefFormat.text(distance, display: kilometers), kilometers.distance(5_000))
         let lap = DebriefInput.Fact(id: "fastest_lap", label: "", kind: .lapNumber, value: 3)
         XCTAssertEqual(SessionDebriefFormat.text(lap, display: kilometers), "lap 3")
-        let debrief = try? DebriefCheck.check(Self.goodDraft, input: Self.input) {
-            SessionDebriefFormat.text($0, display: kilometers)
-        }.get()
+        let debrief = try? SessionDebriefFormat.check(Self.goodDraft, input: Self.input, display: kilometers).get()
         XCTAssertEqual(
             debrief?.observations.map { SessionDebriefFormat.sentence($0, display: kilometers) },
             [
@@ -238,11 +236,11 @@ final class SessionDebriefTests: XCTestCase {
             (.compare(fact("gybe_count"), fact("tack_count"), .lower), "Gybes, 2, was lower than tacks, 6."),
             (
                 .compare(fact("lap_1_moving_time"), fact("lap_2_moving_time"), .higher),
-                "Lap 1 moving time, 25\u{00A0}min, was longer than lap 2 moving time, 20\u{00A0}min."
+                "Lap 1 moving time, 25:00, was longer than lap 2 moving time, 20:00."
             ),
             (
                 .compare(fact("lap_2_moving_time"), fact("lap_1_moving_time"), .lower),
-                "Lap 2 moving time, 20\u{00A0}min, was shorter than lap 1 moving time, 25\u{00A0}min."
+                "Lap 2 moving time, 20:00, was shorter than lap 1 moving time, 25:00."
             ),
             (
                 .compare(fact("average_speed"), fact("max_speed_10s"), .lower),
@@ -281,8 +279,76 @@ final class SessionDebriefTests: XCTestCase {
             // 3.9 kn both; 7.2 and 7.3 km/h.
             let readSame = display.speed(2.0) == display.speed(2.02)
             XCTAssertEqual(readSame, display.speed == .knots)
-            let result = DebriefCheck.check(draft, input: input) { SessionDebriefFormat.text($0, display: display) }
+            let result = SessionDebriefFormat.check(draft, input: input, display: display)
             XCTAssertEqual((try? result.get()) != nil, readSame, "\(display.speed(2.0)) vs \(display.speed(2.02))")
+        }
+    }
+
+    /// Fourth re-check of #309: a lap of 10:00 and one of 10:59 both read "10 min" on the
+    /// card, which accepted "were the same" while the session screen's Laps rows show 10:00
+    /// and 10:59. For every kind of fact, in every unit, a "same" the card accepts never
+    /// reads differently in any of the ways the session screen shows that kind (listed here
+    /// from the screen's own code, apart from the debrief's).
+    func testSameNeverReadsDifferentlyOnTheSessionScreen() {
+        var state: UInt64 = 0x2545_F491_4F6C_DD1D
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        let displays = SpeedUnit.allCases.flatMap { speed in
+            DistanceUnit.allCases.map { LiveDisplay(speed: speed, distance: $0) }
+        }
+        typealias Screen = (Double, LiveDisplay) -> [String]
+        let kinds: [(kind: DebriefInput.Kind, range: ClosedRange<Double>, whole: Bool, screen: Screen)] = [
+            // Stat tiles, Laps rows, splits, tack totals, planing time; session rows and maneuvers.
+            (.duration, 0...8_000, false, { v, _ in [Formatting.elapsed(v), Formatting.duration(v)] }),
+            (.distance, 0...60_000, false, { v, d in [d.distance(v)] }),
+            (.speed, 0...40, false, { v, d in [d.speed(v)] }),
+            (.count, 0...60, true, { v, _ in [LiveDisplay.strokeCount(Int(v)), "\(Int(v))"] }),
+            // Side balance, speed loss; planing share.
+            (
+                .percent, 0...100, false,
+                { v, _ in ["\(Int(v.rounded())) %", (v / 100).formatted(.percent.precision(.fractionLength(0)))] }
+            ),
+            (.angle, 0...180, false, { v, _ in ["\(Int(v.rounded()))°"] }),
+            (.strokeRate, 10...160, false, { v, _ in [LiveDisplay.strokeRate(v)] }),
+            // Per stroke (`LiveDisplay.distancePerStroke`).
+            (.shortLength, 0.3...15, false, { v, d in [d.distance.shortLength(v).text] }),
+        ]
+        // Pairs found by hand: the reviewer's 10:00 and 10:59 ("10 min" both), and a
+        // planing share of 12.5 and 13.2 % ("13 %" both; the screen's percentage rounds half
+        // to even, "12%").
+        let edges: [DebriefInput.Kind: [(Double, Double)]] = [.duration: [(600, 659)], .percent: [(12.5, 13.2)]]
+        for (kind, range, whole, screen) in kinds {
+            var accepted = 0
+            var pairs = edges[kind] ?? []
+            for _ in 0..<400 {
+                var a = range.lowerBound + random() * (range.upperBound - range.lowerBound)
+                let scale = (range.upperBound - range.lowerBound) * pow(10, -1 - 4 * random())
+                var b = a + (random() - 0.5) * scale
+                if whole { (a, b) = (a.rounded(), b.rounded()) }
+                pairs.append((a, max(b, 0)))
+            }
+            for (a, b) in pairs {
+                let input = DebriefInput(
+                    sport: .kayak,
+                    facts: [
+                        .init(id: "a", label: "A", kind: kind, value: a),
+                        .init(id: "b", label: "B", kind: kind, value: b),
+                        .init(id: "distance", label: "Distance", kind: .distance, value: 1_000),
+                    ],
+                    notes: [])
+                let draft = DebriefDraft(observations: [.compare("a", "b", .same), .highlight("distance")], title: nil)
+                for display in displays {
+                    guard (try? SessionDebriefFormat.check(draft, input: input, display: display).get()) != nil
+                    else { continue }
+                    accepted += 1
+                    XCTAssertEqual(
+                        screen(a, display), screen(b, display),
+                        "\(kind) \(a) and \(b) accepted as the same in \(display.speed)/\(display.distance)")
+                }
+            }
+            XCTAssertGreaterThan(accepted, 100, "\(kind): too few accepted pairs to test")
         }
     }
 }
