@@ -2,14 +2,15 @@ import SwiftUI
 import WaterKit
 
 /// One sport's settings, the same on the watch and the iPhone. Changes save at once and
-/// are sent to the other device (`SettingsStore`).
+/// are sent to the other device (`SettingsStore`). The in-session alerts (distance alert,
+/// spoken cues, run callouts, paddling targets) are on one sub-page, `AlertsAndCuesForm`,
+/// so the main form stays short on the watch.
 struct SportSettingsForm: View {
     let sport: Sport
     @State private var store = SettingsStore.shared
 
     var body: some View {
         let settings = store[sport]
-        let distanceUnit = settings.resolvedDistanceUnit(for: sport)
         Form {
             Section {
                 Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
@@ -37,45 +38,12 @@ struct SportSettingsForm: View {
                     }
                 }
                 .accessibilityIdentifier("sportSettings.firstScreen")
-                Picker("Distance alert", selection: store.binding(sport, \.distanceAlert)) {
-                    Text("Off").tag(Double?.none)
-                    ForEach(SportSettings.distanceAlertChoices, id: \.self) { value in
-                        Text("Every \(ShortNumber.text(value)) \(distanceUnit.symbol)").tag(Double?.some(value))
-                    }
-                }
-                .accessibilityIdentifier("sportSettings.distanceAlert")
                 Toggle("Auto-pause", isOn: store.binding(sport, \.autoPause))
                     .accessibilityIdentifier("sportSettings.autoPause")
             } header: {
                 Text("Session")
             } footer: {
-                #if os(watchOS)
-                    Text("Auto-pause stops the clock after 10 s at rest. Distance alerts tap your wrist at each mark.")
-                #else
-                    Text("Auto-pause stops the clock after 10 s at rest. Distance alerts show a banner at each mark.")
-                #endif
-            }
-
-            SpokenCuesSection(sport: sport)
-
-            if sport == .windsurfing {
-                let unit = settings.resolvedSpeedUnit(for: sport)
-                Section {
-                    Picker("Planing speed", selection: store.binding(sport, \.planingSpeedThreshold)) {
-                        ForEach(SportSettings.planingSpeedChoices, id: \.self) { speed in
-                            let value = unit.display(speed).text
-                            Text(speed == SportSettings.defaultPlaningSpeedThreshold ? "\(value) (Default)" : value)
-                                .tag(speed)
-                        }
-                    }
-                    .accessibilityIdentifier("sportSettings.planingSpeedThreshold")
-                } footer: {
-                    Text("Sets the speed used to estimate time spent planing. Run callouts start at this speed.")
-                }
-            }
-
-            if sport.isPaddling {
-                PaddlingTargetsSection(sport: sport)
+                Text("Auto-pause stops the clock after 10 s at rest.")
             }
 
             Section {
@@ -102,6 +70,42 @@ struct SportSettingsForm: View {
                     Text(
                         "Taps each minute and over the last 10 s. Recording begins at zero. On Apple Watch Ultra, the Action button skips the countdown, then does the action above."
                     )
+                }
+            }
+
+            Section {
+                NavigationLink {
+                    AlertsAndCuesForm(sport: sport)
+                } label: {
+                    #if os(watchOS)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Alerts and cues")
+                            Text(AlertsSummary.text(settings, sport: sport))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    #else
+                        LabeledContent("Alerts and cues", value: AlertsSummary.text(settings, sport: sport))
+                    #endif
+                }
+                .accessibilityIdentifier("sportSettings.alertsAndCues")
+            }
+
+            if sport == .windsurfing {
+                let unit = settings.resolvedSpeedUnit(for: sport)
+                Section {
+                    Picker("Planing speed", selection: store.binding(sport, \.planingSpeedThreshold)) {
+                        ForEach(SportSettings.planingSpeedChoices, id: \.self) { speed in
+                            let value = unit.display(speed).text
+                            Text(speed == SportSettings.defaultPlaningSpeedThreshold ? "\(value) (Default)" : value)
+                                .tag(speed)
+                        }
+                    }
+                    .accessibilityIdentifier("sportSettings.planingSpeedThreshold")
+                } header: {
+                    Text("Planing")
+                } footer: {
+                    Text("Used for planing time and run callouts.")
                 }
             }
 
@@ -135,6 +139,79 @@ struct SportSettingsForm: View {
     }
 }
 
+/// The in-session alerts of one sport, one tap below `SportSettingsForm`: the distance
+/// alert, the spoken cues that can depend on it, windsurfing run callouts and paddling
+/// targets, so every alert and what it depends on is on one page.
+struct AlertsAndCuesForm: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        let distanceUnit = store[sport].resolvedDistanceUnit(for: sport)
+        Form {
+            Section {
+                Picker("Distance alert", selection: store.binding(sport, \.distanceAlert)) {
+                    Text("Off").tag(Double?.none)
+                    ForEach(SportSettings.distanceAlertChoices, id: \.self) { value in
+                        Text("Every \(ShortNumber.text(value)) \(distanceUnit.symbol)").tag(Double?.some(value))
+                    }
+                }
+                .accessibilityIdentifier("sportSettings.distanceAlert")
+            } header: {
+                Text("Distance alert")
+            } footer: {
+                #if os(watchOS)
+                    Text("Taps your wrist at each mark.")
+                #else
+                    Text("Shows a banner at each mark.")
+                #endif
+            }
+
+            SpokenCuesSection(sport: sport)
+
+            if sport == .windsurfing {
+                RunCalloutsSection(sport: sport)
+            }
+
+            if sport.isPaddling {
+                PaddlingTargetsSection(sport: sport)
+            }
+        }
+        .tint(.accentColor)
+        #if os(watchOS)
+            // The full title does not fit beside the clock on a 40 mm watch.
+            .navigationTitle("Alerts")
+        #else
+            .navigationTitle("Alerts and cues")
+        #endif
+    }
+}
+
+/// The "Alerts and cues" row's value: what is on, or "Off".
+enum AlertsSummary {
+    /// "Every 1 km · Cues · Targets", "Off".
+    static func text(_ settings: SportSettings, sport: Sport) -> String {
+        var parts: [String] = []
+        if let alert = settings.distanceAlert {
+            parts.append("Every \(ShortNumber.text(alert)) \(settings.resolvedDistanceUnit(for: sport).symbol)")
+        }
+        if settings.hasActiveSpokenCues { parts.append("Cues") }
+        if sport == .windsurfing, settings.spokenCues.runCallouts { parts.append("Callouts") }
+        if sport.isPaddling, settings.targetStrokeRate != nil || settings.targetSpeed != nil {
+            parts.append("Targets")
+        }
+        return parts.isEmpty ? "Off" : parts.joined(separator: " · ")
+    }
+}
+
+extension SportSettings {
+    /// A lap, distance alert or timer cue is on and can fire (run callouts aside): the
+    /// distance alert cue counts only with a distance alert set.
+    var hasActiveSpokenCues: Bool {
+        spokenCues.onLap || spokenCues.everyMinutes > 0 || (spokenCues.onDistanceAlert && distanceAlert != nil)
+    }
+}
+
 /// Paddling target ranges (docs/metrics.md, "Paddling targets"): a stroke rate band in
 /// strokes a minute and a speed band entered in the sport's speed unit, stored in m/s. Both
 /// are off until switched on.
@@ -156,11 +233,11 @@ private struct PaddlingTargetsSection: View {
             )
             .accessibilityIdentifier("sportSettings.targetStrokeRate")
             if let range = settings.targetStrokeRate {
-                let text = { (value: Double) in "\(ShortNumber.text(value)) spm" }
+                let grid = SportSettings.targetStrokeRateChoices
                 ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
                     boundPicker(
-                        bound, range: range, grid: SportSettings.targetStrokeRateChoices, toStored: { $0 },
-                        fromStored: { $0 }, label: text, identifier: "sportSettings.targetStrokeRate"
+                        bound, range: range, grid: grid, toStored: { $0 }, fromStored: { $0 },
+                        symbol: "spm", target: "Stroke rate target", identifier: "sportSettings.targetStrokeRate"
                     ) { moved in
                         guard SportSettings.acceptsTargetStrokeRate(moved) else { return }
                         store.update(sport) { $0.targetStrokeRate = moved }
@@ -180,12 +257,11 @@ private struct PaddlingTargetsSection: View {
             if let range = settings.targetSpeed {
                 // Choices compare and store in m/s: viewing in another unit never changes a
                 // bound, and no choice can make the bounds meet.
-                let text = { (value: Double) in "\(ShortNumber.text(value)) \(unit.symbol)" }
+                let grid = SportSettings.targetSpeedChoices(in: unit)
                 ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
                     boundPicker(
-                        bound, range: range, grid: SportSettings.targetSpeedChoices(in: unit),
-                        toStored: unit.toSI, fromStored: unit.fromSI, label: text,
-                        identifier: "sportSettings.targetSpeed"
+                        bound, range: range, grid: grid, toStored: unit.toSI, fromStored: unit.fromSI,
+                        symbol: unit.symbol, target: "Speed target", identifier: "sportSettings.targetSpeed"
                     ) { moved in
                         guard SportSettings.acceptsTargetSpeed(moved) else { return }
                         store.update(sport) { $0.targetSpeed = moved }
@@ -197,43 +273,126 @@ private struct PaddlingTargetsSection: View {
         } footer: {
             #if os(watchOS)
                 Text(
-                    "Taps your wrist when stroke rate or speed stays outside the range for 5 s, and softly when it comes back. Quiet while paused."
+                    "Taps your wrist when stroke rate or speed has been outside its range for 5 s, and softly when it's back. Starts 10 s after you get going. Quiet while paused."
                 )
             #else
                 Text(
-                    "Shows low or high on the live metric, and taps when stroke rate or speed stays outside the range for 5 s, softly when it comes back. Quiet while paused."
+                    "Shows Low or High on the live screen. The device recording the session taps when stroke rate or speed has been outside its range for 5 s, and softly when it's back. Starts 10 s after you get going. Quiet while paused."
                 )
             #endif
         }
     }
 
-    /// One bound of a range, picked from `TargetRange.pickerOptions`. Its selection is the
-    /// stored value itself; a pick that would not leave a valid range (`moving`) is ignored,
-    /// so a picker change is never saved as a deletion.
+    /// One bound of a range, "From" or "To", picked from `TargetRange.pickerOptions`. Its
+    /// selection is the stored value itself; a pick that would not leave a valid range
+    /// (`moving`) is ignored, so a picker change is never saved as a deletion.
     private func boundPicker(
         _ bound: TargetRange.Bound, range: TargetRange, grid: [Double], toStored: (Double) -> Double,
-        fromStored: (Double) -> Double, label: (Double) -> String, identifier: String,
+        fromStored: (Double) -> Double, symbol: String, target: String, identifier: String,
         save: @escaping @MainActor @Sendable (TargetRange) -> Void
     ) -> some View {
         let current = bound == .lower ? range.lower : range.upper
+        let label = { (value: Double) in BoundText.text(value, grid: grid, symbol: symbol) }
         let options = range.pickerOptions(
             for: bound, grid: grid, toStored: toStored, fromStored: fromStored, label: label)
-        return Picker(
-            bound == .lower ? "Low" : "High",
-            selection: Binding(
-                get: { current },
-                set: { value in
-                    guard value != current, let moved = range.moving(bound, to: value) else { return }
-                    save(moved)
-                })
-        ) {
-            ForEach(options, id: \.stored) { option in
-                Text(option.label).tag(option.stored)
-            }
+        let title = bound == .lower ? "From" : "To"
+        let select = { (value: Double) in
+            guard value != current, let moved = range.moving(bound, to: value) else { return }
+            save(moved)
         }
-        .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
+        let exact = "\(ShortNumber.text(fromStored(current))) \(symbol)"
+        #if os(watchOS)
+            return BoundListPicker(
+                title: title, options: options, current: current, currentLabel: label(fromStored(current)),
+                select: select
+            )
+            .accessibilityLabel("\(target) \(title.lowercased())")
+            .accessibilityValue(exact)
+            .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
+        #else
+            return Picker(selection: Binding(get: { current }, set: { select($0) })) {
+                ForEach(options, id: \.stored) { option in
+                    Text(option.label).tag(option.stored)
+                }
+            } label: {
+                Text(title).accessibilityLabel("\(target) \(title.lowercased())")
+            }
+            .accessibilityValue(exact)
+            .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
+        #endif
     }
 }
+
+/// A target bound's text: "55 spm", "2.5 kn", or "≈3.9 kn" for a bound between the
+/// picker's steps (set in another unit or on the other device), so it does not read as
+/// two decimals among 0.5 steps. Display only: the stored bound is never rounded, and
+/// VoiceOver reads it exactly.
+enum BoundText {
+    static func text(_ value: Double, grid: [Double], symbol: String) -> String {
+        let onGrid = grid.contains { abs($0 - value) <= 1e-6 * max(1, abs($0)) }
+        guard !onGrid else { return "\(ShortNumber.text(value)) \(symbol)" }
+        let rounded = value.formatted(
+            .number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US_POSIX")))
+        return "≈\(rounded) \(symbol)"
+    }
+}
+
+#if os(watchOS)
+    /// A bound picker for the watch whose list opens on the current value, not at the top
+    /// of 121 stroke rates, and goes back once a value is picked.
+    private struct BoundListPicker: View {
+        let title: String
+        let options: [TargetRange.Option]
+        let current: Double
+        let currentLabel: String
+        let select: (Double) -> Void
+
+        var body: some View {
+            NavigationLink {
+                BoundList(title: title, options: options, current: current, select: select)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(currentLabel)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private struct BoundList: View {
+        let title: String
+        let options: [TargetRange.Option]
+        let current: Double
+        let select: (Double) -> Void
+        @Environment(\.dismiss) private var dismiss
+
+        var body: some View {
+            ScrollViewReader { proxy in
+                List(options, id: \.stored) { option in
+                    Button {
+                        select(option.stored)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(option.label)
+                            Spacer()
+                            if option.stored == current {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                    .accessibilityAddTraits(option.stored == current ? .isSelected : [])
+                    .id(option.stored)
+                }
+                .onAppear { proxy.scrollTo(current, anchor: .center) }
+            }
+            .navigationTitle(title)
+        }
+    }
+#endif
 
 #if os(iOS)
     /// Burn rates for the motorboat fuel estimate, entered in the chosen unit per hour and

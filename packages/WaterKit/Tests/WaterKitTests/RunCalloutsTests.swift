@@ -196,37 +196,74 @@ private func replay(_ fixes: [GPSFix]) -> SessionReplay {
             best10s: SpeedBest(speed: knots.toSI(22), range: 5...15))
         var callout = RunCallout(
             number: 7, run: run, sessionBest10s: knots.toSI(23.1), isNewBest2s: false, isNewBest10s: false)
-        #expect(SpokenCue.run(callout, speedUnit: .knots) == "Run 7, 24.8 knots. Ten second best 23.1.")
+        #expect(SpokenCue.run(callout, speedUnit: .knots) == "Run 7, top 24.8 knots. Ten second best 23.1.")
         callout.isNewBest10s = true
         #expect(
             SpokenCue.text(
                 for: .runs([callout]), sport: .windsurfing, values: SpokenCueValues(distance: 5000),
                 speedUnit: .knots, distanceUnit: .nauticalMiles)
-                == "New best. Run 7, 24.8 knots. Ten second best 23.1.")
+                == "Run 7, top 24.8 knots. New ten second best, 23.1.")
+        // No 10 s best to say: the record word goes with it, never alone.
         callout.sessionBest10s = nil
+        #expect(SpokenCue.run(callout, speedUnit: .kilometresPerHour) == "Run 7, top 45.9 kilometres an hour.")
+    }
+
+    /// Design review CUE-2: "New best." did not say which best, so "New best … 25 knots"
+    /// was heard as a 25 knot record when the record was the 10 s. The record word now sits
+    /// next to the number it names.
+    @Test func theRecordWordNamesWhichBest() {
+        let knots = SpeedUnit.knots
+        func callout(_ number: Int, top: Double, best10s: Double, new2s: Bool, new10s: Bool) -> RunCallout {
+            let run = SpeedRun(start: 0, end: 60, top: SpeedBest(speed: knots.toSI(top), range: 10...12))
+            return RunCallout(
+                number: number, run: run, sessionBest10s: knots.toSI(best10s), isNewBest2s: new2s,
+                isNewBest10s: new10s)
+        }
         #expect(
-            SpokenCue.run(callout, speedUnit: .kilometresPerHour)
-                == "New best. Run 7, 45.9 kilometres an hour.")
+            SpokenCue.run(callout(8, top: 27.2, best10s: 23.1, new2s: true, new10s: false), speedUnit: .knots)
+                == "New top speed. Run 8, 27.2 knots. Ten second best 23.1.")
+        #expect(
+            SpokenCue.run(callout(9, top: 25, best10s: 24.4, new2s: false, new10s: true), speedUnit: .knots)
+                == "Run 9, top 25 knots. New ten second best, 24.4.")
+        #expect(
+            SpokenCue.run(callout(10, top: 28, best10s: 25.2, new2s: true, new10s: true), speedUnit: .knots)
+                == "New top speed and ten second best. Run 10, 28 knots. Ten second 25.2.")
     }
 
     /// Review regression (#270): two runs ending on one fix (a stop confirming a turn) are
-    /// one sentence naming both, so the gate's gap cannot drop the newer one.
+    /// one sentence naming both, so the gate's gap cannot drop the newer one. Design review
+    /// CUE-2: the record word goes with the best that was set, never next to the other
+    /// run's top.
     @Test func runsEndingTogetherAreOneSentence() {
         let knots = SpeedUnit.knots
-        func callout(_ number: Int, top: Double, best10s: Double, newBest: Bool) -> RunCallout {
+        func callout(_ number: Int, top: Double, best10s: Double, new2s: Bool = false, new10s: Bool = false)
+            -> RunCallout
+        {
             let run = SpeedRun(start: 0, end: 1, top: SpeedBest(speed: knots.toSI(top), range: 0...1))
             return RunCallout(
-                number: number, run: run, sessionBest10s: knots.toSI(best10s), isNewBest2s: newBest,
-                isNewBest10s: false)
+                number: number, run: run, sessionBest10s: knots.toSI(best10s), isNewBest2s: new2s,
+                isNewBest10s: new10s)
         }
-        let six = callout(6, top: 25.1, best10s: 23.1, newBest: true)
-        let seven = callout(7, top: 22.4, best10s: 23.4, newBest: false)
+        let six = callout(6, top: 25.1, best10s: 23.1, new2s: true)
+        let seven = callout(7, top: 22.4, best10s: 23.4)
         #expect(
             SpokenCue.runs([six, seven], speedUnit: .knots)
-                == "New best. Runs 6 and 7, best 25.1 knots. Ten second best 23.4.")
+                == "New top speed. Runs 6 and 7, fastest 25.1 knots. Ten second best 23.4.")
         #expect(
-            SpokenCue.runs([callout(5, top: 20, best10s: 19, newBest: false), seven, seven], speedUnit: .knots)
-                .hasPrefix("Runs 5, 7 and 7, best 22.4 knots."))
+            SpokenCue.runs([callout(6, top: 25.1, best10s: 23.1), seven], speedUnit: .knots)
+                == "Runs 6 and 7, fastest 25.1 knots. Ten second best 23.4.")
+        // Only run 7 set a record, and it was the 10 s: no "new" next to run 6's top.
+        #expect(
+            SpokenCue.runs(
+                [callout(6, top: 25.1, best10s: 23.1), callout(7, top: 22.4, best10s: 23.4, new10s: true)],
+                speedUnit: .knots)
+                == "Runs 6 and 7, fastest 25.1 knots. New ten second best, 23.4.")
+        #expect(
+            SpokenCue.runs([six, callout(7, top: 22.4, best10s: 23.4, new10s: true)], speedUnit: .knots)
+                == "New top speed and ten second best. Runs 6 and 7, fastest 25.1 knots. Ten second 23.4.")
+        #expect(
+            SpokenCue.runs([callout(5, top: 20, best10s: 19), seven, seven], speedUnit: .knots)
+                .hasPrefix("Runs 5, 7 and 7, fastest 22.4 knots."))
         #expect(SpokenCue.runs([seven], speedUnit: .knots) == SpokenCue.run(seven, speedUnit: .knots))
         #expect(SpokenCue.runs([], speedUnit: .knots) == "")
         var gate = SpokenCueGate(settings: SpokenCueSettings(runCallouts: true))

@@ -190,4 +190,36 @@ final class WatchTargetsUITests: XCTestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout),
             .completed, "\(element.identifier) never showed \(valueSuffix); last value: \(element.value ?? "missing")")
     }
+
+    /// Design review TGT-6: a bound's list opens at its current value, not at 20 spm, and
+    /// goes back once a value is picked. The bounds read "From" and "To" (TGT-9).
+    func testBoundListOpensAtTheCurrentValue() {
+        let app = launchDemoApp(extraArguments: ["-settings.targetStrokeRate.kayak", "50,98"])
+        let settings = app.buttons["sportSettings.open.kayak"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        scrollTo(settings, in: app)
+        settings.tap()
+        // Rows below the fold of a 40 mm watch's lazy list exist only once scrolled to.
+        XCTAssertTrue(app.buttons["sportSettings.firstScreen"].waitForExistence(timeout: 10))
+        let alertsAndCues = app.buttons["sportSettings.alertsAndCues"]
+        scrollTo(alertsAndCues, in: app)
+        XCTAssertTrue(alertsAndCues.label.contains("Targets"), alertsAndCues.label)
+        alertsAndCues.tap()
+
+        let to = app.buttons["sportSettings.targetStrokeRateHigh"]
+        XCTAssertTrue(app.buttons["sportSettings.distanceAlert"].waitForExistence(timeout: 10))
+        scrollTo(to, in: app)
+        XCTAssertEqual(to.label, "Stroke rate target to")
+        to.tap()
+        let current = app.buttons["98 spm"]
+        XCTAssertTrue(current.waitForExistence(timeout: 10))
+        XCTAssertTrue(current.isHittable, "the list did not open at the current value")
+        XCTAssertFalse(app.buttons["52 spm"].isHittable, "the list opened at the top")
+        attachScreenshot("to list")
+        let next = app.buttons["100 spm"]
+        scrollTo(next, in: app)
+        next.tap()
+        XCTAssertTrue(to.waitForExistence(timeout: 10))
+        XCTAssertEqual(to.value as? String, "100 spm")
+    }
 }

@@ -967,19 +967,24 @@ These are cues, not metrics, but they follow fixed rules:
   recalculation that lowers the distance never repeats an alert, and a jump past
   several multiples alerts once.
 - **Spoken cues** (per sport, all off by default; `SpokenCueSettings`): any of *on each
-  lap*, *at each distance alert* and *every 1, 2, 5, 10, 15 or 30 minutes* of session
-  time (`elapsed`, pauses included). They add speech to the haptic, which stays as it
-  is. Each cue says the sport's headline values in the sport's display units, rounded
-  as on screen without trailing zeros (`SpokenCue.text`):
+  lap*, *at each distance alert* and *on a timer*, every 1, 2, 5, 10, 15 or 30 minutes
+  of session time (`elapsed`, pauses included). A lap or distance alert cue adds speech
+  to that event's haptic, which stays as it is; a timed cue is speech only. The distance
+  alert cue needs a distance alert: without one it never fires, and Settings shows "Set a
+  distance alert first" on it while keeping the setting. Each cue says the sport's
+  headline values in the sport's display units, rounded as on screen without trailing
+  zeros (`SpokenCue.text`):
   - every sport: distance, then current speed; motorboating calls the distance "trip";
   - kayak, canoe and SUP add the stroke rate ("62 strokes a minute");
   - sailing adds VMG once there is a wind estimate;
-  - windsurfing adds the 10 s best.
+  - windsurfing adds the 10 s best ("ten second best 23.1", without the unit just said
+    with the speed).
 
   A lap cue leads with the lap it closes ("Lap 2, …"), a timed cue with the session time
   in whole minutes ("1 hour 5 minutes, …"), and a distance alert cue says the milestone
   reached instead of the live distance: "2 kilometres, 7.4 kilometres an hour, 62
   strokes a minute". Values not known yet (no speed, stroke rate or wind) are left out.
+  A negative value (VMG away from the wind) is said with "minus": "VMG minus 2.3 knots".
   A cue within 10 s of the last one spoken is dropped (`SpokenCueGate.minimumGap`), so a
   lap pressed at a distance alert says one sentence; timed cues are skipped while
   paused, and like distance alerts a gap (the app suspended) gives one cue, not a burst.
@@ -999,11 +1004,14 @@ These are cues, not metrics, but they follow fixed rules:
   speaker while water lock is on (headphones still get them). The iPhone cannot read
   its Silent mode, and audio that follows it is also silenced while the phone is
   locked, so cues play in Silent mode too; the per-sport setting turns them off.
+  Settings has "Play a sample cue", which speaks a made-up cue in the sport's units
+  (`SpokenCue.sample`) through the same speaker and blockers, to check volume and the
+  route on shore.
 
 - **Run callouts** (windsurfing, off by default; `SpokenCueSettings.runCallouts`,
   `RunCallouts`): at the end of each run, a haptic and a sentence with the run's top
   speed and the session's 10 s best as of the run's end, in the sport's speed unit: "Run
-  7, 24.8 knots. Ten second best 23.1." The runs are the speed categories' own (see
+  7, top 24.8 knots. Ten second best 23.1." The runs are the speed categories' own (see
   "Windsurf speed categories", "Runs"), found live by the same tracker session detail
   replays, so a run ends at a stop (a fix under 1 m/s), or at a turn once the next
   reliable course confirms it; a one-fix course spike, a GPS gap or a manual pause does
@@ -1022,18 +1030,21 @@ These are cues, not metrics, but they follow fixed rules:
     the meantime; that best is the next run's, never this one's. So a run is a new best
     when its top beats the session's best 2 s from windows that ended by the run's
     start, or when the session's best 10 s from windows that ended by the run's end beats
-    the one from windows that ended by its start. The "Ten second best" said is that
+    the one from windows that ended by its start. The ten second best said is that
     best as of the run's end. A 10 s window ending inside a run (one across the turn
     before it included) is that run's, so each rise counts once. The first run called out
     has no session best to beat. A new best plays a distinct haptic (watch: success
     instead of notification; iPhone: a success notification instead of a medium tap) and
-    the sentence starts "New best." Bests from outside the session (`RunCalloutBests`,
-    for all-time records) also count when beaten; the apps pass none yet.
+    the sentence names which best, next to its number: "New top speed. Run 8, 27.2
+    knots. Ten second best 23.1.", "Run 9, top 25 knots. New ten second best, 24.4." or,
+    for both, "New top speed and ten second best. Run 10, 28 knots. Ten second 25.2."
+    Bests from outside the session (`RunCalloutBests`, for all-time records) also count
+    when beaten; the apps pass none yet.
   - **Runs ending together.** A stop that confirms a turn also ends the run after it, so
     two runs can end on one fix. They get one haptic (the new-best one if either set a
-    best) and one sentence naming both, so the latest is never dropped: "New best. Runs 6
-    and 7, best 25.1 knots. Ten second best 23.4.", with the faster top and the 10 s best
-    as of the latest run's end.
+    best) and one sentence naming both, so the latest is never dropped: "Runs 6 and 7,
+    fastest 25.1 knots. New ten second best, 23.4.", with the faster top, the 10 s best
+    as of the latest run's end, and the record words for any best either run set.
   - The haptic plays at every callout, like a lap's. The sentence follows the spoken
     cue rules above: it is dropped within 10 s of another cue, and while a countdown,
     man-overboard or anchor alarm owns the audio, or the watch speaker is under water
@@ -1046,7 +1057,8 @@ Kayak, canoe and SUP can each set two optional target ranges (both off by defaul
 sport's speed unit and stored in m/s. Each range is one setting holding both bounds, so
 when the two devices edit a range at once, sync keeps the newer edit's whole range, never
 one bound from each. A bound between the picker's steps (after a unit change, or set on
-the other device) is shown as it is and never rounded just by viewing it. The pickers
+the other device) is never rounded just by viewing it; it shows as "≈3.9 kn" among the
+steps, and VoiceOver reads the exact value. The pickers, "From" and "To",
 compare in m/s and offer no value that would meet or pass the other bound, and a step
 that reads the same as the current value is left out. They are cues,
 not session data: nothing is recorded. While recording, each target's live value is judged against its range
@@ -1073,6 +1085,8 @@ not session data: nothing is recorded. While recording, each target's live value
   cues only when it is out of range. The last state is remembered across gaps and
   pauses, so coming back in the same state is silent. When both targets change at once,
   one haptic plays, a departure before a return.
+- **Settings:** both targets are under the sport's *Alerts and cues*. On the watch, a
+  bound's list opens at its current value.
 - **Display:** the stroke rate and speed show "Low", "On target" or "High" with an arrow
   on the watch and the iPhone (and on the iPhone's mirror of a watch session), and
   VoiceOver reads it with the value.

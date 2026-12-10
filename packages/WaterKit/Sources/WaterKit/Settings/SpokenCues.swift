@@ -40,7 +40,9 @@ public struct SpokenCueSettings: Sendable, Hashable {
     /// Key names in the settings store, alongside `SportSettings.Key`.
     public enum Key {
         public static func onLap(_ sport: Sport) -> String { "settings.speakLaps.\(sport.rawValue)" }
-        public static func onDistanceAlert(_ sport: Sport) -> String { "settings.speakDistanceAlerts.\(sport.rawValue)" }
+        public static func onDistanceAlert(_ sport: Sport) -> String {
+            "settings.speakDistanceAlerts.\(sport.rawValue)"
+        }
         public static func everyMinutes(_ sport: Sport) -> String { "settings.speakEvery.\(sport.rawValue)" }
         /// Windsurfing only.
         public static let runCallouts = "settings.runCallouts.windsurfing"
@@ -144,7 +146,10 @@ public enum SpokenCue {
             if let vmg = values.vmg, vmg.isFinite { parts.append("VMG \(Self.speed(vmg, unit: speedUnit))") }
         case .windsurfing:
             if let best = values.best10s, best.isFinite, best > 0 {
-                parts.append("10 second best \(Self.speed(best, unit: speedUnit))")
+                // As in a run callout: the unit was just said with the speed.
+                let saidSpeed = values.speed?.isFinite == true
+                let value = saidSpeed ? number(speedUnit.display(best)) : Self.speed(best, unit: speedUnit)
+                parts.append("ten second best \(value)")
             }
         case .motorboating:
             break
@@ -152,33 +157,88 @@ public enum SpokenCue {
         return parts.joined(separator: ", ")
     }
 
-    /// A run callout: "Run 7, 24.8 knots. Ten second best 23.1.", led by "New best." when
-    /// the run beat a best. The 10 s best is in the same unit, so the unit is not repeated.
+    /// A run callout. The record word sits next to the number it names, so the words caught
+    /// in the wind still say which best it was:
+    /// - no best: "Run 7, top 24.8 knots. Ten second best 23.1."
+    /// - a new top speed (best 2 s): "New top speed. Run 8, 27.2 knots. Ten second best 23.1."
+    /// - a new 10 s best: "Run 9, top 25 knots. New ten second best, 24.4."
+    /// - both: "New top speed and ten second best. Run 10, 28 knots. Ten second 25.2."
+    /// The 10 s best is in the same unit, so the unit is not repeated.
     public static func run(_ callout: RunCallout, speedUnit: SpeedUnit) -> String {
-        var text = callout.isNewBest ? "New best. " : ""
-        text += "Run \(max(1, callout.number)), \(speed(callout.top, unit: speedUnit))."
-        if let best = callout.sessionBest10s, best.isFinite, best > 0 {
-            text += " Ten second best \(number(speedUnit.display(best)))."
-        }
-        return text
+        runSentence(
+            lead: "Run \(max(1, callout.number))", top: callout.top, fastestWord: "top",
+            sessionBest10s: callout.sessionBest10s, isNewBest2s: callout.isNewBest2s,
+            isNewBest10s: callout.isNewBest10s, speedUnit: speedUnit)
     }
 
     /// Runs that ended together, in one sentence so the latest is never dropped: one run is
-    /// `run(_:speedUnit:)`; more are "Runs 6 and 7, best 25.1 knots. Ten second best 23.4.",
-    /// with the fastest top, the 10 s best as of the latest run's end, and "New best." first
-    /// when any of them beat a best.
+    /// `run(_:speedUnit:)`; more are "Runs 6 and 7, fastest 25.1 knots. Ten second best
+    /// 23.4.", with the fastest top, the 10 s best as of the latest run's end, and the record
+    /// words of `run(_:speedUnit:)` when any of them set one ("New top speed. Runs 6 and 7,
+    /// …", "…, fastest 25.1 knots. New ten second best, 23.4.").
     public static func runs(_ callouts: [RunCallout], speedUnit: SpeedUnit) -> String {
         guard let latest = callouts.last else { return "" }
         guard callouts.count > 1 else { return run(latest, speedUnit: speedUnit) }
         let numbers = callouts.map { "\(max(1, $0.number))" }
         let list = numbers.dropLast().joined(separator: ", ") + " and " + numbers[numbers.count - 1]
         let top = callouts.map(\.top).max() ?? latest.top
-        var text = callouts.contains(where: \.isNewBest) ? "New best. " : ""
-        text += "Runs \(list), best \(speed(top, unit: speedUnit))."
-        if let best = latest.sessionBest10s, best.isFinite, best > 0 {
-            text += " Ten second best \(number(speedUnit.display(best)))."
+        return runSentence(
+            lead: "Runs \(list)", top: top, fastestWord: "fastest", sessionBest10s: latest.sessionBest10s,
+            isNewBest2s: callouts.contains(where: \.isNewBest2s),
+            isNewBest10s: callouts.contains(where: \.isNewBest10s), speedUnit: speedUnit)
+    }
+
+    private static func runSentence(
+        lead: String, top: Double, fastestWord: String, sessionBest10s: Double?, isNewBest2s: Bool,
+        isNewBest10s: Bool, speedUnit: SpeedUnit
+    ) -> String {
+        let best10s = sessionBest10s.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        // A new 10 s best is only said with the value it names.
+        let new10s = isNewBest10s && best10s != nil
+        var text =
+            switch (isNewBest2s, new10s) {
+            case (true, true): "New top speed and ten second best. "
+            case (true, false): "New top speed. "
+            default: ""
+            }
+        // A lone run that set the top speed needs no "top": the lead just said it.
+        let topWord = isNewBest2s && fastestWord == "top" ? "" : "\(fastestWord) "
+        text += "\(lead), \(topWord)\(speed(top, unit: speedUnit))."
+        if let best10s {
+            let value = number(speedUnit.display(best10s))
+            let tail =
+                switch (isNewBest2s, new10s) {
+                case (true, true): " Ten second \(value)."
+                case (false, true): " New ten second best, \(value)."
+                default: " Ten second best \(value)."
+                }
+            text += tail
         }
         return text
+    }
+
+    /// A representative cue for the settings' "Play a sample cue" button, in the sport's
+    /// units, so volume and the route (AirPods or speaker) can be checked on shore: a lap
+    /// cue, or a run callout for windsurfing with run callouts on. The values are made up.
+    public static func sample(
+        sport: Sport, runCallouts: Bool, speedUnit: SpeedUnit, distanceUnit: DistanceUnit
+    ) -> String {
+        let knot = 1852.0 / 3600
+        if sport == .windsurfing, runCallouts {
+            let run = SpeedRun(start: 0, end: 60, top: SpeedBest(speed: 24.8 * knot, range: 10...12))
+            let callout = RunCallout(
+                number: 1, run: run, sessionBest10s: 23.1 * knot, isNewBest2s: false, isNewBest10s: false)
+            return self.run(callout, speedUnit: speedUnit)
+        }
+        let values: SpokenCueValues =
+            switch sport {
+            case .kayak, .canoe, .sup: SpokenCueValues(distance: 850, speed: 2, strokeRate: 60)
+            case .sailing: SpokenCueValues(distance: 1852, speed: 6 * knot, vmg: 4 * knot)
+            case .windsurfing: SpokenCueValues(distance: 5000, speed: 20 * knot, best10s: 23.1 * knot)
+            case .motorboating: SpokenCueValues(distance: 9260, speed: 22 * knot)
+            }
+        return text(
+            for: .lap(index: 1), sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit)
     }
 
     /// A distance in words, at the display precision without trailing zeros: "850 metres",
@@ -222,8 +282,13 @@ public enum SpokenCue {
         }
     }
 
+    /// A negative value (VMG away from the wind) says "minus": a hyphen is read as "minus",
+    /// "dash" or nothing depending on the voice.
     private static func words(_ shown: DisplayQuantity, _ singular: String, _ plural: String) -> String {
-        "\(number(shown)) \(shown.value == 1 ? singular : plural)"
+        let text = number(shown)
+        let unit = abs(shown.value) == 1 ? singular : plural
+        // `DecimalText` never prints "-0", so a value rounding to zero is said as "0".
+        return text.hasPrefix("-") ? "minus \(text.dropFirst()) \(unit)" : "\(text) \(unit)"
     }
 
     private static func number(_ shown: DisplayQuantity) -> String {

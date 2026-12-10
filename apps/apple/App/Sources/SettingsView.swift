@@ -38,7 +38,7 @@ struct SettingsView: View {
                     Text("Sports")
                 } footer: {
                     Text(
-                        "Units, first screen, alerts, countdown and Health for each sport. Changes reach your watch. "
+                        "Units, first screen, countdown, alerts and cues, and Health for each sport. Changes reach your watch. "
                             + "Touch and hold a sport on the start screen to drag it into your own order.")
                 }
 
@@ -61,7 +61,8 @@ struct SettingsView: View {
                 } footer: {
                     Text(
                         "Wind and weather where you are, rated for your sports, on the start screen. Your position "
-                            + "is rounded to about 11 km and sent to Apple Weather. A guide only, not a marine forecast.")
+                            + "is rounded to about 11 km and sent to Apple Weather. A guide only, not a marine forecast."
+                    )
                 }
 
                 Section {
@@ -211,13 +212,13 @@ private struct SportRow: View {
                 Text(summary)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
-    /// "kn · nm · Countdown 5 min", "Hidden".
+    /// "kn · nm · 5 min countdown · cues", "km/h · km · alert 1 km · cues · targets", "Hidden".
     private var summary: String {
         if settings.isHidden { return "Hidden" }
         var parts = [
@@ -226,6 +227,11 @@ private struct SportRow: View {
         if settings.countdownMinutes > 0 { parts.append("\(settings.countdownMinutes) min countdown") }
         if let alert = settings.distanceAlert {
             parts.append("alert \(ShortNumber.text(alert)) \(settings.resolvedDistanceUnit(for: sport).symbol)")
+        }
+        if settings.hasActiveSpokenCues { parts.append("cues") }
+        if sport == .windsurfing, settings.spokenCues.runCallouts { parts.append("callouts") }
+        if sport.isPaddling, settings.targetStrokeRate != nil || settings.targetSpeed != nil {
+            parts.append("targets")
         }
         return parts.joined(separator: " · ")
     }

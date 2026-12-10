@@ -1,59 +1,107 @@
 import SwiftUI
 import WaterKit
 
-/// The sport's spoken-cue triggers (docs/metrics.md, "Spoken cues"), in `SportSettingsForm`.
+/// The sport's spoken-cue triggers (docs/metrics.md, "Spoken cues"), in `AlertsAndCuesForm`.
 struct SpokenCuesSection: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+    /// The last sample could not play (a countdown, man overboard or the anchor alarm owns
+    /// the audio, or water lock mutes the watch speaker).
+    @State private var sampleBlocked = false
+
+    var body: some View {
+        let settings = store[sport]
+        let noDistanceAlert = settings.distanceAlert == nil
+        Section {
+            Toggle("On each lap", isOn: store.binding(sport, \.spokenCues.onLap))
+                .accessibilityIdentifier("sportSettings.speakLaps")
+            // Without a distance alert this cue never fires: say so on the row, and keep the
+            // stored value for when an alert is set.
+            Toggle(isOn: store.binding(sport, \.spokenCues.onDistanceAlert)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("At each distance alert")
+                    if noDistanceAlert {
+                        Text("\(Image(systemName: "exclamationmark.circle")) Set a distance alert first")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("sportSettings.speakDistanceAlertsNeedsAlert")
+                    }
+                }
+            }
+            .disabled(noDistanceAlert)
+            .accessibilityIdentifier("sportSettings.speakDistanceAlerts")
+            Picker("On a timer", selection: store.binding(sport, \.spokenCues.everyMinutes)) {
+                ForEach(SpokenCueSettings.intervalChoices, id: \.self) { minutes in
+                    Text(Self.timerText(minutes)).tag(minutes)
+                }
+            }
+            .accessibilityIdentifier("sportSettings.speakEvery")
+            Button {
+                let sample = SpokenCue.sample(
+                    sport: sport, runCallouts: settings.spokenCues.runCallouts,
+                    speedUnit: settings.resolvedSpeedUnit(for: sport),
+                    distanceUnit: settings.resolvedDistanceUnit(for: sport))
+                sampleBlocked = !CueSpeaker.shared.speak(sample)
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Play a sample cue", systemImage: "speaker.wave.2")
+                    if sampleBlocked {
+                        Text("Can't play right now")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityIdentifier("sportSettings.playCueSample")
+        } header: {
+            Text("Spoken cues")
+        } footer: {
+            Text(footer(on: settings.hasActiveSpokenCues))
+        }
+    }
+
+    /// "Off", "Every minute", "Every 5 min".
+    static func timerText(_ minutes: Int) -> String {
+        switch minutes {
+        case 0: "Off"
+        case 1: "Every minute"
+        default: "Every \(minutes) min"
+        }
+    }
+
+    /// What the cues say and where they play; it reads as an offer while every cue is off.
+    private func footer(on: Bool) -> String {
+        let says =
+            switch sport {
+            case .kayak, .canoe, .sup: "distance, speed and stroke rate"
+            case .sailing: "distance, speed and VMG"
+            case .windsurfing: "distance, speed and 10 s best"
+            case .motorboating: "trip distance and speed"
+            }
+        let what = on ? "Says \(says)." : "Hear your \(says)."
+        #if os(watchOS)
+            return "\(what) Water lock mutes the watch speaker; AirPods still get cues."
+        #else
+            return "\(what) Plays through AirPods or the speaker, even in Silent mode."
+        #endif
+    }
+}
+
+/// Windsurfing run callouts (docs/metrics.md, "Run callouts"), in `AlertsAndCuesForm`.
+struct RunCalloutsSection: View {
     let sport: Sport
     @State private var store = SettingsStore.shared
 
     var body: some View {
         let settings = store[sport]
+        let planing = settings.resolvedSpeedUnit(for: sport).display(settings.planingSpeedThreshold).text
         Section {
-            Toggle("On each lap", isOn: store.binding(sport, \.spokenCues.onLap))
-                .accessibilityIdentifier("sportSettings.speakLaps")
-            Toggle("At each distance alert", isOn: store.binding(sport, \.spokenCues.onDistanceAlert))
-                .accessibilityIdentifier("sportSettings.speakDistanceAlerts")
-            Picker("Every", selection: store.binding(sport, \.spokenCues.everyMinutes)) {
-                ForEach(SpokenCueSettings.intervalChoices, id: \.self) { minutes in
-                    Text(minutes == 0 ? "Off" : "\(minutes) min").tag(minutes)
-                }
-            }
-            .accessibilityIdentifier("sportSettings.speakEvery")
-            if sport == .windsurfing {
-                Toggle("Run callouts", isOn: store.binding(sport, \.spokenCues.runCallouts))
-                    .accessibilityIdentifier("sportSettings.runCallouts")
-            }
-        } header: {
-            Text("Spoken cues")
+            Toggle("Run callouts", isOn: store.binding(sport, \.spokenCues.runCallouts))
+                .accessibilityIdentifier("sportSettings.runCallouts")
         } footer: {
-            Text(footer(settings))
+            Text(
+                "At the end of each run above \(planing): a tap, then its top speed and your 10 s best. A new best gets a different tap. Planing speed is set on the \(sport.displayName) page."
+            )
         }
-    }
-
-    private func footer(_ settings: SportSettings) -> String {
-        let says =
-            switch sport {
-            case .kayak, .canoe, .sup: "distance, speed and stroke rate"
-            case .sailing: "distance, speed and, once there is a wind estimate, VMG"
-            case .windsurfing: "distance, speed and your 10 s best"
-            case .motorboating: "trip distance and speed"
-            }
-        #if os(watchOS)
-            let route = "through AirPods or the watch speaker (not while water lock is on)"
-        #else
-            let route = "through AirPods or the speaker, even in Silent mode"
-        #endif
-        var text = "Says the \(says) \(route), alongside the tap."
-        if sport == .windsurfing {
-            let planing = settings.resolvedSpeedUnit(for: sport).display(settings.planingSpeedThreshold).text
-            text +=
-                " Run callouts tap at the end of each run that reaches your planing speed (\(planing))"
-                + " and say its top speed (best 2 s) and your 10 s best, with a different tap and"
-                + " \"New best\" when you beat one."
-        }
-        if settings.spokenCues.onDistanceAlert, settings.distanceAlert == nil {
-            text += " Set a distance alert above for distance alert cues."
-        }
-        return text
     }
 }

@@ -83,7 +83,11 @@ final class CueSpeakerTests: XCTestCase {
         }
 
         XCTAssertEqual(haptics.events, [.runBest])
-        XCTAssertEqual(synthesizer.spoken, ["New best. Runs 1 and 2, best 17.5 knots. Ten second best 17.5."])
+        XCTAssertEqual(
+            synthesizer.spoken,
+            [
+                "New top speed and ten second best. Runs 1 and 2, fastest 17.5 knots. Ten second 17.5."
+            ])
     }
 
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {
