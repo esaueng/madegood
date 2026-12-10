@@ -518,7 +518,7 @@ private struct SessionPages: View {
         .overlay(alignment: .bottom) {
             // Like the cue banners: never over a man-overboard mark or the controls page.
             if turnBackBanner, !manOverboard.isActive, page != .controls {
-                TurnBackBanner(stopsRepeats: true) {
+                TurnBackBanner(snoozes: true) {
                     recorder.dismissTurnaround()
                     turnBackBanner = false
                 }

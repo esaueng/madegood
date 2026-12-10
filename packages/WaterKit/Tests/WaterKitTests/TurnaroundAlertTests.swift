@@ -63,6 +63,8 @@ import Testing
         var statuses: [Int: TurnaroundAlert.Status] = [:]
         /// Whole seconds a fix was fed.
         var fixTimes: [Int] = []
+        /// Whether the boat was clearly heading home, by whole second.
+        var homing: [Int: Bool] = [:]
         var first: Double? { alerts.first }
     }
 
@@ -83,12 +85,14 @@ import Testing
     /// manual pause, and nothing for one longer than the gap limit), and a check after each
     /// fix and each second when `ticks` (fix times only otherwise). Each fix reports
     /// `accuracy` and lies `noise(t)` (east, north, m) from the true track. The user dismisses
-    /// after the check at `dismissAt`, and after each alert when `dismissEach`.
+    /// after the check at `dismissAt`, and after each alert when `dismissEach`. Without
+    /// `fixAtStart` the first fix is the first second `hasFix` keeps.
     static func simulate(
         _ seconds: [Second], budget: Double = thirtyMinutes, config: TurnaroundAlert.Config = .init(),
         hasFix: (Int) -> Bool = { _ in true }, ticks: Bool = true, accuracy: Double = 5,
         noise: ((Int) -> (east: Double, north: Double))? = nil,
-        dismissAt: Int? = nil, dismissEach: Bool = false, suppressedAt: (Int) -> Bool = { _ in false }
+        dismissAt: Int? = nil, dismissEach: Bool = false, suppressedAt: (Int) -> Bool = { _ in false },
+        fixAtStart: Bool = true
     ) -> Run {
         let track = Track(seconds)
         var alert = TurnaroundAlert(budget: budget, config: config)!
@@ -97,7 +101,7 @@ import Testing
         var previousFix = 0
         for t in 0...seconds.count {
             let second = t == 0 ? Second.still() : seconds[t - 1]
-            if t == 0 || hasFix(t) {
+            if t == 0 ? fixAtStart : hasFix(t) {
                 if t > 0 {
                     let dt = t - previousFix
                     let touchesPause = (previousFix...t).contains { $0 > 0 && seconds[$0 - 1].paused }
@@ -122,6 +126,7 @@ import Testing
             }
             if t == dismissAt { alert.dismiss(at: Double(t)) }
             run.statuses[t] = alert.status(at: Double(t))
+            run.homing[t] = alert.isHeadingHome(at: Double(t))
         }
         return run
     }
@@ -363,92 +368,107 @@ import Testing
         }
     }
 
-    // MARK: Repeats, dismissal and heading home
+    // MARK: Repeats, snooze and heading home
 
-    /// While over budget the alert repeats every 5 min.
+    /// While due the alert repeats every 2 min.
     @Test func repeatsWhileOverBudget() throws {
         let run = Self.simulate(Self.moving(1, 190) + Self.still(1700))
         let first = try #require(run.first)
-        #expect(run.alerts == stride(from: first, through: 1890, by: 300).map { $0 })
+        #expect(run.alerts == stride(from: first, through: 1890, by: 120).map { $0 })
     }
 
-    /// A dismissal stops the repeats while the estimate does not get worse. Resting 190 m out
-    /// and dismissing each alert: one more when the window has forgotten the paddle and the
-    /// time home has grown by 5 min, then none (it cannot grow past infinite).
-    @Test func dismissalStopsTheRepeats() throws {
+    /// A dismissal snoozes the alert for 2 min, then it repeats while due: dismissing each
+    /// alert as it fires changes nothing, and one dismissed 30 s after it fired comes back
+    /// 2 min after the dismissal.
+    @Test func aDismissalSnoozesForTwoMinutes() throws {
         let outing = Self.moving(1, 190) + Self.still(1700)
         let undismissed = Self.simulate(outing)
-        let run = Self.simulate(outing, dismissEach: true)
-        #expect(run.alerts == Array(undismissed.alerts.prefix(2)))
-        #expect(undismissed.alerts.count == 5)
+        let first = try #require(undismissed.first)
+        #expect(Self.simulate(outing, dismissEach: true).alerts == undismissed.alerts)
+        let late = Self.simulate(outing, dismissAt: Int(first) + 30)
+        #expect(late.alerts.prefix(2) == [first, first + 150])
     }
 
-    /// Review of #300 (round 3), 5: an early alert from a 2 s fix cadence (steps longer than
-    /// 1.5 s are credited nothing), dismissed at once, does not silence the alert when it
-    /// becomes due on the record: it fires again no later than the 1 Hz alert.
+    /// The seconds after a snooze (each alert dismissed as it fires in `snoozed`) at which
+    /// the `reference` record is due and not heading home, but `snoozed` had not fired
+    /// again: none when a dismissal never hides an alert the reference supports.
+    static func hiddenBySnooze(_ snoozed: Run, reference: Run, until end: Int, snooze: Int = 120) -> [Int] {
+        var hidden: [Int] = []
+        for (index, alert) in snoozed.alerts.enumerated() {
+            let next = index + 1 < snoozed.alerts.count ? Int(snoozed.alerts[index + 1]) : end + 1
+            for t in (Int(alert) + snooze)..<max(Int(alert) + snooze, next)
+            where reference.statuses[t]?.isDue == true && reference.homing[t] == false {
+                hidden.append(t)
+            }
+        }
+        return hidden
+    }
+
+    /// Review of #300 (round 3), 5, and round 4, 2: an early alert from a 2 s fix cadence
+    /// (steps longer than 1.5 s are credited nothing), dismissed each time it fires, comes
+    /// back by every second at which the 1 Hz record is due and not heading home, from the
+    /// end of the snooze: not 12:19 for a 10:22 alert.
     @Test func dismissingAnEarlyAlertDoesNotSilenceTheDueOne() throws {
-        for speed in [0.1, 0.4, 1] {
+        for speed in [0.1, 0.2, 0.4, 1] {
             let outing = Self.moving(speed, 1800)
-            let oneHertz = try #require(Self.simulate(outing).first)
+            let oneHertz = Self.simulate(outing)
             let everyTwo: (Int) -> Bool = { $0.isMultiple(of: 2) }
             let early = try #require(Self.simulate(outing, hasFix: everyTwo).first)
-            #expect(early < oneHertz, "\(speed) m/s")
-            let run = Self.simulate(outing, hasFix: everyTwo, dismissAt: Int(early))
-            let again = try #require(run.alerts.first { $0 > early }, "\(speed) m/s")
-            #expect(again <= oneHertz, "\(speed) m/s")
+            #expect(early < (oneHertz.first ?? .infinity), "\(speed) m/s")
+            let run = Self.simulate(outing, hasFix: everyTwo, dismissEach: true)
+            #expect(Self.hiddenBySnooze(run, reference: oneHertz, until: 1800).isEmpty, "\(speed) m/s")
+            #expect(run.alerts.count >= 2, "\(speed) m/s")
         }
     }
 
-    /// A dismissal holds until the margin recovers to 5 min, then the alert can fire again.
-    @Test func aDismissalRearmsWhenTheMarginRecovers() throws {
-        var alert = try #require(TurnaroundAlert(budget: 3600))
-        var point = Self.launch
-        func fix(_ t: Int, speed: Double) {
-            point = Geo.destination(lat: point.lat, lon: point.lon, bearing: 90, distance: speed)
-            alert.ingest(
-                GPSFix(
-                    t: Double(t), latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: speed,
-                    speedAccuracy: 0.3),
-                pauseState: .moving, movingTime: Double(t))
+    /// Review of #300 (round 4), 2: 80 m out in 100 s, then circling at 0.3 m/s and 0.55°/s,
+    /// drifting out at 0.02 m/s after 20:00, on a 40 min budget. The fixes from 20:00 to
+    /// 20:03 are lost and the alert is dismissed at 20:03. The continuous record is due again
+    /// from 22:14: the alert comes back by every second it is due and not heading home, not
+    /// silent through 35:00.
+    @Test func aDismissalDuringLostFixesDoesNotSilenceIt() throws {
+        let outing = Self.circling()
+        let continuous = Self.simulate(outing, budget: 2400)
+        let run = Self.simulate(outing, budget: 2400, hasFix: { !(1200...1203).contains($0) }, dismissAt: 1203)
+        let again = run.alerts.first { $0 > 1203 } ?? .infinity
+        let missed = (1323..<min(Int(min(again, 1e9)), outing.count + 1)).filter {
+            continuous.statuses[$0]?.isDue == true && continuous.homing[$0] == false
         }
-        alert.ingest(
-            GPSFix(t: 0, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: 0, speedAccuracy: 0.3),
-            pauseState: .moving, movingTime: 0)
-        var fired: [Int] = []
-        // 200 m out, then a 15 min rest: due. Dismissed at once.
-        for t in 1...200 { fix(t, speed: 1) }
-        for t in 201...1100 {
-            fix(t, speed: 0)
-            if alert.check(at: Double(t)) { fired.append(t) }
-            if fired.count == 1, !alert.isDismissed { alert.dismiss(at: Double(t)) }
-        }
-        #expect(fired.count == 1)
-        // Paddling on fast refills the mean: the margin recovers past 5 min, then falls again
-        // as the distance grows.
-        for t in 1101...3600 {
-            fix(t, speed: 3)
-            if alert.check(at: Double(t)) { fired.append(t) }
-        }
-        #expect(fired.count >= 2)
-        #expect(!alert.isDismissed)
+        #expect(missed.isEmpty, "first missed \(String(describing: missed.first))")
+        #expect(again <= 35 * 60)
     }
 
-    /// Clearly heading home (50 m closer than at the last alert) skips the repeat; stalling
-    /// brings it back.
+    /// 80 m out in 100 s at 0.8 m/s, then circling at 0.3 m/s and 0.55°/s; after 20:00 also
+    /// drifting out (east) at 0.02 m/s. Readings are the speed over ground.
+    static func circling(duration: Int = 2100) -> [Second] {
+        (1...duration).map { t in
+            if t <= 100 { return Second(speed: 0.8, reading: 0.8) }
+            let heading = (90 + 0.55 * Double(t - 100)) * .pi / 180
+            var east = 0.3 * sin(heading)
+            let north = 0.3 * cos(heading)
+            if t > 1200 { east += 0.02 }
+            let speed = (east * east + north * north).squareRoot()
+            let bearing = (atan2(east, north) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
+            return Second(speed: speed, reading: speed, bearing: bearing)
+        }
+    }
+
+    /// Clearly heading home (the distance bound now below the lowest the distance can have
+    /// been 60–90 s ago) skips the repeat; stalling brings it back.
     @Test func headingHomeSkipsTheRepeat() throws {
-        // 190 m out, a long rest (due), then back at 0.2 m/s: 60 m per 5 min.
-        let back = (0..<600).map { _ in Second(speed: 0.2, reading: 0.2, bearing: 270) }
+        // 190 m out, a long rest (due), then back at 0.5 m/s: 30 m a minute, more than the
+        // 20 m of accuracy radii.
+        let back = (0..<300).map { _ in Second(speed: 0.5, reading: 0.5, bearing: 270) }
         let outing = Self.moving(1, 190) + Self.still(500) + back
         let run = Self.simulate(outing)
         let first = try #require(run.first)
         #expect(first < 690)
-        let later = run.alerts.filter { $0 > 690 + 1 }
-        // Within the first 5 min of heading back it may repeat once (less than 50 m closed);
-        // after that it is quiet.
-        #expect(later.allSatisfy { $0 <= 690 + 300 })
-        // Stalling while still over budget brings the repeats back.
+        // From a minute and a half after turning back, quiet.
+        #expect(run.alerts.allSatisfy { $0 <= 690 + 90 })
+        #expect((690 + 90...outing.count).allSatisfy { run.homing[$0] == true || run.statuses[$0]?.isAtLaunch == true })
+        // Stalling while still due brings the repeats back.
         let stall = Self.simulate(Self.moving(1, 190) + Self.still(500) + Array(back.prefix(120)) + Self.still(900))
-        #expect(stall.alerts.filter { $0 > 690 + 300 }.count >= 2)
+        #expect(stall.alerts.filter { $0 > 690 + 120 + 90 }.count >= 2)
     }
 
     /// Something more urgent (a man-overboard mark) holds the alert back without using up a
@@ -458,7 +478,7 @@ import Testing
         #expect(run.first == 900)
     }
 
-    /// Back at launch there is no alert, and a dismissal ends: the next outing alerts again.
+    /// Back at launch there is no alert, and the next outing alerts again.
     @Test func backAtLaunchEndsTheOuting() throws {
         let home = (0..<200).map { _ in Second(speed: 1, reading: 1, bearing: 270) }
         let outing =
@@ -639,14 +659,85 @@ import Testing
         #expect((dropped.first ?? .infinity) <= first)
     }
 
+    /// Review of #300 (round 4), 1: with no GPS at launch, the first fix comes at 29:50,
+    /// 300 m from where the session started, and the boat stays there. That fix is not
+    /// launch: the boat may have gone at the top speed until it, so the alert fires by 30:00
+    /// (as with no position at all), not never.
+    @Test func aLateFirstFixIsNotTakenForLaunch() throws {
+        let outing = [Second(speed: 300, reading: nil)] + Self.still(2099)
+        let late = Self.simulate(outing, hasFix: { $0 >= 1790 }, fixAtStart: false)
+        #expect(try #require(late.first) <= 1800)
+        let none = Self.simulate(outing, hasFix: { _ in false }, fixAtStart: false)
+        #expect(none.first == 1800)
+    }
+
+    /// Review of #300 (round 4), 4: a kayak towed at 8 m/s, faster than its 5 m/s top
+    /// speed, with the fixes lost after 5:00: the distance bound still covers the true
+    /// distance, since the top speed rises to 1.5 × the fastest reading.
+    @Test func aTowFasterThanTheTopSpeedStillBoundsTheDistance() throws {
+        let outing = Array(repeating: Second(speed: 8, reading: 8), count: 600)
+        let track = Track(outing)
+        let run = Self.simulate(outing, budget: 7200, hasFix: { $0 <= 300 })
+        for t in 0...600 {
+            #expect((run.statuses[t]?.distance ?? 0) >= track.distances[t] - 1e-6, "t \(t)")
+        }
+    }
+
+    /// Fixes every `interval` s along a straight line east from launch, at exact positions
+    /// (accuracy 0) and never paused: `speeds[i]` is the speed over the step to fix i and
+    /// `readings[i]` its Doppler reading (nil: untrusted). Fix i is fed when `keep(i)` (fix 0
+    /// always). Checked at every step's time. Returns whether it was due at each, and the
+    /// first alert.
+    static func simulateSteps(
+        interval: Double, speeds: [Double], readings: [Double?], keep: (Int) -> Bool = { _ in true },
+        budget: Double = thirtyMinutes
+    ) -> (due: [Bool], first: Double?) {
+        var alert = TurnaroundAlert(budget: budget)!
+        var east = 0.0
+        var due: [Bool] = []
+        var first: Double?
+        for i in speeds.indices {
+            let t = Double(i) * interval
+            if i > 0 { east += speeds[i] * interval }
+            if i == 0 || keep(i) {
+                let point = Self.offset(Self.launch, east: east, north: 0)
+                alert.ingest(
+                    GPSFix(
+                        t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 0,
+                        speed: readings[i] ?? -1, speedAccuracy: readings[i] == nil ? nil : 0.3, course: 90,
+                        courseAccuracy: 5),
+                    pauseState: .moving, movingTime: t)
+            }
+            if alert.check(at: t), first == nil { first = t }
+            due.append(alert.status(at: t).isDue)
+        }
+        return (due, first)
+    }
+
+    /// Review of #300 (round 4), 3: at 2 Hz and 0.4 m/s, the Doppler reading at 13:10.5 is
+    /// untrusted. Keeping that fix credits nothing for its two half-second steps; dropping it
+    /// joins them into a 1 s step, which is longer than 1.5 × the session's 0.5 s steps and so
+    /// is credited nothing either: the alert does not move later (13:20.0 for 13:19.5).
+    @Test func aLostFixAndAnUntrustedOneCreditTheSame() throws {
+        let count = 3601
+        let speeds = Array(repeating: 0.4, count: count)
+        var readings: [Double?] = Array(repeating: 0.4, count: count)
+        readings[0] = 0
+        readings[1581] = nil
+        let kept = try #require(Self.simulateSteps(interval: 0.5, speeds: speeds, readings: readings).first)
+        let dropped = try #require(
+            Self.simulateSteps(interval: 0.5, speeds: speeds, readings: readings, keep: { $0 != 1581 }).first)
+        #expect(dropped <= kept)
+    }
+
     /// Invalid and out-of-order fixes are ignored.
     @Test func invalidFixesAreIgnored() throws {
         var alert = try #require(TurnaroundAlert(budget: 600))
-        alert.ingest(GPSFix(t: 10, latitude: 10, longitude: 20, horizontalAccuracy: 5), pauseState: .moving, movingTime: 0)
-        alert.ingest(GPSFix(t: 5, latitude: 11, longitude: 20, horizontalAccuracy: 5), pauseState: .moving, movingTime: 0)
-        alert.ingest(GPSFix(t: 11, latitude: .nan, longitude: 20), pauseState: .moving, movingTime: 1)
-        alert.ingest(GPSFix(t: 12, latitude: 95, longitude: 20), pauseState: .moving, movingTime: 2)
-        #expect(alert.status(at: 12).isAtLaunch)
+        alert.ingest(GPSFix(t: 1, latitude: 10, longitude: 20, horizontalAccuracy: 5), pauseState: .moving, movingTime: 0)
+        alert.ingest(GPSFix(t: 0.5, latitude: 11, longitude: 20, horizontalAccuracy: 5), pauseState: .moving, movingTime: 0)
+        alert.ingest(GPSFix(t: 2, latitude: .nan, longitude: 20), pauseState: .moving, movingTime: 1)
+        alert.ingest(GPSFix(t: 3, latitude: 95, longitude: 20), pauseState: .moving, movingTime: 2)
+        #expect(alert.status(at: 3).isAtLaunch)
     }
 
     // MARK: Fails early: property tests
@@ -921,6 +1012,90 @@ import Testing
                 #expect(run.statuses[t]?.isDue == true, "seed \(seed) t \(t)")
             }
             if let first = reference.first { #expect((run.first ?? .infinity) <= first, "seed \(seed)") }
+        }
+    }
+
+    /// Review of #300 (round 4), 2: after a dismissal the alert is snoozed for 2 min, then
+    /// fires again by every second at which the continuous 1 Hz record is due and not
+    /// clearly heading home, whatever fixes were lost and however noisy the positions.
+    /// Each alert dismissed as it fires; fixes every 2 s for a third of the seeds, otherwise
+    /// each dropped with a chance of 5–90 %; 40 seeds.
+    @Test func aSnoozeNeverHidesAnAlertTheRecordSupports() throws {
+        for seed: UInt64 in 6001...6040 {
+            var random = SeededGenerator(state: seed)
+            let duration = 3600
+            let outing = Self.propertyOuting(&random, seed: seed, duration: duration)
+            let budget = Double(Int.random(in: 1200...3000, using: &random))
+            let radius = Double.random(in: 0...10, using: &random)
+            let shifts = Self.randomShifts(&random, seed: seed / 2, count: duration + 1, radius: radius)
+            let chance = Double.random(in: 0.05...0.9, using: &random)
+            let kept: Set<Int> =
+                seed.isMultiple(of: 3)
+                ? Set(stride(from: 0, through: duration, by: 2))
+                : Set((1...duration).filter { _ in Double.random(in: 0..<1, using: &random) >= chance })
+            let reference = Self.simulate(outing, budget: budget, accuracy: radius, noise: { shifts[$0] })
+            let snoozed = Self.simulate(
+                outing, budget: budget, hasFix: kept.contains, accuracy: radius, noise: { shifts[$0] },
+                dismissEach: true)
+            let hidden = Self.hiddenBySnooze(snoozed, reference: reference, until: duration)
+            #expect(hidden.isEmpty, "seed \(seed) first hidden \(String(describing: hidden.first))")
+        }
+    }
+
+    /// Review of #300 (round 4), 1: the alert never fires later than with no position at
+    /// all. With the first fix up to the budget late and fixes lost at random, it has fired
+    /// by the budget unless the boat is then truly within 50 m of launch. 40 seeds.
+    @Test func neverLaterThanWithoutAPosition() throws {
+        for seed: UInt64 in 7001...7040 {
+            var random = SeededGenerator(state: seed)
+            let duration = 3600
+            let outing = Self.propertyOuting(&random, seed: seed, duration: duration)
+            let budget = Int.random(in: 1200...3000, using: &random)
+            let firstFix = Int.random(in: 0...budget, using: &random)
+            let chance = Double.random(in: 0...0.9, using: &random)
+            let kept = Set((firstFix...duration).filter { $0 == firstFix || Double.random(in: 0..<1, using: &random) >= chance })
+            let run = Self.simulate(
+                outing, budget: Double(budget), hasFix: kept.contains, fixAtStart: firstFix == 0)
+            if Track(outing).distances[budget] > TurnaroundAlert.Config().atLaunchRadius {
+                #expect((run.first ?? .infinity) <= Double(budget), "seed \(seed)")
+            }
+        }
+    }
+
+    /// Review of #300 (round 4), 3, widened: at 2 Hz, losing any fixes (the first three
+    /// kept, so the session has seen its 0.5 s steps) never makes the alert later: at every
+    /// check where the full record is due the thinned one is due. For half the seeds the
+    /// lost fixes are half the untrusted ones, otherwise any. Straight stop-and-go
+    /// outings with stops reading 0, 0.26 m/s or jitter, and 5–40 % of readings untrusted;
+    /// 40 seeds.
+    @Test func atTwoHertzLosingFixesNeverMakesItLater() throws {
+        for seed: UInt64 in 8001...8040 {
+            var random = SeededGenerator(state: seed)
+            let seconds = Self.stopAndGoOuting(&random, duration: 1800, choppy: seed.isMultiple(of: 2))
+            let untrusted = Double.random(in: 0.05...0.4, using: &random)
+            var speeds: [Double] = [0]
+            var readings: [Double?] = [0]
+            for second in seconds {
+                for _ in 0..<2 {
+                    speeds.append(second.speed)
+                    readings.append(Double.random(in: 0..<1, using: &random) < untrusted ? nil : second.reading)
+                }
+            }
+            let chance = Double.random(in: 0.05...0.9, using: &random)
+            let onlyUntrusted = seed.isMultiple(of: 2)
+            let kept = Set(
+                (3..<speeds.count).filter {
+                    if onlyUntrusted { return readings[$0] != nil || Bool.random(using: &random) }
+                    return Double.random(in: 0..<1, using: &random) >= chance
+                })
+            let budget = Double(Int.random(in: 1200...2400, using: &random))
+            let full = Self.simulateSteps(interval: 0.5, speeds: speeds, readings: readings, budget: budget)
+            let thinned = Self.simulateSteps(
+                interval: 0.5, speeds: speeds, readings: readings, keep: { $0 < 3 || kept.contains($0) },
+                budget: budget)
+            let late = full.due.indices.filter { full.due[$0] && !thinned.due[$0] }
+            #expect(late.isEmpty, "seed \(seed) first at \(String(describing: late.first.map { Double($0) / 2 }))")
+            if let first = full.first { #expect((thinned.first ?? .infinity) <= first, "seed \(seed)") }
         }
     }
 

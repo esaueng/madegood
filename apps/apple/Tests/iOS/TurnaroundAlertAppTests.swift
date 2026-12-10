@@ -123,46 +123,46 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testAnAlertHeldByAManOverboardMarkShowsOnceItClears() {
         let (store, defaults) = delivery()
         let session = UUID()
-        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isNew: true, isDue: true))
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true))
         XCTAssertTrue(store.shown.isEmpty)
         // Relaunched during the mark: still nothing claimed.
         let relaunched = TurnaroundDelivery(defaults: defaults)
-        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: true, isNew: false, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: true, isDue: true))
         // The mark clears and the boat is still over budget: shown, once.
-        XCTAssertTrue(relaunched.deliver(session: session, alerts: 1, held: false, isNew: false, isDue: true))
-        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: false, isNew: false, isDue: true))
+        XCTAssertTrue(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 1, held: false, isDue: true))
         // Cleared while no longer due (heading home): not shown, and not used up either.
         let other = UUID()
-        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: true, isNew: true, isDue: true))
-        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: false, isNew: false, isDue: false))
-        XCTAssertTrue(relaunched.deliver(session: other, alerts: 2, held: false, isNew: true, isDue: false))
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: true, isDue: true))
+        XCTAssertFalse(relaunched.deliver(session: other, alerts: 1, held: false, isDue: false))
+        XCTAssertTrue(relaunched.deliver(session: other, alerts: 2, held: false, isDue: true))
+        // An old mirror without the field still shows.
+        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: nil))
     }
 
     /// Review of #300 (round 3), 4: a man-overboard mark holds the screen while the phone
     /// receives alert 1. The app is closed, the mark cleared, the boat brought back to
     /// launch, and the app reopened on a snapshot still counting 1 alert but no longer due:
-    /// the view appearing shows nothing (no "Turn back" at launch) and uses nothing up. An
-    /// alert that fires while the view watches shows.
+    /// the view appearing shows nothing (no "Turn back" at launch) and uses nothing up.
     func testAnAlertPassedOverIsNotShownOnAppearWhenNoLongerDue() {
         let (store, defaults) = delivery()
         let session = UUID()
-        typealias State = TurnaroundAlertState
-        let before = State(session: session, alerts: 0)
-        let fired = State(session: session, alerts: 1)
-        XCTAssertTrue(fired.isNew(after: before))
-        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isNew: true, isDue: true))
-        // Reopened: the view's first look is not a new alert, and the reading says not due.
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: true, isDue: true))
         let reopened = TurnaroundDelivery(defaults: defaults)
-        XCTAssertFalse(fired.isNew(after: fired))
-        XCTAssertFalse(reopened.deliver(session: session, alerts: 1, held: false, isNew: false, isDue: false))
+        XCTAssertFalse(reopened.deliver(session: session, alerts: 1, held: false, isDue: false))
         XCTAssertTrue(reopened.shown.isEmpty)
-        // A mirror first seen for another session is not a new alert either.
-        XCTAssertFalse(fired.isNew(after: State(session: nil, alerts: nil)))
-        XCTAssertFalse(fired.isNew(after: State(session: UUID(), alerts: 0)))
-        // The next alert fires while the view watches: shown.
-        let repeated = State(session: session, alerts: 2)
-        XCTAssertTrue(repeated.isNew(after: fired))
-        XCTAssertTrue(reopened.deliver(session: session, alerts: 2, held: false, isNew: true, isDue: true))
+        XCTAssertTrue(reopened.deliver(session: session, alerts: 2, held: false, isDue: true))
+    }
+
+    /// Review of #300 (round 4), 5: an open iPhone view last saw count 0, missed the snapshot
+    /// that was due, and then sees count 1 with the boat no longer due (back at launch): no
+    /// buzz or banner, and the alert is not used up.
+    func testACountSeenLateIsNotShownWhenNoLongerDue() {
+        let (store, _) = delivery()
+        let session = UUID()
+        XCTAssertFalse(store.deliver(session: session, alerts: 0, held: false, isDue: false))
+        XCTAssertFalse(store.deliver(session: session, alerts: 1, held: false, isDue: false))
+        XCTAssertTrue(store.shown.isEmpty)
     }
 
     /// The store keeps only the latest sessions.

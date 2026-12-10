@@ -789,8 +789,8 @@ final class SessionRecorder {
         CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
     }
 
-    /// The user dismissed the turnaround alert's banner: no repeats until the boat is back at
-    /// launch, the margin recovers, or the estimate gets worse (`TurnaroundAlert.dismiss`).
+    /// The user dismissed the turnaround alert's banner: snoozed for 2 min, then it repeats
+    /// while due (`TurnaroundAlert.dismiss`).
     func dismissTurnaround() {
         guard let now = metrics?.elapsed else { return }
         turnaround?.dismiss(at: now)

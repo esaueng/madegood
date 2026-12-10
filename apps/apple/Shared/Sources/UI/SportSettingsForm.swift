@@ -240,7 +240,7 @@ private struct TurnaroundSection: View {
             Text("Turnaround alert")
         } footer: {
             Text(
-                "Says \"Turn back\" when the time out plus a cautious estimate of the time back to where you started reaches this budget, and repeats every 5 min until you head back or tap it. Rests count, so it can come early. \(BackToLaunchText.notForNavigation)."
+                "Says \"Turn back\" when the time out plus a cautious estimate of the time back to where you started reaches this budget, and repeats every 2 min until you head back. Tapping it holds it off for 2 min. Rests count, so it can come early. \(BackToLaunchText.notForNavigation)."
             )
         }
     }

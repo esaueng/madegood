@@ -916,7 +916,7 @@ private struct LiveView: View {
         .overlay(alignment: .top) {
             // Never over a man-overboard mark or the anchor alarm.
             if turnBackBanner, !turnaroundHeld {
-                TurnBackBanner(stopsRepeats: recorder != nil) {
+                TurnBackBanner(snoozes: recorder != nil) {
                     recorder?.dismissTurnaround()
                     turnBackBanner = false
                 }
@@ -929,13 +929,11 @@ private struct LiveView: View {
         // after a reconnect or relaunch (`TurnaroundDelivery`). This phone's recorder plays
         // its own haptic and speech; a mirrored alert gets the haptic here (the watch speaks).
         // While a man-overboard mark or the anchor alarm holds the screen nothing plays or is
-        // claimed. An alert passed over (held, or fired while the view was away) shows when
-        // the view appears or the hold clears only if it is still due.
-        .onChange(of: turnaroundAlert, initial: true) { old, new in
-            deliverTurnaround(isNew: new.isNew(after: old))
-        }
+        // claimed. An alert shows only while the readings still say it is due, also when the
+        // view appears, the hold clears, or the count arrives after a missed snapshot.
+        .onChange(of: turnaroundAlert, initial: true) { _, _ in deliverTurnaround() }
         .onChange(of: turnaroundHeld) { _, held in
-            if held { turnBackBanner = false } else { deliverTurnaround(isNew: false) }
+            if held { turnBackBanner = false } else { deliverTurnaround() }
         }
         .task(id: turnBackBanner) {
             guard turnBackBanner else { return }
@@ -957,12 +955,12 @@ private struct LiveView: View {
 
     /// Shows the turnaround alert's banner, with the haptic for a mirrored one, when it has an
     /// alert not shown yet and nothing holds the screen (`TurnaroundDelivery.deliver`).
-    private func deliverTurnaround(isNew: Bool) {
+    private func deliverTurnaround() {
         let alert = turnaroundAlert
         let readings = watchWorkout.map { $0.readings.backToLaunch } ?? recorder?.backToLaunch
         guard
             TurnaroundDelivery.shared.deliver(
-                session: alert.session, alerts: alert.alerts, held: turnaroundHeld, isNew: isNew,
+                session: alert.session, alerts: alert.alerts, held: turnaroundHeld,
                 isDue: readings?.isTurnaroundDue)
         else { return }
         if watchWorkout != nil { Haptics.play(.turnBack) }

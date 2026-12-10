@@ -1260,14 +1260,20 @@ stationary receiver's noise or bias, so the estimate has no thresholds at all. I
 plain average in which rests count, so a stop, a gap or a doubtful reading can only lower the
 assumed speed.
 
-Every bound below assumes the boat never goes faster than a **top speed** set per sport:
-5 m/s for a kayak, canoe or SUP, 10 m/s sailing, 20 m/s windsurfing and 30 m/s motorboating.
+Every bound below assumes the boat never goes faster than a **top speed**. It is set per
+sport (5 m/s for a kayak, canoe or SUP, 10 m/s sailing, 20 m/s windsurfing and 30 m/s
+motorboating) and rises to 1.5 × the fastest trusted Doppler reading of the session when
+that is faster (a kayak towed by a motorboat).
 
-**The distance** is an upper bound on the distance to launch. At each fix it is the fix's
-distance from launch plus both fixes' accuracy radii, but no more than the bound at the fix
-before plus the time between at the top speed, and never less than the fix's own distance
-(so a boat faster than the top speed costs at most the accuracy radii). Between fixes it
-grows at the top speed: the boat may have gone straight out.
+**The distance** is an upper bound on the distance to launch. Launch is taken as the
+session's first fix, but that fix may come after the session started, and until then the
+boat may have travelled at the top speed: the **launch slack** is the time from the start of
+the session to the first fix × the top speed. At each fix the bound is the fix's distance
+from the first fix plus both fixes' accuracy radii and the launch slack, but no more than
+the bound at the fix before plus the time between at the top speed, and never less than the
+fix's own distance (so a boat faster than the top speed costs at most the accuracy radii).
+Between fixes it grows at the top speed: the boat may have gone straight out. A receiver
+that needs 10 s for its first fix adds 50 m for a kayak for the whole session.
 
 **The return speed** is 0.8 × the lower of two paces over the trailing 10 min (from the
 session's first fix while it is shorter), **rests and time at launch included**:
@@ -1280,10 +1286,13 @@ session's first fix while it is shorter), **rests and time at launch included**:
     readings at its two ends: a speed that rose during the step counts at the old reading,
     one that fell at the new one. A step with an untrusted reading at either end reads 0.
   - That reading is **credited** for the step only when the step is no longer than 1.5 s
-    (about one fix interval at 1 Hz), and never for time the engine counted as paused (a
-    manual pause, an auto-pause or a vehicle leg; the engine's moving time says how much of
-    the step was not paused). A Doppler reading is one moment: across a longer step the boat
-    may have stopped in between unseen, so a longer step is credited nothing.
+    (about one fix interval at 1 Hz) and no longer than 1.5 × the session's shortest step
+    (steps under 0.5 s, timing jitter, aside), and never for time the engine counted as
+    paused (a manual pause, an auto-pause or a vehicle leg; the engine's moving time says how
+    much of the step was not paused). A Doppler reading is one moment: across a longer step
+    the boat may have stopped in between unseen, so a longer step is credited nothing. Two
+    steps joined by a lost fix are always longer than that, so a lost fix and an untrusted
+    one credit the same: nothing.
   - Every other second still counts in the time, as stopped: rests, pauses, GPS gaps, every
     step of a slow fix cadence, and the time since the last fix.
 - **The displacement pace** is how far the boat now surely is from the farthest point it
@@ -1304,9 +1313,11 @@ at.
 0.8. It is infinite when the return speed is 0. **The margin** is the budget − the elapsed
 time − the time home. The alert is due when the margin is 0 or less, away from launch (the
 distance more than 50 m). It is checked after every accepted fix and once a second, so it
-still fires when fixes stop. Without any fix, the elapsed time alone is held against the
-budget. No alert fires in the first minute after the first fix: a receiver's Doppler may not
-be usable yet, and a boat with no reading reads as one that never moved.
+still fires when fixes stop. No alert fires in the first minute after the first fix: a
+receiver's Doppler may not be usable yet, and a boat with no reading reads as one that never
+moved. **The budget is a backstop:** from the budget on, the alert is due whenever the boat
+is not surely at launch, so it never fires later than with no position at all (without any
+fix, the elapsed time alone is held against the budget).
 
 ### Why it fails early
 
@@ -1321,21 +1332,29 @@ ones, choppy for some seeds) and random fix cadences with gaps:
    the distance bound is no smaller; and the boat counts as at launch no later. Errors of
    1–15 m, independent or drifting.
 2. **Dropping any fixes** but the first (`droppingAnyFixesNeverMakesItLater`,
-   `thinningTheFixesNeverMakesItLater`, `lostFixesStillAlert`). Fewer fixes leave fewer
-   credited steps over the same time (a step longer than 1.5 s is credited nothing, so a
-   stop hidden between two fixes that both read under way is not credited), fewer pairs,
-   a distance bound no smaller (it grows at the top speed between fixes), and an earlier
-   last time at launch. Each fix dropped with a chance of 5–90 %, or every fix after a
-   random time lost, with noisy positions. A receiver that stops reporting as the boat
-   leaves launch keeps the distance already covered and alerts no later than with every
-   fix.
-3. **Doppler bias within the factor** (`dopplerBiasWithinTheFactorNeverMakesItLater`).
+   `thinningTheFixesNeverMakesItLater`, `atTwoHertzLosingFixesNeverMakesItLater`,
+   `lostFixesStillAlert`). Fewer fixes leave no more credited time (two steps joined by a
+   lost fix are longer than any credited step, so a stop hidden between two fixes that both
+   read under way is not credited), fewer pairs, a distance bound no smaller (it grows at
+   the top speed between fixes), and an earlier last time at launch. Each fix dropped with
+   a chance of 5–90 %, or every fix after a random time lost, with noisy positions, at 1 Hz
+   and at 2 Hz. A receiver that stops reporting as the boat leaves launch keeps the
+   distance already covered and alerts no later than with every fix. The guarantee holds
+   for receivers up to 2 Hz, as long as the thinned record has seen the session's
+   shortest step (or every step is at least 0.75 s), and while no reading the thinned
+   record lacks raises the top speed (readings under 2/3 of the sport's top speed never
+   do).
+3. **No later than with no position** (`neverLaterThanWithoutAPosition`,
+   `aLateFirstFixIsNotTakenForLaunch`). With the first fix up to the budget late and fixes
+   lost at random, it has fired by the budget unless the boat is truly within 50 m of
+   launch.
+4. **Doppler bias within the factor** (`dopplerBiasWithinTheFactorNeverMakesItLater`).
    Readings up to 1 ÷ 0.8 of the true speed (25 % high) alert no later than true readings
    with no margin (factor 1): 0.8 × the biased Doppler pace is at most the true one, and the
    displacement pace is the same.
-4. **Losing speed information** (`losingInformationOnlyMakesItEarlier`). For the same fixes,
+5. **Losing speed information** (`losingInformationOnlyMakesItEarlier`). For the same fixes,
    readings lowered, made untrusted or paused only lower the Doppler pace.
-5. **Rests, jitter and bias at rest** (`restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace`).
+6. **Rests, jitter and bias at rest** (`restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace`).
    The **moving pace** is 0.8 × the mean speed under way, rests left out; the expected
    times in #273 come from it. At every fix where it is due, this is due, whatever a still
    receiver reads, including a steady bias faster than the paddling itself: the
@@ -1343,8 +1362,8 @@ ones, choppy for some seeds) and random fix cadences with gaps:
 
 Rests counting is what makes the alert early. A paddler who stops 190 m out on a 30 min
 budget is told to turn back after under 8 minutes of rest (at 10:50). The moving pace would
-wait until 26:00. A repeat makes that cheap: it can be dismissed, and it stops by itself
-when the boat heads home.
+wait until 26:00. A repeat makes that cheap: it can be snoozed, and it stops by itself when
+the boat heads home.
 
 ### What is left out
 
@@ -1356,8 +1375,16 @@ Only these break the rule above, each for a stated reason:
 - **The displacement pace waits 2 min after leaving launch.** Until then only the Doppler
   pace counts. Ten minutes rigging at launch, then paddling at 0.4 m/s on a 30 min budget,
   alerts at 15:25, not on leaving the beach.
-- **A boat faster than the top speed** can make the distance bound low by up to both
-  accuracy radii, and the time with no fix assumes no more than the top speed.
+- **A boat faster than the top speed** before any reading shows it (the top speed rises
+  with the readings) can make the distance bound low by up to both accuracy radii, and the
+  time with no fix assumes no more than the top speed.
+- **An optimistic accuracy radius.** The bounds trust the receiver's reported accuracy. A
+  receiver that reports 5 m while its positions wander ±15 m along the track can make the
+  displacement pace too high (in a case found in review, 13:40 instead of 12:13). A floor
+  on the radius would blunt this, but it would also break the guarantee that noise within
+  the reported accuracy never makes the alert later, so there is none.
+- **Receivers faster than 2 Hz** (steps under 0.5 s) are outside the guarantee about lost
+  fixes.
 - **A speed that changed more than once inside a 1.5 s step** is read at the lower of the
   two ends.
 - **The distance is a straight line**, which can cross land, and **the pace out may not be
@@ -1367,18 +1394,17 @@ Only these break the rule above, each for a stated reason:
 ### Repeats
 
 - The alert says "Turn back" (spoken as a safety cue), plays a haptic and shows a banner.
-- While it stays due, it repeats every 5 min, unless one of these holds:
-  - **Heading home.** The boat is at least 50 m closer to launch than at the last alert.
-    That repeat is skipped, and the next one needs as much progress again. Stalling or
-    heading out brings the repeats back.
-  - **Dismissed.** A tap on the banner (on the recording device) stops the repeats until
-    one of these: the boat is back at launch; the margin is back to at least 5 min; the
-    estimate gets worse (the time home grows by 5 min, or the boat is 100 m farther out);
-    or the displacement pace alone, which no fix cadence or Doppler reading moves, comes to
-    say it is due when it did not at the dismissal. A dismissed early alert never silences
-    one that becomes due on the record: with fixes every 2 s the alert fires soon after
-    leaving launch (no step is credited), and dismissed then, it fires again no later than
-    it would have at 1 Hz.
+- While it stays due, it repeats every 2 min, except while the boat is **clearly heading
+  home**: the distance bound now is below the lowest the distance can have been at a fix
+  60–90 s ago (its distance less both accuracy radii and the launch slack), so the boat has
+  closed more than the accuracy noise in the last minute. Stalling or heading out brings the
+  repeats back while it is still due.
+- **A tap on the banner** (on the recording device) snoozes the alert for 2 min. Nothing
+  else holds it. After a dismissal it fires again by every second, from the end of the
+  snooze, at which a continuous 1 Hz record of the same outing is due and not clearly
+  heading home, whatever fixes were lost (`aSnoozeNeverHidesAnAlertTheRecordSupports`). With
+  fixes every 2 s the alert fires soon after leaving launch (no step is credited); dismissed
+  then, it comes back within 2 min and keeps repeating.
 - Back at launch the outing ends: there is no alert there, and the next outing alerts
   afresh.
 - While a man-overboard mark is active, or a man-overboard press is under way, the alert
@@ -1389,9 +1415,10 @@ Only these break the rule above, each for a stated reason:
 
 On a mirroring iPhone, each alert the watch fires is shown once (banner and haptic). It is
 not shown again after the phone reconnects or relaunches. While a man-overboard mark or the
-anchor alarm holds the screen, nothing plays and nothing is used up. An alert the phone
-passed over (held, or fired while the app was closed or the view was away) shows when the
-view appears or the hold clears only if the readings still say it is due.
+anchor alarm holds the screen, nothing plays and nothing is used up. An alert shows only
+while the readings still say it is due: one the phone passed over (held, fired while the app
+was closed or the view was away, or counted in a snapshot after the one that was due) is not
+shown at launch.
 
 ### Calibration (provisional)
 
@@ -1402,14 +1429,14 @@ not yet from measured trips:
 |---|---|
 | Window | 10 min |
 | Factor | 0.8 |
-| Longest credited step | 1.5 s |
-| Top speed (kayak, canoe, SUP / sailing / windsurfing / motorboating) | 5 / 10 / 20 / 30 m/s |
+| Longest credited step | 1.5 s, and 1.5 × the session's shortest step (from 0.5 s) |
+| Top speed (kayak, canoe, SUP / sailing / windsurfing / motorboating) | 5 / 10 / 20 / 30 m/s, or 1.5 × the fastest reading |
 | Displacement pace from leaving launch | 2 min |
 | Time with no fix before it counts | 5 s |
 | No alert after the first fix | 60 s |
-| Repeat | 5 min |
-| Heading home | 50 m |
-| Re-arm after dismissal | 5 min, or 100 m |
+| Repeat | 2 min |
+| Snooze after a tap | 2 min |
+| Heading home: compared with fixes | 60–90 s ago |
 
 **Calibrate on real recordings** (#106, #107) in
 [#289](https://github.com/esaueng/madegood/issues/289). Never move a constant toward later
