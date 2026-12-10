@@ -108,7 +108,7 @@ webAuth.post("/auth/web/apple/callback", limitAuth, async (c) => {
   } catch {}
   const form = await c.req.parseBody().catch(() => ({}) as Record<string, unknown>);
   if (typeof form.error === "string") {
-    // The user closed or cancelled the Apple dialog.
+    // The user closed or canceled the Apple dialog.
     return c.redirect(failed(c.req.url, "cancelled"), 303);
   }
   if (

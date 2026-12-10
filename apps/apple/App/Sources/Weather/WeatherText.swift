@@ -28,12 +28,12 @@ struct WeatherText {
         case .fog: "Foggy. Keep a lookout"
         case .snow: "Snowing. Wrap up warm"
         case .rain: "Rainy on the water"
-        case .drizzle: "Drizzly and grey"
+        case .drizzle: "Drizzly and gray"
         case .sailingBreeze: outlook.wind == .fresh ? "Fresh breeze. Reef early" : "Good sailing breeze"
         case .glassy: "Glassy. Perfect for paddling"
         case .sunny: "Sunny, light breeze"
         case .partlyCloudy: "Sun and clouds, light breeze"
-        case .cloudy: "Grey skies, light breeze"
+        case .cloudy: "Gray skies, light breeze"
         case .clearNight: "Clear night, light breeze"
         }
     }

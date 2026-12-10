@@ -57,7 +57,7 @@ final class AnchorWatch: NSObject {
 
     private static let storageKey = "anchorWatch.configuration"
     // Keep the original stable ID for upgrades. A second slot lets a clock
-    // correction install a replacement before cancelling the old alarm.
+    // correction install a replacement before canceling the old alarm.
     static let soundID = UUID(uuidString: "235026A9-7F06-46D1-AB58-12CC791B87EA")!
     private static let soundSlots = [soundID, UUID(uuidString: "837294E8-DBFD-4775-A1CE-86CF282A85DD")!]
 

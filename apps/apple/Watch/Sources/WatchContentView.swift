@@ -1043,7 +1043,7 @@ enum MotorboatFuelText {
 }
 
 /// A label and its value on one line. A metric's label takes its color (Theme.Metric);
-/// others stay grey.
+/// others stay gray.
 private struct Field: View {
     let label: String
     let value: String
@@ -1405,7 +1405,7 @@ extension View {
 
 private struct ControlButton: View {
     enum Style {
-        /// Grey, with the symbol in its color: the everyday controls.
+        /// Gray, with the symbol in its color: the everyday controls.
         case quiet
         /// Tinted in its color: Pause and End, which change the session.
         case tinted
@@ -1437,7 +1437,7 @@ private struct ControlButton: View {
         }
     }
 
-    /// The symbol keeps its color on a grey button; tinted and filled buttons color it.
+    /// The symbol keeps its color on a gray button; tinted and filled buttons color it.
     private var symbolStyle: AnyShapeStyle {
         style == .quiet ? AnyShapeStyle(tint) : AnyShapeStyle(.foreground)
     }

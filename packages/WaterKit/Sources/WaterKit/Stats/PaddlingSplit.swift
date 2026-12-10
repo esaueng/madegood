@@ -1,5 +1,5 @@
 /// A fixed-distance paddling result on the selected track's replay clock. Values
-/// stay in metres and seconds regardless of the display units.
+/// stay in meters and seconds regardless of the display units.
 public struct PaddlingSplit: Sendable, Hashable {
     public static let targetDistance = 1000.0
 

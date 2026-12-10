@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Back to launch's colour roles, kept apart from the metric and target roles.
+// Back to launch's color roles, kept apart from the metric and target roles.
 extension Theme {
     /// Back to launch, as on the iPhone (App/Sources/Theme.swift): its dark-mode values.
     enum Launch {

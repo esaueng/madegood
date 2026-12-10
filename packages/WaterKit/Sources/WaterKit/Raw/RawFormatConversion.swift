@@ -80,7 +80,7 @@ public enum RawFormatConversion {
         progress(0)
 
         for (name, size) in zip(names, sizes) {
-            // A cancelled task stops between files (and between chunks, below); what was
+            // A canceled task stops between files (and between chunks, below); what was
             // written is removed by the caller.
             if Task.isCancelled { throw CancellationError() }
             let source = folder.appendingPathComponent(name)

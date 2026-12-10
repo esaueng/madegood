@@ -67,7 +67,7 @@ public struct FixtureLabelsFile: Sendable, Hashable, Codable {
         truth.strokeTimes.map { StrokeLabels(strokes: $0, excluded: truth.excluded ?? []) }
     }
 
-    /// The truth's stroke count and average rate: as labelled, or derived from the stroke
+    /// The truth's stroke count and average rate: as labeled, or derived from the stroke
     /// times. Throws when both are given and disagree.
     public func strokeTruth() throws(FixtureLabelsError) -> (strokes: Int?, strokeRateSPM: Double?) {
         guard let labels = strokeLabels else { return (truth.strokes, truth.strokeRateSPM) }

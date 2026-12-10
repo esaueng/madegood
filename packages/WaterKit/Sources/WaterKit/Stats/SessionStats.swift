@@ -98,7 +98,7 @@ extension SessionStats {
             duration: session.duration, issues: session.issues.map(\.description), activity: detection?.activity)
         if let detection {
             // As session detail: strokes in moving time (not in an auto-pause or a vehicle
-            // leg, nor a manual pause), per metre of moving distance.
+            // leg, nor a manual pause), per meter of moving distance.
             // Without GPS a selection has no time range, so only the pauses apply.
             let retained =
                 session.gps.isEmpty

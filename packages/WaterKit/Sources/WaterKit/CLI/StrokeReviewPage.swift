@@ -181,7 +181,7 @@ public enum StrokeReviewPage {
           <summary>How to review</summary>
           <ul>
             <li>The dark line is the wrist motion on its main axis. Each wrist cycle is one positive peak. For kayak, the other blade's stroke is the trough between peaks, so there are two markers per cycle.</li>
-            <li><b>Click</b> to add a stroke at the nearest peak or trough (<kbd>Alt</kbd>+click: exactly where you click). <b>Drag</b> a marker to move it. <b>Right-click</b> a marker, or select it and press <kbd>Delete</kbd>, to remove it. Click a grey dashed line to restore a removed candidate.</li>
+            <li><b>Click</b> to add a stroke at the nearest peak or trough (<kbd>Alt</kbd>+click: exactly where you click). <b>Drag</b> a marker to move it. <b>Right-click</b> a marker, or select it and press <kbd>Delete</kbd>, to remove it. Click a gray dashed line to restore a removed candidate.</li>
             <li><b>Shift+drag</b> marks a stretch that is not paddling (getting in, drifting, resting, carrying); it removes the strokes inside. Right-click it to remove it.</li>
             <li>Drag empty space or scroll to pan; <kbd>Ctrl</kbd>+scroll or <kbd>+</kbd>/<kbd>−</kbd> to zoom. <kbd>Space</kbd>/<kbd>Shift+Space</kbd>: next/previous page. <kbd>N</kbd>: next part not yet viewed. <kbd>Ctrl/Cmd+Z</kbd>: undo.</li>
             <li>Work is kept in this browser as you go. <b>Save progress</b> downloads a file you can load later; <b>Export labels.json</b> writes the reviewed ground truth.</li>
@@ -422,7 +422,7 @@ public enum StrokeReviewPage {
           ctx.clearRect(0, 0, w, h);
           shade(ctx, D.notCounted, x, h, css("--notcounted"));
           shade(ctx, excluded.map((e) => [e.start, e.end]), x, h, css("--excluded"));
-          // labelled strokes per 10 s, as SPM bars
+          // labeled strokes per 10 s, as SPM bars
           const bucket = 10, n = Math.ceil(D.duration / bucket);
           const counts = new Array(n).fill(0);
           for (const s of strokes) { const b = Math.floor(s.t / bucket); if (b >= 0 && b < n) counts[b]++; }

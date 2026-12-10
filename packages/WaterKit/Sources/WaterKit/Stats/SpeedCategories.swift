@@ -535,7 +535,7 @@ public struct SpeedCategoryTracker: Sendable {
         return candidate
     }
 
-    /// The best of `current` and the fastest `length` metres ending in segment k.
+    /// The best of `current` and the fastest `length` meters ending in segment k.
     private func bestDistance(_ length: Double, endSegment k: Int, current: SpeedBest?) -> SpeedBest? {
         guard d[k + 1] - length >= d[0] else { return current }
         // As the end runs through segment k, the start runs through segments j...; the time
@@ -602,7 +602,7 @@ public struct SpeedCategoryTracker: Sendable {
         // turn, nothing of that run is left to start from, and there is no alpha.
         guard low <= high, low < turn.end else { return }
 
-        // Positions on a local flat projection around the end fix: within millimetres of
+        // Positions on a local flat projection around the end fix: within millimeters of
         // great-circle distance at 50 m, and the short way round across the antimeridian.
         let metresPerDegree = Geo.earthRadius * .pi / 180
         let scale = cos(lat[n] * .pi / 180)

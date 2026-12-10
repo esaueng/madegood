@@ -62,9 +62,9 @@ public struct StartCountdown: Sendable, Hashable {
     }
 }
 
-/// Fires every `interval` metres of session distance (the distance alert setting).
+/// Fires every `interval` meters of session distance (the distance alert setting).
 public struct DistanceAlert: Sendable, Hashable {
-    /// Metres between alerts.
+    /// Meters between alerts.
     public let interval: Double
     /// How many alerts have fired.
     public private(set) var count = 0

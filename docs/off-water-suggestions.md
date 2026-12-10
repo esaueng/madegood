@@ -81,9 +81,9 @@ cover coastline-tagged water. Inland water requires a separate source layer. See
 [inland water tags](https://wiki.openstreetmap.org/wiki/Tag:natural%3Dwater) and
 [pier tags](https://wiki.openstreetmap.org/wiki/Tag:man_made%3Dpier).
 
-The downloads and derived OSM data are available under ODbL 1.0. Ship attribution and licence
+The downloads and derived OSM data are available under ODbL 1.0. Ship attribution and license
 notices with the pack and in the app. Plan to distribute the derived database under ODbL with the
-access required by the licence, including an unrestricted copy if store terms impose technical
+access required by the license, including an unrestricted copy if store terms impose technical
 restrictions. See [OSM licensing](https://www.openstreetmap.org/copyright),
 [OSMF attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines),
 and [ODbL 1.0 §4](https://opendatacommons.org/licenses/odbl/1-0/).

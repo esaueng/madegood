@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The arrow toward launch, or the house at launch, in back to launch's colour role
+/// The arrow toward launch, or the house at launch, in back to launch's color role
 /// (`Theme.Launch.direction`). Hidden from VoiceOver: the distance element says where
 /// launch is (`BackToLaunchText.spokenDistance`).
 struct BackToLaunchArrow: View {
@@ -25,7 +25,7 @@ struct BackToLaunchArrow: View {
 }
 
 /// "Rough" beside a rough time home: a word in a capsule, so it survives glare and never
-/// rests on colour alone. Spoken as part of the time (`BackToLaunchText.spokenTimeHome`).
+/// rests on color alone. Spoken as part of the time (`BackToLaunchText.spokenTimeHome`).
 struct RoughTag: View {
     var body: some View {
         Text(BackToLaunchText.rough)

@@ -46,7 +46,7 @@ Each snapshot records what it was made from (the trim and the analysis inputs), 
 generation, and an upload revision that increases with every new snapshot. When any input
 changes, synced or not, the session is frozen again (into a new per-generation file; the
 journal is committed before the old file is removed) and starts over with metadata. A
-request still carrying the old snapshot is cancelled and its result ignored, and the
+request still carrying the old snapshot is canceled and its result ignored, and the
 server rejects both PUTs for a lower revision than it stores (412, with the stored
 revision in `Upload-Revision`; the phone then continues above it, within the attempt
 limit). Metadata updates are compare-and-swap on the revision read: the same revision
@@ -66,7 +66,7 @@ arrives. So trimmed-off data never stays on, or returns to, the account.
 - The background session and its delegate are created at launch, including a background
   relaunch. Before anything else, uploads the current settings no longer allow (sync off,
   signed out, another sign-in, a different Wi-Fi setting, or not the journal's current
-  generation) are cancelled. A track upload that
+  generation) are canceled. A track upload that
   finishes while nothing waits for it is journalled from the delegate, so it is not resent.
 - 401: one refresh and retry; a failed refresh signs out.
 - 409 (**Belongs to another account**), 410 (**Deleted from your account**), 413 or a track

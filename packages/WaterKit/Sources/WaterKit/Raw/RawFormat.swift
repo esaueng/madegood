@@ -240,7 +240,7 @@ public enum RawFormat {
         /// Writes every value as reported. GPS is small (about 1 Hz), and analysis compares
         /// almost every field with a threshold: accuracy (25 m, 15 m, 20°), speed (the 50 m/s
         /// limit, auto-pause), the distance between fixes (the jump limit) and course steps
-        /// (manoeuvres). Rounding any of them could turn a decision made live into a
+        /// (maneuvers). Rounding any of them could turn a decision made live into a
         /// different one on replay.
         public func encode(to encoder: any Encoder) throws {
             var c = encoder.container(keyedBy: CodingKeys.self)

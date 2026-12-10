@@ -1,6 +1,6 @@
 import Foundation
 
-/// Watches a swing circle. Distances (including horizontal accuracy) are in metres,
+/// Watches a swing circle. Distances (including horizontal accuracy) are in meters,
 /// bearings in degrees true, and fix timestamps in seconds on the caller's monotonic clock.
 public struct AnchorAlarm: Sendable {
     public static let maximumAccuracy = 25.0

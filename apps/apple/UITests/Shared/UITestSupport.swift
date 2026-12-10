@@ -238,7 +238,7 @@ extension XCTestCase {
         /// `toggle` is the toggle's row (`app.switches[identifier]`); the native switch inside it
         /// is scrolled fully clear of the bars and tapped on its trailing half by coordinate:
         /// on compact and older-runtime simulators, an accessibility tap on the element (or on
-        /// the row's centre, its label) can leave the switch unchanged. `changed` defaults to
+        /// the row's center, its label) can leave the switch unchanged. `changed` defaults to
         /// the row's value differing from before the tap; pass another check when the tap
         /// opens a confirmation instead. One retry absorbs a tap lost to a settling scroll; it is
         /// recorded as an attachment, and the change must still hold a second later.

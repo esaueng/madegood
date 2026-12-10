@@ -269,7 +269,7 @@ final class SessionOutbox {
 
     /// Whether a drain dropped a session deleted on the phone since the last call. The
     /// caller then reconciles background uploads: one a previous process left running for
-    /// it must be cancelled, and the library's scan will find nothing left to drop.
+    /// it must be canceled, and the library's scan will find nothing left to drop.
     func takeDroppedDeleted() -> Bool {
         defer { droppedDeleted = false }
         return droppedDeleted
@@ -396,7 +396,7 @@ final class SessionOutbox {
     /// Whether a background upload task may keep running: it belongs to the signed-in
     /// sign-in, sync is on, it was started under the current network policy, and it
     /// carries the journal's current, unsent generation of that session. Everything else
-    /// is cancelled at launch and on every change, so after a crash no older snapshot's
+    /// is canceled at launch and on every change, so after a crash no older snapshot's
     /// upload can still be running next to the current one.
     func shouldKeepUpload(
         taskDescription: String?, allowsCellular: Bool, binding: VoyageAccountBinding?, syncEnabled: Bool,

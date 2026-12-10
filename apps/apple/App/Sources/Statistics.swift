@@ -1,7 +1,7 @@
 import Foundation
 
 /// Totals per calendar week, month or year for the Statistics screen. Values stay SI
-/// (metres, seconds, metres per second) until display.
+/// (meters, seconds, meters per second) until display.
 enum Statistics {
     enum Period: String, CaseIterable, Identifiable, Sendable {
         case week, month, year

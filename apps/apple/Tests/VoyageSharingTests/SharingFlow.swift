@@ -7,7 +7,7 @@ private final class TestCredentials: VoyageCredentialStore {
     func save(_ credentials: VoyageCredentials?) throws { value = credentials }
 }
 
-/// Synthetic loopback contract stub. Clock and acknowledgement loss are controlled by the test.
+/// Synthetic loopback contract stub. Clock and acknowledgment loss are controlled by the test.
 @MainActor
 private final class WorkerStub: VoyageTransport {
     struct Stored {
@@ -255,7 +255,7 @@ struct SharingFlow {
         foreground = true
         worker.loseAcknowledgement = true
         await session.poll()
-        require(session.pendingCount == 4, "A lost acknowledgement leaves the committed samples queued")
+        require(session.pendingCount == 4, "A lost acknowledgment leaves the committed samples queued")
         session = open()
         require(session.pendingCount == 4, "Relaunch restores the committed queue")
         worker.now += 1_000

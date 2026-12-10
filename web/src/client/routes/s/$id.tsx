@@ -492,7 +492,7 @@ function Metrics({ session, units }: { session: Session; units: Units }) {
   );
 }
 
-/** Everything after replay: the sport section, the modelled wind, notes and the disclaimer. */
+/** Everything after replay: the sport section, the modeled wind, notes and the disclaimer. */
 function PanelFooter({
   session,
   track,
@@ -522,7 +522,7 @@ function SessionWind({ wind, units }: { wind: NonNullable<Session["wind"]>; unit
   const direction =
     wind.directionDeg === null ? "–" : `${Math.round(wind.directionDeg) % 360}° true`;
   return (
-    <PanelSection title="Modelled wind">
+    <PanelSection title="Modeled wind">
       <MetricList className="grid-cols-2 gap-x-3 gap-y-3.5">
         <Fact label="From" value={direction} />
         <MetricValue

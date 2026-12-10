@@ -19,7 +19,7 @@ merged.
 What stands between the phases and their exit criteria is real-world verification and
 App Store work, which only the owner can do:
 
-1. Record real paddles and sails, anonymize and label them (the labelling tool is in
+1. Record real paddles and sails, anonymize and label them (the labeling tool is in
    #177), and publish them to the fixture bucket (fixtures/README.md). The Phase 0 and
    Phase 2 exit criteria need them. The fixture manifest is still empty.
 2. Ten TestFlight sessions and a 3-hour watch battery run (Phase 1).
@@ -47,7 +47,7 @@ callouts.
 | 5. `waterkit-replay` CLI | ✅ | #7 |
 | 6. Web skeleton (Worker, D1, R2, preview deploy) | ✅ | #9, #33; shared staging previews and credential boundaries: #209 |
 | 7. CI (WaterKit Linux, Apple build, web) | ✅ | #3, #5, #10, #29, #47, #48, #89; iPhone unit tests on pull requests: #199 |
-| 8. `scripts/anonymize-track` and fixtures layout | ✅ | #8; stroke labelling and scoring (`scripts/label-strokes`): #177 |
+| 8. `scripts/anonymize-track` and fixtures layout | ✅ | #8; stroke labeling and scoring (`scripts/label-strokes`): #177 |
 
 Fixture hosting is decided (PLAN §10): a public R2 bucket with checksums pinned in Git,
 `scripts/fetch-fixtures`, and accuracy tests over every labeled fixture (#99).
@@ -102,7 +102,7 @@ Also merged: heart-rate zones for every sport (#97).
 **Left**
 
 - ⬜ **Exit criterion:** every metric meets its accuracy target on a labeled fixture
-  set in CI (#111). The harness (#99) and labelling tool (#177) are in place; it needs
+  set in CI (#111). The harness (#99) and labeling tool (#177) are in place; it needs
   labeled real paddling and sailing recordings.
 - ⬜ Anchor alarm on a locked physical iPhone (#112): alarm delivery and Stop, several
   hours in the background, battery, permission and clock changes. **Unverified.** Known

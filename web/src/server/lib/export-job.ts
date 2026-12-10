@@ -771,7 +771,7 @@ tracks/sessions/     Each session's track as you uploaded it (gzipped JSON, trac
                      these are your own files.
 tracks/voyages/      Voyage leg tracks, in the same format.
 
-Units are SI: metres, seconds, metres per second, degrees. Times are UTC (ISO 8601).
+Units are SI: meters, seconds, meters per second, degrees. Times are UTC (ISO 8601).
 `;
 
 /** README.txt, which names any left-out files at the top so they are not missed. */

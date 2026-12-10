@@ -7,7 +7,7 @@ import Foundation
 ///   or "Send again".
 /// - While recordings wait, the watch keeps a background app refresh scheduled
 ///   (`nextRefresh`), so a suspended app wakes to queue the next parts, retry, and restart
-///   stuck transfers even when no acknowledgement wakes it.
+///   stuck transfers even when no acknowledgment wakes it.
 /// - A WatchConnectivity background task ends only once everything delivered is handled
 ///   (`backgroundWorkDone`).
 /// - The window of parts queued per recording grows to cover a refresh interval of sending

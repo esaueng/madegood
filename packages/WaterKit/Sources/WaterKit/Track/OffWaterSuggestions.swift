@@ -1,4 +1,4 @@
-/// Local evidence at a fix. Clearance is a conservative lower bound in metres to
+/// Local evidence at a fix. Clearance is a conservative lower bound in meters to
 /// the opposite surface, an ambiguous feature, or the edge of verified coverage.
 /// The provider accounts for its map error when computing this bound.
 public enum WaterBoundaryEvidence: Sendable, Hashable {

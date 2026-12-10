@@ -42,7 +42,7 @@ struct LiveDisplay {
         return "\(Formatting.elapsed(planing.time)) (\(percent))"
     }
 
-    /// Distance over strokes, in metres (feet with statute miles); blank before a stroke.
+    /// Distance over strokes, in meters (feet with statute miles); blank before a stroke.
     func distancePerStroke(distance metres: Double, strokes: Int?) -> String {
         guard let strokes, strokes > 0, metres > 0 else { return "–" }
         return distance.shortLength(metres / Double(strokes)).text

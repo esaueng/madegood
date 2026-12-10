@@ -138,22 +138,22 @@ for generated data), as stated in `labels.json`.
 | `truth.excluded` | Stretches that are not paddling, as `{ "start": 0, "end": 41.2 }` in the same seconds: getting in, drifting, resting, carrying. No stroke may lie in one. |
 | `truth.maneuvers` | Sailing tacks and gybes as `{ "t": 312.4, "type": "tack" }`. Label the crossing time in seconds since session start. Use `[]` for a session verified to contain neither. |
 | `truth.windDirectionDeg` | Sailing wind direction in degrees true, measured from where the wind blows. |
-| `truth.distanceM` | Optional reference distance in metres for inspection. |
+| `truth.distanceM` | Optional reference distance in meters for inspection. |
 
 Include only measured values. Stroke truth from `strokeTimes`: the count is every
-labelled stroke. For the rate, strokes form bouts that end at an excluded stretch or a
+labeled stroke. For the rate, strokes form bouts that end at an excluded stretch or a
 pause: a wrist cycle longer than the detector's longest, 4 s, or 1.6 times the median
-labelled cycle near it when that is longer (up to 10 s; a cycle is a gap for canoe and SUP
+labeled cycle near it when that is longer (up to 10 s; a cycle is a gap for canoe and SUP
 and two gaps in a row for kayak; near is up to four cycles each side of the gap's own,
 not across an excluded stretch or a cycle over 10 s, or the gap's own cycles in a bout too
 short for any), so slow paddling stays one bout, also after a faster one. For canoe and
 SUP that is a gap
 over that limit. For kayak it is a gap over it, or a gap over half of it that makes more
-than the limit with a neighbouring paddling gap, so blades that are not evenly spaced
+than the limit with a neighboring paddling gap, so blades that are not evenly spaced
 still make one bout. The rate is
 60 × the intervals within bouts of at least three strokes over their total time. The accuracy test compares these with what session detail shows: its count and
 average rate, in moving time only. A stroke session detail counts in an excluded stretch
-is an error, and so is a labelled stroke it leaves out (for example, paddling below the
+is an error, and so is a labeled stroke it leaves out (for example, paddling below the
 auto-pause speed). Sailing maneuver matching uses the correct type
 and a crossing within 2 seconds of the label and inside the detected turn. An
 unmatched detection counts toward the false-positive fraction of all detections.
@@ -191,20 +191,20 @@ candidates. Everything below stays on your computer until step 7.
 3. **Draft.** From the repository root:
 
    ```sh
-   scripts/label-strokes draft ~/labelling/<session-folder> ~/labelling/review
+   scripts/label-strokes draft ~/labeling/<session-folder> ~/labeling/review
    ```
 
    This writes `labels.draft.json` (the detector's candidate strokes, unreviewed) and
    `review.html`, a self-contained page that loads nothing from the network.
 4. **Review.** Open `review.html` in a browser. The dark line is the wrist motion on its
    main axis, with one positive peak per wrist cycle. Markers are strokes, GPS speed is
-   along the bottom, and grey shading marks where the app counts no strokes (auto-pause,
+   along the bottom, and gray shading marks where the app counts no strokes (auto-pause,
    vehicle legs, manual pauses).
    - Page through with <kbd>Space</kbd>; the green bar on the overview shows what you
      have viewed, and <kbd>N</kbd> jumps to the next unviewed part.
    - Click to add a stroke at the nearest peak or trough (<kbd>Alt</kbd>+click places
      it exactly), drag a marker to move it, and right-click (or select and press
-     <kbd>Delete</kbd>) to remove it. Grey dashed lines are removed candidates; click one
+     <kbd>Delete</kbd>) to remove it. Gray dashed lines are removed candidates; click one
      to restore it.
    - <kbd>Shift</kbd>+drag marks a stretch that is not paddling, and removes the strokes
      inside. Right-click it to undo that.
@@ -220,7 +220,7 @@ candidates. Everything below stays on your computer until step 7.
    description without places, dates or names, tick the confirmation, and click
    **Export labels.json**.
 6. **Score (optional).** `scripts/label-strokes score <session-folder> labels.json`
-   prints the labelled and session-detail counts and rates against PLAN §5, with a
+   prints the labeled and session-detail counts and rates against PLAN §5, with a
    per-stroke breakdown of missed and extra strokes. It exits 0 only when both pass, and
    never for a draft (exit 3): a draft is the detector's own output.
 7. **Make the fixture.** Follow [Publishing a recording](#publishing-a-recording) with
@@ -228,4 +228,4 @@ candidates. Everything below stays on your computer until step 7.
    The export leaves out the description, which no check can clear; add one in the
    fixture's pull request, where it is reviewed. Excluded stretches need stroke times. The
    accuracy test `labeledPaddlingRecordingsMeetStrokeThresholds` picks up every
-   labelled kayak, canoe and SUP fixture; until the first one exists it is skipped.
+   labeled kayak, canoe and SUP fixture; until the first one exists it is skipped.

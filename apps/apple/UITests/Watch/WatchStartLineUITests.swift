@@ -1,7 +1,7 @@
 import XCTest
 
 /// The start line on the watch's sailing countdown. The demo pings fixed ends (a 200 m
-/// line, boat end 6° favoured to the demo wind from north) and the demo boat sails square
+/// line, boat end 6° favored to the demo wind from north) and the demo boat sails square
 /// at it, reaching it 3 s after the gun, or 5 s before with `-demoOCS`.
 final class WatchStartLineUITests: XCTestCase {
     override func setUp() {

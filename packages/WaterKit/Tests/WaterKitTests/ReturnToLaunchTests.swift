@@ -364,7 +364,7 @@ extension ReturnToLaunch {
     }
 
     /// Re-check regression (#268): a 0.5 m/s travel floor starved slow paddling. A SUP at a
-    /// steady 0.4 m/s (auto-pause off) is travelling: the outbound guess is 0.32 m/s.
+    /// steady 0.4 m/s (auto-pause off) is traveling: the outbound guess is 0.32 m/s.
     @Test func slowPaddlingIsTravel() throws {
         var tracker = ReturnToLaunch()
         Self.run(&tracker, legs: [Leg(course: 0, speed: 0.4, duration: 1800)])

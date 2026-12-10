@@ -1,5 +1,5 @@
 /// A fixed-count paddling interval on the selected track's replay clock.
-/// Distance is in metres, and time is in seconds.
+/// Distance is in meters, and time is in seconds.
 public struct PaddlingStrokeInterval: Sendable, Hashable {
     public static let targetStrokeCount = 100
 

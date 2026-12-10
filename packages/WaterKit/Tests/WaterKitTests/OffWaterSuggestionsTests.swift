@@ -4,7 +4,7 @@ import Testing
 @testable import WaterKit
 
 @Suite struct OffWaterSuggestionsTests {
-    // Synthetic metre-space polygons centred at (0°, 0°). The fixtures are small
+    // Synthetic meter-space polygons centered at (0°, 0°). The fixtures are small
     // enough for the equatorial planar approximation; there is no real map input.
     private static let degreesPerMeter = 180 / (Double.pi * Geo.earthRadius)
 

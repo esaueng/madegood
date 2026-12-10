@@ -25,7 +25,7 @@ private func fixes(
     }
 }
 
-/// A slowdown of `depth` m/s at `t0`, 3 s either side: 3 × depth metres of Doppler distance.
+/// A slowdown of `depth` m/s at `t0`, 3 s either side: 3 × depth meters of Doppler distance.
 private func dip(_ t: Double, at t0: Double, depth: Double = 4) -> Double {
     depth * max(0, 1 - abs(t - t0) / 3)
 }
@@ -436,7 +436,7 @@ private func windsurfReplay(_ fixes: [GPSFix]) -> SessionReplay {
         // Re-check regression: east at 10 m/s until 9 s, a GPS gap to 16 s, then 10 m/s
         // north (courses at 16 and 17 s), round a 65 m square with no course, and west back
         // to the 16 s position at 42 s. No span crosses the gap (docs/metrics.md "Speed"),
-        // so nothing before the turn at 16 s is left to start from: every metre would be on
+        // so nothing before the turn at 16 s is left to start from: every meter would be on
         // the run after it, and that is not an alpha.
         let metresPerDegree = Geo.earthRadius * .pi / 180
         func fix(_ t: Double, x: Double, y: Double, course: Double?) -> GPSFix {

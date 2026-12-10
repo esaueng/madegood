@@ -3,14 +3,14 @@ import Testing
 
 @testable import WaterKit
 
-/// Synthetic tracks around (0, 0): positions are metres east and north of a base point.
+/// Synthetic tracks around (0, 0): positions are meters east and north of a base point.
 @Suite struct VoyageDepartureTests {
     typealias Detector = VoyageDepartureDetector
 
     @Test func departsFromABerthDatedBackToTheWakingFix() throws {
         var detector = Detector.moored()
         var noise = Noise(seed: 1)
-        // An hour alongside: low-power fixes every 60 s, a few metres of GPS drift.
+        // An hour alongside: low-power fixes every 60 s, a few meters of GPS drift.
         for t in stride(from: 0.0, to: 3600, by: 60) {
             let drift = fix(t, north: noise.signed(5), speed: noise.unit() * 0.2)
             #expect(detector.ingest(drift) == nil)

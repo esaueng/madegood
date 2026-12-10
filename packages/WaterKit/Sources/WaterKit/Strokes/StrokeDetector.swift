@@ -822,7 +822,7 @@ public struct StrokeDetector: LiveAnalyzer {
                 peakIsPrevious = true
             } else if peakIsPrevious, let previous {
                 peakIsPrevious = false
-                // The bin before was the top: fit a parabola through it and its neighbours.
+                // The bin before was the top: fit a parabola through it and its neighbors.
                 let curvature = previous.older - 2 * previous.old + x
                 if curvature < 0 {
                     let offset = 0.5 * (previous.older - x) / curvature

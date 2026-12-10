@@ -26,13 +26,13 @@ struct MadeGoodWatchApp: App {
                     RecordingTransfer.shared.setForeground(phase != .background)
                 }
         }
-        // The phone's acknowledgements wake a suspended app; each one queues the next parts
+        // The phone's acknowledgments wake a suspended app; each one queues the next parts
         // of the recording. The task ends once everything delivered has been handled.
         .backgroundTask(.watchConnectivity) {
             await RecordingTransfer.shared.finishBackgroundDelivery()
         }
         // Asked for while recordings wait (`TransferPolicy.nextRefresh`): retries failed
-        // and stuck transfers when no acknowledgement wakes the app.
+        // and stuck transfers when no acknowledgment wakes the app.
         .backgroundTask(.appRefresh(TransferPolicy.refreshIdentifier)) {
             await RecordingTransfer.shared.resumeFromRefresh()
         }

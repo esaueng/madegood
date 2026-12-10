@@ -116,7 +116,7 @@ import Testing
             for: .distanceAlert(distance: 2000), sport: .kayak,
             values: SpokenCueValues(distance: 2003, speed: 7.4 / 3.6, strokeRate: 61.6),
             speedUnit: .kilometresPerHour, distanceUnit: .metric)
-        #expect(text == "2 kilometres, 7.4 kilometres an hour, 62 strokes a minute")
+        #expect(text == "2 kilometers, 7.4 kilometers an hour, 62 strokes a minute")
     }
 
     @Test func lapAndTimedCuesLeadWithTheirTrigger() {
@@ -124,7 +124,7 @@ import Testing
         #expect(
             SpokenCue.text(
                 for: .lap(index: 2), sport: .sup, values: values, speedUnit: .kilometresPerHour,
-                distanceUnit: .metric) == "Lap 2, 850 metres, 7.2 kilometres an hour")
+                distanceUnit: .metric) == "Lap 2, 850 meters, 7.2 kilometers an hour")
         #expect(
             SpokenCue.text(
                 for: .interval(elapsed: 3900), sport: .canoe, values: SpokenCueValues(distance: 1609.344),
@@ -163,13 +163,13 @@ import Testing
     @Test func aSampleCueIsInTheSportsUnits() {
         #expect(
             SpokenCue.sample(sport: .kayak, runCallouts: false, speedUnit: .kilometresPerHour, distanceUnit: .metric)
-                == "Lap 1, 850 metres, 7.2 kilometres an hour, 60 strokes a minute")
+                == "Lap 1, 850 meters, 7.2 kilometers an hour, 60 strokes a minute")
         #expect(
             SpokenCue.sample(sport: .windsurfing, runCallouts: true, speedUnit: .knots, distanceUnit: .metric)
                 == "Run 1, top 24.8 knots. Ten second best 23.1.")
         #expect(
             SpokenCue.sample(sport: .windsurfing, runCallouts: false, speedUnit: .knots, distanceUnit: .metric)
-                == "Lap 1, 5 kilometres, 20 knots, ten second best 23.1")
+                == "Lap 1, 5 kilometers, 20 knots, ten second best 23.1")
         for sport in Sport.allCases {
             #expect(
                 !SpokenCue.sample(sport: sport, runCallouts: true, speedUnit: .knots, distanceUnit: .nauticalMiles)
@@ -189,7 +189,7 @@ import Testing
             SpokenCue.text(
                 for: .interval(elapsed: 900), sport: .windsurfing,
                 values: SpokenCueValues(distance: 1852, best10s: 28.44 * knot), speedUnit: .kilometresPerHour,
-                distanceUnit: .nauticalMiles) == "15 minutes, 1 nautical mile, ten second best 52.7 kilometres an hour")
+                distanceUnit: .nauticalMiles) == "15 minutes, 1 nautical mile, ten second best 52.7 kilometers an hour")
         #expect(
             SpokenCue.text(
                 for: .distanceAlert(distance: 9260), sport: .motorboating,
@@ -201,8 +201,8 @@ import Testing
         #expect(
             SpokenCue.text(
                 for: .lap(index: 0), sport: .kayak, values: SpokenCueValues(distance: 0), speedUnit: .metresPerSecond,
-                distanceUnit: .metric) == "Lap 1, 0 metres")
-        #expect(SpokenCue.speed(1, unit: .metresPerSecond) == "1 metre a second")
+                distanceUnit: .metric) == "Lap 1, 0 meters")
+        #expect(SpokenCue.speed(1, unit: .metresPerSecond) == "1 meter a second")
         #expect(SpokenCue.duration(7200) == "2 hours")
         #expect(SpokenCue.duration(59) == "1 minute")
     }

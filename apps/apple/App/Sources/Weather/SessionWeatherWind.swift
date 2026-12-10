@@ -1,7 +1,7 @@
 import Foundation
 import WaterKit
 
-/// Modelled wind shown beside the track estimate and used as its directional prior.
+/// Modeled wind shown beside the track estimate and used as its directional prior.
 struct SessionWeatherWind: Equatable, Sendable {
     /// Direction the wind blows from, degrees true.
     let fromDegrees: Double

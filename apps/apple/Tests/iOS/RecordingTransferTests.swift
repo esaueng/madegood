@@ -99,8 +99,8 @@ final class RecordingTransferTests: XCTestCase {
     }
 
     /// Seen on device after #165: a 35 MB motion stream was 23% sent after 4 minutes, and
-    /// every launch or "Send again" cancelled it and started it over, so the recording never
-    /// arrived. A transfer that is moving is never cancelled.
+    /// every launch or "Send again" canceled it and started it over, so the recording never
+    /// arrived. A transfer that is moving is never canceled.
     func testATransferThatIsMovingIsNeverCancelled() {
         // A launch sees a started transfer for the first time: it may be moving.
         XCTAssertFalse(requeue(queuedMinutesAgo: 32, progress: true, movedMinutesAgo: 0, .stuck))
@@ -205,7 +205,7 @@ final class RecordingTransferTests: XCTestCase {
 
     /// Review of the stuck-transfer fix, finding 1: the phone acknowledged the streams of a
     /// half-received recording, the user deleted it, and then only `meta.json` arrived. Adding
-    /// acknowledgements up let the watch delete a recording the phone no longer had.
+    /// acknowledgments up let the watch delete a recording the phone no longer had.
     func testAPartialCopyDeletedOnThePhoneDoesNotDeleteTheWatchCopy() throws {
         let phoneFolder = root.appendingPathComponent("phone", isDirectory: true)
         try FileManager.default.createDirectory(at: phoneFolder, withIntermediateDirectories: true)

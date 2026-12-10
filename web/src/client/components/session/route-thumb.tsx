@@ -108,7 +108,7 @@ export class SafeRouteThumb extends Component<
   }
 }
 
-/** The bounds' width:height in a local metre frame (longitude the short way), or null. */
+/** The bounds' width:height in a local meter frame (longitude the short way), or null. */
 export function boundsAspect(bounds: ListSession["bounds"]): number | null {
   if (!bounds) return null;
   const midLat = (bounds.north + bounds.south) / 2;

@@ -19,7 +19,7 @@ struct ConfirmationCard<Details: View> {
     /// A second action between the two, when there is a choice of actions rather than a
     /// yes or no.
     var middle: ConfirmationChoice? = nil
-    /// The bottom, grey button.
+    /// The bottom, gray button.
     var bottom: ConfirmationChoice
     /// What the confirmation is about (a session, say), between the title and message.
     var details: Details
@@ -43,9 +43,9 @@ struct ConfirmationChoice {
         case destructive
         /// Filled with the app's accent: a choice that removes nothing, or the safe choice.
         case prominent
-        /// Grey: backing out.
+        /// Gray: backing out.
         case plain
-        /// Grey with orange text: going ahead with a risky choice.
+        /// Gray with orange text: going ahead with a risky choice.
         case caution
     }
 
@@ -54,7 +54,7 @@ struct ConfirmationChoice {
     var style: Style
     var action: () -> Void = {}
 
-    /// A grey button that closes the card and does nothing else.
+    /// A gray button that closes the card and does nothing else.
     static func backOut(_ title: String, identifier: String) -> ConfirmationChoice {
         ConfirmationChoice(title: title, identifier: identifier, style: .plain)
     }
@@ -228,7 +228,7 @@ private struct ConfirmationButtonStyle: ButtonStyle {
 
     /// Red deep enough for white text at 4.5:1 in both modes.
     private static let destructive = dynamic(light: 0xC4303A, dark: 0xD7261E)
-    /// Orange that keeps 4.5:1 on the grey button in both modes.
+    /// Orange that keeps 4.5:1 on the gray button in both modes.
     private static let caution = dynamic(light: 0x9A4A00, dark: 0xFF9F0A)
 
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {

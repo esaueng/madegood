@@ -227,7 +227,7 @@ struct SailingManeuverDetector {
     /// axis counts as a gybe when legs of at least `deadRunLegDuration` either side keep
     /// their mean courses between `deadRunMinimumOffset` and `deadRunMaximumOffset` from
     /// dead downwind, on opposite sides, more than `deadRunMinimumTurn` apart, with the
-    /// usual speed dip. Not yet checked against labelled recordings.
+    /// usual speed dip. Not yet checked against labeled recordings.
     static let deadRunMinimumTurn = 20.0
     static let deadRunLegDuration = 10.0
     static let deadRunMinimumOffset = 8.0

@@ -18,7 +18,7 @@ final class TransferPolicyTests: XCTestCase {
 
     /// Review of #170, finding 3: one part failed and another finished a second later; that
     /// success queued a send that resubmitted the failed part at once and cleared the failure
-    /// count, so the backoff never held or grew. Acknowledgements and refreshes did the same.
+    /// count, so the backoff never held or grew. Acknowledgments and refreshes did the same.
     func testNothingGoesBeforeTheRetryIsDueAndEarlierPartsDoNotClearTheFailures() throws {
         var retry = RecordingTransfer.Retry()
         let due = try XCTUnwrap(retry.failed(now: now))
@@ -27,7 +27,7 @@ final class TransferPolicyTests: XCTestCase {
         let second = now.addingTimeInterval(1)
         retry.succeeded(now: second)
         XCTAssertEqual(retry.failures, 1)
-        // The send it, an acknowledgement or a refresh asks for does not go...
+        // The send it, an acknowledgment or a refresh asks for does not go...
         XCTAssertFalse(retry.allowsSend(now: second, userAsked: false))
         XCTAssertFalse(retry.allowsSend(now: due.addingTimeInterval(-1), userAsked: false))
         // ...unless the user asked ("Send again").

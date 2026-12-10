@@ -205,7 +205,7 @@ private func replay(_ fixes: [GPSFix]) -> SessionReplay {
                 == "Run 7, top 24.8 knots. New ten second best, 23.1.")
         // No 10 s best to say: the record word goes with it, never alone.
         callout.sessionBest10s = nil
-        #expect(SpokenCue.run(callout, speedUnit: .kilometresPerHour) == "Run 7, top 45.9 kilometres an hour.")
+        #expect(SpokenCue.run(callout, speedUnit: .kilometresPerHour) == "Run 7, top 45.9 kilometers an hour.")
     }
 
     /// Design review CUE-2: "New best." did not say which best, so "New best … 25 knots"

@@ -1,21 +1,21 @@
 /// The motorboat trip log and fuel estimate (docs/PLAN.md §5, docs/metrics.md
-/// "Motorboating"). Distances in metres, times in seconds, fuel in litres.
+/// "Motorboating"). Distances in meters, times in seconds, fuel in liters.
 
 /// The fuel model: the user's burn rates, applied to engine time and idle time.
 ///
 /// It is an estimate, not a measurement: real burn depends on load, trim, sea state and
 /// the engine, none of which the app can see. Show it labeled as an estimate.
 ///
-/// Units: times are seconds (SI, as everywhere in the engine). Burn rates are litres per
+/// Units: times are seconds (SI, as everywhere in the engine). Burn rates are liters per
 /// hour, the unit the user enters (or US gallons per hour, converted at the settings
 /// boundary) and the one settings store; `secondsPerHour` converts between the two, and
-/// the estimate is in litres (1 L = 0.001 m³), converted for display only.
+/// the estimate is in liters (1 L = 0.001 m³), converted for display only.
 public struct FuelModel: Sendable, Hashable {
     public static let secondsPerHour = 3600.0
 
-    /// Burn while under way (at or above `SessionEngine.underWaySpeed`), litres per hour.
+    /// Burn while under way (at or above `SessionEngine.underWaySpeed`), liters per hour.
     public var burnRate: Double
-    /// Burn during the rest of the moving time (idling, slow manoeuvring), litres per
+    /// Burn during the rest of the moving time (idling, slow maneuvering), liters per
     /// hour. 0 when the engine is off while stopped.
     public var idleBurnRate: Double
 

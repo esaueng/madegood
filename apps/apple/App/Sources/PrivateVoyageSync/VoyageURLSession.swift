@@ -1,6 +1,6 @@
 import Foundation
 
-/// Keep the upload task attached when iOS suspends the app. Acknowledgements are
+/// Keep the upload task attached when iOS suspends the app. Acknowledgments are
 /// journalled by the outbox, so a completion lost at process exit can be replayed.
 /// Session sync (SessionSync) uses its own instance under `sessionTrackIdentifier`.
 @MainActor

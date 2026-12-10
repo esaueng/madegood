@@ -111,8 +111,8 @@ describe("landing page screenshots", () => {
     expect(all.length - described.length).toBe(1);
     for (const shot of [HERO_PHONE, ...SEE_IT]) {
       expect(shot.alt.length, shot.name).toBeGreaterThan(30);
-      // Review of #239: kilometres are for distance only.
-      expect(shot.alt, shot.name).not.toMatch(/(heart rate|speeds?) in (kilometres|km(?!\/h))/);
+      // Review of #239: kilometers are for distance only.
+      expect(shot.alt, shot.name).not.toMatch(/(heart rate|speeds?) in (kilometers|km(?!\/h))/);
       // The light and the dark capture: whichever shows is read, never neither.
       expect(
         described.filter((alt) => alt === shot.alt),

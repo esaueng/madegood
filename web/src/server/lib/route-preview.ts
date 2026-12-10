@@ -158,7 +158,7 @@ export function speedBin(
 
 type Segment = { a: number; b: number; err: number; at: number };
 
-/** The kept point's largest distance from the chord a–b, in the local metre frame. */
+/** The kept point's largest distance from the chord a–b, in the local meter frame. */
 function segmentOf(x: Float64Array, y: Float64Array, a: number, b: number): Segment {
   const [ax, ay, bx, by] = [x[a] as number, y[a] as number, x[b] as number, y[b] as number];
   const [dx, dy] = [bx - ax, by - ay];
@@ -178,7 +178,7 @@ function segmentOf(x: Float64Array, y: Float64Array, a: number, b: number): Segm
 }
 
 /**
- * Chooses which points of `runs` (index ranges [from, to) into x/y, metres) to keep:
+ * Chooses which points of `runs` (index ranges [from, to) into x/y, meters) to keep:
  * every run's ends, then Douglas–Peucker's farthest point, largest error first across all
  * runs, until `maxPoints` or until the largest error is below the tolerance. Below
  * `minPoints`, the stretch with the most skipped points is split in the middle, so long
@@ -306,7 +306,7 @@ export function routePreview(
     shared.events as { t: number; type: string; data?: { index?: unknown } }[],
   );
 
-  // A local metre frame around the first fix, taking longitude the short way round.
+  // A local meter frame around the first fix, taking longitude the short way round.
   const [lat0, lon0] = [lat[0] as number, lon[0] as number];
   const cos0 = Math.cos((lat0 * Math.PI) / 180);
   const x = new Float64Array(n);

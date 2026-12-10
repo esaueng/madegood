@@ -43,7 +43,7 @@ struct BackToLaunchPage: View {
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            // Clear of the page dots on the right (`clearOfPageIndicator`), and centred.
+            // Clear of the page dots on the right (`clearOfPageIndicator`), and centered.
             .padding(.horizontal, 10)
         }
         .accessibilityIdentifier("page.launch")

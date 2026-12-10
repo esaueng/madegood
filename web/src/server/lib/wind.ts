@@ -133,7 +133,7 @@ export function windRequest(
   return url;
 }
 
-/** Reads only the modelled wind fields used by the session API. */
+/** Reads only the modeled wind fields used by the session API. */
 export async function fetchWind(
   token: string,
   url: URL,

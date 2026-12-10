@@ -158,7 +158,7 @@ final class LiveVoyageShare {
             }
             let deadline = started + duration * 1_000
             guard now() < deadline else { return }
-            // Begin after the acknowledgement and stop by the earliest possible expiry.
+            // Begin after the acknowledgment and stop by the earliest possible expiry.
             save(Grant(binding: binding, slug: slug, generation: generation, captureAfterMs: now(), stopAtMs: deadline))
             apply(owner)
         } catch {

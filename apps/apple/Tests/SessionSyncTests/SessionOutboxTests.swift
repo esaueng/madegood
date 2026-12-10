@@ -485,7 +485,7 @@ struct SessionOutboxTests {
                 syncEnabled: enabled, policy: .init(allowsCellular: !wifiOnly))
         }
         #expect(keep(current))
-        #expect(!keep(old), "a superseded generation is cancelled")
+        #expect(!keep(old), "a superseded generation is canceled")
         #expect(keep(current, cellular: false, wifiOnly: true))
         #expect(!keep(current, enabled: false), "sync off")
         #expect(!keep(current, wifiOnly: true), "Wi-Fi only")
@@ -705,7 +705,7 @@ struct SessionOutboxTests {
     }
 
     /// Deleted between its metadata and its track: the track is not sent, and a background
-    /// upload of it is cancelled.
+    /// upload of it is canceled.
     @Test func aSessionDeletedMidUploadSendsNoTrack() async throws {
         let rig = try Rig()
         defer { rig.cleanUp() }
@@ -724,7 +724,7 @@ struct SessionOutboxTests {
         #expect(keep())
 
         rig.deletedOnPhone = [snapshot.sessionID]
-        #expect(!keep(), "a running background upload of it is cancelled")
+        #expect(!keep(), "a running background upload of it is canceled")
         rig.now = retryAt
         #expect(try await outbox.drain(for: binding, policy: .init()) == nil)
         #expect(rig.transport.calls.map(\.step) == ["apple", "metadata", "track"])

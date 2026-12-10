@@ -19,7 +19,7 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     }
 
     /// A stretch that is not paddling: getting in, drifting, a rest, carrying the boat. No
-    /// labelled stroke lies in one, and no rate period spans one.
+    /// labeled stroke lies in one, and no rate period spans one.
     public struct Segment: Sendable, Hashable, Codable {
         public var start: Double
         public var end: Double
@@ -60,18 +60,18 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     public static let maxCyclePeriod = 4.0
     public static let pauseCycles = 1.6
     public static let longestCyclePeriod = 10.0
-    /// Labelled cycles each side of a gap that make its typical cycle.
+    /// Labeled cycles each side of a gap that make its typical cycle.
     static let nearbyCycles = 4
 
     /// The longest wrist cycle of one bout in these labels, s: `pauseCycles` × the median
-    /// labelled cycle (a gap for canoe and SUP, two gaps in a row for kayak, up to
+    /// labeled cycle (a gap for canoe and SUP, two gaps in a row for kayak, up to
     /// `longestCyclePeriod` each), at least `maxCyclePeriod` and at most `longestCyclePeriod`.
     public func longestCycle(sport: Sport) -> Double {
         let cycles = Self.cycles(gaps: gaps, sport: sport).filter { $0 > 0 && $0 <= Self.longestCyclePeriod }
         return Self.longestCycle(typical: cycles.isEmpty ? nil : StrokeDetector.median(cycles))
     }
 
-    /// The longest wrist cycle at each gap, s: as `longestCycle(sport:)`, over the labelled
+    /// The longest wrist cycle at each gap, s: as `longestCycle(sport:)`, over the labeled
     /// cycles next to it (up to `nearbyCycles` each side of the cycles that hold the gap, not
     /// across an excluded segment or a cycle over `longestCyclePeriod`). The detector follows the cadence as it goes, so a
     /// slow bout after a fast one gets its own limit.
@@ -123,7 +123,7 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
         return min(longestCyclePeriod, max(maxCyclePeriod, pauseCycles * typical))
     }
 
-    /// Strokes counted in the truth: every labelled stroke.
+    /// Strokes counted in the truth: every labeled stroke.
     public var count: Int { strokes.count }
 
     /// Average strokes per minute while paddling: strokes are split into bouts at an
@@ -134,7 +134,7 @@ public struct StrokeLabels: Sendable, Hashable, Codable {
     /// 4 s at usual cadences).
     /// For canoe and SUP a cycle is one stroke, so a gap over it. For kayak it is two
     /// strokes, and the labels do not say which strokes pair: a gap over half of it is a
-    /// pause when it makes a cycle over it with either neighbouring gap that is paddling
+    /// pause when it makes a cycle over it with either neighboring gap that is paddling
     /// itself (not a pause on its own, not across an excluded segment). Blades that are not
     /// evenly spaced (0.9 s and 2.1 s) stay one bout, even next to a stop, and a 3.25 s stop
     /// after a 0.5 s gap still splits at the stop.

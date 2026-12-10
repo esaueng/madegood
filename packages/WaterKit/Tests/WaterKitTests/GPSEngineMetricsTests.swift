@@ -17,7 +17,7 @@ import Testing
             speedAccuracy: speedAccuracy)
     }
 
-    /// 1 Hz fixes at a steady speed from `start` metres.
+    /// 1 Hz fixes at a steady speed from `start` meters.
     private static func steady(_ range: ClosedRange<Int>, speed: Double, from start: Double = 0) -> [GPSFix] {
         range.map { Self.fix(Double($0), metres: start + speed * Double($0 - range.lowerBound), speed: speed) }
     }

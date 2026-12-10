@@ -52,14 +52,14 @@ enum ZipExport {
             let previous = tails[name]
             let task = Task.detached(priority: .userInitiated) { () throws -> T in
                 await previous?.value
-                // Cancelled while waiting for the turn: give it up without preparing.
+                // Canceled while waiting for the turn: give it up without preparing.
                 try Task.checkCancellation()
                 return try work()
             }
             let tail = Task.detached { _ = try? await task.value }
             tails[name] = tail
             defer { if tails[name] == tail { tails[name] = nil } }
-            // The work is detached (it holds the turn); a cancelled caller cancels it, and the
+            // The work is detached (it holds the turn); a canceled caller cancels it, and the
             // conversion stops between files and chunks. The turn ends when the work does.
             return try await withTaskCancellationHandler {
                 try await task.value
@@ -209,7 +209,7 @@ enum ZipExport {
     /// shared cache, and only the recording's own files (no staging copy of an interrupted
     /// watch transfer, no derived track). So no device-uptime reading leaves the phone. Nil
     /// when there are no recordings. Runs off the main actor; `progress` goes from 0 to 1.
-    /// A storage failure (no space, a write error) fails the whole export, and cancelling
+    /// A storage failure (no space, a write error) fails the whole export, and canceling
     /// the calling task stops it; either way nothing is left in `directory`.
     static func zipAllRecordings(
         root: URL, in directory: URL = ExportFiles.directory, cache: URL = preparedRoot,

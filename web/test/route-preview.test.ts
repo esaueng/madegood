@@ -56,7 +56,7 @@ const track = (
   events,
 });
 
-/** Metres east and north of 0,0 as a fix. */
+/** Meters east and north of 0,0 as a fix. */
 const at = (east: number, north: number, spd?: number | null): Fix => ({
   lat: north / M_PER_DEG,
   lon: east / M_PER_DEG,
@@ -224,7 +224,7 @@ describe("simplification", () => {
     const [kept] = simplifyRuns(x, y, [[0, fixes.length]]);
     const corners = [49, 99, 149, 199, 249, 299, 349, 399, 449];
     for (const corner of corners) {
-      // The fix at each turn, or its neighbour on the far side of it.
+      // The fix at each turn, or its neighbor on the far side of it.
       expect(kept?.some((k) => Math.abs(k - corner) <= 1)).toBe(true);
     }
   });
@@ -253,7 +253,7 @@ describe("simplification", () => {
   });
 
   it("keeps the longest runs when their ends alone exceed the maximum", () => {
-    // 100 runs of 2 fixes; run r is r metres long.
+    // 100 runs of 2 fixes; run r is r meters long.
     const fixes = Array.from({ length: 100 }, (_, r) => [
       at(r * 1000, 0),
       at(r * 1000 + r, 0),

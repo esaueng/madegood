@@ -461,7 +461,7 @@ final class MessageTransferTests: XCTestCase {
     }
 
     func testAUnitDeliveredByMessageIsNotSentAgainEitherWay() {
-        // The reply says stored; until the acknowledgement lists it, it is handed over.
+        // The reply says stored; until the acknowledgment lists it, it is handed over.
         let handed: Set<UnitKey> = [UnitKey(motion(0)), .whole("heading.ndjson.gz")]
         XCTAssertEqual(
             names(candidates(handedOver: handed)),
@@ -473,7 +473,7 @@ final class MessageTransferTests: XCTestCase {
 
     /// Found while testing this: a whole file stored by message was not handed over, so the
     /// fast path sent it again and again (each time answered "held") until the
-    /// acknowledgement arrived.
+    /// acknowledgment arrived.
     func testAWholeFileOrMetaDeliveredByMessageIsNotSentAgainBeforeItsAcknowledgement() {
         let all = Set(TransferParts.plan(file: "motion.ndjson.gz", size: 4 << 20).map(UnitKey.init))
         XCTAssertEqual(names(candidates(handedOver: all.union([.whole("heading.ndjson.gz")]))), [RawFormat.metaFileName])

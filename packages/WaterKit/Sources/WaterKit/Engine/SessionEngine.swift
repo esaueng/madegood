@@ -8,7 +8,7 @@ public protocol LiveAnalyzer: Sendable {
     var snapshot: Metrics { get }
 }
 
-/// One lap of a session. Times are seconds since the session start; distances in metres.
+/// One lap of a session. Times are seconds since the session start; distances in meters.
 public struct Lap: Sendable, Hashable, Codable {
     /// 1-based.
     public var index: Int

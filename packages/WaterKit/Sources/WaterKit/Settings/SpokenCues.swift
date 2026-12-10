@@ -241,14 +241,14 @@ public enum SpokenCue {
             for: .lap(index: 1), sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit)
     }
 
-    /// A distance in words, at the display precision without trailing zeros: "850 metres",
-    /// "2 kilometres", "1.25 nautical miles".
+    /// A distance in words, at the display precision without trailing zeros: "850 meters",
+    /// "2 kilometers", "1.25 nautical miles".
     public static func distance(_ metres: Double, unit: DistanceUnit) -> String {
         let shown = unit.display(metres)
         let word: (singular: String, plural: String) =
             switch shown.symbol {
-            case "m": ("metre", "metres")
-            case "km": ("kilometre", "kilometres")
+            case "m": ("meter", "meters")
+            case "km": ("kilometer", "kilometers")
             case "nm": ("nautical mile", "nautical miles")
             case "mi": ("mile", "miles")
             default: (shown.symbol, shown.symbol)
@@ -256,15 +256,15 @@ public enum SpokenCue {
         return words(shown, word.singular, word.plural)
     }
 
-    /// A speed in words: "7.4 kilometres an hour", "1 knot".
+    /// A speed in words: "7.4 kilometers an hour", "1 knot".
     public static func speed(_ metresPerSecond: Double, unit: SpeedUnit) -> String {
         let shown = unit.display(metresPerSecond)
         let word: (singular: String, plural: String) =
             switch unit {
             case .knots: ("knot", "knots")
-            case .kilometresPerHour: ("kilometre an hour", "kilometres an hour")
+            case .kilometresPerHour: ("kilometer an hour", "kilometers an hour")
             case .milesPerHour: ("mile an hour", "miles an hour")
-            case .metresPerSecond: ("metre a second", "metres a second")
+            case .metresPerSecond: ("meter a second", "meters a second")
             }
         return words(shown, word.singular, word.plural)
     }

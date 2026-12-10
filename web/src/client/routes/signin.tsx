@@ -12,7 +12,7 @@ export const Route = createFileRoute("/signin")({
 });
 
 const MESSAGES: Record<string, string> = {
-  cancelled: "Sign-in was cancelled.",
+  cancelled: "Sign-in was canceled.",
   expired: "The sign-in took too long or was started in another tab. Try again.",
   invalid: "Apple's response could not be verified. Try again.",
   unavailable: "Web sign-in is not set up on this server yet.",

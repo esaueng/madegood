@@ -4,7 +4,7 @@ import Testing
 @testable import WaterKit
 
 /// Wind estimate, VMG and live sailing against synthetic tracks with known answers
-/// (docs/metrics.md, "Sailing wind and VMG"). PLAN §5 targets: ≥ 95 % of labelled
+/// (docs/metrics.md, "Sailing wind and VMG"). PLAN §5 targets: ≥ 95 % of labeled
 /// maneuvers, < 5 % false positives, wind within ±10°.
 @Suite struct SailingWindTests {
     // MARK: Wind estimate

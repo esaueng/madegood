@@ -3,7 +3,7 @@ import SwiftUI
 /// Bearing, distance and time back to launch on the live screen (docs/metrics.md "Back to
 /// launch"), from this phone's recording or the watch's mirror. Not for navigation.
 ///
-/// Laid out like the metric cards: a coloured caption over a large number with a small
+/// Laid out like the metric cards: a colored caption over a large number with a small
 /// unit. At the accessibility text sizes the layout changes instead of the text: the arrow,
 /// the distance and the time home each take a row, and grow fully with the text size;
 /// only the secondary lines (arrow mode, basis, footer, the "Rough" tag) stop at AX2. The

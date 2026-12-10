@@ -271,7 +271,7 @@ final class CueSpeakerTests: XCTestCase {
 
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {
         let speaker = makeSpeaker()
-        XCTAssertTrue(speaker.speak("2 kilometres"))
+        XCTAssertTrue(speaker.speak("2 kilometers"))
         XCTAssertTrue(session.isActive)
 
         // Man-overboard clears the queued cue before it starts: no cancel is reported.
@@ -283,7 +283,7 @@ final class CueSpeakerTests: XCTestCase {
 
     func testAnAlarmStartingMidCueCutsItOffAtTheNextWord() {
         let speaker = makeSpeaker()
-        XCTAssertTrue(speaker.speak("Lap 2, 1.5 kilometres"))
+        XCTAssertTrue(speaker.speak("Lap 2, 1.5 kilometers"))
         synthesizer.onEvent?(.word)
         XCTAssertTrue(synthesizer.isSpeaking)
 
@@ -292,21 +292,21 @@ final class CueSpeakerTests: XCTestCase {
 
         XCTAssertFalse(synthesizer.isSpeaking)
         XCTAssertFalse(session.isActive)
-        XCTAssertFalse(speaker.speak("3 kilometres"))
+        XCTAssertFalse(speaker.speak("3 kilometers"))
     }
 
     func testNoCueStartsWhileCuesAreHeld() async {
         let speaker = makeSpeaker()
-        XCTAssertTrue(speaker.speak("1 kilometre"))
+        XCTAssertTrue(speaker.speak("1 kilometer"))
 
         let spokeInside = speaker.holdingCues {
             // A held fix released by a man-overboard press passes a distance alert.
             XCTAssertTrue(speaker.isBlocked)
-            return speaker.speak("2 kilometres")
+            return speaker.speak("2 kilometers")
         }
 
         XCTAssertFalse(spokeInside)
-        XCTAssertEqual(synthesizer.spoken, ["1 kilometre"])
+        XCTAssertEqual(synthesizer.spoken, ["1 kilometer"])
         XCTAssertFalse(speaker.isBlocked)
         await waitUntil { !self.session.isActive }
     }
@@ -315,7 +315,7 @@ final class CueSpeakerTests: XCTestCase {
     /// session's teardown, which can be slow, waits until after it (#267 re-check).
     func testAHeldPressDoesNotWaitOnTheAudioSession() async {
         let speaker = makeSpeaker()
-        XCTAssertTrue(speaker.speak("Lap 3, 2 kilometres"))
+        XCTAssertTrue(speaker.speak("Lap 3, 2 kilometers"))
         synthesizer.onEvent?(.word)
 
         var deactivationsDuringPress: Int?
@@ -365,23 +365,23 @@ final class CueSpeakerTests: XCTestCase {
     func testARoutineCueNeverCutsOffASafetyCue() {
         let speaker = makeSpeaker()
         XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
-        XCTAssertFalse(speaker.speak("1 minute, 0.2 kilometres"))
+        XCTAssertFalse(speaker.speak("1 minute, 0.2 kilometers"))
         XCTAssertEqual(synthesizer.queue, ["Turn back"])
         synthesizer.onEvent?(.word)
-        XCTAssertFalse(speaker.speak("Lap 2, 1.5 kilometres"))
+        XCTAssertFalse(speaker.speak("Lap 2, 1.5 kilometers"))
         XCTAssertEqual(synthesizer.spoken, ["Turn back"])
 
         // Once it has been said, routine cues speak again.
         synthesizer.queue.removeAll()
         synthesizer.onEvent?(.ended)
-        XCTAssertTrue(speaker.speak("2 minutes, 0.4 kilometres"))
-        XCTAssertEqual(synthesizer.spoken, ["Turn back", "2 minutes, 0.4 kilometres"])
+        XCTAssertTrue(speaker.speak("2 minutes, 0.4 kilometers"))
+        XCTAssertEqual(synthesizer.spoken, ["Turn back", "2 minutes, 0.4 kilometers"])
     }
 
     /// A safety cue cuts off a routine one that is speaking.
     func testASafetyCueCutsOffARoutineCue() {
         let speaker = makeSpeaker()
-        XCTAssertTrue(speaker.speak("2 kilometres, 7.4 kilometres an hour"))
+        XCTAssertTrue(speaker.speak("2 kilometers, 7.4 kilometers an hour"))
         synthesizer.onEvent?(.word)
         XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
         XCTAssertEqual(synthesizer.queue, ["Turn back"])

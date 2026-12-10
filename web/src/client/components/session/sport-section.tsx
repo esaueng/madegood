@@ -366,7 +366,7 @@ function Strokes({ session }: { session: SportSession }) {
           size="md"
         />
         {perStroke !== null && (
-          // Distance per stroke is in metres whatever the units (docs/metrics.md).
+          // Distance per stroke is in meters whatever the units (docs/metrics.md).
           <MetricValue
             label="Per stroke"
             value={`${perStroke.toFixed(2)} m`}

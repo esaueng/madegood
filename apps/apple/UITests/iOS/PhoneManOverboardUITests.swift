@@ -217,7 +217,7 @@ final class PhoneManOverboardUITests: XCTestCase {
     }
 
     /// MOB during a countdown, before any local recording, marks from the phone's own
-    /// location; after cancelling, the mark fills the Record tab. Then MOB from the start
+    /// location; after canceling, the mark fills the Record tab. Then MOB from the start
     /// screen itself.
     func testMarkDuringACountdownAndFromTheStartScreen() {
         let app = launchWithPhoneButton(countdownMinutes: 1, extraArguments: ["-app.appearance", "light"])
