@@ -5,7 +5,7 @@
 
     @testable import MadeGood
 
-    /// The voice log flow with a fake transcriber and a deterministic fake model (#292).
+    /// The voice log flow with a fake transcriber and the real grammar (#292).
     @MainActor
     final class VoiceLogTests: XCTestCase {
         private let knot = 1852.0 / 3600
@@ -14,18 +14,17 @@
         private var cues = FakeVoiceLogCues()
 
         private func composer(
-            _ transcript: String, state: SpeechReadiness = .ready, model: Bool = true
-        ) -> (VoiceLogComposer, FakeVoiceLogTranscriber, FakeVoiceLogExtractor) {
+            _ transcript: String, state: SpeechReadiness = .ready
+        ) -> (VoiceLogComposer, FakeVoiceLogTranscriber) {
             let transcriber = FakeVoiceLogTranscriber(state: state, transcript: transcript)
-            let extractor = FakeVoiceLogExtractor(isAvailable: model)
             let fix = VoyagePosition(
                 timestamp: 990, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: 3, course: 90)
             safety = FakeVoiceLogSafety()
             cues = FakeVoiceLogCues()
             let composer = VoiceLogComposer(
-                transcriber: transcriber, extractor: extractor, safety: safety, cues: cues, now: { 1_000 },
+                transcriber: transcriber, safety: safety, cues: cues, now: { 1_000 },
                 position: { fix })
-            return (composer, transcriber, extractor)
+            return (composer, transcriber)
         }
 
         private func speak(_ composer: VoiceLogComposer) async {
@@ -49,8 +48,8 @@
         }
 
         func testSpokenEntryFillsFieldsForReviewAndMarksThemUnconfirmed() async throws {
-            let transcript = "Wind 15 knots southwest, barometer 1012, reefed the main, saw dolphins"
-            let (composer, _, _) = composer(transcript)
+            let transcript = "Wind 15 knots from southwest. Barometer 1012. Saw dolphins, crew fine"
+            let (composer, _) = composer(transcript)
             await speak(composer)
             let entry = try XCTUnwrap(composer.review)
             XCTAssertEqual(entry.transcript, transcript)
@@ -59,16 +58,16 @@
             XCTAssertEqual(try XCTUnwrap(entry.fields.windSpeed), 15 * knot, accuracy: 1e-9)
             XCTAssertEqual(entry.fields.windDirection, 225)
             XCTAssertEqual(entry.fields.barometer, 101_200)
-            XCTAssertEqual(entry.fields.sails, "reefed the main")
+            XCTAssertNil(entry.fields.sails)
             // Nothing spoken is lost: the note starts as the transcript.
             XCTAssertEqual(entry.text, transcript)
-            XCTAssertEqual(entry.unconfirmed, [.windSpeed, .windDirection, .barometer, .sails])
+            XCTAssertEqual(entry.unconfirmed, [.windSpeed, .windDirection, .barometer])
             XCTAssertEqual(composer.phase, .idle)
             XCTAssertNil(composer.message)
         }
 
         func testAmbiguousUnitLeavesTheFieldEmptyAndKeepsTheWords() async throws {
-            let (composer, _, _) = composer("Wind 15 from 220, engine on")
+            let (composer, _) = composer("Wind 15 from 220, engine on")
             await speak(composer)
             let entry = try XCTUnwrap(composer.review)
             XCTAssertNil(entry.fields.windSpeed)
@@ -78,29 +77,19 @@
             XCTAssertEqual(entry.unconfirmed, [.engine])
         }
 
-        func testWithoutAppleIntelligenceSavesTheTranscriptOnly() async throws {
-            let (composer, _, _) = composer("Wind 15 knots southwest", model: false)
+        func testAnEntryWithoutAFixedPhraseKeepsOnlyTheTranscript() async throws {
+            let (composer, _) = composer("Saw dolphins off the bow, wind about 15 knots")
             await speak(composer)
             let entry = try XCTUnwrap(composer.review)
-            XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(entry.transcript, "Saw dolphins off the bow, wind about 15 knots")
             XCTAssertEqual(entry.fields, VoyageLogFields())
             XCTAssertTrue(entry.unconfirmed.isEmpty)
-            XCTAssertEqual(entry.text, "Wind 15 knots southwest")
-            XCTAssertNotNil(composer.message)
-        }
-
-        func testAModelErrorSavesTheTranscriptOnly() async throws {
-            let (composer, _, extractor) = composer("Wind 15 knots southwest")
-            extractor.fail = true
-            await speak(composer)
-            let entry = try XCTUnwrap(composer.review)
-            XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
-            XCTAssertEqual(entry.fields, VoyageLogFields())
-            XCTAssertNotNil(composer.message)
+            XCTAssertEqual(entry.text, "Saw dolphins off the bow, wind about 15 knots")
+            XCTAssertNil(composer.message)
         }
 
         func testWithoutMicrophoneFallsBackToTyping() async throws {
-            let (composer, _, _) = composer("ignored", state: .microphoneDenied)
+            let (composer, _) = composer("ignored", state: .microphoneDenied)
             await speak(composer)
             let entry = try XCTUnwrap(composer.review)
             XCTAssertNil(entry.transcript)
@@ -109,14 +98,14 @@
         }
 
         func testAskingForTheMicrophoneNeedsANewHold() async throws {
-            let (composer, transcriber, _) = composer("engine off", state: .needsMicrophone)
+            let (composer, transcriber) = composer("engine off", state: .needsMicrophone)
             await speak(composer)
             XCTAssertNil(composer.review)
             XCTAssertEqual(transcriber.state, .ready)
             await speak(composer)
             XCTAssertEqual(composer.review?.fields.engineOn, false)
 
-            let (denied, deniedTranscriber, _) = self.composer("engine off", state: .needsMicrophone)
+            let (denied, deniedTranscriber) = self.composer("engine off", state: .needsMicrophone)
             deniedTranscriber.microphoneGranted = false
             await speak(denied)
             XCTAssertEqual(denied.review?.transcript, nil)
@@ -124,7 +113,7 @@
         }
 
         func testMissingSpeechAssetsOfferTheDownload() async throws {
-            let (composer, _, _) = composer("engine on", state: .needsDownload)
+            let (composer, _) = composer("engine on", state: .needsDownload)
             await composer.holdBegan()
             XCTAssertEqual(composer.phase, .offerDownload)
             await composer.holdEnded()
@@ -137,12 +126,12 @@
 
         func testUnsupportedSpeechFallsBackToTyping() async throws {
             for state in [SpeechReadiness.unsupportedLocale, .unavailable] {
-                let (composer, _, _) = composer("engine on", state: state)
+                let (composer, _) = composer("engine on", state: state)
                 await speak(composer)
                 XCTAssertEqual(composer.review?.isEmpty, true, "\(state)")
                 XCTAssertNotNil(composer.message)
             }
-            let (failing, transcriber, _) = composer("engine on")
+            let (failing, transcriber) = composer("engine on")
             transcriber.failToStart = true
             await speak(failing)
             XCTAssertEqual(failing.review?.isEmpty, true)
@@ -152,7 +141,7 @@
 
         /// The screen goes away while speech is getting ready: capture never starts.
         func testCancelWhileSpeechGetsReadyNeverStartsCapture() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             transcriber.suspendReadiness = true
             let hold = Task { await composer.holdBegan() }
             await waitUntil { transcriber.isSuspended }
@@ -167,7 +156,7 @@
         /// VoiceOver's double-tap starts listening with no release to follow. Leaving while
         /// capture starts stops it and forgets the hold, so it can't run to the time limit.
         func testLeavingWhileCaptureStartsStopsItAndForgetsTheHold() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             transcriber.suspendStart = true
             composer.press(true)
             await waitUntil { transcriber.isSuspended }
@@ -186,7 +175,7 @@
         /// An interruption (a call, another app, a route change) ends listening and keeps what
         /// was heard for the editor (#310 re-check).
         func testAnInterruptionEndsListeningAndKeepsWhatWasHeard() async throws {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             await composer.holdBegan()
             XCTAssertTrue(composer.isListening)
             transcriber.interrupt?()
@@ -202,7 +191,7 @@
             XCTAssertEqual(composer.review?.id, entry.id)
 
             // Interrupted before anything was heard: just say why.
-            let (silent, silentTranscriber, _) = self.composer("")
+            let (silent, silentTranscriber) = self.composer("")
             await silent.holdBegan()
             silentTranscriber.interrupt?()
             await waitUntil { silent.phase == .idle }
@@ -214,12 +203,12 @@
         /// of it. Whichever arrives first, what was heard is kept (#310 re-check).
         func testAnInterruptionAndASafetyEventKeepWhatWasHeardInEitherOrder() async throws {
             // The interruption first, with the safety state not yet set; the alert follows.
-            let (first, firstTranscriber, _) = composer("Wind 15 knots southwest")
+            let (first, firstTranscriber) = composer("Wind 15 knots from southwest")
             await first.holdBegan()
             firstTranscriber.interrupt?()
             await waitUntil { first.phase == .idle }
             let kept = try XCTUnwrap(first.review)
-            XCTAssertEqual(kept.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(kept.transcript, "Wind 15 knots from southwest")
             XCTAssertFalse(safety.isWatching)
             safety.trigger()
             await settle()
@@ -227,23 +216,23 @@
             XCTAssertEqual(cues.holds, 0)
 
             // The interruption first, with the safety state already set: it says why.
-            let (second, secondTranscriber, _) = composer("Wind 15 knots southwest")
+            let (second, secondTranscriber) = composer("Wind 15 knots from southwest")
             await second.holdBegan()
             safety.isActive = true
             secondTranscriber.interrupt?()
             await waitUntil { second.phase == .idle }
-            XCTAssertEqual(second.review?.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(second.review?.transcript, "Wind 15 knots from southwest")
             XCTAssertEqual(second.message, VoiceLogComposer.safetyStopped)
 
             // The safety event first, then the interruption.
-            let (third, thirdTranscriber, _) = composer("Wind 15 knots southwest")
+            let (third, thirdTranscriber) = composer("Wind 15 knots from southwest")
             await third.holdBegan()
             safety.trigger()
             thirdTranscriber.interrupt?()
             await waitUntil { third.phase == .idle }
             await settle()
             let safe = try XCTUnwrap(third.review)
-            XCTAssertEqual(safe.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(safe.transcript, "Wind 15 knots from southwest")
             XCTAssertEqual(third.message, VoiceLogComposer.safetyStopped)
             XCTAssertFalse(thirdTranscriber.isCapturing)
             XCTAssertEqual(cues.holds, 0)
@@ -251,12 +240,12 @@
 
         /// A transcription that fails at the end keeps what was heard so far (#310 re-check).
         func testAFailedTranscriptionKeepsWhatWasHeard() async throws {
-            let (composer, transcriber, _) = composer("Wind 15 knots southwest")
+            let (composer, transcriber) = composer("Wind 15 knots from southwest")
             await composer.holdBegan()
             transcriber.failToFinish = true
             await composer.holdEnded()
             let entry = try XCTUnwrap(composer.review)
-            XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(entry.transcript, "Wind 15 knots from southwest")
             XCTAssertEqual(composer.message, VoiceLogComposer.transcribeFailed)
             XCTAssertEqual(cues.holds, 0)
             XCTAssertEqual(composer.phase, .idle)
@@ -265,7 +254,7 @@
         /// An interruption queued by one attempt runs after the user left and held again:
         /// it must not stop the new attempt (#310 re-check).
         func testAStaleInterruptionDoesNotStopARetry() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             await composer.holdBegan()
             XCTAssertTrue(composer.isListening)
             transcriber.interrupt?()  // queued while the first attempt is current
@@ -285,7 +274,7 @@
         }
 
         func testLeavingWhileTranscribingSavesNothing() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             await composer.holdBegan()
             transcriber.suspendFinish = true
             let release = Task { await composer.holdEnded() }
@@ -301,7 +290,7 @@
         // MARK: Safety and cues
 
         func testListeningCantStartDuringManOverboardOrTheAnchorAlarm() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             safety.isActive = true
             await speak(composer)
             XCTAssertFalse(transcriber.isCapturing)
@@ -311,7 +300,7 @@
         }
 
         func testASafetyEventEndsListeningAtOnceAndKeepsWhatWasHeard() async throws {
-            let (composer, transcriber, _) = composer("Wind 15 knots southwest")
+            let (composer, transcriber) = composer("Wind 15 knots from southwest")
             await composer.holdBegan()
             XCTAssertTrue(transcriber.isCapturing)
             XCTAssertTrue(safety.isWatching)
@@ -320,7 +309,7 @@
             XCTAssertEqual(cues.holds, 0)
             XCTAssertFalse(safety.isWatching)
             let entry = try XCTUnwrap(composer.review)
-            XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(entry.transcript, "Wind 15 knots from southwest")
             XCTAssertEqual(entry.fields, VoyageLogFields())
             XCTAssertEqual(composer.message, VoiceLogComposer.safetyStopped)
             // The finger lifts afterwards: nothing more happens.
@@ -329,7 +318,7 @@
         }
 
         func testASafetyEventWhileCaptureStartsStopsIt() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             transcriber.suspendStart = true
             let hold = Task { await composer.holdBegan() }
             await waitUntil { transcriber.isSuspended }
@@ -348,7 +337,7 @@
         /// composer: the capture refuses to take the audio, and the composer says why
         /// (#310 re-check).
         func testAnAlarmWhileCaptureGetsReadyIsReportedAsSafety() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             transcriber.suspendStart = true
             let hold = Task { await composer.holdBegan() }
             await waitUntil { transcriber.isSuspended }
@@ -364,7 +353,7 @@
         }
 
         func testCuesAreHeldOnlyWhileListening() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             await composer.holdBegan()
             XCTAssertEqual(cues.holds, 1)
             await composer.holdEnded()
@@ -383,7 +372,7 @@
         }
 
         func testASafetyCueSpeakingDelaysListening() async {
-            let (composer, transcriber, _) = composer("engine on")
+            let (composer, transcriber) = composer("engine on")
             cues.speakingSafetyCue = true
             await speak(composer)
             XCTAssertFalse(transcriber.isCapturing)
@@ -403,7 +392,7 @@
         }
 
         func testSilenceSavesNothing() async {
-            let (composer, _, _) = composer("   ")
+            let (composer, _) = composer("   ")
             await speak(composer)
             XCTAssertNil(composer.review)
             XCTAssertEqual(composer.phase, .idle)
@@ -414,10 +403,7 @@
 
         func testEditingOrClearingAFieldConfirmsIt() throws {
             let entry = VoyageLogExtraction.draft(
-                transcript: "wind 15 knots southwest, barometer 1012",
-                spans: VoyageLogSpans(
-                    windSpeed: "wind 15 knots", windDirection: "southwest", barometer: "barometer 1012"),
-                time: 1_000)
+                transcript: "Wind 15 knots from southwest. Barometer 1012", time: 1_000)
             var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
             XCTAssertEqual(form.windSpeed, "15")
             XCTAssertEqual(form.windDirection, "225")
@@ -436,13 +422,10 @@
             XCTAssertEqual(saved.transcript, entry.transcript)
         }
 
-        /// #292: readings the model filled are confirmed, edited or cleared before saving.
+        /// #292: readings read from speech are confirmed, edited or cleared before saving.
         func testUnconfirmedReadingsMustBeCheckedBeforeSaving() throws {
             let entry = VoyageLogExtraction.draft(
-                transcript: "wind 15 knots southwest, barometer 1012",
-                spans: VoyageLogSpans(
-                    windSpeed: "wind 15 knots", windDirection: "southwest", barometer: "barometer 1012"),
-                time: 1_000)
+                transcript: "Wind 15 knots from southwest. Barometer 1012", time: 1_000)
             var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
             XCTAssertEqual(form.entry(), .failure(.unconfirmed))
             form.confirm(.windSpeed)
@@ -465,9 +448,7 @@
         /// Putting back the text first shown is not a change: the reading stays unconfirmed
         /// and keeps its exact stored value.
         func testPuttingBackTheShownTextKeepsAReadingUnconfirmedAndExact() throws {
-            let entry = VoyageLogExtraction.draft(
-                transcript: "wind from the north northeast",
-                spans: VoyageLogSpans(windDirection: "north northeast"), time: 1_000)
+            let entry = VoyageLogExtraction.draft(transcript: "wind from the north northeast", time: 1_000)
             XCTAssertEqual(entry.fields.windDirection, 22.5)
             var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
             XCTAssertEqual(form.windDirection, "22")
@@ -481,13 +462,11 @@
             XCTAssertEqual(try form.entry().get().fields.windDirection, 22.5)
         }
 
-        /// Clearing a reading drops the model's value, so what is typed afterwards is the
+        /// Clearing a reading drops the spoken value, so what is typed afterwards is the
         /// user's own, even after Confirm All; and Confirm All confirms only readings that
-        /// hold the model's values now (#310 re-check).
+        /// hold spoken values now (#310 re-check).
         func testClearingAReadingDropsTheModelsValue() throws {
-            let entry = VoyageLogExtraction.draft(
-                transcript: "wind from the north northeast, engine on",
-                spans: VoyageLogSpans(windDirection: "north northeast", engine: "engine on"), time: 1_000)
+            let entry = VoyageLogExtraction.draft(transcript: "wind from the north northeast, engine on", time: 1_000)
             XCTAssertEqual(entry.unconfirmed, [.windDirection, .engine])
             let posix = Locale(identifier: "en_US_POSIX")
 
@@ -508,7 +487,7 @@
             deleted.confirm(.engine)
             XCTAssertEqual(try deleted.entry().get().fields.windDirection, 22)
 
-            // Changed, Confirm All, then put back: the model's value again, still unconfirmed.
+            // Changed, Confirm All, then put back: the spoken value again, still unconfirmed.
             var restored = VoyageLogForm(entry, speedUnit: .knots, locale: posix)
             restored.windDirection = "23"
             restored.confirmAll()

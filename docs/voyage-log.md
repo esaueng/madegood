@@ -17,8 +17,8 @@ stored in SI.
 
 ## Spoken entries
 
-Hold **Hold to Speak** (a large target, for wet hands) and say the entry, for example
-"Reefed the main, wind 15 knots southwest, barometer 1012". Releasing it ends listening,
+Hold **Hold to Speak** (a large target, for wet hands) and say the entry, one reading per
+sentence, for example "Wind 15 knots from southwest. Barometer 1012. Two reefs." Releasing it ends listening,
 which also stops on its own after 60 seconds. With VoiceOver, double-tap to start and again
 to finish. Leaving the voyage screen or sending the app to the background ends listening
 without keeping what was said. Anything else that ends it early keeps what was heard so
@@ -49,13 +49,10 @@ the button again when it ends. While listening, other apps' audio is lowered.
    (iOS 26), which runs only on the device. Server recognition is never used. If the
    language's speech assets are not installed, the app offers to download them once; after
    that, transcription works offline. The audio is not saved.
-2. **Finding the readings, on the iPhone.** The on-device Foundation Models language model
-   (`SystemLanguageModel`, never Private Cloud Compute or a server model) uses guided
-   generation to copy, for each field, the words of the transcript that state it, such as
-   "15 knots" or "barometer 1012". It never converts a value or writes the note.
-3. **Reading the values, in WaterKit.** `VoyageLogExtraction` drops any words that are not
-   in the transcript, then `VoyageLogUnits` reads the number and the unit from the words.
-4. **Review.** The entry opens for review before it is saved. Readings the model filled are
+2. **Reading the fields, in WaterKit.** `VoyageLogExtraction` reads a small closed
+   grammar from the transcript: one fixed phrase per field (below). No language model
+   chooses words or numbers. Anything outside the grammar stays in the note.
+3. **Review.** The entry opens for review before it is saved. Readings read from speech are
    marked **Unconfirmed**, and the entry can't be saved until each one is confirmed, edited
    or cleared. **Confirm All Readings**, at the top of the form and again by Save, confirms
    them in one tap. Nothing spoken is lost: the note starts as the whole transcript, word
@@ -64,50 +61,75 @@ the button again when it ends. While listening, other apps' audio is lowered.
    Editing one field changes only that field: the others keep their stored values exactly.
    Editing a reading and putting the shown text back leaves it unconfirmed, with its exact
    stored value (a north-northeast wind stays 22.5°T, though it shows as 22). Emptying a
-   reading (Clear, or deleting its text) drops the model's value for good: whatever is
+   reading (Clear, or deleting its text) drops the spoken value for good: whatever is
    typed there afterwards is your own value. Confirm All confirms only the readings that
-   still hold the model's values.
+   still hold spoken values.
 
-### Units
+### What voice entry can fill
 
-Units are always explicit. Wind and boat speeds in kn, m/s, km/h or mph are converted to
-m/s. A Beaufort force ("force 5", "F5") is stored as the midpoint of its range and marked as
-converted and approximate. Pressures in hPa, mbar, kPa or inches of mercury are converted to
-pascals. Directions are degrees true.
+This is the closed list. A field fills only from its phrase; anything else said stays in
+the note (the whole transcript) for typing.
 
-When the words are ambiguous, the field stays empty (the words are in the note, which is the
-transcript):
+| Field | Phrase | Example |
+|---|---|---|
+| Wind speed | `wind [speed] <N> knots` | "wind 15 knots", "wind speed twelve kn" |
+| Wind speed (Beaufort) | `wind force <N>`, N from 0 to 12 | "wind force 5" |
+| Wind direction | `from <direction>` right after either wind phrase, or `wind from <direction>` | "wind 15 knots from southwest", "wind from N.E." |
+| Barometer | `barometer <N> [hPa \| millibars \| inches]`, `pressure <N> (hPa \| millibars \| inches)` | "barometer 1012", "pressure 1009 millibars", "barometer 29.92 inches" |
+| Course | `course <N> [degrees] true`, `heading <N> [degrees] true` | "course 270 true", "heading two seven zero degrees true" |
+| Boat speed | `[boat] speed <N> knots` | "boat speed 6.5 knots" |
+| Reefs | `<N> reefs`, `reef <N>`, N from 0 to 4 | "two reefs", "reef 1" |
+| Engine | `engine (on \| off \| running \| stopped)`, or `motor …` | "engine off" |
+| Sea state | `sea [state] <Douglas name>`, `<Douglas name> sea` | "sea moderate", "very rough seas" |
 
-- a number without a unit ("wind 15"), a range ("15 to 20 knots") or two readings;
-- degrees without a reference ("220"), or a magnetic or compass bearing, since MadeGood has
-  no declination model;
-- a value outside a plausible range;
-- a sign, a leading decimal point, a fraction or an estimate ("-5 knots", ".5 knots",
-  "minus five", "five and a half", "about 15 knots", "15ish"), or a gust or a bound
-  ("gusting 20", "over 20 knots", "up to 20", "20 knots maximum").
+- `<N>` is digits, with an optional decimal point and thousands comma ("7.5", "1,013"), or
+  a whole number in words, read to its last word: "twenty five" is 25, never 5; "one zero
+  one two" is 1012; "seven point five" is 7.5.
+- A direction is a compass point ("southwest", "south west", "south-southwest", "SW",
+  "N.E."), with an optional "the", or `<N> [degrees] true`.
+- Knot spellings: knots, knot, kn, kt, kts. Pressure: hPa, hectopascals, mb, mbar,
+  millibars, inches (of mercury). A bare barometer reading from 900 to 1100 is hPa, the
+  only pressure unit with readings in that range; "pressure" always needs its unit.
+- Douglas names: calm, smooth, slight, moderate, rough, very rough, high, very high,
+  phenomenal.
+- A phrase ends at a mark or at a word that can't carry its reading on: "15 knots from 220"
+  (no true or magnetic) and "southwest by south" fill nothing.
 
-A hedge reaches the whole sentence. A number, said or implied ("southwest", "full main" is
-0 reefs, "a reef" is 1), fills its field only if nothing anywhere in the sentence it was
-said in makes it a range, an alternative, an estimate, a bound, a gust or a guess: "to",
-"or", "between", "about", "~", "+", "at least", "over", "gusting", "maybe", "possibly" and
-the like, or a dash or slash joining numbers ("5-10", "1/2") or cutting the span from a
-word ("southwest" from "south-southwest"). Sentences end at . ; ! ? and line breaks, not at
-commas: "Maybe a bit more, 15 knots" leaves the wind empty, and "Wind 15 knots; maybe we'll
-tack later" reads it. This rejects some plain readings that share a sentence with a hedge
-("15 knots gusting 25" leaves the mean wind empty too); the safe failure is an empty field
-to type into. A span the model gives must be said exactly once: one said twice, or not at
-all, leaves its field empty. A dash that isn't a range ("F-5", "a 15-knot breeze") still
-reads.
+Never filled by voice: the sail plan, a magnetic course or bearing (MadeGood has no
+declination model), a reef count implied by words ("full main", "second reef"), and any
+value outside a plausible range (wind over 80 m/s, boat speed over 50 m/s, a barometer
+outside 850 to 1100 hPa, a reef count over 4).
 
-Two conventions are applied rather than guessed: a named compass point ("southwest", "SW")
-is a true direction, and a bare barometer reading from 900 to 1100 is in hPa, the only
-pressure unit with readings in that range.
+A field fills only when all of these hold; otherwise it stays empty:
+
+- **One phrase.** Its phrase is said exactly once in the whole transcript, counting every
+  spelling: "Wind 15 knots. Wind 15knots" fills nothing.
+- **Nothing else said about it.** Its keyword (wind; barometer, baro or pressure; course or
+  heading; speed; reef, reefs, reefed; engine, motor, motoring; sea), its unit with a number
+  ("20 knots", "force 5", "1013 hPa", "220 true", "2 reefs"), a bare number from 900 to 1100
+  (for the barometer), or a compass point (for the wind direction) appears nowhere else in
+  the transcript: "Wind 15 knots. Now 20 knots" leaves the wind empty.
+- **A plain sentence.** The phrase's sentence is not a question and has no marker at all: a
+  range or an alternative ("to", "or", "between"), a hedge ("maybe", "about", "approx.",
+  "like", "probably"), a bound ("over", "at least", "max", "more", "less"), a gust or a
+  squall, a change ("up", "down", "increasing", "dropping", "veering", "later", "was"), a
+  forecast or an apparent or average wind, a negation ("not", "no"), a sign or a fraction
+  ("minus", "point five", "half"), "~", "≈", "+", "±", "<", ">", or a dash or slash next to a
+  number ("5-10", "1/2", "-5"). For a number or a direction, the sentence also has no other
+  number. Sentences end at . ; ! ? and line breaks, not at commas, and not at the point in
+  "29.92", ".5" or an abbreviation ("approx.", "N.E."). A transcript with no punctuation is
+  one sentence.
+
+Rejecting too much is the safe failure: an empty field to type into, with the words in the
+note. "Wind 15 knots gusting 25" leaves the mean wind empty, and "Wind 15 knots, two reefs"
+fills neither; "Wind 15 knots. Two reefs." fills both. Speeds are stored in m/s, pressures in
+pascals and directions in degrees true. A Beaufort force is stored as the midpoint of its
+range and marked as converted and approximate.
 
 ### Fallbacks
 
-- **No Apple Intelligence** (an unsupported iPhone, Apple Intelligence off, the model not
-  ready, or an unsupported language): the entry is saved with the transcript only, and
-  readings can be typed.
+- **Nothing in the grammar** (or listening ended early, so the last words may be cut off):
+  the entry opens with the transcript as its note and no readings, ready to type them.
 - **No microphone permission, no on-device speech for the language, or a speech error:** the
   form opens for typing, with the reason.
 

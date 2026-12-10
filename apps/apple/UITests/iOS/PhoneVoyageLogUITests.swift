@@ -1,7 +1,7 @@
 import XCTest
 
-/// Voyage log entries (#292), typed and spoken. Spoken entries use the app's fake speech and
-/// fake model (`MADEGOOD_TEST_VOICE`), so the test needs no microphone or Apple Intelligence.
+/// Voyage log entries (#292), typed and spoken. Spoken entries use the app's fake speech
+/// (`MADEGOOD_TEST_VOICE`) and the real grammar, so the test needs no microphone.
 final class PhoneVoyageLogUITests: XCTestCase {
     #if DEBUG
         @MainActor func testTypedEntryIsSavedAndListed() {
@@ -31,7 +31,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             continueAfterFailure = false
             let app = launchWithVoyage(voice: [
                 "MADEGOOD_TEST_VOICE": "ready",
-                "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind 15 knots southwest, barometer 1012. Gusts 20",
+                "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind 15 knots from southwest. Barometer 1012. Gusts 20",
             ])
             let speak = element("voyage.log.speak", in: app)
             scrollTo(speak, in: app)
@@ -39,12 +39,12 @@ final class PhoneVoyageLogUITests: XCTestCase {
 
             let transcript = app.staticTexts["voyage.log.transcript"]
             XCTAssertTrue(transcript.waitForExistence(timeout: 10))
-            XCTAssertEqual(transcript.label, "Wind 15 knots southwest, barometer 1012. Gusts 20")
-            // The model's readings wait for confirmation; nothing spoken is lost: the note starts
-            // as the transcript.
+            XCTAssertEqual(transcript.label, "Wind 15 knots from southwest. Barometer 1012. Gusts 20")
+            // Readings read from speech wait for confirmation; nothing spoken is lost: the note
+            // starts as the transcript.
             XCTAssertEqual(
                 element("voyage.log.note", in: app).value as? String,
-                "Wind 15 knots southwest, barometer 1012. Gusts 20")
+                "Wind 15 knots from southwest. Barometer 1012. Gusts 20")
             XCTAssertTrue(element("voyage.log.unconfirmed.windSpeed", in: app).exists)
             XCTAssertEqual(app.textFields["voyage.log.windSpeed"].value as? String, "15")
             app.buttons["voyage.log.confirm.windSpeed"].tap()
@@ -53,7 +53,9 @@ final class PhoneVoyageLogUITests: XCTestCase {
             let barometer = app.textFields["voyage.log.barometer"]
             scrollTo(barometer, in: app)
             XCTAssertEqual(barometer.value as? String, "1012")
-            XCTAssertTrue(element("voyage.log.unconfirmed.barometer", in: app).exists)
+            let barometerUnconfirmed = element("voyage.log.unconfirmed.barometer", in: app)
+            scrollTo(barometerUnconfirmed, in: app)
+            XCTAssertTrue(barometerUnconfirmed.exists)
 
             // The barometer and direction are still unconfirmed, so Save explains instead.
             app.buttons["Save"].tap()
@@ -75,24 +77,23 @@ final class PhoneVoyageLogUITests: XCTestCase {
             XCTAssertFalse(entry.label.contains("Unconfirmed readings"), entry.label)
         }
 
-        @MainActor func testWithoutTheModelOnlyTheTranscriptIsSaved() {
+        /// A hedged reading is not one of the grammar's phrases: only the transcript is saved.
+        @MainActor func testWithoutAFixedPhraseOnlyTheTranscriptIsSaved() {
             continueAfterFailure = false
             let app = launchWithVoyage(voice: [
-                "MADEGOOD_TEST_VOICE": "ready", "MADEGOOD_TEST_VOICE_MODEL": "off",
-                "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind 15 knots southwest",
+                "MADEGOOD_TEST_VOICE": "ready", "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind about 15 knots, saw dolphins",
             ])
             let speak = element("voyage.log.speak", in: app)
             scrollTo(speak, in: app)
             speak.press(forDuration: 1.5)
 
             XCTAssertTrue(app.staticTexts["voyage.log.transcript"].waitForExistence(timeout: 10))
-            XCTAssertTrue(element("voyage.log.editorMessage", in: app).exists)
             XCTAssertFalse(app.buttons["voyage.log.confirmAll"].exists)
             XCTAssertEqual(app.textFields["voyage.log.windSpeed"].value as? String, "Speed")
             app.buttons["Save"].tap()
             let entry = app.buttons["voyage.log.entry"]
             XCTAssertTrue(entry.waitForExistence(timeout: 10))
-            XCTAssertTrue(entry.label.contains("Wind 15 knots southwest"), entry.label)
+            XCTAssertTrue(entry.label.contains("Wind about 15 knots, saw dolphins"), entry.label)
         }
 
         @MainActor func testWithoutTheMicrophoneTheEntryIsTyped() {

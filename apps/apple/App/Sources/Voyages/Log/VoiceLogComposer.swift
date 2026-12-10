@@ -36,17 +36,9 @@
         func cancel() async
     }
 
-    /// Finds the words for each log field in a transcript. The live one uses the on-device
-    /// Foundation Models language model.
-    @MainActor protocol VoiceLogExtracting: AnyObject {
-        /// False without Apple Intelligence, or when the model is not ready or does not
-        /// support the language.
-        var isAvailable: Bool { get }
-        func spans(in transcript: String) async throws -> VoyageLogSpans
-    }
-
-    /// Hold to speak, then review: listens on the device, asks the model for the words of
-    /// each field, and hands back an entry for the user to check before it is saved.
+    /// Hold to speak, then review: listens on the device, reads the fixed phrases of the
+    /// log's closed grammar from the transcript (`VoyageLogExtraction`, no language model),
+    /// and hands back an entry for the user to check before it is saved.
     ///
     /// Safety comes first: listening can't start during man overboard or the anchor alarm,
     /// and either one, or any safety haptic, ends listening at once. Spoken cues are held
@@ -65,8 +57,6 @@
             case downloading(Double)
             case listening(String)
             case transcribing
-            /// The on-device model is filling the fields.
-            case filling
         }
 
         /// Listening stops on its own after this long, in case the hold never ends.
@@ -79,7 +69,6 @@
         var review: VoyageLogEntry?
 
         private let transcriber: VoiceLogTranscribing
-        private let extractor: VoiceLogExtracting
         private let safety: VoiceLogSafetyMonitoring
         private let cues: VoiceLogCueHolding
         /// The attempt holding cues and watching for safety events, if any.
@@ -98,12 +87,11 @@
         private var limitTask: Task<Void, Never>?
 
         init(
-            transcriber: VoiceLogTranscribing, extractor: VoiceLogExtracting, safety: VoiceLogSafetyMonitoring,
+            transcriber: VoiceLogTranscribing, safety: VoiceLogSafetyMonitoring,
             cues: VoiceLogCueHolding, now: @escaping () -> TimeInterval = { Date.now.timeIntervalSince1970 },
             position: @escaping @MainActor () -> VoyagePosition? = { nil }
         ) {
             self.transcriber = transcriber
-            self.extractor = extractor
             self.safety = safety
             self.cues = cues
             self.now = now
@@ -279,7 +267,10 @@
                 message = "Didn’t catch anything. Hold the button while you speak."
                 return
             }
-            await compose(transcript, attempt: attempt)
+            // Reading the grammar is synchronous, so nothing can supersede this attempt now.
+            phase = .idle
+            message = nil
+            review = VoyageLogExtraction.draft(transcript: transcript, time: startedAt, position: position())
         }
 
         func downloadSpeech() async {
@@ -363,30 +354,6 @@
                 message = nothingText
             }
             if capturing { await transcriber.cancel() }
-        }
-
-        private func compose(_ transcript: String, attempt: Int) async {
-            let time = startedAt
-            let position = position()
-            guard extractor.isAvailable else {
-                phase = .idle
-                message =
-                    "Apple Intelligence is off or unavailable, so the transcript is saved without readings. Add them by hand if you like."
-                review = VoyageLogExtraction.transcriptOnly(transcript, time: time, position: position)
-                return
-            }
-            phase = .filling
-            do {
-                let spans = try await extractor.spans(in: transcript)
-                guard isCurrent(attempt) else { return }
-                review = VoyageLogExtraction.draft(transcript: transcript, spans: spans, time: time, position: position)
-                message = nil
-            } catch {
-                guard isCurrent(attempt) else { return }
-                review = VoyageLogExtraction.transcriptOnly(transcript, time: time, position: position)
-                message = "Couldn’t fill the readings. The transcript is saved, and you can add them by hand."
-            }
-            phase = .idle
         }
 
         private func fallBack(_ reason: String) {

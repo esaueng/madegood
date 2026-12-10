@@ -23,8 +23,8 @@
             self.composer =
                 composer
                 ?? VoiceLogComposer(
-                    transcriber: LiveVoiceLogTranscriber(), extractor: LiveVoiceLogExtractor(),
-                    safety: LiveVoiceLogSafety(), cues: CueSpeaker.shared, position: position)
+                    transcriber: LiveVoiceLogTranscriber(), safety: LiveVoiceLogSafety(), cues: CueSpeaker.shared,
+                    position: position)
         }
     }
 
@@ -173,7 +173,6 @@
             case .preparing: "Getting Ready…"
             case .listening: "Release to Finish"
             case .transcribing: "Transcribing…"
-            case .filling: "Filling In Readings…"
             default: "Hold to Speak"
             }
         }

@@ -572,9 +572,9 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
 ```json
 {"version":2,"voyages":[{"id":"…","name":"Synthetic passage",
   "legs":[{"id":"…","startedAt":100,"endedAt":200}],
-  "log":[{"id":"…","time":150,"text":"Saw dolphins","transcript":"wind 15 knots southwest, barometer 1012, saw dolphins",
+  "log":[{"id":"…","time":150,"text":"Saw dolphins","transcript":"Wind 15 knots from southwest. Barometer 1012. Saw dolphins",
     "fields":{"windSpeed":7.7167,"windDirection":225,"barometer":101200},
-    "unconfirmed":["barometer","note","windDirection","windSpeed"]}]}]}
+    "unconfirmed":["barometer","windDirection","windSpeed"]}]}]}
 ```
 
 - **Version 1** has voyages and legs. **Version 2** (#292) adds each voyage's optional
@@ -587,7 +587,7 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
   empty) and `fields`, plus optional `position` (the active leg's last saved position, as in
   the journal: `timestamp`, `latitude`, `longitude`, `horizontalAccuracy`, `speed`, `course`),
   `transcript` (the raw on-device transcript of a spoken entry, never edited) and
-  `unconfirmed` (sorted field names the on-device model filled that the user has not
+  `unconfirmed` (sorted field names read from a spoken entry that the user has not
   confirmed: `windSpeed`, `windDirection`, `barometer`, `sails`, `reefs`, `engine`,
   `course`, `speed`, `seaState`, `note`). The iPhone app makes the user confirm, edit or
   clear each of these before it saves, so it doesn't write `unconfirmed` today. Readers

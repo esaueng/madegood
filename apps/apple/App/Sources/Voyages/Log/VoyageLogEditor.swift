@@ -2,7 +2,7 @@
     import SwiftUI
     import WaterKit
 
-    /// Review and edit a log entry before it is saved. Readings the on-device model filled
+    /// Review and edit a log entry before it is saved. Readings read from speech
     /// are marked Unconfirmed until the user confirms, edits or clears them, and the entry
     /// can't be saved until none are left. Confirm All sits by Save too, so wet hands can
     /// confirm everything checked at a glance with one more tap.
@@ -43,7 +43,7 @@
                                 .accessibilityIdentifier("voyage.log.confirmAll")
                         } footer: {
                             Text(
-                                "Apple Intelligence filled the readings marked Unconfirmed from what you said. Check each one: edit it, confirm it or clear it."
+                                "The readings marked Unconfirmed were read from what you said. Check each one: edit it, confirm it or clear it."
                             )
                         }
                     }
@@ -212,7 +212,7 @@
             }
         }
 
-        /// The Unconfirmed mark under a field the model filled, with Confirm and Clear.
+        /// The Unconfirmed mark under a field read from speech, with Confirm and Clear.
         @ViewBuilder private func unconfirmed(_ field: VoyageLogField) -> some View {
             if form.isUnconfirmed(field) {
                 HStack(spacing: 12) {

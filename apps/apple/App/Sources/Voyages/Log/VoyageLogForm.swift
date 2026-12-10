@@ -7,9 +7,9 @@
     /// shown, or once it has been emptied: a changed field is confirmed and read back from
     /// its text, and an unchanged one keeps its stored value exactly.
     ///
-    /// So editing a reading the model filled and putting the shown text back leaves it
+    /// So editing a reading read from speech and putting the shown text back leaves it
     /// unconfirmed, with its exact stored value. Emptying it (Clear, or deleting the text)
-    /// drops the model's value for good: whatever is typed there afterwards is the user's
+    /// drops the spoken value for good: whatever is typed there afterwards is the user's
     /// own value, read from the text.
     struct VoyageLogForm: Equatable {
         enum WindUnit: String, CaseIterable, Identifiable {
@@ -95,7 +95,7 @@
                 seaState: seaState)
         }
 
-        /// Readings the model filled that the user has neither confirmed nor changed.
+        /// Readings read from speech that the user has neither confirmed nor changed.
         var unconfirmed: Set<VoyageLogField> {
             original.unconfirmed.subtracting(confirmed).filter { !isChanged($0) }
         }
@@ -148,12 +148,12 @@
             shownFirst = shown
         }
 
-        /// Confirms a reading that still holds the model's value.
+        /// Confirms a reading that still holds the spoken value.
         mutating func confirm(_ field: VoyageLogField) {
             if unconfirmed.contains(field) { confirmed.insert(field) }
         }
 
-        /// Confirms only the readings that hold the model's values now, not one cleared or
+        /// Confirms only the readings that hold the spoken values now, not one cleared or
         /// changed that might later be put back.
         mutating func confirmAll() {
             confirmed.formUnion(unconfirmed)
@@ -161,7 +161,7 @@
 
         func isUnconfirmed(_ field: VoyageLogField) -> Bool { unconfirmed.contains(field) }
 
-        /// Clears a field the model filled wrongly.
+        /// Clears a field read wrongly from speech.
         mutating func clear(_ field: VoyageLogField) {
             switch field {
             case .windSpeed: windSpeed = ""
@@ -177,8 +177,8 @@
             }
         }
 
-        /// The entry to save, or the problem with what was typed. Every reading the model
-        /// filled must be confirmed, edited or cleared first.
+        /// The entry to save, or the problem with what was typed. Every reading read from
+        /// speech must be confirmed, edited or cleared first.
         func entry() -> Result<VoyageLogEntry, FormError> {
             var fields = original.fields
             if isChanged(.windSpeed) {

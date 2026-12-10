@@ -77,42 +77,6 @@
         }
     }
 
-    /// A deterministic stand-in for the language model: each part of the transcript between
-    /// commas or sentence ends goes to the field its keyword names.
-    @MainActor
-    final class FakeVoiceLogExtractor: VoiceLogExtracting {
-        var isAvailable: Bool
-        var fail = false
-
-        init(isAvailable: Bool = true) {
-            self.isAvailable = isAvailable
-        }
-
-        func spans(in transcript: String) async throws -> VoyageLogSpans {
-            if fail { throw CancellationError() }
-            var spans = VoyageLogSpans()
-            let parts = transcript.split(whereSeparator: { ",.;".contains($0) })
-            for part in parts.map({ $0.trimmingCharacters(in: .whitespaces) }) {
-                let lower = part.lowercased()
-                if lower.hasPrefix("wind") {
-                    spans.windSpeed = part
-                    spans.windDirection = part
-                } else if lower.hasPrefix("barometer") {
-                    spans.barometer = part
-                } else if lower.contains("reef") || lower.contains("main") || lower.contains("jib") {
-                    spans.sails = part
-                } else if lower.hasPrefix("engine") || lower.hasPrefix("motoring") {
-                    spans.engine = part
-                } else if lower.hasPrefix("course") {
-                    spans.course = part
-                } else if lower.hasPrefix("sea") {
-                    spans.seaState = part
-                }
-            }
-            return spans
-        }
-    }
-
     /// Man overboard and the anchor alarm, set by the test.
     @MainActor
     final class FakeVoiceLogSafety: VoiceLogSafetyMonitoring {
@@ -164,11 +128,9 @@
                     default: .ready
                     }
                 let transcript = environment["MADEGOOD_TEST_VOICE_TRANSCRIPT"] ?? ""
-                let model = environment["MADEGOOD_TEST_VOICE_MODEL"] != "off"
                 return VoiceLogComposer(
                     transcriber: FakeVoiceLogTranscriber(state: state, transcript: transcript),
-                    extractor: FakeVoiceLogExtractor(isAvailable: model), safety: FakeVoiceLogSafety(),
-                    cues: FakeVoiceLogCues(), position: position)
+                    safety: FakeVoiceLogSafety(), cues: FakeVoiceLogCues(), position: position)
             #else
                 return nil
             #endif

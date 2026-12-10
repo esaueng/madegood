@@ -12,7 +12,7 @@ public struct VoyageLogEntry: Codable, Identifiable, Equatable, Sendable {
     /// The raw on-device transcript of a spoken entry, never edited. Nil for typed entries.
     public var transcript: String?
     public var fields: VoyageLogFields
-    /// Fields the on-device model filled that the user has not confirmed yet.
+    /// Fields read from a spoken entry that the user has not confirmed yet.
     public var unconfirmed: Set<VoyageLogField>
 
     public init(
@@ -140,10 +140,11 @@ public struct VoyageLogFields: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// A field of a log entry, for marking which ones the on-device model filled.
+/// A field of a log entry, for marking which ones were read from a spoken entry.
 public enum VoyageLogField: String, Codable, CaseIterable, Hashable, Sendable {
     case windSpeed, windDirection, barometer, sails, reefs, engine, course, speed, seaState
-    /// The free-text note, when the model wrote it.
+    /// The free-text note. Nothing marks it now (a spoken entry's note is its transcript);
+    /// readers still accept the mark.
     case note
 }
 
