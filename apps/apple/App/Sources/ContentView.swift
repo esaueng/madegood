@@ -912,7 +912,7 @@ private struct LiveView: View {
                 suppressed: manOverboard.isActive || anchorWatch.ownsAudio)
         )
         .onChange(of: recorder?.distanceAlert) { _, alert in
-            if alert != nil { Haptics.play(.distanceAlert) }
+            SessionRecorder.DistanceAlertEvent.changed(to: alert)
         }
         // The back to launch card, from this phone's recording or the watch's mirror: the
         // model decides whether the reading is current.

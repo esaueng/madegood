@@ -499,7 +499,7 @@ final class AnchorWatch: NSObject {
     private func signalSoundFailure() {
         alarmError = true
         if UIApplication.shared.applicationState == .active {
-            AudioServicesPlayAlertSound(kSystemSoundID_Vibrate)
+            Haptics.play(.anchorAlarm)
         }
     }
 

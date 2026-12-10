@@ -149,21 +149,37 @@ final class SessionController {
     /// when there is one.
     @discardableResult
     func markManOverboard() -> ManOverboard.MarkResult {
-        // Man-overboard owns the audio: a spoken cue stops mid-sentence, and none starts
-        // while the held fixes are released (one can pass a distance alert) before the
-        // mark is active, so the mark and its haptic never wait on the audio session.
-        let result = CueSpeaker.shared.holdingCues {
-            // Fixes held for the motion analysis (`FixHold`) are newer than the latest
-            // position; a press at the mark limit marks nothing and leaves them.
-            if recorder.isRecording, ManOverboard.shared.marks.count < ManOverboard.markLimit {
-                recorder.releaseHeldFixes()
+        let recorder = recorder
+        return Self.pressManOverboard(
+            ManOverboard.shared, cues: .shared, haptics: .shared,
+            releaseHeldFixes: recorder.isRecording ? { recorder.releaseHeldFixes() } : nil,
+            record: { if recorder.isRecording { recorder.recordManOverboard($0) } })
+    }
+
+    /// The press itself, with what it touches passed in (tests use fakes).
+    /// `releaseHeldFixes` is nil when nothing is recording.
+    static func pressManOverboard(
+        _ manOverboard: ManOverboard, cues: CueSpeaker, haptics: HapticGate,
+        releaseHeldFixes: (() -> Void)?, record: (ManOverboard.MarkResult) -> Void
+    ) -> ManOverboard.MarkResult {
+        // Man-overboard owns the audio and the Taptic Engine: a spoken cue stops
+        // mid-sentence, and no cue or routine haptic starts while the held fixes are
+        // released (one can pass a distance alert) before the mark is active, so the mark
+        // and its haptic never wait on the audio session or get cut off (`HapticGate`).
+        let result = haptics.holdingRoutine {
+            cues.holdingCues {
+                // Fixes held for the motion analysis (`FixHold`) are newer than the latest
+                // position; a press at the mark limit marks nothing and leaves them.
+                if let releaseHeldFixes, manOverboard.marks.count < ManOverboard.markLimit {
+                    releaseHeldFixes()
+                }
+                return manOverboard.press()
             }
-            return ManOverboard.shared.press()
         }
         // At the mark limit nothing was marked: ManOverboard has said so with a failure buzz.
         guard result != .full else { return result }
-        if recorder.isRecording { recorder.recordManOverboard(result) }
-        Haptics.play(.manOverboard)
+        record(result)
+        haptics.play(.manOverboard)
         return result
     }
 

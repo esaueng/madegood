@@ -602,7 +602,7 @@ final class ManOverboard {
 
     private func refuseFull() {
         notice = "\(Self.markLimit) marks are set. Clear one to add another."
-        Haptics.play(.failure)
+        Haptics.play(.manOverboardRefused)
     }
 
     func isFresh() -> Bool {
