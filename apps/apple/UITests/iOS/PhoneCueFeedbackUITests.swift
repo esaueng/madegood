@@ -31,7 +31,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
 
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
-            XCTAssertTrue(banner.label.hasPrefix("Run 1, 15.6 knots."), "banner: \(banner.label)")
+            XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
             sleep(1)  // let it finish sliding in
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 

@@ -44,7 +44,7 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertEqual(one.systemImage, "wind")
         XCTAssertEqual(one.accessibilityIdentifier, "cue.runBanner")
         XCTAssertFalse(one.announces)
-        XCTAssertTrue(one.accessibilityLabel.hasPrefix("Run 7, 24.8 knots."), one.accessibilityLabel)
+        XCTAssertTrue(one.accessibilityLabel.hasPrefix("Run 7, top 24.8 knots."), one.accessibilityLabel)
 
         let best = try XCTUnwrap(
             LiveBanner.runs(

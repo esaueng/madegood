@@ -29,11 +29,11 @@ final class WatchCueFeedbackUITests: XCTestCase {
 
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
-            XCTAssertTrue(banner.label.hasPrefix("Run 1, 15.6 knots."), "banner: \(banner.label)")
+            XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
             sleep(1)  // let it finish sliding in
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 
-            // Pages: controls, metrics, speed bests, map, back to launch.
+            // Pages: controls, metrics, speed bests, back to launch, map.
             goToPage(3, app)
             let lastRun = element("live.lastRun", in: app)
             XCTAssertTrue(lastRun.waitForExistence(timeout: 10))
@@ -60,8 +60,9 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 10))
             XCTAssertEqual(status.label, "Targets on")
 
-            // Kayak pages: controls, metrics, strokes, map, back to launch.
-            goToPage(4, app)
+            // Kayak pages: controls, metrics, strokes, back to launch, map.
+            goToPage(5, app)
+            XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
             let banner = element("cue.targetBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no target banner")
             XCTAssertTrue(banner.label.contains("Above target"), "banner: \(banner.label)")
