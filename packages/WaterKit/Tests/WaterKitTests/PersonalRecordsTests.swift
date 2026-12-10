@@ -463,6 +463,208 @@ import Testing
         }
     }
 
+    /// Live record values at each fix, the alerts by time, and the engine at the end.
+    private struct Run {
+        var live: [(t: Double, values: [PersonalRecordKind: Double])] = []
+        var alerts: [(t: Double, alert: PersonalRecordAlert)] = []
+        var engine: SessionEngine
+
+        var announced: Set<PersonalRecordKind> { Set(alerts.flatMap(\.alert.kinds)) }
+
+        /// The first fix at which the session as it ends beat `record`: the live value then,
+        /// skipping the fixes a vehicle leg rolled back (their final values are the leg's
+        /// start, which did not beat it, or the crossing came before).
+        func crossing(of kind: PersonalRecordKind, record: Double) -> Double? {
+            let removed = engine.transportIntervals
+            return live.first { sample in
+                guard let value = sample.values[kind], kind.isBetter(value, than: record) else { return false }
+                return !removed.contains { $0.lowerBound < sample.t && sample.t <= $0.upperBound }
+            }?.t
+        }
+    }
+
+    private func kayak(
+        _ fixes: [GPSFix], records: [PersonalRecordKind: Double], suppressed: (Double) -> Bool = { _ in false }
+    ) -> Run {
+        var run = Run(engine: SessionEngine(sport: .kayak))
+        var watch = PersonalRecordWatch(sport: .kayak, records: records)
+        for fix in fixes {
+            run.engine.ingest(.gps(fix))
+            let snapshot = run.engine.snapshot
+            run.live.append((fix.t, PersonalRecordSession.values(sport: .kayak, metrics: snapshot)))
+            if let alert = watch.update(snapshot, suppressed: { suppressed(fix.t) }) { run.alerts.append((fix.t, alert)) }
+        }
+        return run
+    }
+
+    /// Paddling at 2 m/s, a 3 s stop at 200 s, then a tow: 6 m/s for 30 s (a paddler could
+    /// not hold it, but it is under 8 m/s) and 12 m/s for 12 s, a 5 s stop, then paddling at
+    /// 2.6 m/s.
+    private func towThenPaddle(until end: Int) -> [GPSFix] {
+        route(0...end) { t in
+            switch t {
+            case ..<200: 2
+            case ..<203: 0
+            case ..<233: 6
+            case ..<245: 12
+            case ..<250: 0
+            default: 2.6
+            }
+        }
+    }
+
+    @Test func aCrossingARollbackTookBackDoesNotDropALaterOne() throws {
+        // Review of #304 at a357bbd: a tow crosses the 500 m, longest and farthest records
+        // under a man-overboard mark; the vehicle leg is rolled back, taking all three back
+        // below them. Paddling later sets all three for real, well after the mark: each is
+        // announced once settled. The old watch dropped all three for the session.
+        let records: [PersonalRecordKind: Double] = [.paddle500m: 205, .longestTime: 225, .longestDistance: 500]
+        let mob: (Double) -> Bool = { t in t >= 205 && t < 240 }
+        let run = kayak(towThenPaddle(until: 900), records: records, suppressed: mob)
+        #expect(!run.engine.transportIntervals.isEmpty)
+        for (kind, record) in records {
+            // Crossed under the mark, then taken back.
+            let underMOB = run.live.contains { mob($0.t) && $0.values[kind].map { kind.isBetter($0, than: record) } == true }
+            #expect(underMOB, "\(kind)")
+            let crossed = try #require(run.crossing(of: kind, record: record), "\(kind)")
+            #expect(crossed >= 240 + PersonalRecordWatch.minimumGap, "\(kind) crossed again at \(crossed) s")
+        }
+        #expect(run.announced == Set(records.keys), "announced \(run.alerts.map { ($0.t, $0.alert.kinds) })")
+    }
+
+    @Test func aRecordCrossedBeforeASafetyAlertIsAnnouncedAfterIt() throws {
+        // Review of #304 at a357bbd: at 2.505 m/s the session crosses all three records at
+        // 200 s; man overboard runs from 201 s to 215 s. They were crossed before it, so they
+        // are announced once settled (275 s), not dropped.
+        let records: [PersonalRecordKind: Double] = [.paddle500m: 200, .longestTime: 199, .longestDistance: 500]
+        let run = kayak(route(0...400) { _ in 2.505 }, records: records) { t in t >= 201 && t < 215 }
+        for (kind, record) in records {
+            #expect(run.crossing(of: kind, record: record) == 200, "\(kind)")
+        }
+        let (t, alert) = try #require(run.alerts.first)
+        #expect(run.alerts.count == 1)
+        #expect(Set(alert.kinds) == Set(records.keys))
+        #expect(t >= 215 + PersonalRecordWatch.minimumGap && t <= 280, "announced at \(t) s")
+    }
+
+    @Test(arguments: [29.9, 30.1])
+    func theGapAfterASafetyAlertRunsFromWhenItCleared(after: Double) throws {
+        // Review of #304 at a357bbd: man overboard is still active at 189 s and cleared at
+        // 190 s. A record crossed 29 s after it cleared was announced, the gap measured from
+        // the last update under the mark (189 s). Under 30 s after 190 s it drops; past it,
+        // it is announced.
+        var watch = PersonalRecordWatch(sport: .motorboating, records: [.longestTime: 200])
+        #expect(watch.update(metrics(elapsed: 100, movingTime: 100)) == nil)
+        #expect(watch.update(metrics(elapsed: 189, movingTime: 189), suppressed: { true }) == nil)
+        #expect(watch.update(metrics(elapsed: 190, movingTime: 190)) == nil)
+        let crossed = 190 + after
+        let result = watch.update(metrics(elapsed: crossed, movingTime: 201))
+        if after < PersonalRecordWatch.minimumGap {
+            #expect(result == nil)
+            for t in stride(from: crossed + 1, through: 400, by: 1) {
+                #expect(watch.update(metrics(elapsed: t, movingTime: t + 11)) == nil, "announced at \(t) s")
+            }
+        } else {
+            #expect(try #require(result).kinds == [.longestTime])
+        }
+    }
+
+    /// SplitMix64, so the property test's sessions are the same on every run.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    @Test func aRecordIsAnnouncedExactlyWhenItsCrossingIsClearOfEverySafetyWindow() throws {
+        // Property (review of #304 at a357bbd): with random man-overboard windows, a tow that
+        // is rolled back and an accelerating pace, a record is announced if and only if the
+        // session as it ends crossed it outside every safety window (from its start to 30 s
+        // after it cleared). Crossings late in the session, which may not settle before it
+        // ends, are left out.
+        var random = Seeded(state: 0x5EED_0304)
+        var checked = 0
+        var outcomes = (announced: 0, dropped: 0, never: 0, tows: 0, towCrossingsUnderSafety: 0)
+        for _ in 0..<60 {
+            let v0 = Double.random(in: 2.2...2.6, using: &random)
+            let acceleration = Double.random(in: 0...0.0015, using: &random)
+            let tow = Double(Int.random(in: 150...900, using: &random))
+            let ramp = Double(Int.random(in: 0...30, using: &random))
+            let fast = Double(Int.random(in: 12...20, using: &random))
+            let records: [PersonalRecordKind: Double] = [
+                .paddle500m: Double.random(in: 150...230, using: &random),
+                .longestDistance: Double.random(in: 300...6_000, using: &random),
+                .longestTime: Double.random(in: 150...2_500, using: &random),
+            ]
+            let fixes = route(0...2_400) { t in
+                switch t - tow {
+                case ..<0: v0 + acceleration * t
+                case ..<3: 0
+                case ..<(3 + ramp): 6
+                case ..<(3 + ramp + fast): 12
+                case ..<(8 + ramp + fast): 0
+                default: v0 + acceleration * t
+                }
+            }
+            // The engine does not depend on safety: a first pass finds the crossings, and some
+            // windows are placed around them, ending on either side of 30 s before them.
+            let unguarded = kayak(fixes, records: records)
+            var windows: [Range<Double>] = []
+            for (kind, record) in records.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                guard let c = unguarded.crossing(of: kind, record: record), Bool.random(using: &random) else { continue }
+                let start = c - Double(Int.random(in: 0...90, using: &random))
+                let end = max(start + 1, c - 30 + Double(Int.random(in: -3...3, using: &random)))
+                windows.append(start..<end)
+            }
+            // Others anywhere, often over the tow, whose crossings the rollback takes back.
+            for _ in 0..<Int.random(in: 0...3, using: &random) {
+                let start =
+                    Bool.random(using: &random)
+                    ? tow + Double(Int.random(in: -20...20, using: &random))
+                    : Double(Int.random(in: 100...1_500, using: &random))
+                windows.append(start..<(start + Double(Int.random(in: 1...120, using: &random))))
+            }
+            let run = kayak(fixes, records: records) { t in windows.contains { $0.contains(t) } }
+            if !run.engine.transportIntervals.isEmpty { outcomes.tows += 1 }
+            for (kind, record) in records {
+                let crossed = run.crossing(of: kind, record: record)
+                if let crossed, crossed > 2_000 { continue }
+                let clear = crossed.map { c in
+                    !windows.contains { $0.lowerBound <= c && c < $0.upperBound + PersonalRecordWatch.minimumGap }
+                } ?? false
+                switch (crossed, clear) {
+                case (nil, _): outcomes.never += 1
+                case (_, true): outcomes.announced += 1
+                case (_, false): outcomes.dropped += 1
+                }
+                // A crossing the tow made and the rollback took back.
+                let towEnd = tow + 3 + ramp + fast
+                if run.live.contains(where: { sample in
+                    sample.t >= tow && sample.t < towEnd && windows.contains { $0.contains(sample.t) }
+                        && sample.values[kind].map { kind.isBetter($0, than: record) } == true
+                }), crossed.map({ $0 >= towEnd }) ?? true {
+                    outcomes.towCrossingsUnderSafety += 1
+                }
+                #expect(
+                    run.announced.contains(kind) == clear,
+                    "\(kind) \(record): crossed at \(crossed.map { "\($0)" } ?? "never"), windows \(windows), tow at \(tow), alerts \(run.alerts.map { ($0.t, $0.alert.kinds) })"
+                )
+                checked += 1
+            }
+        }
+        // Every side of the property is exercised.
+        #expect(checked > 120)
+        #expect(outcomes.tows == 60)
+        #expect(
+            outcomes.announced >= 20 && outcomes.dropped >= 20 && outcomes.never >= 5
+                && outcomes.towCrossingsUnderSafety >= 5, "\(outcomes)")
+    }
+
     @Test func aNewerBetterRecordReplacesTheOneTheSessionStartedWith() {
         // Review of #304: the session starts against 150 s; the iPhone then sends 120 s (a
         // restored session). A 140 s 500 m is not a record.

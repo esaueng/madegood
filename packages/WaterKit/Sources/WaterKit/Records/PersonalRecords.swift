@@ -358,60 +358,99 @@ public struct PersonalRecordAlert: Sendable, Hashable {
 /// - Only a kind with a record can be beaten: with no records (none sent yet, or the
 ///   sport's first session) nothing is ever announced. `replaceRecords` takes newer ones
 ///   mid-session (the iPhone sent a record set since), so a stale one never counts.
-/// - Totals and paddling distance bests count only once settled (`LiveMetrics.settled`):
-///   a pause dated back, a vehicle leg or a portage can still take the latest steps away,
-///   so an alert can come up to about a minute late, but never for a record the session
-///   then loses. The settled paddling bests are kept apart from the live ones, so a faster
-///   span still settling never hides one that has.
-/// - A record beaten, even provisionally, while something more important owns the user's
-///   attention (`suppressed`) or within `minimumGap` after it did, is dropped, not kept for
-///   later: it is never announced this session, even once that value settles.
+/// - Each kind keeps its **crossing**: the first update at which the live value beat the
+///   record, as long as it still does. A rollback (a pause dated back, a vehicle leg, a
+///   portage) that takes the value back below the record erases the crossing, and a later
+///   one counts afresh.
+/// - A kind is announced once its settled value beats the record (`LiveMetrics.settled`):
+///   a rollback can no longer take it back, so an alert can come up to about a minute
+///   after the crossing.
+/// - **Safety first.** While something more important owns the user's attention
+///   (`suppressed`), and for `minimumGap` after the first update at which it no longer does,
+///   nothing is announced. A kind whose crossing falls in such a window is dropped for the
+///   session, not announced later; one crossed before the window began is announced after it.
 /// - Each kind is announced at most once a session.
-/// - Alerts are at least `minimumGap` apart; kinds beaten in between wait and are announced
-///   together at the next one, unless something more important comes first.
+/// - Alerts are at least `minimumGap` apart; kinds settled in between wait and are announced
+///   together at the next one.
 /// - Nothing is announced once the engine has finished.
 public struct PersonalRecordWatch: Sendable {
-    /// Seconds of session time between two alerts.
+    /// Seconds of session time between two alerts, and after a safety alert clears.
     public static let minimumGap = 30.0
 
     public let sport: Sport
     public private(set) var records: [PersonalRecordKind: Double]
-    /// Kinds announced (or dropped while something else owned the alerts) this session.
+    /// Kinds announced, or dropped because they were crossed under a safety alert, this session.
     public private(set) var announced: Set<PersonalRecordKind> = []
+    /// When each kind's surviving crossing happened, session time. A range when it is not
+    /// known exactly: the record changed while the live value already beat the new one.
+    private var crossings: [PersonalRecordKind: ClosedRange<Double>] = [:]
+    /// Spans of session time in which a crossing is dropped: from the first update at which
+    /// something more important owned attention to `minimumGap` after the first at which it
+    /// no longer did (nil while it still does).
+    private var safety: [(start: Double, cleared: Double?)] = []
     private var lastAlertAt: Double?
-    /// Session time of the latest update at which something more important owned attention.
-    private var lastSuppressedAt: Double?
+    /// Kinds whose record changed since the last update: one the live value already beats
+    /// then was crossed at an unknown time.
+    private var changed: Set<PersonalRecordKind> = []
 
     public init(sport: Sport, records: [PersonalRecordKind: Double]) {
         self.sport = sport
         self.records = [:]
         replaceRecords(records)
+        changed = []
     }
 
     /// Whether any record can be beaten.
     public var isEmpty: Bool { records.isEmpty }
 
-    /// Takes the records as they are now (the iPhone may have sent newer ones).
+    /// Takes the records as they are now (the iPhone may have sent newer ones). A kind whose
+    /// record changes while the live value beats the new one does not know when it crossed
+    /// it: any time from the start up to now, so any safety window so far drops it.
     public mutating func replaceRecords(_ new: [PersonalRecordKind: Double]) {
         let kinds = Set(PersonalRecordKind.kinds(for: sport))
-        records = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
+        let valid = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
+        for kind in kinds where valid[kind] != records[kind] {
+            changed.insert(kind)
+            if let crossing = crossings[kind] { crossings[kind] = -Double.infinity...crossing.upperBound }
+        }
+        records = valid
     }
 
-    /// The records `metrics` beat that have not been announced, when an alert may play now.
-    /// `suppressed` is asked at every update: a record beaten, even provisionally, while it
-    /// is true or within `minimumGap` after it was is dropped for the session.
+    /// The records `metrics` settled past that have not been announced, when an alert may
+    /// play now. `suppressed` is asked at every update: whether something more important
+    /// owns the user's attention now.
     public mutating func update(_ metrics: LiveMetrics, suppressed: () -> Bool = { false }) -> PersonalRecordAlert? {
         guard !records.isEmpty, !metrics.isFinished, metrics.elapsed.isFinite else { return nil }
         let now = metrics.elapsed
-        if suppressed() { lastSuppressedAt = now }
-        // Safety first, before the gap and before a value settles: a record the session
-        // crosses under a man-overboard mark is dropped then, not announced once it settles
-        // or the gap is over.
-        if let since = lastSuppressedAt, now >= since, now - since < Self.minimumGap {
-            announced.formUnion(beaten(by: PersonalRecordSession.values(sport: sport, metrics: metrics)).kinds)
-            return nil
+        if suppressed() {
+            if safety.last.map({ $0.cleared != nil }) ?? true { safety.append((now, nil)) }
+        } else if let last = safety.last, last.cleared == nil {
+            safety[safety.count - 1].cleared = now
         }
-        let (kinds, values) = beaten(by: Self.settledValues(sport: sport, metrics: metrics))
+        // Crossings, from the live values: a new one now, or one a rollback took back.
+        let live = PersonalRecordSession.values(sport: sport, metrics: metrics)
+        for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
+            if beats(live[kind], kind) {
+                if crossings[kind] == nil { crossings[kind] = (changed.contains(kind) ? -.infinity : now)...now }
+            } else {
+                crossings[kind] = nil
+            }
+        }
+        changed.removeAll()
+        if isQuiet(at: now) { return nil }
+        // Settled values: a crossing in a safety window is final once settled, so it drops.
+        let settled = Self.settledValues(sport: sport, metrics: metrics)
+        var kinds: [PersonalRecordKind] = []
+        var values: [PersonalRecordKind: Double] = [:]
+        for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
+            guard beats(settled[kind], kind), let value = settled[kind] else { continue }
+            if isUnderSafety(crossings[kind] ?? now...now) {
+                announced.insert(kind)
+                continue
+            }
+            kinds.append(kind)
+            values[kind] = value
+        }
         guard !kinds.isEmpty else { return nil }
         if let last = lastAlertAt, now - last < Self.minimumGap, now >= last { return nil }
         announced.formUnion(kinds)
@@ -419,20 +458,24 @@ public struct PersonalRecordWatch: Sendable {
         return PersonalRecordAlert(kinds: kinds, values: values)
     }
 
-    /// The kinds not announced yet whose value in `live` beats their record.
-    private func beaten(
-        by live: [PersonalRecordKind: Double]
-    ) -> (kinds: [PersonalRecordKind], values: [PersonalRecordKind: Double]) {
-        var kinds: [PersonalRecordKind] = []
-        var values: [PersonalRecordKind: Double] = [:]
-        for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
-            guard let record = records[kind], let value = live[kind], kind.isValid(value),
-                kind.isBetter(value, than: record)
-            else { continue }
-            kinds.append(kind)
-            values[kind] = value
+    private func beats(_ value: Double?, _ kind: PersonalRecordKind) -> Bool {
+        guard let record = records[kind], let value, kind.isValid(value) else { return false }
+        return kind.isBetter(value, than: record)
+    }
+
+    /// Something more important owns attention, or cleared less than `minimumGap` ago.
+    private func isQuiet(at time: Double) -> Bool {
+        guard let last = safety.last else { return false }
+        guard let cleared = last.cleared else { return true }
+        return time < cleared + Self.minimumGap
+    }
+
+    /// Whether `crossing` meets a safety window.
+    private func isUnderSafety(_ crossing: ClosedRange<Double>) -> Bool {
+        safety.contains { window in
+            window.start <= crossing.upperBound
+                && crossing.lowerBound < (window.cleared.map { $0 + Self.minimumGap } ?? .infinity)
         }
-        return (kinds, values)
     }
 
     /// The record values of `metrics` that no rollback can take back: settled moving time and

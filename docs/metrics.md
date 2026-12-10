@@ -1694,18 +1694,26 @@ It is on by default per sport (Alerts and cues → New personal best).
   once. A paddling distance record is announced up to about 75 s after the span ended
   (the vehicle leg and portage windows), and a tow or portage rolled back in that time
   never sets one.
+- **Crossing.** A record's crossing is the first fix at which the live value beat it,
+  as long as it still does: a rollback that takes the value back below the record erases
+  the crossing, and a later one counts afresh.
 - **Once.** Each record is announced at most once a session, at the first fix where a
-  settled value beats it; alerts are at least 30 s apart, and records beaten in between
+  settled value beats it; alerts are at least 30 s apart, and records settled in between
   are announced together at the next one. Nothing is announced after the session ends.
-- **Safety first.** While a countdown, a man-overboard mark (or a press setting one), the
-  anchor alarm or a safety cue (such as the turnaround alert) owns the user's attention,
-  and for 30 s after, a record the session beats is dropped, not queued: no haptic,
-  banner or speech, and that record is not announced later in the session. This is
-  checked at every fix against the live values, before they settle and before the 30 s
-  gap between alerts, so a record crossed under a man-overboard mark stays dropped once
-  that value settles or the gap is over. The spoken sentence also follows the spoken cue
-  rules (10 s gap, water lock); the haptic and banner play under water lock, the banner
-  then noting "Cue muted: water lock".
+- **Safety first.** While a countdown, a man-overboard mark (or a press setting one), an
+  anchor watch armed on the iPhone or a safety cue (such as the turnaround alert) owns the
+  user's attention, and for 30 s after the first fix at which it no longer does, nothing
+  is announced: no haptic, banner or speech. A record whose crossing falls in that time
+  is dropped, not queued: it is not announced later in the session, even once that value
+  settles. One crossed before it began is announced after it. The safety owners are read
+  at every fix, so the 30 s can run up to one fix longer than from the moment it cleared.
+  The anchor watch counts whether or not its alarm is sounding: the alarm is the
+  iPhone's, and the watch cannot hear it come due in time, but arming comes well before
+  any alarm can sound and reaches the watch with its settings (docs/formats.md). If the
+  iPhone sends a different record mid-session while the live value already beats it, its
+  crossing time is unknown, so any safety time earlier in the session drops it. The spoken
+  sentence also follows the spoken cue rules (10 s gap, water lock); the haptic and banner
+  play under water lock, the banner then noting "Cue muted: water lock".
 - **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
   never over a man-overboard mark, the anchor alarm or the watch's controls page (the
   haptic still plays there), and VoiceOver reads it only when nothing was spoken for it. It

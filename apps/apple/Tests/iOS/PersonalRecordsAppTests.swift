@@ -147,26 +147,26 @@ final class PersonalRecordsAppTests: XCTestCase {
         func deactivate() {}
     }
 
-    /// A snapshot whose totals are settled (nothing left for a rollback to take back). With
-    /// `settlingBest500`, the settled 500 m is `settledBest500` instead of the live one.
+    /// A snapshot settled through `settledThrough` (by default its latest fix: nothing left
+    /// for a rollback to take back). Its 500 m ends at `best500Ends` (by default it starts
+    /// at 0) and is settled, as the engine reports it, once that end is.
     private func metrics(
         elapsed: Double, movingTime: Double, distance: Double = 0, best500: Double? = nil,
-        settlingBest500: Bool = false, settledBest500: Double? = nil
+        best500Ends: Double? = nil, settledThrough: Double? = nil
     ) -> LiveMetrics {
         var metrics = SessionEngine(sport: .sailing).snapshot
         metrics.elapsed = elapsed
         metrics.movingTime = movingTime
         metrics.distance = distance
-        metrics.settled = SettledTotals(through: elapsed, movingTime: movingTime, distance: distance)
+        let through = settledThrough ?? elapsed
+        metrics.settled = SettledTotals(through: through, movingTime: movingTime, distance: distance)
         if let best500 {
-            metrics.paddlingBests = PaddlingDistanceBests(
-                best500m: PaddlingDistanceBest(distance: 500, time: best500, range: 0...best500))
+            let end = best500Ends ?? best500
+            let best = PaddlingDistanceBests(
+                best500m: PaddlingDistanceBest(distance: 500, time: best500, range: (end - best500)...end))
+            metrics.paddlingBests = best
+            if end <= through { metrics.settled?.paddlingBests = best }
         }
-        metrics.settled?.paddlingBests =
-            settlingBest500
-            ? settledBest500.map {
-                PaddlingDistanceBests(best500m: PaddlingDistanceBest(distance: 500, time: $0, range: 0...$0))
-            } : metrics.paddlingBests
         return metrics
     }
 
@@ -293,28 +293,75 @@ final class PersonalRecordsAppTests: XCTestCase {
 
     func testARecordCrossedUnderManOverboardIsNotPlayedOnceItSettles() throws {
         // Review of #304 at 383dc7f: a 200 s record, man overboard from 195 s to 215 s. The
-        // live 500 m crosses it at 201 s, under the mark, and settles at 276 s, after it: the
-        // safety check saw only settled values, so it played then.
+        // live 500 m crosses it at 201 s, under the mark, its span ending then; settled 75 s
+        // behind, it settles at 276 s, after the mark. The safety check saw only settled
+        // values, so it played then.
         var blockers = SpokenCueBlockers.none
         let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in blockers })
         let log = Log()
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
                 sport: .kayak, settings: .standard(for: .kayak), records: { [.paddle500m: 200] }, speaker: speaker,
-                haptic: { log.haptics.append($0) }))
+                haptic: { log.haptics.append($0) }, anchorArmed: { false }))
         var cues: SessionCues?
-        XCTAssertNil(alerts.update(metrics(elapsed: 190, movingTime: 190, best500: nil), cues: &cues))
+        XCTAssertNil(alerts.update(metrics(elapsed: 190, movingTime: 190, settledThrough: 115), cues: &cues))
         blockers = SpokenCueBlockers(manOverboard: true)
-        XCTAssertNil(alerts.update(metrics(elapsed: 201, movingTime: 201, best500: 199.6, settlingBest500: true), cues: &cues))
+        let crossing = metrics(elapsed: 201, movingTime: 201, best500: 199.6, best500Ends: 201, settledThrough: 126)
+        XCTAssertNil(crossing.settled?.paddlingBests, "not settled when crossed")
+        XCTAssertNil(alerts.update(crossing, cues: &cues))
         blockers = .none
         for t in stride(from: 215.0, through: 300, by: 1) {
-            let settled: Double? = t >= 276 ? 199.6 : nil
-            XCTAssertNil(
-                alerts.update(
-                    metrics(elapsed: t, movingTime: t, best500: 199.6, settlingBest500: true, settledBest500: settled), cues: &cues),
-                "played at \(t) s")
+            let later = metrics(elapsed: t, movingTime: t, best500: 199.6, best500Ends: 201, settledThrough: t - 75)
+            XCTAssertNil(alerts.update(later, cues: &cues), "played at \(t) s")
         }
         XCTAssertEqual(log.haptics, [])
+    }
+
+    func testOnTheWatchARecordCrossedWhileTheIPhonesAnchorWatchIsArmedIsDropped() throws {
+        // Review of #304 at a357bbd: only the iPhone knew its anchor alarm, so the watch
+        // announced a record crossed while it sounded. The iPhone now sends whether an anchor
+        // watch is armed in its application context; the watch's record alert treats that
+        // as owning attention, like man overboard.
+        let anchor = AnchorWatchState(readsPhone: true)
+        XCTAssertFalse(anchor.isArmed)
+        anchor.receive(context: [AnchorWatchState.contextKey: true])
+        XCTAssertTrue(anchor.isArmed)
+        // The watch's speaker never hears the iPhone's alarm.
+        let speaker = CueSpeaker(
+            synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in SpokenCueBlockers.none })
+        let log = Log()
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .sailing, settings: .standard(for: .sailing),
+                records: { [.longestTime: 200, .longestDistance: 1_000] }, speaker: speaker,
+                haptic: { log.haptics.append($0) }, anchorArmed: { anchor.isArmed }))
+        var cues: SessionCues?
+        XCTAssertNil(alerts.update(metrics(elapsed: 150, movingTime: 150, distance: 500), cues: &cues))
+        // Crossed while armed: dropped, even once disarmed and the gap after it is over.
+        XCTAssertNil(alerts.update(metrics(elapsed: 201, movingTime: 201, distance: 600), cues: &cues))
+        // A context without the key (an older iPhone app) reads as not armed.
+        anchor.receive(context: [:])
+        XCTAssertFalse(anchor.isArmed)
+        for t in stride(from: 300.0, through: 399, by: 1) {
+            XCTAssertNil(
+                alerts.update(metrics(elapsed: t, movingTime: t, distance: 600), cues: &cues), "played at \(t) s")
+        }
+        // A record crossed after that is announced.
+        let next = try XCTUnwrap(alerts.update(metrics(elapsed: 400, movingTime: 400, distance: 1_001), cues: &cues))
+        XCTAssertEqual(next.alert.kinds, [.longestDistance])
+        XCTAssertEqual(log.haptics, [.personalRecord])
+    }
+
+    func testTheIPhoneReadsItsOwnAnchorWatch() {
+        let anchor = AnchorWatchState(readsPhone: false)
+        var armed = false
+        anchor.localArmed = { armed }
+        XCTAssertFalse(anchor.isArmed)
+        armed = true
+        XCTAssertTrue(anchor.isArmed)
+        // A context never changes the iPhone's own state.
+        anchor.receive(context: [AnchorWatchState.contextKey: false])
+        XCTAssertTrue(anchor.isArmed)
     }
 
     func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {
