@@ -91,6 +91,26 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         leaveSavedSession(app)
     }
 
+    /// Review of #300 (round 7), 1: the watch fires the alert while the phone mirrors it,
+    /// and the user taps "Heading back" on the watch while the phone's banner is up. The
+    /// next snapshot says headed back, and the phone's banner goes at once, not when its
+    /// 30 s timer runs out.
+    func testHeadingBackOnTheWatchClosesThePhoneBanner() {
+        let app = launchDemoApp(extraArguments: [
+            "-app.appearance", "light", "-demoWatchMirror", "-demoWatchTurnaround",
+        ])
+        XCTAssertTrue(element("status.watchWorkout", in: app).waitForExistence(timeout: 15))
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 15))
+        let shownAt = Date()
+        attachScreenshot("turn back from the watch")
+        // The watch's "Heading back" comes 6 s after the alert; the timer would close the
+        // banner only at 30 s.
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 15), "the banner outlived the watch's Heading back")
+        XCTAssertLessThan(Date().timeIntervalSince(shownAt), 20)
+        XCTAssertFalse(banner.waitForExistence(timeout: 3), "a banner after Heading back")
+    }
+
     /// The demo kayak with a 1 min turnaround budget, recording.
     private func startTurnaroundDemo() -> XCUIApplication {
         let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])

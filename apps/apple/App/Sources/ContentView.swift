@@ -87,7 +87,8 @@ struct ContentView: View {
             }
             // A watch session from launch, with no phone recording (so no recent position).
             .onAppear {
-                if ProcessInfo.processInfo.arguments.contains("-demoWatchMOBAfterPress") {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("-demoWatchMOBAfterPress") || arguments.contains("-demoWatchTurnaround") {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()
                 }
             }
@@ -785,6 +786,8 @@ private struct LiveView: View {
     @State private var backToLaunch = BackToLaunchCardModel()
     /// The turnaround alert's banner is up.
     @State private var turnBackBanner = false
+    /// The session the visible turnaround banner was shown for.
+    @State private var turnBackBannerSession: UUID?
     let showManOverboard: () -> Void
     /// The stored choice; absent until the user changes it (`UserSettings.showsManOverboardButton`).
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
@@ -932,8 +935,15 @@ private struct LiveView: View {
         // its own haptic and speech; a mirrored alert gets the haptic here (the watch speaks).
         // While a man-overboard mark or the anchor alarm holds the screen nothing plays or is
         // claimed. An alert shows only while the readings still say it is due, also when the
-        // view appears, the hold clears, or the count arrives after a missed snapshot.
-        .onChange(of: turnaroundAlert, initial: true) { _, _ in deliverTurnaround() }
+        // view appears, the hold clears, or the count arrives after a missed snapshot. A
+        // visible banner goes (and its timer with it) once a snapshot says "Heading back" or
+        // no longer due.
+        .onChange(of: turnaroundAlert, initial: true) { _, alert in
+            if turnBackBanner, !TurnaroundDelivery.shared.keepsBanner(shownFor: turnBackBannerSession, now: alert) {
+                turnBackBanner = false
+            }
+            deliverTurnaround()
+        }
         .onChange(of: turnaroundHeld) { _, held in
             if held { turnBackBanner = false } else { deliverTurnaround() }
         }
@@ -965,6 +975,7 @@ private struct LiveView: View {
                 headedBack: alert.headedBack)
         else { return }
         if watchWorkout != nil { Haptics.play(.turnBack) }
+        turnBackBannerSession = alert.session
         turnBackBanner = true
     }
 

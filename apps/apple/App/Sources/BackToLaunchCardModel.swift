@@ -54,6 +54,15 @@ final class TurnaroundDelivery {
         return claim(session: session, alerts: alerts)
     }
 
+    /// Whether a banner shown for `session` stays up given the latest `state`: not when a
+    /// snapshot for that session says the watch took "Heading back" (or the user tapped it
+    /// here), or that it is no longer due. A banner the alert no longer stands behind goes
+    /// straight away rather than staying tappable for the rest of its timer.
+    func keepsBanner(shownFor session: UUID?, now state: TurnaroundAlertState) -> Bool {
+        state.session == session && state.headedBack != true && state.isDue != false
+            && !hasHeadedBack(session: session)
+    }
+
     /// Whether to send the watch "Heading back" (again) on a snapshot of `session` with
     /// `readings`: the user tapped it here (stored, so it survives a relaunch), and the
     /// watch says it has not taken it yet. Keyed by the session, and harmless to repeat: the

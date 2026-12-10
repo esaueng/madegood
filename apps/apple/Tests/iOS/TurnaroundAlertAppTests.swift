@@ -206,25 +206,70 @@ final class TurnaroundAlertAppTests: XCTestCase {
         XCTAssertTrue(store.deliver(session: UUID(), alerts: 1, held: false, isDue: true, headedBack: false))
     }
 
-    /// Review of #300 (round 6), 3: "Heading back" tapped on the phone, the command dropped,
-    /// and the phone relaunched before the next snapshot. Nothing was queued in memory: the
-    /// first snapshot after the relaunch that says the watch has not taken it sends it
-    /// again, and one that says it has, or another session's, sends nothing.
+    /// Review of #300 (round 6), 3, and round 7, 2: "Heading back" tapped on the phone, the
+    /// command dropped, and the phone relaunched before the next snapshot. Nothing was queued
+    /// in memory: a new mirror on the same stored state sends the command again on the first
+    /// snapshot that says the watch has not taken it, again on the next (the watch takes it
+    /// once), and not once a snapshot says it has.
     func testAHeadingBackTapIsResentAfterARelaunch() {
         let (store, defaults) = delivery()
         let session = UUID()
         store.headBack(session: session)
-        let relaunched = TurnaroundDelivery(defaults: defaults)
-        var readings = LiveReadings(nil, turnaroundAlerts: 1, turnaroundHeadedBack: false)
-        XCTAssertTrue(relaunched.needsHeadingBack(session: session, readings: readings))
-        // Idempotent: the next snapshot that still says not taken sends it again.
-        XCTAssertTrue(relaunched.needsHeadingBack(session: session, readings: readings))
-        XCTAssertFalse(relaunched.needsHeadingBack(session: UUID(), readings: readings))
-        readings.turnaroundHeadedBack = true
-        XCTAssertFalse(relaunched.needsHeadingBack(session: session, readings: readings))
+        // The relaunch: a new store and mirror on the same defaults.
+        var sent: [WorkoutMirrorCommand] = []
+        let mirror = WatchWorkoutMirror(delivery: TurnaroundDelivery(defaults: defaults)) { sent.append($0) }
+        let source = NSObject()
+        let connection = ObjectIdentifier(source)
+        mirror.connect(connection)
+        func snapshot(_ id: UUID, _ sequence: UInt64, headedBack: Bool?) -> WorkoutMirrorSnapshot {
+            WorkoutMirrorSnapshot(
+                sessionID: id, sequence: sequence, sport: .canoe, sentAt: .now,
+                readings: LiveReadings(nil, turnaroundAlerts: 1, turnaroundHeadedBack: headedBack),
+                manOverboard: nil, manOverboardMarks: [], manOverboardCleared: [])
+        }
+        let command = WorkoutMirrorCommand(sessionID: session, kind: .turnaroundHeadingBack)
+        mirror.receive(snapshot(session, 1, headedBack: false), from: connection)
+        XCTAssertEqual(sent, [command])
+        mirror.receive(snapshot(session, 2, headedBack: false), from: connection)
+        XCTAssertEqual(sent, [command, command])
+        mirror.receive(snapshot(session, 3, headedBack: true), from: connection)
         // The alert off (or an older watch app): nothing to send.
-        readings.turnaroundHeadedBack = nil
-        XCTAssertFalse(relaunched.needsHeadingBack(session: session, readings: readings))
+        mirror.receive(snapshot(session, 4, headedBack: nil), from: connection)
+        XCTAssertEqual(sent, [command, command])
+        // Another session the phone never headed back: nothing.
+        let other = WatchWorkoutMirror(delivery: TurnaroundDelivery(defaults: defaults)) { sent.append($0) }
+        other.connect(connection)
+        other.receive(snapshot(UUID(), 1, headedBack: false), from: connection)
+        XCTAssertEqual(sent.count, 2)
+        withExtendedLifetime(source) {}
+    }
+
+    /// Review of #300 (round 7), 1: the phone shows the banner for a mirrored alert, and the
+    /// user taps "Heading back" on the watch. The next snapshot for that session says headed
+    /// back, and the banner goes at once rather than staying tappable for the rest of its
+    /// timer; likewise when one says no longer due. A snapshot that changes nothing else
+    /// keeps it.
+    func testAVisibleBannerGoesWhenASnapshotSaysHeadedBackOrNotDue() {
+        let (store, _) = delivery()
+        let session = UUID()
+        let shown = TurnaroundAlertState(session: session, alerts: 1, isDue: true, headedBack: false)
+        XCTAssertTrue(
+            store.deliver(session: session, alerts: 1, held: false, isDue: true, headedBack: false))
+        XCTAssertTrue(store.keepsBanner(shownFor: session, now: shown))
+        var unknown = shown
+        unknown.isDue = nil
+        XCTAssertTrue(store.keepsBanner(shownFor: session, now: unknown))
+        var headedBack = shown
+        headedBack.headedBack = true
+        XCTAssertFalse(store.keepsBanner(shownFor: session, now: headedBack))
+        var notDue = shown
+        notDue.isDue = false
+        XCTAssertFalse(store.keepsBanner(shownFor: session, now: notDue))
+        // Another session's readings are not this banner's.
+        XCTAssertFalse(store.keepsBanner(shownFor: UUID(), now: shown))
+        // "Heading back" tapped on the phone, before the watch confirms.
+        store.headBack(session: session)
+        XCTAssertFalse(store.keepsBanner(shownFor: session, now: shown))
     }
 
     /// "Heading back" tapped on a mirroring iPhone: no more of that session's alerts show on

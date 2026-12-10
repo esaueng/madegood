@@ -1432,7 +1432,9 @@ anchor alarm holds the screen, nothing plays and nothing is used up. An alert sh
 while the readings say it is due (from a watch app before this rule, one passed over can
 read not due), and the phone acts on a change in that alone. Nothing shows for a session
 the user said "Heading back" for, on the phone or, as the snapshot says, on the watch: a
-phone that reconnects after the watch's Heading back shows no banner and plays nothing.
+phone that reconnects after the watch's Heading back shows no banner and plays nothing. A
+banner already up on the phone closes as soon as a snapshot for its session says Heading
+back or no longer due, instead of staying for the rest of its 30 s.
 
 ### Calibration (provisional)
 
