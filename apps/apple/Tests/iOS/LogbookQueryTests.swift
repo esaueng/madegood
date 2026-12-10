@@ -34,7 +34,7 @@ final class LogbookQueryTests: XCTestCase {
         let id = UUID()
         return LogbookSession(
             id: URL(fileURLWithPath: "/tmp/\(id.uuidString)"), sessionId: id, sport: sport, startedAt: startedAt,
-            metrics: metrics)
+            metrics: metrics, totalTime: metrics.elapsed)
     }
 
     private func answer(_ query: LogbookQuery, _ sessions: [LogbookSession], now: Date? = nil) -> LogbookAnswer {

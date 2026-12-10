@@ -10,6 +10,10 @@ struct LogbookSession: Hashable, Sendable {
     /// The recording's start, as History's date filters use.
     var startedAt: Date
     var metrics: LiveMetrics
+    /// The total time History and session detail show, s: the retained time, so an interior
+    /// trim's removed interval isn't counted (`metrics.elapsed` runs on the replay clock,
+    /// which still includes it).
+    var totalTime: Double
 
     /// History's sessions with a summary. Only `items`: Recently Deleted is never read, so a
     /// deleted session is never counted or linked. Sessions still being analyzed are left out
@@ -27,7 +31,7 @@ struct LogbookSession: Hashable, Sendable {
             sessions.append(
                 LogbookSession(
                     id: item.id, sessionId: meta.sessionId, sport: summary.sport, startedAt: startedAt,
-                    metrics: summary.metrics))
+                    metrics: summary.metrics, totalTime: summary.totalTime))
         }
         return (sessions, pending)
     }
@@ -40,7 +44,7 @@ struct LogbookSession: Hashable, Sendable {
         case .sessions: return 1
         case .distance: return metrics.distance
         case .movingTime: return metrics.movingTime
-        case .elapsed: return metrics.elapsed
+        case .elapsed: return totalTime
         case .averageSpeed: return metrics.averageSpeed
         case .maxSpeed2s: return metrics.maxSpeed2s
         case .maxSpeed10s: return metrics.maxSpeed10s
