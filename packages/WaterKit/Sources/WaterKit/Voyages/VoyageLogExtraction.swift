@@ -84,7 +84,7 @@ public enum VoyageLogExtraction {
                 unconfirmed.insert(field)
                 return
             }
-            let words = clipped ? clause(in: transcript, containing: needle) ?? span : span
+            let words = clipped ? qualifyingClause(in: transcript, containing: needle) ?? span : span
             if !unread.contains(words) { unread.append(words) }
         }
 
@@ -98,10 +98,12 @@ public enum VoyageLogExtraction {
         read(.speed, spans.speed, VoyageLogUnits.speed) { fields.speed = $0 }
         read(.engine, spans.engine, numbers: .none, VoyageLogUnits.engine) { fields.engineOn = $0 }
         read(.seaState, spans.seaState, numbers: .none, VoyageLogUnits.seaState) { fields.seaState = $0 }
-        // A sail plan is text, but the reef count can come from it: its numbers go through
-        // the same guard, so "three reefs in the main" from "two to three reefs in the main"
-        // fills neither.
-        read(.sails, spans.sails, numbers: .ifAny, { $0 }) { fields.sails = $0 }
+        // A sail plan is text, but the reef count can come from it, said or implied ("full
+        // main" is 0, "no reef" is 0). A sail plan that gives one goes through the same guard
+        // as any number, so "three reefs in the main" from "two to three reefs in the main",
+        // or "full main" from "full main or first reef", fills neither.
+        let sailsMentionReefs = spans.sails.map(VoyageLogUnits.mentionsReefCount) ?? false
+        read(.sails, spans.sails, numbers: sailsMentionReefs ? .value : .ifAny, { $0 }) { fields.sails = $0 }
         // The reef count comes from its own words, or from the sail plan's.
         if said(spans.reefs, numbers: .none) != nil {
             read(.reefs, spans.reefs, VoyageLogUnits.reefs) { fields.reefs = $0 }
@@ -133,16 +135,18 @@ public enum VoyageLogExtraction {
     enum Numbers {
         /// The field is not a number (engine, sea state).
         case none
-        /// The field's value is a number (speeds, directions, the barometer, reefs).
+        /// The field's value is a number, said or implied (speeds, directions, the
+        /// barometer, reefs, a sail plan that gives a reef count).
         case value
-        /// Text that may carry a number (a sail plan's reef count): guarded when it has one.
+        /// Text that may carry a number: guarded when it has a number word.
         case ifAny
     }
 
-    /// Whether the number of a span said at `range` of `spoken` is part of a range, a
-    /// fraction, a bound or an estimate, so it is not the reading itself. It looks at the
-    /// words and marks on both sides of the span ("10 knots" from "5-10 knots", "20 knots"
-    /// from "20 knots maximum") and inside it, next to each number ("~15 knots", "20 knots
+    /// Whether the number of a span said at `range` of `spoken`, said or implied ("full
+    /// main"), is part of a range, an alternative, a fraction, a bound or an estimate, so it
+    /// is not the reading itself. It looks at the words and marks on both sides of the span
+    /// ("10 knots" from "5-10 knots", "20 knots" from "20 knots maximum", "full main" from
+    /// "full main or first reef") and anywhere inside it ("~15 knots", "15 kts+", "20 knots
     /// or higher", "about 15 knots"). Every number a field reads goes through this.
     static func isQualified(_ range: Range<Int>, in spoken: [String], numbers: Numbers = .value) -> Bool {
         let inside = spoken[range]
@@ -150,6 +154,8 @@ public enum VoyageLogExtraction {
         if numbers == .none || (numbers == .ifAny && numberIndices.isEmpty) { return false }
         if qualifies(before: spoken[..<range.lowerBound], after: spoken[range.upperBound...]) { return true }
         if inside.contains(where: qualifiersInside.contains) { return true }
+        // A mark that bounds or estimates anywhere in the span: "15 kts+", "~ 15 knots".
+        if inside.contains(where: { markWords.contains($0) && !joiningMarks.contains($0) }) { return true }
         // "twenty five" is one number, and "1,013" is said as "1" and "013".
         return numberIndices.contains { index in
             spoken[index].hasSuffix("ish") || isMarked(index, in: spoken)
@@ -205,13 +211,13 @@ public enum VoyageLogExtraction {
         "to", "through", "or", "than", "least", "most", "up", "over", "under", "above", "below", "max", "maximum",
         "min", "minimum", "about", "around", "approximately", "approx", "roughly", "nearly", "almost", "circa",
         "gusting", "gusts", "gust", "gusty", "peak", "peaks", "peaking", "exceeding", "minus", "negative", "plus",
-        "point", "half", "quarter",
+        "point", "half", "quarter", "maybe", "perhaps", "possibly", "probably",
     ]
 
     /// Words just after a number span that make it part of a range, a bound or an estimate.
     static let qualifiersAfter: Set<String> = [
         "to", "through", "or", "max", "maximum", "min", "minimum", "plus", "ish", "approx", "approximately",
-        "roughly",
+        "roughly", "maybe", "perhaps", "possibly", "probably",
     ]
 
     /// Whether the words around a number span change it.
@@ -258,26 +264,51 @@ public enum VoyageLogExtraction {
     }
 
     /// The clause of the transcript (between commas, semicolons or sentence ends, not the
-    /// comma or point inside a number) that contains `needle`, as said.
-    static func clause(in transcript: String, containing needle: [String]) -> String? {
-        let characters = Array(transcript)
-        var clauses: [String] = []
-        var current = ""
-        for (index, character) in characters.enumerated() {
-            let previous = index > 0 ? characters[index - 1] : nil
-            let next = index + 1 < characters.count ? characters[index + 1] : nil
-            let insideNumber =
-                (character == "," || character == ".") && previous?.isNumber == true && next?.isNumber == true
-            let leadingPoint = character == "." && next?.isNumber == true
-            if [",", ";", ".", "!", "?", "\n"].contains(character), !insideNumber, !leadingPoint {
-                clauses.append(current)
-                current = ""
-            } else {
-                current.append(character)
-            }
+    /// comma or point inside a number) that contains `needle`, as said. When the words that
+    /// qualify its number are in a neighboring clause ("full main, maybe one reef"), the
+    /// neighbors come too, so the note keeps them.
+    static func qualifyingClause(in transcript: String, containing needle: [String]) -> String? {
+        let parts = clauseRanges(transcript)
+        guard let index = parts.firstIndex(where: { contains(words(String(transcript[$0])), needle) }) else {
+            return nil
         }
-        clauses.append(current)
-        return clauses.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .first { contains(words($0), needle) }
+        let last = parts.count - 1
+        func text(_ window: ClosedRange<Int>) -> String {
+            String(transcript[parts[window.lowerBound].lowerBound..<parts[window.upperBound].upperBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let widest = max(index - 1, 0)...min(index + 1, last)
+        for window in [index...index, index...min(index + 1, last), widest] {
+            let spoken = words(text(window))
+            let qualified = (0...max(spoken.count - needle.count, 0)).contains { start in
+                start + needle.count <= spoken.count && Array(spoken[start..<(start + needle.count)]) == needle
+                    && isQualified(start..<(start + needle.count), in: spoken)
+            }
+            if qualified { return text(window) }
+        }
+        return text(widest)
+    }
+
+    /// The ranges of the transcript's clauses, without their separators.
+    private static func clauseRanges(_ transcript: String) -> [Range<String.Index>] {
+        var ranges: [Range<String.Index>] = []
+        var start = transcript.startIndex
+        var index = transcript.startIndex
+        while index < transcript.endIndex {
+            let character = transcript[index]
+            let next = transcript.index(after: index)
+            let previous = index > transcript.startIndex ? transcript[transcript.index(before: index)] : nil
+            let following = next < transcript.endIndex ? transcript[next] : nil
+            let insideNumber =
+                (character == "," || character == ".") && previous?.isNumber == true && following?.isNumber == true
+            let leadingPoint = character == "." && following?.isNumber == true
+            if [",", ";", ".", "!", "?", "\n"].contains(character), !insideNumber, !leadingPoint {
+                ranges.append(start..<index)
+                start = next
+            }
+            index = next
+        }
+        ranges.append(start..<transcript.endIndex)
+        return ranges
     }
 }

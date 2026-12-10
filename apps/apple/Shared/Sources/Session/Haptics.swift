@@ -182,9 +182,12 @@ final class HapticGate {
             if isHoldingRoutine { return false }
         }
         player(event)
-        if event.priority == .safety {
-            NotificationCenter.default.post(name: Self.safetyHapticPlayed, object: nil)
-        }
+        #if MADEGOOD_VOYAGES
+            // Only the voyage log listens (Debug builds, where voyages are on).
+            if event.priority == .safety {
+                NotificationCenter.default.post(name: Self.safetyHapticPlayed, object: nil)
+            }
+        #endif
         return true
     }
 

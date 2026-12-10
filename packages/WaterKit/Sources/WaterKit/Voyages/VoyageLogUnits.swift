@@ -154,6 +154,23 @@ public enum VoyageLogUnits {
         return candidates.count == 1 ? candidates.first : nil
     }
 
+    /// Whether the words give or imply a reef count, whether or not it reads: a number, an
+    /// ordinal or multiple ("second reef", "double reefed"), "full main", "no reef" or
+    /// "unreefed".
+    static func mentionsReefCount(_ words: String) -> Bool {
+        let tokens = tokenize(words)
+        return tokens.indices.contains { index in
+            let next = tokens.indices.contains(index + 1) ? tokens[index + 1].word : nil
+            switch tokens[index] {
+            case .number: return true
+            case .word(let word):
+                return ordinalReefs[word] != nil || multipleReefs[word] != nil || word == "unreefed"
+                    || (word == "full" && (next == "main" || next == "mainsail"))
+                    || (word == "no" && (next == "reef" || next == "reefs"))
+            }
+        }
+    }
+
     /// Whether the engine is on: "engine on", "motoring", "started" or "off", "stopped".
     public static func engine(_ words: String) -> Bool? {
         let plain = Set(tokenize(words).compactMap(\.word))

@@ -419,10 +419,47 @@ import Testing
         #expect(entry.unconfirmed == [.note])
     }
 
-    /// Every field that can produce a number, including a sail plan's reef count, goes
-    /// through the same guard, and still reads its plain number (#310 re-check).
+    /// A qualifier anywhere in the span counts, not only next to the number: a unit can
+    /// stand between them (#310 re-check).
+    @Test(arguments: [
+        "wind 15 kts+", "wind 15+ kts", "wind 15 knots plus", "wind 15 kn or so", "barometer 1012 hPa or so",
+        "barometer 1012 hPa+", "wind ~ 15 knots",
+    ])
+    func ignoresQualifiersAnywhereInTheSpan(transcript: String) {
+        let words = transcript.split(separator: " ", maxSplits: 1).last.map(String.init) ?? transcript
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(windSpeed: words, barometer: words, speed: words),
+            time: 1_000)
+        #expect(entry.fields == VoyageLogFields())
+        #expect(entry.text == transcript)
+        #expect(entry.unconfirmed == [.note])
+    }
+
+    /// A reef count the words only imply ("full main" is 0, "no reefs" is 0) goes through
+    /// the same guard as a said one (#310 re-check).
+    @Test(
+        arguments: [
+            ("full main or first reef", "full main", nil),
+            ("full main, maybe one reef", "full main", nil),
+            ("one or no reefs", "no reefs", nil),
+            ("one or no reefs", nil, "no reefs"),
+            ("unreefed or one reef", "unreefed", nil),
+            ("full main or first reef", nil, "full main"),
+        ] as [(String, String?, String?)])
+    func ignoresImpliedReefCountsFromAlternatives(transcript: String, sails: String?, reefs: String?) {
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(sails: sails, reefs: reefs), time: 1_000)
+        #expect(entry.fields.reefs == nil)
+        #expect(entry.fields.sails == nil)
+        #expect(entry.text == transcript)
+    }
+
+    /// Every field that can produce a number, said or implied, including a sail plan's reef
+    /// count, goes through the same guard, and still reads its plain number (#310 re-check).
     enum NumericField: CaseIterable, Sendable {
         case windSpeed, windDirection, barometer, course, speed, reefs, sails
+        /// Reef counts the words only imply: "full main" (0) in a sail plan, "no reefs" (0).
+        case fullMain, noReefs
 
         /// Two numbers to make a range of, and the words after them.
         var said: (low: String, high: String, unit: String) {
@@ -434,6 +471,8 @@ import Testing
             case .speed: ("5", "6", " knots")
             case .reefs: ("two", "three", " reefs")
             case .sails: ("two", "three", " reefs in the main")
+            case .fullMain: ("one reef", "full main", "")
+            case .noReefs: ("one reef", "no reefs", "")
             }
         }
 
@@ -445,7 +484,8 @@ import Testing
             case .course: VoyageLogSpans(course: span)
             case .speed: VoyageLogSpans(speed: span)
             case .reefs: VoyageLogSpans(reefs: span)
-            case .sails: VoyageLogSpans(sails: span)
+            case .sails, .fullMain: VoyageLogSpans(sails: span)
+            case .noReefs: VoyageLogSpans(reefs: span)
             }
         }
 
@@ -457,14 +497,14 @@ import Testing
             case .barometer: fields.barometer != nil
             case .course: fields.course != nil
             case .speed: fields.speed != nil
-            case .reefs: fields.reefs != nil
-            case .sails: fields.sails != nil || fields.reefs != nil
+            case .reefs, .noReefs: fields.reefs != nil
+            case .sails, .fullMain: fields.sails != nil || fields.reefs != nil
             }
         }
     }
 
     enum Qualified: CaseIterable, Sendable {
-        case range, dashed, slashed, approximate, tilde, orHigher, plus
+        case range, dashed, slashed, approximate, tilde, orHigher, plus, alternative, maybe
 
         /// The transcript and the span the model gave.
         func said(_ field: NumericField) -> (transcript: String, span: String) {
@@ -477,6 +517,8 @@ import Testing
             case .tilde: ("~\(high)\(unit)", "~\(high)\(unit)")
             case .orHigher: ("\(high)\(unit) or higher", "\(high)\(unit) or higher")
             case .plus: ("\(high)+\(unit)", "\(high)+\(unit)")
+            case .alternative: ("\(low)\(unit) or \(high)\(unit)", "\(high)\(unit)")
+            case .maybe: ("\(high)\(unit), maybe \(low)\(unit)", "\(high)\(unit)")
             }
         }
     }

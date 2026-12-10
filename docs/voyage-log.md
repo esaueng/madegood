@@ -86,9 +86,10 @@ When the words are ambiguous, the field stays empty and the words go into the no
 Every number a field reads goes through one check of the words and marks on both sides of
 the model's span and inside it, punctuation included. "10 knots" taken from "5-10 knots",
 "2 knots" from "1/2 knots", "20 knots" from "20 knots maximum", "25 knots" from "gusting 25
-knots", a whole span such as "~15 knots", "20+ knots" or "20 knots or higher", and a sail
-plan's reef count ("three reefs in the main" from "two to three reefs in the main") are not
-read. The field stays empty and the clause it was said in goes to the note. A dash that
+knots", a whole span with a qualifier anywhere in it, such as "~15 knots", "15 kts+" or
+"20 knots or higher", a hedged reading ("15 knots, maybe 20"), and a sail plan's reef count,
+said or implied ("three reefs in the main" from "two to three reefs in the main", "full
+main" from "full main or first reef") are not read. The field stays empty and the clause it was said in goes to the note. A dash that
 isn't a range ("F-5", "a 15-knot breeze") still reads.
 
 Two conventions are applied rather than guessed: a named compass point ("southwest", "SW")
