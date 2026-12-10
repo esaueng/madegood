@@ -11,7 +11,7 @@ public enum SpeedUnit: String, Sendable, Hashable, Codable, CaseIterable {
     case milesPerHour = "mph"
     case metresPerSecond = "mps"
 
-    /// One unit is `meters` per `seconds`.
+    /// One unit is `metres` per `seconds`.
     private var metres: Double {
         switch self {
         case .knots: 1852

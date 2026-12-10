@@ -405,7 +405,7 @@ public struct SailingTackTotals: Sendable, Hashable {
 /// (most likely a mark rounding) is ignored, and so is one beyond `deadband` without a
 /// neighboring sample within `agreement` or a course-histogram axis (a pair of
 /// sustained legs) within `agreement`. Consecutive samples within `agreement` form a
-/// regime; each turn's offset is the median of its own and up to `neighbors` samples
+/// regime; each turn's offset is the median of its own and up to `neighbours` samples
 /// either side in its regime, and offsets within `deadband` are taken as no shift. Between turns the offset is interpolated; before the first and after the last
 /// it is held. With no shift the trace is the starting direction throughout.
 public struct SailingWindTrace: Sendable, Hashable {

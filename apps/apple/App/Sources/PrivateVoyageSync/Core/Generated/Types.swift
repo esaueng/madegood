@@ -1620,7 +1620,7 @@ internal enum Components {
             internal var startedAt: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/VoyageLeg/endedAt`.
             internal var endedAt: Foundation.Date
-            /// Distance in meters.
+            /// Distance in metres.
             ///
             /// - Remark: Generated from `#/components/schemas/VoyageLeg/distanceM`.
             internal var distanceM: Swift.Double?
@@ -1633,7 +1633,7 @@ internal enum Components {
             ///   - toName:
             ///   - startedAt:
             ///   - endedAt:
-            ///   - distanceM: Distance in meters.
+            ///   - distanceM: Distance in metres.
             internal init(
                 id: Swift.String,
                 voyageId: Swift.String,
@@ -1671,7 +1671,7 @@ internal enum Components {
             internal var startedAt: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/PutLegRequest/endedAt`.
             internal var endedAt: Foundation.Date
-            /// Distance in meters.
+            /// Distance in metres.
             ///
             /// - Remark: Generated from `#/components/schemas/PutLegRequest/distanceM`.
             internal var distanceM: Swift.Double?
@@ -1682,7 +1682,7 @@ internal enum Components {
             ///   - toName:
             ///   - startedAt:
             ///   - endedAt:
-            ///   - distanceM: Distance in meters.
+            ///   - distanceM: Distance in metres.
             internal init(
                 fromName: Swift.String? = nil,
                 toName: Swift.String? = nil,

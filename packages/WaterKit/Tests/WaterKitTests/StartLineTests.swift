@@ -11,7 +11,7 @@ import Testing
         StartLinePing(end: end, latitude: point.lat, longitude: point.lon, time: 0, fixes: 3, accuracy: 4)
     }
 
-    /// A line of `length` m centered on `center`, pin → boat along `bearing`.
+    /// A line of `length` m centered on `centre`, pin → boat along `bearing`.
     static func line(
         centre: (lat: Double, lon: Double), bearing: Double, length: Double = 200
     ) throws -> StartLine {

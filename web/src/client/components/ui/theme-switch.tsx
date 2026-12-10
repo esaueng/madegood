@@ -17,7 +17,7 @@ const LABELLED: readonly SegmentedOption<ThemePreference>[] = [
 
 /**
  * System / Light / Dark. `compact` (the top bar) shows round icon buttons with their names for
- * screen readers and as tooltips; `labeled` (Settings > Appearance) shows the words too.
+ * screen readers and as tooltips; `labelled` (Settings > Appearance) shows the words too.
  */
 export function ThemeSwitch({
   variant = "compact",
@@ -26,7 +26,7 @@ export function ThemeSwitch({
 }: {
   variant?: "compact" | "labelled";
   className?: string;
-  /** Extra segment classes for the labeled variant (tighter padding in a narrow column). */
+  /** Extra segment classes for the `labelled` variant (tighter padding in a narrow column). */
   itemClassName?: string;
 }) {
   const [preference, setPreference] = useThemePreference();

@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * The app's SportBadge: the sport's glyph in a filled accent circle. Decorative by default,
- * since a title or subtitle beside it names the sport; pass `labeled` when it stands alone.
+ * since a title or subtitle beside it names the sport; pass `labelled` when it stands alone.
  */
 export function SportBadge({
   sport,
