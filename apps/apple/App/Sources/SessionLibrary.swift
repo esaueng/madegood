@@ -11,6 +11,8 @@ final class SessionLibrary {
         var sport: Sport
         var startedAt: Date
         var metrics: LiveMetrics
+        /// The selection's total time, as session detail shows it, s.
+        var totalTime: Double
         var historyRoute: HistoryRoute?
         var isTrimmed: Bool
         var trimUnavailable: Bool
@@ -19,6 +21,7 @@ final class SessionLibrary {
             sport = selection.track.sport
             startedAt = selection.track.startedAt
             metrics = selection.replay.metrics
+            totalTime = selection.retainedDuration
             historyRoute = HistoryRoute(fixSpans: selection.replay.fixSpans)
             self.isTrimmed = isTrimmed
             self.trimUnavailable = trimUnavailable
@@ -53,6 +56,8 @@ final class SessionLibrary {
     }
 
     private(set) var items: [Item] = []
+    /// Whether `items` reflects the recordings folder yet (false until the first reload).
+    private(set) var hasLoaded = false
     /// Deleted sessions that can still be recovered, most recently deleted first.
     private(set) var deleted: [DeletedItem] = []
     /// Posted on the main actor after a trim or wind override is saved or removed.
@@ -227,6 +232,10 @@ final class SessionLibrary {
                 let folder = key.entry.folder
                 guard let summary, currentKeys[folder] == key else { continue }
                 cache[folder] = (key, summary)
+                // Siri and Shortcuts reuse the analysis rather than replaying it again.
+                if let digest = SessionDigest(entry: key.entry, summary: summary) {
+                    DigestCache.shared.remember(digest, for: key)
+                }
             }
             updateItems(current, sources: currentKeys)
         }
@@ -402,6 +411,7 @@ final class SessionLibrary {
     }
 
     private func updateItems(_ entries: [RecordingStore.Entry], sources: [URL: Source]) {
+        hasLoaded = true
         items = entries.map { entry in
             let cached = cache[entry.folder]
             let summary = cached?.key == sources[entry.folder] ? cached?.summary : nil
@@ -414,6 +424,9 @@ final class SessionLibrary {
             }
             return item
         }
+        // Spotlight follows History: sessions are indexed as they are analyzed, removed
+        // when deleted, and indexed again when recovered.
+        SessionSpotlight.shared.update(items)
     }
 
     private nonisolated static func loadDetails(sessionId: UUID) -> Result<SessionDetails?, Error> {
@@ -431,7 +444,7 @@ final class SessionLibrary {
             })
     }
 
-    private nonisolated static func source(for entry: RecordingStore.Entry) -> Source? {
+    nonisolated static func source(for entry: RecordingStore.Entry) -> Source? {
         guard let meta = entry.meta else { return nil }
         let savedTrim: SavedTrim
         do {

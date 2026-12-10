@@ -72,6 +72,8 @@ struct MadeGoodApp: App {
                                     voyageSync?.kick()
                                 #endif
                                 sessionSync?.kick()
+                                // Removes deleted sessions from Spotlight, retrying any that failed.
+                                SessionSpotlight.shared.requestPass()
                                 // Joins of watch recordings that ran out of background time.
                                 Task.detached(priority: .utility) {
                                     RecordingTransfer.shared.finishInterruptedJoins()

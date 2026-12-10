@@ -12,6 +12,8 @@ struct HistoryView: View {
     @State private var deleteFailed = false
     /// The session a swipe asked to delete, until the confirmation is answered.
     @State private var pendingDelete: SessionLibrary.Item?
+    @State private var path: [SessionLibrary.Item] = []
+    @State private var navigator = SessionNavigator.shared
 
     private var isFiltered: Bool { sport != nil || dates != .all }
 
@@ -26,7 +28,7 @@ struct HistoryView: View {
 
     /// The display of the distance unit most of `sports` (newest first) use; on a tie, the
     /// newest session's. With no sessions, kayak's, as before.
-    static func sharedDisplay(sports: [Sport], display: (Sport) -> LiveDisplay) -> LiveDisplay {
+    nonisolated static func sharedDisplay(sports: [Sport], display: (Sport) -> LiveDisplay) -> LiveDisplay {
         let displays = sports.map(display)
         var counts: [DistanceUnit: Int] = [:]
         for shown in displays { counts[shown.distance, default: 0] += 1 }
@@ -45,7 +47,7 @@ struct HistoryView: View {
     var body: some View {
         let shown = filteredItems(on: DemoClock.now)
         let totalsDisplay = display(for: shown)
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
@@ -130,6 +132,8 @@ struct HistoryView: View {
             .alert("Couldn't delete the session.", isPresented: $deleteFailed) {
                 Button("OK") {}
             }
+            .onChange(of: navigator.request, initial: true) { openRequested() }
+            .onChange(of: library.items) { openRequested() }
             .refreshable { library.reload() }
             // Settings such as auto-pause change the summaries; cached ones are reused.
             .onAppear { library.reload() }
@@ -187,6 +191,18 @@ struct HistoryView: View {
             ContentUnavailableView(
                 "No sessions yet", systemImage: "water.waves",
                 description: Text("Sessions you record on the watch or this phone show up here."))
+        }
+    }
+
+    /// Shows the session Spotlight, Siri or a shortcut asked for, once History has it. A
+    /// session no longer in History (deleted since it was indexed) only ends the request.
+    private func openRequested() {
+        guard let request = navigator.request else { return }
+        if let item = library.items.first(where: { $0.entry.meta?.sessionId == request.sessionId }) {
+            path = [item]
+            navigator.finish(request)
+        } else if library.hasLoaded {
+            navigator.finish(request)
         }
     }
 

@@ -81,5 +81,38 @@ struct MadeGoodShortcuts: AppShortcutsProvider {
             shortTitle: "Add Lap",
             systemImageName: "stopwatch"
         )
+        #if os(iOS)
+            // Questions about History (App/Sources/Intents). Each phrase names at most one
+            // parameter; the totals default to this week. Records (#249) can add their own
+            // shortcut here, such as "What's my fastest sail".
+            AppShortcut(
+                intent: SessionTotalsIntent(),
+                phrases: [
+                    "How far did I \(\.$activity) this week in \(.applicationName)",
+                    "How far did I go \(\.$period) in \(.applicationName)",
+                    "Get my \(\.$activity) totals in \(.applicationName)",
+                    "Show my \(.applicationName) totals for \(\.$period)",
+                    "\(.applicationName) totals",
+                ],
+                shortTitle: "Session Totals",
+                systemImageName: "sum"
+            )
+            AppShortcut(
+                intent: LastSessionIntent(),
+                phrases: [
+                    "Show my last \(\.$activity) in \(.applicationName)",
+                    "What was my last \(\.$activity) session in \(.applicationName)",
+                    "Show my last session in \(.applicationName)",
+                ],
+                shortTitle: "Last Session",
+                systemImageName: "clock.arrow.circlepath"
+            )
+            AppShortcut(
+                intent: FindSessionsIntent(),
+                phrases: ["Find \(\.$activity) sessions in \(.applicationName)"],
+                shortTitle: "Find Sessions",
+                systemImageName: "magnifyingglass"
+            )
+        #endif
     }
 }

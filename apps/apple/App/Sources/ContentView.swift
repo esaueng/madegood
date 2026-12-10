@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var tab = AppTab.record
     @State private var anchorWatch = AnchorWatch.shared
     @State private var showingAnchorAlarm = false
+    @State private var navigator = SessionNavigator.shared
     /// The folder of the session just saved on this phone, until Record opens it.
     @State private var savedSession: URL?
     @Environment(SessionSync.self) private var sessionSync: SessionSync?
@@ -69,6 +70,10 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
             library.reload()
+        }
+        // A session opened from Spotlight, Siri or Shortcuts shows in History.
+        .onChange(of: navigator.request, initial: true) { _, request in
+            if request != nil { tab = .history }
         }
         // New, finished and deleted recordings reach the upload queue.
         .onChange(of: library.items.map(\.entry)) { sessionSync?.recordingsChanged() }
