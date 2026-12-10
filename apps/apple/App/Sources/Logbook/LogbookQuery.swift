@@ -405,9 +405,10 @@ extension LogbookQuery {
         case .lastYear: period = .lastYear
         case .months:
             guard draft.fromMonth >= 1, draft.throughMonth >= 1 else { throw .malformed("months") }
-            guard draft.year == 0 || (LogbookPeriodEditor.earliestYear...latestYear).contains(draft.year) else {
-                throw .malformed("year")
-            }
+            // Compared bound by bound: a clock before 2000 must reject, never build an
+            // inverted range.
+            guard draft.year == 0 || (draft.year >= LogbookPeriodEditor.earliestYear && draft.year <= latestYear)
+            else { throw .malformed("year") }
             period = .months(
                 from: draft.fromMonth, through: draft.throughMonth, year: draft.year == 0 ? nil : draft.year)
         }

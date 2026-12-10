@@ -37,9 +37,11 @@ struct LogbookPeriodEditor: Hashable {
     /// The earliest Gregorian year offered, as the validator's.
     static let earliestYear = 2000
 
-    /// What the sheet shows. Unchanged since the sheet opened, Apply keeps the period it opened
-    /// on, so a preset stays itself ("This year" is the iPhone's calendar year, which in the
-    /// Hebrew calendar starts in September), never its Gregorian look-alike.
+    /// What the sheet shows. Apply uses only the visible kind's fields: edits made under
+    /// another kind are ignored. While the kind the sheet opened on is visible and untouched,
+    /// Apply keeps the period it opened on, so a preset stays itself ("This year" is the
+    /// iPhone's calendar year, which in the Hebrew calendar starts in September), never its
+    /// Gregorian look-alike.
     struct Fields: Hashable {
         var mode: Mode
         /// As typed: only a whole number of days in `days` applies.
@@ -68,7 +70,8 @@ struct LogbookPeriodEditor: Hashable {
             mode: .lastDays, daysText: "30", fromMonth: month, throughMonth: month, year: nil,
             start: range?.lowerBound ?? now, end: range?.upperBound.addingTimeInterval(-1) ?? now)
         switch period {
-        case .allTime: break
+        // No days are chosen: the field starts empty and Apply waits for an edit.
+        case .allTime: fields.daysText = ""
         case .lastDays(let count): fields.daysText = String(count)
         case .thisWeek, .dates: fields.mode = .dates
         case .thisMonth: fields.mode = .months
@@ -113,8 +116,26 @@ struct LogbookPeriodEditor: Hashable {
         return days
     }
 
-    /// Why Apply is off, shown under the fields; nil when what they show can apply.
+    /// Whether the visible kind is the one the sheet opened on, with its fields untouched.
+    /// Fields of the kinds not shown don't count.
+    var isVisibleUnchanged: Bool {
+        guard fields.mode == opened.mode else { return false }
+        switch fields.mode {
+        case .lastDays: return fields.daysText == opened.daysText
+        case .months:
+            return fields.fromMonth == opened.fromMonth && fields.throughMonth == opened.throughMonth
+                && fields.year == opened.year
+        case .dates: return fields.start == opened.start && fields.end == opened.end
+        }
+    }
+
+    /// Opened on All time, which no field shows, and nothing visible chosen yet.
+    var isAllTimeUnchanged: Bool { original == .allTime && isVisibleUnchanged }
+
+    /// Why Apply is off, shown under the fields; nil when what they show can apply, or before
+    /// a change.
     var problem: String? {
+        if isVisibleUnchanged { return nil }
         switch fields.mode {
         case .lastDays:
             return days == nil
@@ -127,10 +148,11 @@ struct LogbookPeriodEditor: Hashable {
         }
     }
 
-    /// The period exactly as shown, or nil while it can't apply (see `problem`). Unchanged, the
-    /// period the sheet opened on.
+    /// The period the visible kind shows, or nil while it can't apply (see `problem`). The
+    /// visible kind unchanged, the period the sheet opened on, except All time, which applies
+    /// nothing until a change.
     var period: LogbookPeriod? {
-        if fields == opened { return original }
+        if isVisibleUnchanged { return original == .allTime ? nil : original }
         guard problem == nil else { return nil }
         switch fields.mode {
         case .lastDays: return days.map(LogbookPeriod.lastDays)
@@ -142,7 +164,10 @@ struct LogbookPeriodEditor: Hashable {
     /// Gregorian years from this one back to `earliestYear`, newest first: the years the
     /// validator accepts from the model.
     static func years(now: Date, calendar: Calendar) -> [Int] {
-        Array((earliestYear...max(LogbookQuery.latestYear(now: now, calendar: calendar), earliestYear)).reversed())
+        let latest = LogbookQuery.latestYear(now: now, calendar: calendar)
+        // None while the clock is before 2000, as the validator accepts none.
+        guard latest >= earliestYear else { return [] }
+        return Array((earliestYear...latest).reversed())
     }
 }
 
@@ -223,7 +248,12 @@ struct LogbookPeriodSheet: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 problem
-                Text("Today and the days before it.")
+                if editor.isAllTimeUnchanged {
+                    Text("All time is chosen. Enter a number of days, or choose months or dates.")
+                        .accessibilityIdentifier("logbook.period.allTime")
+                } else {
+                    Text("Today and the days before it.")
+                }
             }
         }
     }

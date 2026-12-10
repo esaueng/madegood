@@ -77,9 +77,12 @@ even today's), names, notes or heart rate. It never computes or states an answer
    can ask for: the last *n* days for any *n*, a season or a span of months in a given or the
    latest year, or custom From and Through days. Apply is off, with the reason shown, while
    the days typed aren't a whole number from 1 to 3,660 or Through is before From; it never
-   applies anything but what the sheet shows. Applied without a change, it keeps the period
-   it opened on, so a preset stays in the iPhone's calendar ("This year" in the Hebrew
-   calendar starts at Rosh Hashanah, as in History and Siri).
+   applies anything but what the sheet shows. Apply uses only the kind on screen (Last Days,
+   Months or Dates); edits made under another kind are ignored. With the kind it opened on
+   untouched, it keeps the period it opened on, so a preset stays in the iPhone's calendar
+   ("This year" in the Hebrew calendar starts at Rosh Hashanah, as in History and Siri).
+   Opened on All time, which no field shows, the days field starts empty and Apply waits for
+   an edit.
 5. `LogbookExecutor` answers from History's stored summaries. It reads only the sessions in
    History; sessions in Recently Deleted are never counted or linked. Sessions still being
    analyzed are left out, and the answer says how many. Values stay SI and are converted to

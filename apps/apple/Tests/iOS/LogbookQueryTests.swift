@@ -108,7 +108,9 @@ final class LogbookQueryTests: XCTestCase {
             draft(metric: "sessions", aggregation: "best"), draft(metric: "distance", aggregation: "count"),
             draft(metric: "sessions", aggregation: "total"),
         ] {
-            XCTAssertThrowsError(try LogbookQuery(draft: draft, latestYear: 2026), "\(draft.metric) \(draft.aggregation)") {
+            XCTAssertThrowsError(
+                try LogbookQuery(draft: draft, latestYear: 2026), "\(draft.metric) \(draft.aggregation)"
+            ) {
                 XCTAssertEqual($0 as? LogbookQueryError, .unsupportedCombination)
             }
         }
@@ -360,7 +362,8 @@ final class LogbookQueryTests: XCTestCase {
         let model = FakeLogbookModel.demo
         let draft = try await model.interpret("  How far did I paddle?  ")
         XCTAssertEqual(
-            try LogbookQuery(draft: draft, latestYear: 2026), LogbookQuery(sport: .paddling, metric: .distance, aggregation: .total))
+            try LogbookQuery(draft: draft, latestYear: 2026),
+            LogbookQuery(sport: .paddling, metric: .distance, aggregation: .total))
         let other = try await model.interpret("Which sail is best?")
         XCTAssertThrowsError(try LogbookQuery(draft: other, latestYear: 2026)) {
             XCTAssertEqual($0 as? LogbookQueryError, .notAnswerable)
@@ -389,7 +392,8 @@ final class LogbookQueryTests: XCTestCase {
     /// 00:30 on 1 November is November's.
     func testAMonthEndsAtTheNextMonthsMidnightAcrossDaylightSaving() {
         let asuncion = zoned("America/Asuncion")
-        let october = LogbookQuery(metric: .sessions, aggregation: .list, period: .months(from: 10, through: 10, year: 2023))
+        let october = LogbookQuery(
+            metric: .sessions, aggregation: .list, period: .months(from: 10, through: 10, year: 2023))
         let november = session(.kayak, local(asuncion, 2023, 11, 1, 0, 30))
         let lastOfOctober = session(.kayak, local(asuncion, 2023, 10, 31, 23, 30))
         let firstOfOctober = session(.kayak, local(asuncion, 2023, 10, 1, 1, 30))
@@ -411,7 +415,9 @@ final class LogbookQueryTests: XCTestCase {
         let range = LogbookPeriod.lastDays(30).range(now: now, calendar: saoPaulo)
         XCTAssertEqual(range, local(saoPaulo, 2018, 10, 6, 0)..<local(saoPaulo, 2018, 11, 5, 0))
         XCTAssertEqual(range, HistoryDates.lastMonth.range(on: now, calendar: saoPaulo))
-        XCTAssertEqual(LogbookPeriod.lastDays(7).range(now: now, calendar: saoPaulo), HistoryDates.lastWeek.range(on: now, calendar: saoPaulo))
+        XCTAssertEqual(
+            LogbookPeriod.lastDays(7).range(now: now, calendar: saoPaulo),
+            HistoryDates.lastWeek.range(on: now, calendar: saoPaulo))
         let early = session(.kayak, local(saoPaulo, 2018, 10, 6, 0, 30))
         let query = LogbookQuery(metric: .sessions, aggregation: .count, period: .lastDays(30))
         XCTAssertEqual(
@@ -467,7 +473,12 @@ final class LogbookQueryTests: XCTestCase {
         ]
         for calendar in calendars {
             let now = local(calendar, 2026, 12, 10, 15)
-            for period in LogbookPeriod.presets + [.lastDays(60), .months(from: 9, through: 11, year: 2025)] {
+            // All time applies nothing until a change: testAllTimeAppliesNothingUntilAnEdit.
+            let periods =
+                LogbookPeriod.presets.filter { $0 != .allTime } + [
+                    .lastDays(60), .months(from: 9, through: 11, year: 2025),
+                ]
+            for period in periods {
                 var editor = LogbookPeriodEditor(period: period, now: now, calendar: calendar)
                 let label = "\(calendar.identifier) \(period)"
                 XCTAssertEqual(editor.period, period, label)
@@ -502,6 +513,97 @@ final class LogbookQueryTests: XCTestCase {
             // "030" is still the 30 days it opened on.
             XCTAssertEqual(editor.period, .lastDays(days), text)
         }
+    }
+
+    /// Apply uses only the kind on screen. Opened on "This year" in the Hebrew calendar, an
+    /// edit under Dates and a switch back to Months leaves the months untouched, so Apply keeps
+    /// the Hebrew year (from 12 September 2026): a session on 15 June 2026 doesn't count, as in
+    /// History and Siri.
+    func testApplyUsesOnlyTheVisibleKind() {
+        let jerusalem = zoned("Asia/Jerusalem", .hebrew)
+        let now = local(jerusalem, 2026, 12, 10, 15)
+        var editor = LogbookPeriodEditor(period: .thisYear, now: now, calendar: jerusalem)
+        editor.fields.mode = .dates
+        editor.fields.end = local(jerusalem, 2026, 12, 31, 12)
+        editor.fields.mode = .months
+        XCTAssertEqual(editor.period, .thisYear)
+        let range = editor.period?.range(now: now, calendar: jerusalem)
+        XCTAssertEqual(range, LogbookPeriod.thisYear.range(now: now, calendar: jerusalem))
+        XCTAssertEqual(range.map { $0.contains(local(jerusalem, 2026, 6, 15, 10)) }, false)
+        XCTAssertEqual(range.map { $0.contains(local(jerusalem, 2026, 10, 1, 10)) }, true)
+
+        // The Dates kind on screen applies its own fields, including the edit.
+        editor.fields.mode = .dates
+        XCTAssertEqual(editor.period, .dates(start: editor.fields.start, end: local(jerusalem, 2026, 12, 31, 12)))
+
+        // An edit under Months doesn't reach Last Days, back on screen untouched.
+        var days = LogbookPeriodEditor(period: .lastDays(30), now: now, calendar: jerusalem)
+        days.fields.mode = .months
+        days.season = .autumn
+        days.fields.mode = .lastDays
+        XCTAssertEqual(days.period, .lastDays(30))
+        // Nor does an invalid day count reach Months.
+        var months = LogbookPeriodEditor(
+            period: .months(from: 9, through: 11, year: 2025), now: now, calendar: calendar)
+        months.fields.mode = .lastDays
+        months.fields.daysText = "0"
+        months.fields.mode = .months
+        XCTAssertNil(months.problem)
+        XCTAssertEqual(months.period, .months(from: 9, through: 11, year: 2025))
+    }
+
+    /// All time has no fields to show, so the sheet doesn't pretend to show 30 days: the days
+    /// field starts empty, with no error, and Apply waits for an edit. What is then shown
+    /// applies.
+    func testAllTimeAppliesNothingUntilAnEdit() {
+        let now = date(2026, 12, 10, 15)
+        var editor = LogbookPeriodEditor(period: .allTime, now: now, calendar: calendar)
+        XCTAssertEqual(editor.fields.mode, .lastDays)
+        XCTAssertEqual(editor.fields.daysText, "")
+        XCTAssertTrue(editor.isAllTimeUnchanged)
+        XCTAssertNil(editor.problem)
+        XCTAssertNil(editor.period)
+        editor.fields.daysText = "30"
+        XCTAssertFalse(editor.isAllTimeUnchanged)
+        XCTAssertEqual(editor.period, .lastDays(30))
+        XCTAssertEqual(
+            editor.period?.range(now: now, calendar: calendar).map { $0.contains(date(2026, 11, 9)) }, false,
+            "a session 31 days ago is out")
+        editor.fields.daysText = "x"
+        XCTAssertNil(editor.period)
+        XCTAssertNotNil(editor.problem)
+        editor.fields.daysText = ""
+        XCTAssertNil(editor.period)
+        // Months on screen apply what they show.
+        editor.fields.mode = .months
+        XCTAssertEqual(editor.period, .months(from: 12, through: 12, year: nil))
+    }
+
+    /// Around 1 January 2000 the latest year can be 1999: a year is then rejected, never
+    /// checked against an inverted range, and the editor offers none.
+    func testYearBoundsAtTheTurnOf2000() {
+        func months(year: Int) -> LogbookQueryDraft {
+            var months = draft(period: "months")
+            months.fromMonth = 9
+            months.throughMonth = 9
+            months.year = year
+            return months
+        }
+        let eve = date(1999, 12, 31, 23)
+        let dawn = date(2000, 1, 1, 0)
+        XCTAssertEqual(LogbookQuery.latestYear(now: eve, calendar: calendar), 1999)
+        XCTAssertEqual(LogbookQuery.latestYear(now: dawn, calendar: calendar), 2000)
+        for year in [1999, 2000, 2001] {
+            XCTAssertThrowsError(try LogbookQuery(draft: months(year: year), latestYear: 1999), "\(year)") {
+                XCTAssertEqual($0 as? LogbookQueryError, .malformed("year"))
+            }
+        }
+        XCTAssertNoThrow(try LogbookQuery(draft: months(year: 2000), latestYear: 2000))
+        XCTAssertThrowsError(try LogbookQuery(draft: months(year: 2001), latestYear: 2000))
+        XCTAssertNoThrow(try LogbookQuery(draft: months(year: 0), latestYear: 1999), "no year still applies")
+        XCTAssertEqual(LogbookPeriodEditor.years(now: eve, calendar: calendar), [])
+        XCTAssertEqual(LogbookPeriodEditor.years(now: dawn, calendar: calendar), [2000])
+        XCTAssertEqual(LogbookQuery.latestYear(now: eve, calendar: zoned("Asia/Bangkok", .buddhist)), 2000)
     }
 
     /// The model's years and the editor's agree: 2000 through this year. A later year, such as
