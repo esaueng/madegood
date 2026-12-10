@@ -16,6 +16,56 @@ public struct StrokeAnalysis: Sendable, Hashable {
         public var side: Int?
     }
 
+    public struct RateHalves: Sendable, Hashable {
+        /// Strokes per minute.
+        public var first: Double
+        public var second: Double
+    }
+
+    /// Strokes per minute for `strokes` over `seconds`, rounded to a millionth of a stroke per
+    /// minute. Every stroke rate in this analysis (the session's and each half's) goes through
+    /// here, from the measured periods as they are (never rounded first, which can reverse a
+    /// trend). Rounding the rate removes floating-point noise, so a steady cadence gives the
+    /// same rate in the whole session and in each half; the rounding is monotonic, so it never
+    /// reverses an order, and it can only make two rates equal that differ by less than that.
+    static func rate(strokes: Double, seconds: Double) -> Double {
+        (60 * strokes / seconds * 1_000_000).rounded() / 1_000_000
+    }
+
+    /// See `rateHalves`: strokes over time in each half of `periods` laid end to end. Each
+    /// half's rate is its own strokes over its own summed time, the same way as
+    /// `averageStrokeRate`.
+    static func rateHalves(periods: [Double], strokesPerCycle: Int) -> RateHalves? {
+        let total = periods.reduce(0, +)
+        guard total > 0 else { return nil }
+        let half = total / 2
+        let strokes = Double(strokesPerCycle)
+        var first = (strokes: 0.0, time: 0.0)
+        var second = (strokes: 0.0, time: 0.0)
+        var start = 0.0
+        for period in periods {
+            let end = start + period
+            if end <= half {
+                first.strokes += strokes
+                first.time += period
+            } else if start >= half {
+                second.strokes += strokes
+                second.time += period
+            } else {
+                let share = (half - start) / period
+                first.strokes += strokes * share
+                first.time += half - start
+                second.strokes += strokes * (1 - share)
+                second.time += end - half
+            }
+            start = end
+        }
+        guard first.time > 0, second.time > 0 else { return nil }
+        return RateHalves(
+            first: rate(strokes: first.strokes, seconds: first.time),
+            second: rate(strokes: second.strokes, seconds: second.time))
+    }
+
     public struct RatePoint: Sendable, Hashable {
         public var t: Double
         /// Strokes per minute over this cycle and up to three before it (see
@@ -29,6 +79,14 @@ public struct StrokeAnalysis: Sendable, Hashable {
     /// cycles in a row.
     public let averageStrokeRate: Double?
     public let rateSeries: [RatePoint]
+    /// The stroke rate in the first and second half of the counted paddling time: the
+    /// counted cycles' periods laid end to end, so a trim, a pause or a sensor gap never moves
+    /// the halfway point. Each half's rate is its strokes over its time, like
+    /// `averageStrokeRate`, never an average of rolling rates (which bleed across the split).
+    /// A cycle that straddles the halfway point is split by time: its strokes go to each half
+    /// in proportion to the part of its period in that half. So the two rates average to
+    /// `averageStrokeRate`. Nil when `averageStrokeRate` is.
+    public let rateHalves: RateHalves?
     /// Distance over stroke count, m; nil without strokes or distance.
     public let distancePerStroke: Double?
     /// Changes of paddling side between consecutive strokes (canoe, SUP).
@@ -206,8 +264,10 @@ public struct StrokeAnalysis: Sendable, Hashable {
         let strokes = detection.strokes.filter { isRetained($0.t) }.map { Stroke(t: clock($0.t), side: $0.side) }
 
         var rates: [RatePoint] = []
+        // Each counted cycle's period, in order: the session's rate and `rateHalves` are both
+        // computed from these (see `rate(strokes:seconds:)`).
+        var countedPeriods: [Double] = []
         var recent: [Double] = []
-        var countedTime = 0.0
         var countedStrokes = 0
         for var cycle in detection.cycles {
             if let retained {
@@ -215,7 +275,7 @@ public struct StrokeAnalysis: Sendable, Hashable {
                 if let period = cycle.period, !owner.contains(cycle.t - period) { cycle.period = nil }
             }
             if let period = cycle.period {
-                countedTime += period
+                countedPeriods.append(period)
                 countedStrokes += strokesPerCycle
                 recent.append(period)
                 if recent.count > 4 { recent.removeFirst() }
@@ -228,8 +288,14 @@ public struct StrokeAnalysis: Sendable, Hashable {
         }
         self.sport = sport
         self.strokes = strokes
-        averageStrokeRate = countedStrokes >= 2 * strokesPerCycle ? 60 * Double(countedStrokes) / countedTime : nil
+        let countedTime = countedPeriods.reduce(0, +)
+        averageStrokeRate =
+            countedStrokes >= 2 * strokesPerCycle && countedTime > 0
+            ? Self.rate(strokes: Double(countedStrokes), seconds: countedTime) : nil
         rateSeries = rates
+        rateHalves =
+            countedStrokes < 2 * strokesPerCycle
+            ? nil : Self.rateHalves(periods: countedPeriods, strokesPerCycle: strokesPerCycle)
         if let distance, distance > 0, !strokes.isEmpty {
             distancePerStroke = distance / Double(strokes.count)
         } else {

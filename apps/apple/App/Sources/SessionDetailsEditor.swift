@@ -15,11 +15,16 @@ struct SessionDetailsEditor: View {
 
     private enum Field { case name, notes }
 
-    init(details: SessionDetails, sport: Sport, save: @escaping (SessionDetails) throws -> Void) {
+    /// `initialName` fills in the name field (a suggested name) without saving it: the
+    /// stored name changes only if the user saves.
+    init(
+        details: SessionDetails, sport: Sport, initialName: String? = nil,
+        save: @escaping (SessionDetails) throws -> Void
+    ) {
         original = details
         self.sport = sport
         self.save = save
-        _name = State(initialValue: details.name)
+        _name = State(initialValue: initialName ?? details.name)
         _notes = State(initialValue: details.notes)
     }
 

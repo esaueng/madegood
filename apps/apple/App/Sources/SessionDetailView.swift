@@ -25,6 +25,11 @@ struct SessionDetailView: View {
     @State private var deleting: SessionLibrary.Item?
     @State private var panelDetent = PanelDetent.middle
     @State private var editingDetails = false
+    /// A name suggested by the debrief, filled in when the name editor opens from it.
+    @State private var suggestedName: SuggestedName?
+    @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
+    /// The debrief and the recording it was written for (a trim or wind edit is a new one).
+    @State private var debrief: (source: SessionLibrary.Source, phase: SessionDebriefSection.Phase)?
     /// Bumped when a file arrives from the watch, to reload a recording still arriving.
     @State private var reloads = 0
     @Environment(\.dismiss) private var dismiss
@@ -70,6 +75,11 @@ struct SessionDetailView: View {
         var strokes: StrokeAnalysis?
     }
 
+    struct SuggestedName: Identifiable {
+        let id = UUID()
+        let name: String
+    }
+
     struct ShareFile: Identifiable {
         let id = UUID()
         let url: URL
@@ -101,6 +111,8 @@ struct SessionDetailView: View {
         )
         .navigationBarTitleDisplayMode(.inline)
         .task(id: reloads) { await load() }
+        // Here, not on the card: a lazy row that scrolls away would cancel the model.
+        .task(id: showsDebrief ? analysis?.source : nil) { await loadDebrief() }
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
             reloads += 1
         }
@@ -124,6 +136,16 @@ struct SessionDetailView: View {
             // From the loaded recording: the item may predate its metadata arriving.
             if let meta = analysis?.session.meta {
                 SessionDetailsEditor(details: current.details, sport: meta.sport) { details in
+                    try library.updateDetails(details, sessionId: meta.sessionId, folder: item.entry.folder)
+                }
+            }
+        }
+        // The suggestion travels with the presentation: it is only filled in, never saved
+        // unless the user saves.
+        .sheet(item: $suggestedName) { suggestion in
+            if let meta = analysis?.session.meta {
+                SessionDetailsEditor(details: current.details, sport: meta.sport, initialName: suggestion.name) {
+                    details in
                     try library.updateDetails(details, sessionId: meta.sessionId, folder: item.entry.folder)
                 }
             }
@@ -184,6 +206,23 @@ struct SessionDetailView: View {
         if analysis?.source != result?.source { clearReplay() }
         analysis = result
         failed = result == nil
+    }
+
+    private var showsDebrief: Bool {
+        SessionDebriefGate.showsCard(enabled: debriefEnabled, availability: DebriefModels.shared.availability)
+    }
+
+    private func loadDebrief() async {
+        guard showsDebrief, let analysis else { return }
+        let source = analysis.source
+        let phase = await SessionDebriefSection.load(
+            sessionID: analysis.session.meta.sessionId, selection: analysis.current.selection,
+            strokes: analysis.strokes
+        ) {
+            debrief = (source, .writing)
+        }
+        guard let phase, !Task.isCancelled else { return }
+        debrief = (source, phase)
     }
 
     private func applyTrim(_ trim: SessionTrim?, preview: Presentation, to original: Analysis) throws {
@@ -561,6 +600,16 @@ struct SessionDetailView: View {
                 }
                 .padding(.vertical, 6)
                 .id("session.stats")
+            }
+
+            if showsDebrief {
+                SessionDebriefSection(
+                    phase: debrief?.source == analysis.source ? debrief?.phase ?? .writing : .writing,
+                    display: display, offersTitle: current.details.name.isEmpty && !current.detailsUnreadable
+                ) { name in
+                    isPlaying = false
+                    suggestedName = SuggestedName(name: name)
+                }
             }
 
             if sport == .motorboating {

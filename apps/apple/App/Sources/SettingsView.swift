@@ -13,6 +13,7 @@ struct SettingsView: View {
     /// Absent until the user changes it: then the button shows for the boat sports only.
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
+    @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -78,6 +79,26 @@ struct SettingsView: View {
                             "Ask History questions in your own words, such as “How far did I paddle this month?” "
                                 + "Apple’s on-device model reads only the question, and this iPhone works out the "
                                 + "answer from your sessions. Nothing is sent anywhere.")
+                    }
+                }
+
+                if SessionDebriefGate.showsSetting(DebriefModels.shared.availability) {
+                    Section {
+                        Toggle("Session Debrief", isOn: $debriefEnabled)
+                            .accessibilityIdentifier("settings.sessionDebrief")
+                    } header: {
+                        // Under Ask Your Logbook's "On-Device AI" header when that shows.
+                        if !LogbookQuestions.showsSetting(LogbookModels.shared.availability) {
+                            Text("On-Device AI")
+                        }
+                    } footer: {
+                        Text(
+                            "A few sentences about each session. Apple’s on-device model picks what to point out, on this iPhone; MadeGood writes the sentences. "
+                                + "It reads the session’s computed numbers: times, distances, speeds, laps, planing and "
+                                + "strokes. It never reads your route, positions, dates, notes or heart "
+                                + "rate, and nothing is sent anywhere."
+                        )
+                        .accessibilityIdentifier("settings.sessionDebriefFooter")
                     }
                 }
 

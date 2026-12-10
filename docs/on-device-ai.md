@@ -96,6 +96,13 @@ the personal records store (#249), not the stored summaries. Until that store pr
 through `LogbookRecordValues`, a question about one shows its chips and "I can't answer that
 yet".
 
+## Session debrief (#290)
+
+With **Settings › On-Device AI › Session Debrief** on, the session screen shows two to four
+sentences about the session. The model chooses which of the session's computed numbers to
+point out and compare; the app checks each choice and writes every sentence. See
+[session-debrief.md](session-debrief.md).
+
 ## Testing
 
 The model is behind the `LogbookModel` protocol, and `FakeLogbookModel` gives fixed drafts.
