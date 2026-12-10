@@ -89,6 +89,39 @@ public struct LiveMetrics: Sendable, Hashable {
     public var paddlingBests: PaddlingDistanceBests? = nil
     /// The totals no later fix can take back (`SettledTotals`); nil before the first fix.
     public var settled: SettledTotals? = nil
+    /// The steps the latest sample added to moving time and distance, oldest first: usually
+    /// the one to the latest fix; a resume dated back adds every step since the boat moved
+    /// again. Empty when the sample added none (docs/metrics.md "New record alert").
+    public var credited: [MovementCredit] = []
+    /// Whether the latest sample rolled the session back (a pause dated back, a vehicle leg,
+    /// a portage): a value it no longer has (no 500 m since) was taken back, not missed.
+    public var rolledBack = false
+}
+
+extension LiveMetrics {
+    /// For tests: the max speeds with their winning windows, as the engine reports them.
+    mutating func setMaxSpeeds(
+        _ speed2s: Double?, range2s: ClosedRange<Double>?, _ speed10s: Double? = nil, range10s: ClosedRange<Double>? = nil
+    ) {
+        maxSpeed2s = speed2s
+        maxSpeed2sRange = range2s
+        maxSpeed10s = speed10s
+        maxSpeed10sRange = range10s
+    }
+}
+
+/// A step added to moving time and distance: when it ended (a fix's time on the session
+/// clock, not when it was added) and the totals with it, s and m.
+public struct MovementCredit: Sendable, Hashable {
+    public var t: Double
+    public var movingTime: Double
+    public var distance: Double
+
+    public init(t: Double, movingTime: Double, distance: Double) {
+        self.t = t
+        self.movingTime = movingTime
+        self.distance = distance
+    }
 }
 
 /// Totals that are final: a pause dated back, a vehicle leg or a portage can roll the
@@ -249,6 +282,10 @@ public struct SessionEngine: LiveAnalyzer {
     /// `settledFloor` (`SettledTotals`). A rollback drops those after the time it reaches.
     private var settledLog: [SettledTotals] = []
     private var pendingResumeIntervals: [MovementInterval] = []
+    /// The steps the latest sample added (`LiveMetrics.credited`).
+    private var latestCredits: [MovementCredit] = []
+    /// Whether the latest sample rolled the session back (`LiveMetrics.rolledBack`).
+    private var latestRolledBack = false
 
     private var mode = Mode.moving
     private var movingTime = 0.0
@@ -437,6 +474,8 @@ public struct SessionEngine: LiveAnalyzer {
 
     public mutating func ingest(_ sample: Sample) {
         latestAcceptedGPS = nil
+        latestCredits.removeAll(keepingCapacity: true)
+        latestRolledBack = false
         guard !finished, sample.t.isFinite else { return }
         latestTime = max(latestTime, sample.t)
         switch sample {
@@ -594,6 +633,8 @@ public struct SessionEngine: LiveAnalyzer {
     /// time, blanking a stale current speed) stay current while the sensors are quiet.
     public mutating func advance(to t: Double) {
         guard !finished, t.isFinite else { return }
+        latestCredits.removeAll(keepingCapacity: true)
+        latestRolledBack = false
         latestTime = max(latestTime, t)
     }
 
@@ -611,7 +652,7 @@ public struct SessionEngine: LiveAnalyzer {
             pauseState: pauseState, laps: laps, currentLap: lap(endingAt: latestTime, isAuto: false),
             acceptedFixes: acceptedFixes, rejectedFixes: rejectedFixes, isFinished: finished,
             speedCategories: speedCategories, sailing: sailing, paddlingBests: distanceBests?.bests,
-            settled: settledTotals)
+            settled: settledTotals, credited: latestCredits, rolledBack: latestRolledBack)
     }
 
     /// For tests: see `SailingTracker.storageCopies`.
@@ -820,6 +861,7 @@ public struct SessionEngine: LiveAnalyzer {
             distance += step
             if underWay == true { underWayTime += dt } else if underWay == nil { noSpeedTime += dt }
             if dt > 0 {
+                latestCredits.append(MovementCredit(t: t, movingTime: movingTime, distance: distance))
                 // Every credited interval splits at lap marks, a bridged gap included.
                 let movement = MovementInterval(elapsedRange: intervalStart...t, distance: step, underWay: underWay)
                 allocateAcrossLaps(movement)
@@ -913,9 +955,21 @@ public struct SessionEngine: LiveAnalyzer {
             fast = mark
             // One fix after a long interval is not a hold: it needs a second fast fix.
             if mark.fixes >= 2, t - mark.since >= config.resumeAfter {
-                // Date the resume back to when the boat started moving again.
+                // Date the resume back to when the boat started moving again, each step
+                // credited at its own end.
+                var totals = (movingTime, distance)
+                for interval in pendingResumeIntervals {
+                    totals.0 += interval.duration
+                    totals.1 += interval.distance
+                    latestCredits.append(MovementCredit(t: interval.elapsedRange.upperBound, movingTime: totals.0, distance: totals.1))
+                }
                 movingTime += mark.movingTime
                 distance += mark.distance
+                // The last at the totals themselves, whatever the rounding of the sums.
+                if !latestCredits.isEmpty {
+                    latestCredits[latestCredits.count - 1].movingTime = movingTime
+                    latestCredits[latestCredits.count - 1].distance = distance
+                }
                 underWayTime += mark.underWayTime
                 noSpeedTime += mark.noSpeedTime
                 for interval in pendingResumeIntervals { allocateAcrossLaps(interval) }
@@ -967,6 +1021,7 @@ public struct SessionEngine: LiveAnalyzer {
         for step in recentSteps where step.start >= since {
             movingTime += step.dt
             distance += step.distance
+            latestCredits.append(MovementCredit(t: step.end, movingTime: movingTime, distance: distance))
             if step.underWay == true { underWayTime += step.dt } else if step.underWay == nil { noSpeedTime += step.dt }
             let interval = MovementInterval(
                 elapsedRange: step.start...step.end, distance: step.distance, underWay: step.underWay)
@@ -1408,6 +1463,7 @@ public struct SessionEngine: LiveAnalyzer {
     /// A rollback clamped to a lap boundary keeps the portion already credited to
     /// the closed lap, even when the boundary falls inside an accepted step.
     private mutating func rollBackMovement(to time: Double) {
+        latestRolledBack = true
         // The totals are back to what they were at `time` (the callers set them first).
         settledLog.removeAll { $0.through > time }
         settledLog.append(SettledTotals(through: time, movingTime: movingTime, distance: distance))
