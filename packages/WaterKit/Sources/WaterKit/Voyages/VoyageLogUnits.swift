@@ -123,6 +123,11 @@ public enum VoyageLogUnits {
         return (value, consumed)
     }
 
+    /// The names of a digit said on its own: "zero" or "oh" for 0, "nine" or "niner" for 9.
+    static func digitNames(_ digit: Int) -> [String] {
+        digitWords.filter { $0.value == digit }.keys.sorted()
+    }
+
     private static let belowTwenty = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
         "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
@@ -166,24 +171,29 @@ public enum VoyageLogUnits {
 
     // MARK: Compass points
 
+    /// The 16 points, clockwise from north, every 22.5°.
+    static let compassPointNames = [
+        "north", "northnortheast", "northeast", "eastnortheast", "east", "eastsoutheast", "southeast",
+        "southsoutheast", "south", "southsouthwest", "southwest", "westsouthwest", "west", "westnorthwest",
+        "northwest", "northnorthwest",
+    ]
+    /// Their abbreviations, in the same order. Only these are joined from dotted letters
+    /// ("n.e." is "ne").
+    static let compassAbbreviationList = [
+        "n", "nne", "ne", "ene", "e", "ese", "se", "sse", "s", "ssw", "sw", "wsw", "w", "wnw", "nw", "nnw",
+    ]
+    static let compassAbbreviations = Set(compassAbbreviationList)
+
     private static let compassNames: [String: Double] = {
-        let names = [
-            "north", "northnortheast", "northeast", "eastnortheast", "east", "eastsoutheast", "southeast",
-            "southsoutheast", "south", "southsouthwest", "southwest", "westsouthwest", "west", "westnorthwest",
-            "northwest", "northnorthwest",
-        ]
-        let abbreviations = [
-            "n", "nne", "ne", "ene", "e", "ese", "se", "sse", "s", "ssw", "sw", "wsw", "w", "wnw", "nw", "nnw",
-        ]
         var table: [String: Double] = [:]
-        for (index, name) in names.enumerated() {
+        for (index, name) in compassPointNames.enumerated() {
             table[name] = Double(index) * 22.5
-            table[abbreviations[index]] = Double(index) * 22.5
+            table[compassAbbreviationList[index]] = Double(index) * 22.5
         }
         return table
     }()
 
-    private static let compassParts: Set<String> = [
+    static let compassParts: Set<String> = [
         "north", "south", "east", "west", "northeast", "northwest", "southeast", "southwest",
     ]
 

@@ -194,6 +194,8 @@ import Testing
             "Wind 15 knots. Barometer 1012\u{2026} Engine off. Two reefs.",
             VoyageLogFields(windSpeed: 15 * knot, reefs: 2)
         ),
+        // Review round 11: any case of A to Z is the same phrase.
+        ("WIND 15 KNOTS FROM SOUTHWEST", VoyageLogFields(windSpeed: 15 * knot, windDirection: 225)),
         (
             "Wind 15 knots from southwest. Barometer 1012. Course 180 true. Speed 6 knots. Two reefs. Engine off. Moderate sea.",
             VoyageLogFields(
@@ -303,6 +305,26 @@ import Testing
         ("Wind 15 knots. \u{FF27}usting", .windSpeed), ("Engine on.\u{2025}", .engine),
         ("Engine on. Checked the motor\u{FF53}", .engine),
         ("Barometer 1012 \u{2025}", .barometer), ("Wind 15 knots\u{FF0E}", .windSpeed),
+        // Round 11: the round trip. What was said must be a form of what was read: the
+        // Kelvin sign in every keyword it could stand in, …
+        ("Wind 15 \u{212A}nots.", .windSpeed), ("Wind 15 \u{212A}n", .windSpeed), ("Wind 15 \u{212A}t", .windSpeed),
+        ("Wind 15 \u{212A}ts", .windSpeed), ("Wind 15\u{212A}ts", .windSpeed), ("Speed 6 \u{212A}ns", .speed),
+        ("Speed 6 \u{212A}NOTS", .speed),
+        // … other letters that fold to ASCII outside it (\u{017F}, ligatures, dotless and
+        // dotted i) and a Cyrillic "\u{043E}", …
+        ("Wind 15 knot\u{017F}", .windSpeed), ("\u{017F}ea moderate", .seaState), ("Engine o\u{FB00}", .engine),
+        ("\u{FB01}ve reefs", .reefs), ("W\u{0131}nd 15 knots", .windSpeed), ("Eng\u{0130}ne on", .engine),
+        ("W\u{0130}ND 15 KNOTS", .windSpeed), ("Mot\u{043E}r on", .engine), ("Engine \u{043E}n", .engine),
+        // … numbers in no form of their value, …
+        ("Wind force 0,010.", .windSpeed), ("Barometer 1,0,12", .barometer), ("Barometer 10,12 hPa", .barometer),
+        ("01 reefs", .reefs), ("Wind force 007", .windSpeed), ("Wind 15.0 knots", .windSpeed),
+        ("Speed 06 knots", .speed), ("Course 0180 true", .course),
+        // … dotted words that are no compass abbreviation, …
+        ("Wind 15 k.n.o.t.s.", .windSpeed), ("E.n.g.i.n.e. on", .engine), ("Engine o.n.", .engine),
+        ("Course 180 t.r.u.e.", .course), ("Wind from s.o.u.t.h.w.e.s.t.", .windDirection),
+        // … and more than one end mark.
+        ("Wind 15 knots!!", .windSpeed), ("Wind 15 knots .", .windSpeed), ("Wind from N.E.!", .windDirection),
+        ("Wind 15\tknots", .windSpeed),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -336,7 +358,7 @@ import Testing
         #expect(sentences[0].tokens == [.word("wind"), .word("approx"), .abbreviationEnd, .number(15), .word("kn")])
         #expect(sentences[1].tokens == [.word("barometer"), .number(29.92), .word("inches")])
         #expect(sentences[2].tokens == [.word("maybe"), .word("ne"), .abbreviationEnd])
-        #expect(sentences[3] == .init(tokens: [.word("ok")], isQuestion: true))
+        #expect(sentences[3].tokens == [.word("ok")] && sentences[3].isQuestion)
         #expect(sentences[4].tokens == [.word("point"), .number(5)])
         // No punctuation: one sentence.
         #expect(VoyageLogExtraction.sentences("wind 15 knots barometer 1012").count == 1)
@@ -358,47 +380,47 @@ import Testing
             ])
         #expect(ellipses[1].tokens == [.word("engine"), .word("off"), .mark("\u{2026}")])
         #expect(
-            ellipses[2]
-                == .init(tokens: [.mark("\u{2026}"), .word("sea"), .word("calm"), .mark("\u{2026}")], isQuestion: true))
+            ellipses[2].tokens == [.mark("\u{2026}"), .word("sea"), .word("calm"), .mark("\u{2026}")]
+                && ellipses[2].isQuestion)
         #expect(ellipses[3].tokens == [.mark("\u{2026}"), .word("ok")])
         #expect(VoyageLogExtraction.sentences("Engine off...?").count == 1)
         // Ellipses are found first: two or more points, spaced or not, take no abbreviation
         // or end's point ("N.E..", ". .", ". . .").
         let ellipsis = VoyageLogExtraction.Token.mark("\u{2026}")
         #expect(
-            VoyageLogExtraction.sentences("Wind from N.E...")
-                == [.init(tokens: [.word("wind"), .word("from"), .word("ne"), ellipsis])])
+            VoyageLogExtraction.sentences("Wind from N.E...").map(\.tokens)
+                == [[.word("wind"), .word("from"), .word("ne"), ellipsis]])
         #expect(
-            VoyageLogExtraction.sentences("Wind from N.E.. or variable.")
+            VoyageLogExtraction.sentences("Wind from N.E.. or variable.").map(\.tokens)
                 == [
-                    .init(tokens: [.word("wind"), .word("from"), .word("ne"), ellipsis, .word("or"), .word("variable")])
+                    [.word("wind"), .word("from"), .word("ne"), ellipsis, .word("or"), .word("variable")]
                 ])
         #expect(
-            VoyageLogExtraction.sentences("Wind 15 knots . . . or so.")
-                == [.init(tokens: [.word("wind"), .number(15), .word("knots"), ellipsis, .word("or"), .word("so")])])
+            VoyageLogExtraction.sentences("Wind 15 knots . . . or so.").map(\.tokens)
+                == [[.word("wind"), .number(15), .word("knots"), ellipsis, .word("or"), .word("so")]])
         #expect(
-            VoyageLogExtraction.sentences("Barometer 1012. . falling")
-                == [.init(tokens: [.word("barometer"), .number(1012), ellipsis, .word("falling")])])
+            VoyageLogExtraction.sentences("Barometer 1012. . falling").map(\.tokens)
+                == [[.word("barometer"), .number(1012), ellipsis, .word("falling")]])
         #expect(
-            VoyageLogExtraction.sentences("Wind 15 knots. .")
-                == [.init(tokens: [.word("wind"), .number(15), .word("knots"), ellipsis])])
+            VoyageLogExtraction.sentences("Wind 15 knots. .").map(\.tokens)
+                == [[.word("wind"), .number(15), .word("knots"), ellipsis]])
         // One point is still an end, a decimal point or an abbreviation's.
         #expect(VoyageLogExtraction.sentences("Barometer 29.92 inches. Wind from N.E.").count == 2)
         // Every character outside the allowlist is a blocking mark, like an ellipsis.
         let leader = VoyageLogExtraction.Token.mark("\u{2025}")
         #expect(
-            VoyageLogExtraction.sentences("Wind 15 knots. \u{2025} or so. Engine off")
+            VoyageLogExtraction.sentences("Wind 15 knots. \u{2025} or so. Engine off").map(\.tokens)
                 == [
-                    .init(tokens: [.word("wind"), .number(15), .word("knots"), leader]),
-                    .init(tokens: [leader, .word("or"), .word("so")]), .init(tokens: [.word("engine"), .word("off")]),
+                    [.word("wind"), .number(15), .word("knots"), leader],
+                    [leader, .word("or"), .word("so")], [.word("engine"), .word("off")],
                 ])
         #expect(
-            VoyageLogExtraction.sentences("Wind 15 knots\u{FF0E} Engine off\u{3002}")
+            VoyageLogExtraction.sentences("Wind 15 knots\u{FF0E} Engine off\u{3002}").map(\.tokens)
                 == [
-                    .init(tokens: [
+                    [
                         .word("wind"), .number(15), .word("knots"), .mark("\u{FF0E}"), .word("engine"), .word("off"),
                         .mark("\u{3002}"),
-                    ])
+                    ]
                 ])
         // Every apostrophe is read as "'".
         #expect(
@@ -433,9 +455,12 @@ import Testing
         var phrase: String
         var field: VoyageLogField
         var fields: VoyageLogFields
+        /// What the phrase says, for the round trip.
+        var said: VoyageLogExtraction.Said
         /// The same reading with a unit the grammar doesn't know, for fields with units.
         var unknownUnit: String? = nil
-        /// The number is said in no spoken form of its value ("twenty zero").
+        /// The phrase is no form of what it says: a number in no spoken form of its value
+        /// ("twenty zero", "05", "15.0"), a lookalike letter ("\u{212A}nots"), a dotted word.
         var malformed = false
     }
 
@@ -474,12 +499,12 @@ import Testing
     /// A random reading from the grammar, said with random spellings.
     static func randomReading(_ random: inout Generator) -> SaidReading {
         var malformed = false
-        /// Digits, words, or now and then a spelling that is no spoken form of the value
-        /// ("twenty zero", "zero five"), which the parser could still read.
+        /// Digits, words, or now and then a spelling that is no form of the value ("twenty
+        /// zero", "zero five", "05", "5.0"), which the parser could still read.
         func number(_ value: Int) -> String {
-            if random.chance(12), let wrong = malformedSpelling(value) {
+            if random.chance(12) {
                 malformed = true
-                return wrong
+                return random.pick([malformedSpelling(value), "0\(value)", "\(value).0"].compactMap { $0 })
             }
             return random.chance(50) ? spelled(value) : String(value)
         }
@@ -492,6 +517,7 @@ import Testing
             reading = SaidReading(
                 phrase: "wind \(said) \(unit)", field: .windSpeed,
                 fields: VoyageLogFields(windSpeed: Double(knots) * knot),
+                said: .wind(speed: .knots(Double(knots)), from: nil),
                 unknownUnit: "wind \(knots) \(random.pick(["mph", "km/h", "metres per second"]))")
         case 1:
             let (name, bearing) = random.pick([
@@ -499,7 +525,8 @@ import Testing
                 ("N.E.", 45),
             ])
             reading = SaidReading(
-                phrase: "wind from \(name)", field: .windDirection, fields: VoyageLogFields(windDirection: bearing))
+                phrase: "wind from \(name)", field: .windDirection, fields: VoyageLogFields(windDirection: bearing),
+                said: .wind(speed: nil, from: .compass(bearing)))
         case 2:
             let hectopascals = 980 + random.next(60)
             let said = number(hectopascals)
@@ -508,6 +535,7 @@ import Testing
             ])
             reading = SaidReading(
                 phrase: phrase, field: .barometer, fields: VoyageLogFields(barometer: Double(hectopascals) * 100),
+                said: .barometer(Double(hectopascals), inches: false),
                 unknownUnit: "barometer \(hectopascals) \(random.pick(["pascals", "psi", "torr", "bars"]))")
         case 3:
             let bearing = random.next(360)
@@ -516,6 +544,7 @@ import Testing
             let phrase = random.pick(["course \(said) true", "heading \(said) degrees true"])
             reading = SaidReading(
                 phrase: phrase, field: .course, fields: VoyageLogFields(course: Double(bearing)),
+                said: .course(.degrees(Double(bearing), magnetic: false)),
                 unknownUnit: "course \(bearing) \(random.pick(["grads", "relative", "grid"]))")
         case 4:
             let knots = random.next(12) + 1
@@ -523,22 +552,42 @@ import Testing
             let phrase = random.pick(["speed \(said) knots", "boat speed \(said) kn"])
             reading = SaidReading(
                 phrase: phrase, field: .speed, fields: VoyageLogFields(speed: Double(knots) * knot),
+                said: .boatSpeed(Double(knots)),
                 unknownUnit: "speed \(knots) \(random.pick(["mph", "km/h"]))")
         case 5:
             let reefs = random.next(4)
             let said = number(reefs)
             let phrase = random.pick(["\(said) reefs", "reef \(said)"])
-            reading = SaidReading(phrase: phrase, field: .reefs, fields: VoyageLogFields(reefs: reefs))
+            reading = SaidReading(
+                phrase: phrase, field: .reefs, fields: VoyageLogFields(reefs: reefs),
+                said: .reefs(Double(reefs)))
         case 6:
             let on = random.chance(50)
             reading = SaidReading(
-                phrase: on ? "engine on" : "engine off", field: .engine, fields: VoyageLogFields(engineOn: on))
+                phrase: on ? "engine on" : "engine off", field: .engine, fields: VoyageLogFields(engineOn: on),
+                said: .engine(on: on))
         default:
             let (phrase, state) = random.pick([
                 ("sea moderate", VoyageSeaState.moderate), ("rough sea", .rough), ("sea state slight", .slight),
                 ("very high seas", .veryHigh),
             ])
-            reading = SaidReading(phrase: phrase, field: .seaState, fields: VoyageLogFields(seaState: state))
+            reading = SaidReading(
+                phrase: phrase, field: .seaState, fields: VoyageLogFields(seaState: state),
+                said: .sea(state))
+        }
+        // Any case is the same phrase.
+        if random.chance(10) { reading.phrase = reading.phrase.uppercased() }
+        if random.chance(6), let k = reading.phrase.firstIndex(where: { $0 == "k" || $0 == "K" }) {
+            // The Kelvin sign, which folds to "k" outside ASCII.
+            reading.phrase.replaceSubrange(k...k, with: "\u{212A}")
+            malformed = true
+        }
+        if random.chance(5), let first = reading.phrase.split(separator: " ").first, first.count > 1,
+            first.allSatisfy(\.isLetter)
+        {
+            // A dotted word that is no compass abbreviation: "e.n.g.i.n.e. on".
+            reading.phrase = first.map { "\($0)." }.joined() + reading.phrase.dropFirst(first.count)
+            malformed = true
         }
         reading.malformed = malformed
         return reading
@@ -723,7 +772,10 @@ import Testing
                 hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter)
                 || (before.last.map(endsBlocked) ?? false) || (after.first.map(startsBlocked) ?? false)
 
-            let fills = !extra && !repeated && !question && !mentioned && !ellipsisBeside
+            // "!!", "?!", "..": the sentence ends with more than its one end mark.
+            let compoundEnd = (pointsAtEnd(sentence) + endAfter).filter { ".!?;".contains($0) }.count > 1
+
+            let fills = !extra && !repeated && !question && !mentioned && !ellipsisBeside && !compoundEnd
             let entry = VoyageLogExtraction.draft(transcript: transcript, time: 1_000)
             if fills {
                 filledCount += 1
@@ -732,12 +784,36 @@ import Testing
             } else {
                 #expect(!entry.fields.filled.contains(reading.field), "\(transcript) read \(entry.fields)")
             }
+            if entry.fields.filled.contains(reading.field) {
+                // The round trip: what was said is a form of what was read.
+                let forms = VoyageLogExtraction.surfaceForms(reading.said)
+                #expect(forms.contains(Self.asSaid(sentence + endAfter)), "\(transcript)")
+            }
             // Nothing spoken is lost.
             #expect(entry.transcript == transcript)
             #expect(entry.text == transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         // Both outcomes are exercised.
         #expect(filledCount > 100 && filledCount < 900, "\(filledCount) filled")
+    }
+
+    /// A sentence folded only as the round trip allows: A–Z to a–z, apostrophes to "'",
+    /// trimmed, runs of spaces to one, and its end mark dropped when it ends in exactly one.
+    static func asSaid(_ text: String) -> String {
+        var said = ""
+        for character in text {
+            if "\u{2019}\u{2018}\u{02BC}".contains(character) {
+                said.append("'")
+            } else if let ascii = character.asciiValue, (65...90).contains(ascii) {
+                said.append(Character(Unicode.Scalar(ascii + 32)))
+            } else {
+                said.append(character)
+            }
+        }
+        said = said.trimmingCharacters(in: CharacterSet(charactersIn: " \t\n\r"))
+        while said.contains("  ") { said = said.replacingOccurrences(of: "  ", with: " ") }
+        if said.reversed().prefix(while: { ".!?;".contains($0) }).count == 1 { said.removeLast() }
+        return said
     }
 
     /// Another phrase for the same field, in any spelling and with any value.

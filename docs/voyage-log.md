@@ -92,7 +92,9 @@ the note (the whole transcript) for typing.
   for 0, and "niner"), with leading zeros only to make three digits, as in a bearing
   ("zero four five"). Anything else the words could be read as, such as "twenty zero",
   "zero five", "ten five" or "one hundred and twenty zero", is no number, so the field
-  stays empty.
+  stays empty. Digits work the same way: no leading zeros except a three-digit bearing
+  ("045"), no trailing zeros after the point ("15.0"), and a thousands comma only in its
+  place in a barometer reading ("1,013"; not "0,010", "10,12" or "1,0,12").
 - A direction is a compass point ("southwest", "south west", "south southwest", "SW",
   "N.E."), with an optional "the", or `<N> [degrees] true`.
 - Knot spellings: knots, knot, kn, kt, kts. Pressure: hPa, hectopascals, mb, mbar,
@@ -132,6 +134,20 @@ A field fills only when all of these hold; otherwise it stays empty:
   counts as the word before it: "Engine on. Motor's stopped." leaves the engine empty, and
   so do "wind's", "baro's", "heading's", "speed's", "reef's", "sea's" and the rest. A phrase
   never takes one: "Engine's on" fills nothing.
+- **What was said is a form of what was read (the round trip).** This is the last check,
+  and it trusts none of the reading before it. From the value a phrase read, MadeGood
+  writes out every sentence the grammar accepts for exactly that value: each keyword and
+  unit spelling, the number in digits, in words and digit by digit, and the compass
+  point's names and abbreviations. The sentence as it is in the transcript must be one of
+  them. The only allowed differences are case in A to Z, curly apostrophes, runs of spaces,
+  spaces and a line break at either end, and its end mark (. ! ? or ;) when it ends in
+  exactly one. So "WIND 15 KNOTS FROM
+  SOUTHWEST" fills, but these fill nothing: a lookalike letter (the Kelvin sign "K" in
+  "15 Knots", "ſ", "ﬁ", "ı", "İ", a Cyrillic "о"), "Wind force 0,010", "01 reefs",
+  "Wind 15.0 knots", "Course 0180 true", dotted words other than a compass abbreviation
+  ("Course 180 t.r.u.e.", "Wind 15 k.n.o.t.s.", "Engine o.n."), a tab between words, and
+  more than one end mark, an abbreviation's point included ("Wind 15 knots!!", "Wind 15
+  knots .", "Wind from N.E.!").
 
 Only these characters are read: ASCII letters, digits and spaces, apostrophes (curly ones
 read as straight), the ends . ; ! ?, the comma and "°". This is an allowlist. Every other
@@ -150,7 +166,9 @@ end next to it: "Wind from N.E.. or variable", "Wind 15 knots . . . or so", "Bar
 
 Sentences end at . ; ! ? and line breaks, not at commas, and not at the point in "29.92",
 ".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?", "?!", "!!") is one end,
-and the sentence is a question if the run has a "?". A transcript with no punctuation is
+and the sentence is a question if the run has a "?"; a phrase's sentence still fills only
+with one end mark. Dotted single letters are joined only into a compass abbreviation
+("N.E.", "s.s.w."); other dotted letters block their sentence. A transcript with no punctuation is
 one sentence.
 
 Rejecting too much is the safe failure: an empty field to type into, with the words in the
