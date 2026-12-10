@@ -332,6 +332,25 @@ final class CueSpeakerTests: XCTestCase {
         XCTAssertFalse(speaker.holdsSession)
     }
 
+    /// Review regression (#284): the man-overboard path must never read the audio route.
+    /// The turnaround alert asks `isHoldingCues` during a press, which reads no blockers.
+    func testHoldingCuesIsKnownWithoutReadingTheAudioRoute() {
+        var reads = 0
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: session) { [unowned self] _ in
+            reads += 1
+            return blockers
+        }
+        XCTAssertFalse(speaker.isHoldingCues)
+        speaker.holdingCues {
+            XCTAssertTrue(speaker.isHoldingCues)
+            // A turnaround alert due inside the press is held back, and a "Turn back" spoken
+            // there is dropped before the blockers are read.
+            XCTAssertFalse(speaker.speak("Turn back", priority: .safety))
+        }
+        XCTAssertEqual(reads, 0)
+        XCTAssertFalse(speaker.isHoldingCues)
+    }
+
     /// Waits for the main-actor task the speaker queued to run.
     private func waitUntil(
         timeout: Duration = .seconds(2), _ condition: () -> Bool, file: StaticString = #filePath,

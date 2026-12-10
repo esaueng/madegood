@@ -450,6 +450,8 @@ private struct SessionPages: View {
     @State private var manOverboard = ManOverboard.shared
     @State private var startLine = StartLineController.shared
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    /// The turnaround alert's banner is up (the recorder plays its haptic and speech).
+    @State private var turnBackBanner = false
     private let hero: LiveScreen
 
     enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch }
@@ -506,11 +508,24 @@ private struct SessionPages: View {
         // Distance alerts, run callouts, target cues and muted cues (docs/metrics.md, "On
         // screen"), never over the man-overboard page or the controls page: no banner may
         // cover the MOB button at any watch or text size. Their haptics still play there.
+        // None under the turnaround alert's banner either.
         .modifier(
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .bottom,
-                suppressed: manOverboard.isActive || page == .controls, showsTargetBadge: showsTargetBadge)
+                suppressed: manOverboard.isActive || page == .controls || turnBackBanner,
+                showsTargetBadge: showsTargetBadge)
         )
+        .overlay(alignment: .bottom) {
+            // Like the cue banners: never over a man-overboard mark or the controls page.
+            if turnBackBanner, !manOverboard.isActive, page != .controls {
+                TurnBackBanner(stopsRepeats: true) {
+                    recorder.dismissTurnaround()
+                    turnBackBanner = false
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy, value: turnBackBanner)
         // A new mark from anywhere (the controls or the Action button), including one that
         // replaces an earlier mark, shows the way back.
         .onChange(of: manOverboard.mark?.identity) { old, new in
@@ -522,6 +537,21 @@ private struct SessionPages: View {
         }
         .onChange(of: recorder.distanceAlert) { _, alert in
             SessionRecorder.DistanceAlertEvent.changed(to: alert)
+        }
+        // Each turnaround alert: the banner for 30 s, and the way back, unless a
+        // man-overboard mark is showing its own (the recorder holds alerts back during one).
+        .onChange(of: recorder.turnaroundAlerts) { old, new in
+            guard let new, new > (old ?? 0), !manOverboard.isActive else { return }
+            turnBackBanner = true
+            page = .launch
+        }
+        .onChange(of: manOverboard.isActive) { _, active in
+            if active { turnBackBanner = false }
+        }
+        .task(id: turnBackBanner) {
+            guard turnBackBanner else { return }
+            try? await Task.sleep(for: .seconds(30))
+            if !Task.isCancelled { turnBackBanner = false }
         }
     }
 

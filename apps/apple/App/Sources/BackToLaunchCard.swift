@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Bearing, distance and time back to launch on the live screen (docs/metrics.md "Back to
-/// launch"), from this phone's recording or the watch's mirror. Not for navigation.
+/// launch"), and the turnaround alert's margin when it is on, from this phone's recording or
+/// the watch's mirror. Not for navigation.
 ///
 /// Laid out like the metric cards: a colored caption over a large number with a small
 /// unit. At the accessibility text sizes the layout changes instead of the text: the arrow,
@@ -126,6 +127,17 @@ struct BackToLaunchCard: View {
                     .foregroundStyle(.secondary)
                     .dynamicTypeSize(...Self.secondaryLimit)
                     .accessibilityHidden(true)
+            }
+            // The turnaround alert's own, more cautious margin (docs/metrics.md "Turnaround
+            // alert"), when it is on.
+            if let turnaround = BackToLaunchText.turnaround(launch) {
+                let due = launch.isTurnaroundDue == true
+                Label(turnaround, systemImage: due ? "arrow.uturn.backward.circle.fill" : "timer")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(due ? Theme.manOverboard : Color.primary)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(turnaround)
+                    .accessibilityIdentifier("launch.turnaround")
             }
         }
         .accessibilityElement(children: .contain)

@@ -77,6 +77,9 @@ final class SessionRecorder {
     /// (docs/metrics.md "Back to launch"). Not recorded: a display feature, and not for
     /// navigation.
     private(set) var backToLaunch: BackToLaunchReadings?
+    /// How many times the turnaround alert has fired this session (docs/metrics.md
+    /// "Turnaround alert"); nil when the sport has it off. Not recorded.
+    private(set) var turnaroundAlerts: Int?
     /// Called with the session folder after a recording stops.
     var onFinish: ((URL) -> Void)?
 
@@ -190,6 +193,7 @@ final class SessionRecorder {
     private var cues: SessionCues?
     private var liveTargets: LiveTargets?
     private var returnToLaunch: ReturnToLaunch?
+    private var turnaround: TurnaroundAlert?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -360,6 +364,8 @@ final class SessionRecorder {
         if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         targetZones = LiveTargets.Zones()
         returnToLaunch = ReturnToLaunch()
+        turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds)
+        turnaroundAlerts = turnaround == nil ? nil : 0
         backToLaunch = nil
 
         let writers = Dictionary(
@@ -510,6 +516,7 @@ final class SessionRecorder {
             guard liveSession == sessionID, isRecording, let metrics, let clock = monotonicClock else { return nil }
             return LiveReadings.mirrored(
                 metrics, strokes: strokes, targets: targetZones, returnToLaunch: returnToLaunch,
+                turnaround: turnaround, turnaroundAlerts: turnaroundAlerts,
                 sessionTime: clock.readNow().mono - startUnix)
         }
     #endif
@@ -745,19 +752,47 @@ final class SessionRecorder {
         #endif
     }
 
-    /// Feeds an accepted fix to back to launch, with the pause state shown (a pause tap still
-    /// held behind fixes counts as paused) and the engine's moving time (which says whether
-    /// it bridged a gap).
+    /// Feeds an accepted fix to back to launch and the turnaround alert, with the pause state
+    /// shown (a pause tap still held behind fixes counts as paused) and the engine's moving
+    /// time (which says whether it bridged a gap, or how much of the step was paused).
     private func updateReturnToLaunch(accepted fix: GPSFix) {
         guard isRecording, let metrics else { return }
         returnToLaunch?.ingest(fix, pauseState: metrics.pauseState, movingTime: metrics.movingTime)
+        turnaround?.ingest(fix, pauseState: metrics.pauseState, movingTime: metrics.movingTime)
+        checkTurnaround(at: max(fix.t, metrics.elapsed))
         refreshBackToLaunch()
     }
 
     /// The readings from the latest estimate while its fix is fresh on the session clock.
     private func refreshBackToLaunch() {
-        let readings = metrics.flatMap { BackToLaunchReadings(returnToLaunch, at: $0.elapsed) }
+        let readings = metrics.flatMap {
+            BackToLaunchReadings(returnToLaunch, at: $0.elapsed, turnaround: turnaround)
+        }
         if readings != backToLaunch { backToLaunch = readings }
+    }
+
+    /// Checks the turnaround alert at session time `t` (after each fix and each second, so
+    /// it still fires when fixes stop). When it fires: a haptic and a spoken "Turn back", a
+    /// safety cue that a routine cue never cuts off and that the countdown, man overboard and
+    /// the anchor alarm still silence; the screens show the banner from `turnaroundAlerts`.
+    /// A man-overboard mark, or a press that is releasing held fixes before its mark is
+    /// set, comes first: the alert waits without using up a repeat, and this is decided
+    /// before anything reads the audio route.
+    private func checkTurnaround(at t: Double) {
+        guard isRecording, var alert = turnaround else { return }
+        let suppressed = CueSpeaker.shared.isHoldingCues || ManOverboard.shared.isActive
+        let fired = alert.check(at: t, suppressed: suppressed)
+        turnaround = alert
+        guard fired else { return }
+        turnaroundAlerts = alert.alerts
+        Haptics.play(.turnBack)
+        CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
+    }
+
+    /// The user dismissed the turnaround alert's banner: no repeats until the margin recovers
+    /// or the boat is back at launch.
+    func dismissTurnaround() {
+        turnaround?.dismiss()
     }
 
     private func checkDistanceAlert() {
@@ -784,6 +819,7 @@ final class SessionRecorder {
         noteMuted(cues?.tick(metrics: metrics, strokes: strokes))
         if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         updateTargets()
+        if let now = metrics?.elapsed { checkTurnaround(at: now) }
         refreshBackToLaunch()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -1023,6 +1059,8 @@ final class SessionRecorder {
         liveTargets = nil
         targetZones = LiveTargets.Zones()
         returnToLaunch = nil
+        turnaround = nil
+        turnaroundAlerts = nil
         backToLaunch = nil
         meta = nil
         self.folder = nil

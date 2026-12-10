@@ -3,7 +3,8 @@ import WaterKit
 
 /// One sport's settings, the same on the watch and the iPhone. Changes save at once and
 /// are sent to the other device (`SettingsStore`). The in-session alerts (distance alert,
-/// spoken cues, run callouts, paddling targets) are on one sub-page, `AlertsAndCuesForm`,
+/// turnaround alert, spoken cues, run callouts, paddling targets) are on one sub-page,
+/// `AlertsAndCuesForm`,
 /// so the main form stays short on the watch.
 struct SportSettingsForm: View {
     let sport: Sport
@@ -167,6 +168,8 @@ struct AlertsAndCuesForm: View {
                 #endif
             }
 
+            TurnaroundSection(sport: sport)
+
             SpokenCuesSection(sport: sport)
 
             if sport == .windsurfing {
@@ -195,6 +198,9 @@ enum AlertsSummary {
         if let alert = settings.distanceAlert {
             parts.append("Every \(ShortNumber.text(alert)) \(settings.resolvedDistanceUnit(for: sport).symbol)")
         }
+        if let minutes = settings.turnaroundMinutes {
+            parts.append("Turn back \(BackToLaunchText.budget(minutes: minutes))")
+        }
         if settings.hasActiveSpokenCues { parts.append("Cues") }
         if sport == .windsurfing, settings.spokenCues.runCallouts { parts.append("Callouts") }
         if sport.isPaddling, settings.targetStrokeRate != nil || settings.targetSpeed != nil {
@@ -209,6 +215,34 @@ extension SportSettings {
     /// distance alert cue counts only with a distance alert set.
     var hasActiveSpokenCues: Bool {
         spokenCues.onLap || spokenCues.everyMinutes > 0 || (spokenCues.onDistanceAlert && distanceAlert != nil)
+    }
+}
+
+/// The turnaround alert's budget (docs/metrics.md "Turnaround alert"): off by default.
+private struct TurnaroundSection: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        let settings = store[sport]
+        Section {
+            Picker("Turnaround alert", selection: store.binding(sport, \.turnaroundMinutes)) {
+                // A budget set elsewhere (a launch argument) stays listed.
+                let choices = SportSettings.turnaroundChoices
+                let extra = settings.turnaroundMinutes.flatMap { choices.contains($0) ? nil : $0 }
+                Text("Off").tag(Int?.none)
+                ForEach((choices + [extra].compactMap { $0 }).sorted(), id: \.self) { minutes in
+                    Text(BackToLaunchText.budget(minutes: minutes)).tag(Int?.some(minutes))
+                }
+            }
+            .accessibilityIdentifier("sportSettings.turnaround")
+        } header: {
+            Text("Turnaround alert")
+        } footer: {
+            Text(
+                "Says \"Turn back\" when the time out plus a cautious estimate of the time back to where you started reaches this budget, and repeats every 5 min until you head back or tap it. Rests count, so it can come early. \(BackToLaunchText.notForNavigation)."
+            )
+        }
     }
 }
 

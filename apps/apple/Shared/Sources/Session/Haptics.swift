@@ -29,6 +29,8 @@ enum Haptics {
         case anchorAlarm
         /// Over the start line at the gun (OCS).
         case overTheLine
+        /// The turnaround alert: time to head back to launch.
+        case turnBack
         /// A windsurfing run ended (run callouts).
         case runEnd
         /// A windsurfing run ended with a new best: distinct from `runEnd`.
@@ -79,6 +81,7 @@ enum Haptics {
                 case .targetLow: .directionDown
                 case .targetHigh: .directionUp
                 case .targetBack: .click
+                case .turnBack: .retry
                 }
             WKInterfaceDevice.current().play(type)
         #else
@@ -87,7 +90,7 @@ enum Haptics {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             case .runEnd, .paused, .resumed:
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            case .manOverboard:
+            case .manOverboard, .turnBack:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             case .failure, .overTheLine, .manOverboardRefused:
                 UINotificationFeedbackGenerator().notificationOccurred(.error)

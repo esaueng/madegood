@@ -44,6 +44,31 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         leaveSavedSession(app)
     }
 
+    /// The turnaround alert (#273) with a 1 min budget: the demo boat at 2.5 m/s is due at
+    /// about 27 s. The banner shows, the card says "Turn back now", and a tap dismisses it.
+    func testTurnBackBanner() {
+        let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])
+        let start = app.buttons["sport.kayak"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        scrollFullyIntoView(start, in: app, column: 0.5)
+        start.tap()
+        XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
+
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
+        let card = element("live.launch", in: app)
+        scrollFullyIntoView(card, in: app, column: 0.1)
+        waitForLabel(element("launch.turnaround", in: app), "Turn back now", timeout: 15)
+        XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
+        sleep(1)  // let the banner finish sliding in
+        attachScreenshot("turn back")
+        banner.tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        endSession(app)
+        leaveSavedSession(app)
+    }
+
     /// Design review BTL-3 / X-3, and Sol's review of #287: at the largest text size the
     /// distance and time home scale fully (a cap at AX2 kept them at about 154% of the
     /// default), the card changes layout instead, and scrolling brings each value clear of

@@ -1,5 +1,33 @@
 import SwiftUI
 
+/// The turnaround alert's banner. Solid, like the distance alert's, so it stays readable over
+/// numbers, in sunlight and in water lock. A tap dismisses it: on the recording device that
+/// also stops the repeats (`dismiss`).
+struct TurnBackBanner: View {
+    /// Whether a tap stops the repeats (the recording device) or only hides the banner (a
+    /// mirroring iPhone).
+    var stopsRepeats: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        Button(action: dismiss) {
+            Label(BackToLaunchText.turnBack, systemImage: "arrow.uturn.backward")
+                .font(.headline)
+                .foregroundStyle(.black)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Theme.coral, in: .capsule)
+                .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Turnaround alert. Turn back toward launch.")
+        .accessibilityHint(stopsRepeats ? "Dismisses the alert and stops its repeats." : "Hides the banner.")
+        .accessibilityIdentifier("turnaround.banner")
+    }
+}
+
 /// The arrow toward launch, or the house at launch, in back to launch's color role
 /// (`Theme.Launch.direction`). Hidden from VoiceOver: the distance element says where
 /// launch is (`BackToLaunchText.spokenDistance`).

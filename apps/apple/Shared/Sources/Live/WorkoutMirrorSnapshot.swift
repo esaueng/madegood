@@ -31,10 +31,13 @@ struct LiveReadings: Codable, Equatable, Sendable {
     /// Bearing, distance and time back to launch while the fix is fresh. Optional for older
     /// watch apps.
     var backToLaunch: BackToLaunchReadings?
+    /// How many times the turnaround alert has fired this session; nil when it is off, and
+    /// from older watch apps. A count, not a flag, so the phone shows each alert once.
+    var turnaroundAlerts: Int?
 
     init(
         _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil,
-        backToLaunch: BackToLaunchReadings? = nil
+        backToLaunch: BackToLaunchReadings? = nil, turnaroundAlerts: Int? = nil
     ) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
@@ -55,6 +58,7 @@ struct LiveReadings: Codable, Equatable, Sendable {
         speedCategories = metrics?.speedCategories.map(SpeedCategoryReadings.init)
         sailing = metrics?.sailing.map(SailingReadings.init)
         self.backToLaunch = backToLaunch
+        self.turnaroundAlerts = turnaroundAlerts
     }
 }
 
@@ -65,11 +69,13 @@ extension LiveReadings {
     /// a fix 9.8 s old at that update can be 10.7 s old when sent.
     static func mirrored(
         _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?, targets: LiveTargets.Zones?,
-        returnToLaunch: ReturnToLaunch?, sessionTime: Double
+        returnToLaunch: ReturnToLaunch?, turnaround: TurnaroundAlert? = nil, turnaroundAlerts: Int? = nil,
+        sessionTime: Double
     ) -> LiveReadings {
         LiveReadings(
             metrics, strokes: strokes, targets: targets,
-            backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime))
+            backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime, turnaround: turnaround),
+            turnaroundAlerts: turnaroundAlerts)
     }
 }
 

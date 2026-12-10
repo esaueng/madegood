@@ -1,6 +1,57 @@
 import Foundation
 import Observation
 
+/// Which turnaround alerts this iPhone has already shown (docs/metrics.md "Turnaround
+/// alert"), so each is shown once: the latest for a session when the phone first sees it
+/// (a mirror reconnecting after the watch fired), and never again when a view is recreated
+/// or the app relaunches during the same workout. Stored in UserDefaults as the alert count
+/// shown per session, keeping only the latest `limit` sessions.
+@MainActor
+final class TurnaroundDelivery {
+    static let key = "turnaround.shownAlerts"
+    static let limit = 20
+    static let shared = TurnaroundDelivery(defaults: .standard)
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+    }
+
+    /// Sessions and the alert count shown for each, oldest first.
+    var shown: [(session: UUID, alerts: Int)] {
+        (defaults.stringArray(forKey: Self.key) ?? []).compactMap { entry in
+            let parts = entry.split(separator: "=")
+            guard parts.count == 2, let session = UUID(uuidString: String(parts[0])), let alerts = Int(parts[1])
+            else { return nil }
+            return (session, alerts)
+        }
+    }
+
+    /// Whether to show the session's turnaround alert now: true when `alerts` (its count so
+    /// far) includes one not shown yet, nothing `held` the screen (a man-overboard mark or the
+    /// anchor alarm) and it is `stillDue`; it is then recorded as shown. Held or no longer due,
+    /// nothing is recorded, so the alert can still show once the hold clears.
+    func deliver(session: UUID?, alerts: Int?, held: Bool, stillDue: Bool = true) -> Bool {
+        guard !held, stillDue else { return false }
+        return claim(session: session, alerts: alerts)
+    }
+
+    /// True when `alerts` (the session's count so far) includes one not shown yet; it is then
+    /// recorded as shown.
+    func claim(session: UUID?, alerts: Int?) -> Bool {
+        guard let session, let alerts, alerts > 0 else { return false }
+        var entries = shown
+        if let index = entries.firstIndex(where: { $0.session == session }) {
+            guard alerts > entries[index].alerts else { return false }
+            entries.remove(at: index)
+        }
+        entries.append((session, alerts))
+        defaults.set(entries.suffix(Self.limit).map { "\($0.session.uuidString)=\($0.alerts)" }, forKey: Self.key)
+        return true
+    }
+}
+
 /// What the iPhone's Back to launch card shows (docs/metrics.md "Back to launch"). The live
 /// view only renders it.
 ///
