@@ -23,7 +23,8 @@
             self.composer =
                 composer
                 ?? VoiceLogComposer(
-                    transcriber: LiveVoiceLogTranscriber(), extractor: LiveVoiceLogExtractor(), position: position)
+                    transcriber: LiveVoiceLogTranscriber(), extractor: LiveVoiceLogExtractor(),
+                    safety: LiveVoiceLogSafety(), cues: CueSpeaker.shared, position: position)
         }
     }
 

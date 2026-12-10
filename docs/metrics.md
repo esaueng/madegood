@@ -1056,7 +1056,8 @@ These are cues, not metrics, but they follow fixed rules:
     status line (iPhone: beside "Recording"; watch: in the metrics and strokes page
     headers). It shows struck through while cues cannot play, with the reason for
     VoiceOver ("Spoken cues muted, water lock"): water lock without headphones, a
-    countdown, man overboard or the anchor alarm (`CueSpeaker.muteReason`, checked each
+    countdown, man overboard, the anchor alarm, or a spoken voyage log entry being
+    captured (Debug builds; docs/voyage-log.md) (`CueSpeaker.muteReason`, checked each
     second). A target sign shows when paddling targets are set.
   - **Banners**, in the distance alert's banner for 5 s (watch: bottom, and never on the
     controls page, so nothing covers the MOB button; iPhone: top): a run
@@ -1622,7 +1623,9 @@ plays a haptic around the gate (`HapticGateTests` scans the sources).
   routine haptic after a cleared mark is not lost for long.
 
 Banners and spoken cues are unaffected; spoken cues follow their own rules (above,
-"Start countdown and distance alerts").
+"Start countdown and distance alerts"). Every safety haptic is also announced
+(`HapticGate.safetyHapticPlayed`), so the iPhone stops listening for a spoken voyage log
+entry at once (docs/voyage-log.md).
 
 ## Session summary
 

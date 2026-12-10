@@ -47,6 +47,11 @@
 
     /// Hold to speak, then review: listens on the device, asks the model for the words of
     /// each field, and hands back an entry for the user to check before it is saved.
+    ///
+    /// Safety comes first: listening can't start during man overboard or the anchor alarm,
+    /// and either one, or any safety haptic, ends listening at once and leaves what was heard
+    /// for typing. Spoken cues are held while listening, so none plays over the capture or
+    /// touches its audio session.
     @MainActor @Observable
     final class VoiceLogComposer {
         enum Phase: Equatable {
@@ -72,6 +77,13 @@
 
         private let transcriber: VoiceLogTranscribing
         private let extractor: VoiceLogExtracting
+        private let safety: VoiceLogSafetyMonitoring
+        private let cues: VoiceLogCueHolding
+        /// The attempt holding cues and watching for safety events, if any.
+        private var captureHolder: Int?
+        private var safetyWatch: VoiceLogSafetyWatch?
+        /// The transcript so far, kept if a safety event ends listening.
+        private var heard = ""
         private let now: () -> TimeInterval
         private let position: @MainActor () -> VoyagePosition?
         /// Whether the button is held, set as soon as the touch changes.
@@ -83,12 +95,14 @@
         private var limitTask: Task<Void, Never>?
 
         init(
-            transcriber: VoiceLogTranscribing, extractor: VoiceLogExtracting,
-            now: @escaping () -> TimeInterval = { Date.now.timeIntervalSince1970 },
+            transcriber: VoiceLogTranscribing, extractor: VoiceLogExtracting, safety: VoiceLogSafetyMonitoring,
+            cues: VoiceLogCueHolding, now: @escaping () -> TimeInterval = { Date.now.timeIntervalSince1970 },
             position: @escaping @MainActor () -> VoyagePosition? = { nil }
         ) {
             self.transcriber = transcriber
             self.extractor = extractor
+            self.safety = safety
+            self.cues = cues
             self.now = now
             self.position = position
         }
@@ -142,6 +156,12 @@
             phase = .preparing
             message = nil
             startedAt = now()
+            heard = ""
+            guard !safety.isActive else {
+                phase = .idle
+                message = Self.safetyActive
+                return
+            }
             let readiness = await transcriber.readiness()
             guard isCurrent(attempt) else { return }
             switch readiness {
@@ -171,16 +191,29 @@
             case .unavailable:
                 return fallBack("On-device speech isn’t available on this iPhone. Type the entry instead.")
             }
+            guard !safety.isActive else {
+                phase = .idle
+                message = Self.safetyActive
+                return
+            }
+            guard holdCapture(for: attempt) else {
+                phase = .idle
+                message = "A safety alert is being spoken. Hold the button again when it ends."
+                return
+            }
             do {
                 try await transcriber.start { [weak self] text in
-                    guard let self, self.isCurrent(attempt), self.isListening else { return }
-                    self.phase = .listening(text)
-                } interrupted: { [weak self] in
                     guard let self, self.isCurrent(attempt) else { return }
-                    Task { await self.interrupted() }
+                    self.heard = text
+                    if self.isListening { self.phase = .listening(text) }
+                } interrupted: { [weak self] in
+                    // The token is checked when the task runs, not when it is queued: a
+                    // retry may have started in between.
+                    Task { await self?.interrupted(attempt) }
                 }
             } catch {
                 guard isCurrent(attempt) else { return }
+                releaseCapture(for: attempt)
                 return fallBack("Couldn’t start listening. Type the entry instead.")
             }
             guard isCurrent(attempt) else {
@@ -189,7 +222,7 @@
                 if !isBusy { await transcriber.cancel() }
                 return
             }
-            phase = .listening("")
+            phase = .listening(heard)
             limitTask = Task { [weak self] in
                 try? await Task.sleep(for: Self.maximumListening)
                 guard !Task.isCancelled, let self, self.isCurrent(attempt) else { return }
@@ -199,6 +232,26 @@
         }
 
         private func isCurrent(_ attempt: Int) -> Bool { attempt == self.attempt }
+
+        /// Holds cues and starts watching for safety events, for `attempt`'s capture.
+        private func holdCapture(for attempt: Int) -> Bool {
+            releaseCapture(for: captureHolder)
+            guard cues.beginCapture() else { return false }
+            captureHolder = attempt
+            safetyWatch = safety.watch { [weak self] in
+                Task { await self?.stopForSafety(attempt) }
+            }
+            return true
+        }
+
+        /// Lets cues play again and stops watching, if `attempt` holds them.
+        private func releaseCapture(for attempt: Int?) {
+            guard let attempt, captureHolder == attempt else { return }
+            captureHolder = nil
+            safetyWatch?.stop()
+            safetyWatch = nil
+            cues.endCapture()
+        }
 
         private func end() async {
             // While preparing, `begin` sees the release and ends listening once it starts.
@@ -212,9 +265,11 @@
                 transcript = try await transcriber.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 guard isCurrent(attempt) else { return }
+                releaseCapture(for: attempt)
                 return fallBack("Couldn’t transcribe that. Type the entry instead.")
             }
             guard isCurrent(attempt) else { return }
+            releaseCapture(for: attempt)
             guard !transcript.isEmpty else {
                 phase = .idle
                 message = "Didn’t catch anything. Hold the button while you speak."
@@ -248,14 +303,32 @@
             limitTask = nil
             let capturing = isListening || phase == .transcribing || phase == .preparing
             if phase != .idle { phase = .idle }
+            // Nothing else runs on the main actor until the transcriber has stopped the
+            // microphone and given the session back, so no cue starts in between.
+            releaseCapture(for: captureHolder)
             if capturing { await transcriber.cancel() }
         }
 
-        /// The system took the audio away while listening.
-        private func interrupted() async {
-            guard isListening || phase == .preparing else { return }
+        /// The system took the audio away, or the route changed, while `attempt` listened.
+        private func interrupted(_ attempt: Int) async {
+            guard isCurrent(attempt), isListening || phase == .preparing else { return }
             await cancel()
             message = "Listening stopped because another sound took over the audio. Hold the button to try again."
+        }
+
+        /// Man overboard, the anchor alarm or another safety event during `attempt`: stop
+        /// listening and give the audio back at once, and keep what was heard for typing.
+        private func stopForSafety(_ attempt: Int) async {
+            guard isCurrent(attempt), isListening || phase == .preparing else { return }
+            let heard = heard.trimmingCharacters(in: .whitespacesAndNewlines)
+            let time = startedAt
+            await cancel()
+            if heard.isEmpty {
+                typeEntry(reason: Self.safetyStopped)
+            } else {
+                message = Self.safetyStopped
+                review = VoyageLogExtraction.transcriptOnly(heard, time: time, position: position())
+            }
         }
 
         private func compose(_ transcript: String, attempt: Int) async {
@@ -286,6 +359,11 @@
             phase = .idle
             typeEntry(reason: reason)
         }
+
+        static let safetyActive =
+            "Man overboard or the anchor alarm is active, so listening is off. Type the entry, or speak it once that’s over."
+        static let safetyStopped =
+            "Listening stopped for man overboard or the anchor alarm. What was heard is kept: check it and type the readings."
 
         static let microphoneOff =
             "Microphone access is off for MadeGood. Type the entry, or allow the microphone in Settings."

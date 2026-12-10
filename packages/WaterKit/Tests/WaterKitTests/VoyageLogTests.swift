@@ -317,11 +317,11 @@ import Testing
     /// stays empty and the words, with that word, go to the note.
     @Test func ignoresSpansThatLeaveOutASignGustOrRange() throws {
         let cases: [(transcript: String, span: String, note: String)] = [
-            ("wind -5 knots", "5 knots", "minus 5 knots"),
-            ("wind minus 5 knots", "5 knots", "minus 5 knots"),
-            ("boat speed .5 knots", "5 knots", "point 5 knots"),
-            ("15 knots gusting 25 knots", "25 knots", "gusting 25 knots"),
-            ("ten to fifteen knots", "fifteen knots", "to fifteen knots"),
+            ("wind -5 knots", "5 knots", "wind -5 knots"),
+            ("wind minus 5 knots", "5 knots", "wind minus 5 knots"),
+            ("boat speed .5 knots", "5 knots", "boat speed .5 knots"),
+            ("15 knots gusting 25 knots", "25 knots", "15 knots gusting 25 knots"),
+            ("ten to fifteen knots", "fifteen knots", "ten to fifteen knots"),
         ]
         for (transcript, span, note) in cases {
             let entry = VoyageLogExtraction.draft(
@@ -336,6 +336,69 @@ import Testing
             transcript: "15 knots gusting 25", spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
         #expect(try #require(mean.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
         #expect(mean.text.isEmpty)
+    }
+
+    /// A span clipped out of a range, a fraction or a bound must not become an exact
+    /// reading: the words on both sides count, punctuation included. The field stays empty
+    /// and the clause, as said, goes to the note.
+    @Test(arguments: [
+        ("wind 5-10 knots", "10 knots"),
+        ("wind 5\u{2013}10 knots", "10 knots"),
+        ("wind 5 - 10 knots", "10 knots"),
+        ("1/2 knots", "2 knots"),
+        ("10/15 knots", "15 knots"),
+        ("20 knots maximum", "20 knots"),
+        ("wind 15 knots max", "15 knots"),
+        ("15 knots or more", "15 knots"),
+        ("20 knots at least", "20 knots"),
+        ("between 10 and 15 knots", "15 knots"),
+        ("at least 20 knots", "20 knots"),
+        ("about 15 knots", "15 knots"),
+        ("around 15 knots", "15 knots"),
+        ("up to 20 knots", "20 knots"),
+        ("~15 knots", "15 knots"),
+    ])
+    func ignoresSpansClippedFromRangesFractionsAndBounds(transcript: String, span: String) {
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(windSpeed: span, speed: span), time: 1_000)
+        #expect(entry.fields.windSpeed == nil)
+        #expect(entry.fields.speed == nil)
+        #expect(entry.text == transcript)
+        #expect(entry.unconfirmed == [.note])
+    }
+
+    @Test(arguments: [
+        ("barometer about 1012", "1012"), ("barometer 1010-1012 hPa", "1012 hPa"),
+        ("course about 220 true", "220 true"),
+        ("two or three reefs", "three reefs"),
+    ])
+    func ignoresClippedSpansForOtherNumbers(transcript: String, span: String) {
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(barometer: span, reefs: span, course: span), time: 1_000)
+        #expect(entry.fields.barometer == nil)
+        #expect(entry.fields.course == nil)
+        #expect(entry.fields.reefs == nil)
+        #expect(entry.text == transcript)
+    }
+
+    /// Ordinary neighbors still read: a trend, a direction after the speed, "of".
+    @Test func readsSpansWithOrdinaryNeighbors() throws {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "Barometer 1012 and falling, wind 15 knots at 220 true, boat speed of 6 knots",
+            spans: VoyageLogSpans(
+                windSpeed: "15 knots", windDirection: "220 true", barometer: "Barometer 1012", speed: "6 knots"),
+            time: 1_000)
+        #expect(entry.fields.barometer == 101_200)
+        #expect(try #require(entry.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
+        #expect(entry.fields.windDirection == 220)
+        #expect(try #require(entry.fields.speed).isClose(to: 6 * 1852 / 3600))
+        #expect(entry.text.isEmpty)
+    }
+
+    @Test(arguments: ["about 15 knots", "around 15 knots", "roughly 15 knots", "15 knots or so", "15ish knots"])
+    func leavesApproximateSpeedsEmpty(words: String) {
+        #expect(VoyageLogUnits.windSpeed(words) == nil)
+        #expect(VoyageLogUnits.speed(words) == nil)
     }
 
     @Test func takesTheReefCountFromTheSailPlan() {

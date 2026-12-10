@@ -361,16 +361,18 @@ public enum VoyageLogUnits {
     }
 
     /// Words that change what a number means: a sign, a decimal point with no whole part,
-    /// or a fraction. With `bounds`, also gusts and limits, which are not the speed itself.
+    /// a fraction, or an estimate ("about", "or so", "15ish"). With `bounds` (every field
+    /// does), also gusts and limits, which are not the reading itself.
     private static let numberChangingWords: Set<String> = [
-        "minus", "negative", "plus", "point", "half", "halves", "quarter", "quarters",
+        "minus", "negative", "plus", "point", "half", "halves", "quarter", "quarters", "about", "around",
+        "approximately", "approx", "roughly", "nearly", "almost", "circa", "ish", "so",
     ]
     private static let boundWords: Set<String> = [
         "gust", "gusts", "gusting", "gusty", "over", "under", "above", "below", "less", "more", "than", "up",
-        "max", "maximum", "min", "minimum", "peak", "peaks", "peaking", "exceeding",
+        "max", "maximum", "min", "minimum", "peak", "peaks", "peaking", "exceeding", "least", "most",
     ]
 
-    private static func changesTheNumber(_ tokens: [Token], bounds: Bool = false) -> Bool {
+    private static func changesTheNumber(_ tokens: [Token], bounds: Bool = true) -> Bool {
         tokens.contains { token in token.word.map { changesTheNumber(word: $0, bounds: bounds) } == true }
     }
 

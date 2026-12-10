@@ -9,6 +9,9 @@
     @MainActor
     final class VoiceLogTests: XCTestCase {
         private let knot = 1852.0 / 3600
+        /// The safety monitor and cues of the composer `composer(_:)` made last.
+        private var safety = FakeVoiceLogSafety()
+        private var cues = FakeVoiceLogCues()
 
         private func composer(
             _ transcript: String, state: SpeechReadiness = .ready, model: Bool = true
@@ -17,8 +20,11 @@
             let extractor = FakeVoiceLogExtractor(isAvailable: model)
             let fix = VoyagePosition(
                 timestamp: 990, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: 3, course: 90)
+            safety = FakeVoiceLogSafety()
+            cues = FakeVoiceLogCues()
             let composer = VoiceLogComposer(
-                transcriber: transcriber, extractor: extractor, now: { 1_000 }, position: { fix })
+                transcriber: transcriber, extractor: extractor, safety: safety, cues: cues, now: { 1_000 },
+                position: { fix })
             return (composer, transcriber, extractor)
         }
 
@@ -189,6 +195,116 @@
             XCTAssertNil(composer.review)
         }
 
+        /// An interruption queued by one attempt runs after the user left and held again:
+        /// it must not stop the new attempt (#310 re-check).
+        func testAStaleInterruptionDoesNotStopARetry() async {
+            let (composer, transcriber, _) = composer("engine on")
+            await composer.holdBegan()
+            XCTAssertTrue(composer.isListening)
+            transcriber.interrupt?()  // queued while the first attempt is current
+            await composer.cancel()
+            let cancels = transcriber.cancelCount
+            transcriber.suspendReadiness = true
+            let resume = Task {
+                await waitUntil { transcriber.isSuspended }
+                transcriber.resume()
+            }
+            await composer.holdBegan()  // the queued interruption runs while this one gets ready
+            await resume.value
+            XCTAssertTrue(composer.isListening)
+            XCTAssertTrue(transcriber.isCapturing)
+            XCTAssertNil(composer.message)
+            XCTAssertEqual(transcriber.cancelCount, cancels)
+        }
+
+        func testLeavingWhileTranscribingSavesNothing() async {
+            let (composer, transcriber, _) = composer("engine on")
+            await composer.holdBegan()
+            transcriber.suspendFinish = true
+            let release = Task { await composer.holdEnded() }
+            await waitUntil { transcriber.isSuspended }
+            await composer.cancel()
+            transcriber.resume()
+            await release.value
+            XCTAssertNil(composer.review)
+            XCTAssertEqual(composer.phase, .idle)
+            XCTAssertEqual(cues.holds, 0)
+        }
+
+        // MARK: Safety and cues
+
+        func testListeningCantStartDuringManOverboardOrTheAnchorAlarm() async {
+            let (composer, transcriber, _) = composer("engine on")
+            safety.isActive = true
+            await speak(composer)
+            XCTAssertFalse(transcriber.isCapturing)
+            XCTAssertEqual(cues.begun, 0)
+            XCTAssertNil(composer.review)
+            XCTAssertEqual(composer.message, VoiceLogComposer.safetyActive)
+        }
+
+        func testASafetyEventEndsListeningAtOnceAndKeepsWhatWasHeard() async throws {
+            let (composer, transcriber, _) = composer("Wind 15 knots southwest")
+            await composer.holdBegan()
+            XCTAssertTrue(transcriber.isCapturing)
+            XCTAssertTrue(safety.isWatching)
+            safety.trigger()
+            await waitUntil { composer.phase == .idle && !transcriber.isCapturing }
+            XCTAssertEqual(cues.holds, 0)
+            XCTAssertFalse(safety.isWatching)
+            let entry = try XCTUnwrap(composer.review)
+            XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
+            XCTAssertEqual(entry.fields, VoyageLogFields())
+            XCTAssertEqual(composer.message, VoiceLogComposer.safetyStopped)
+            // The finger lifts afterwards: nothing more happens.
+            await composer.holdEnded()
+            XCTAssertEqual(composer.review?.id, entry.id)
+        }
+
+        func testASafetyEventWhileCaptureStartsStopsIt() async {
+            let (composer, transcriber, _) = composer("engine on")
+            transcriber.suspendStart = true
+            let hold = Task { await composer.holdBegan() }
+            await waitUntil { transcriber.isSuspended }
+            safety.trigger()
+            await waitUntil { composer.phase == .idle }
+            transcriber.resume()
+            await hold.value
+            await settle()
+            XCTAssertFalse(transcriber.isCapturing)
+            XCTAssertEqual(cues.holds, 0)
+            XCTAssertEqual(composer.review?.isEmpty, true)
+            XCTAssertEqual(composer.message, VoiceLogComposer.safetyStopped)
+        }
+
+        func testCuesAreHeldOnlyWhileListening() async {
+            let (composer, transcriber, _) = composer("engine on")
+            await composer.holdBegan()
+            XCTAssertEqual(cues.holds, 1)
+            await composer.holdEnded()
+            XCTAssertEqual(cues.holds, 0)
+            XCTAssertEqual(composer.review?.fields.engineOn, true)
+
+            composer.endReview()
+            await composer.holdBegan()
+            XCTAssertEqual(cues.holds, 1)
+            await composer.cancel()
+            XCTAssertEqual(cues.holds, 0)
+
+            transcriber.failToStart = true
+            await speak(composer)
+            XCTAssertEqual(cues.holds, 0)
+        }
+
+        func testASafetyCueSpeakingDelaysListening() async {
+            let (composer, transcriber, _) = composer("engine on")
+            cues.speakingSafetyCue = true
+            await speak(composer)
+            XCTAssertFalse(transcriber.isCapturing)
+            XCTAssertNil(composer.review)
+            XCTAssertNotNil(composer.message)
+        }
+
         func testCaptureUsesASupportedAudioSession() throws {
             let capture = VoiceLogAudioSession.capture
             XCTAssertTrue(capture.isSupported)
@@ -258,6 +374,29 @@
             let confirmed = try all.entry().get()
             XCTAssertEqual(confirmed.fields, entry.fields)
             XCTAssertTrue(confirmed.unconfirmed.isEmpty)
+        }
+
+        /// Putting back the text first shown, or clearing a reading and typing it again, is not
+        /// a change: the reading stays unconfirmed and keeps its exact stored value.
+        func testPuttingBackTheShownTextKeepsAReadingUnconfirmedAndExact() throws {
+            let entry = VoyageLogExtraction.draft(
+                transcript: "wind from the north northeast",
+                spans: VoyageLogSpans(windDirection: "north northeast"), time: 1_000)
+            XCTAssertEqual(entry.fields.windDirection, 22.5)
+            var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
+            XCTAssertEqual(form.windDirection, "22")
+            form.windDirection = "23"
+            XCTAssertFalse(form.isUnconfirmed(.windDirection))
+            form.windDirection = "22"
+            XCTAssertTrue(form.isUnconfirmed(.windDirection))
+            XCTAssertEqual(form.entry(), .failure(.unconfirmed))
+            form.clear(.windDirection)
+            XCTAssertFalse(form.isUnconfirmed(.windDirection))
+            form.windDirection = "22"
+            XCTAssertTrue(form.isUnconfirmed(.windDirection))
+            XCTAssertEqual(form.entry(), .failure(.unconfirmed))
+            form.confirm(.windDirection)
+            XCTAssertEqual(try form.entry().get().fields.windDirection, 22.5)
         }
 
         /// Editing only the note keeps every stored value exactly, not as rounded for display.

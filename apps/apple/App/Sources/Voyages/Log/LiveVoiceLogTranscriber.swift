@@ -8,14 +8,9 @@
     /// downloads once per language, so no audio leaves the iPhone. The audio is not saved.
     @MainActor
     final class LiveVoiceLogTranscriber: VoiceLogTranscribing {
-        private var engine: AVAudioEngine?
-        private var analyzer: SpeechAnalyzer?
-        private var feed: AnalyzerFeed?
-        private var results: Task<String, Error>?
-        private var observers: [NSObjectProtocol] = []
-        private var sessionActive = false
+        private let capture = VoiceLogCapture(backend: LiveSpeechBackend(), session: SystemVoiceLogAudioSession())
 
-        private func module() async -> SpeechTranscriber? {
+        fileprivate static func module() async -> SpeechTranscriber? {
             guard SpeechTranscriber.isAvailable,
                 let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current)
             else { return nil }
@@ -25,7 +20,7 @@
 
         func readiness() async -> SpeechReadiness {
             guard SpeechTranscriber.isAvailable else { return .unavailable }
-            guard let module = await module() else { return .unsupportedLocale }
+            guard let module = await Self.module() else { return .unsupportedLocale }
             switch await AssetInventory.status(forModules: [module]) {
             case .installed: break
             case .supported: return .needsDownload
@@ -46,7 +41,7 @@
         }
 
         func downloadAssets(progress: @escaping @MainActor (Double) -> Void) async throws {
-            guard let module = await module() else { throw TranscriberError.unavailable }
+            guard let module = await Self.module() else { throw TranscriberError.unavailable }
             guard let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) else { return }
             let watcher = Task { @MainActor in
                 while !Task.isCancelled {
@@ -62,28 +57,61 @@
         func start(
             partial: @escaping @MainActor (String) -> Void, interrupted: @escaping @MainActor () -> Void
         ) async throws {
-            await cancel()
-            guard let module = await module(),
+            try await capture.start(partial: partial, interrupted: interrupted)
+        }
+
+        func finish() async throws -> String {
+            try await capture.finish()
+        }
+
+        func cancel() async {
+            await capture.cancel()
+        }
+
+        enum TranscriberError: Error {
+            case unavailable
+        }
+    }
+
+    /// Speech's `SpeechAnalyzer` with `SpeechTranscriber`, fed from `AVAudioEngine`.
+    @MainActor
+    final class LiveSpeechBackend: VoiceLogSpeechBackend {
+        final class Analyzer {
+            let analyzer: SpeechAnalyzer
+            let format: AVAudioFormat
+            let continuation: AsyncStream<AnalyzerInput>.Continuation
+            let results: Task<String, Error>
+
+            init(
+                analyzer: SpeechAnalyzer, format: AVAudioFormat,
+                continuation: AsyncStream<AnalyzerInput>.Continuation, results: Task<String, Error>
+            ) {
+                self.analyzer = analyzer
+                self.format = format
+                self.continuation = continuation
+                self.results = results
+            }
+        }
+
+        final class Input {
+            let engine: AVAudioEngine
+            let feed: AnalyzerFeed
+            let observers: [NSObjectProtocol]
+
+            init(engine: AVAudioEngine, feed: AnalyzerFeed, observers: [NSObjectProtocol]) {
+                self.engine = engine
+                self.feed = feed
+                self.observers = observers
+            }
+        }
+
+        func prepare(partial: @escaping @MainActor (String) -> Void) async throws -> Analyzer {
+            guard let module = await LiveVoiceLogTranscriber.module(),
                 let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
-            else { throw TranscriberError.unavailable }
-
-            let session = AVAudioSession.sharedInstance()
-            try VoiceLogAudioSession.capture.apply(to: session)
-            try session.setActive(true)
-            sessionActive = true
-
+            else { throw LiveVoiceLogTranscriber.TranscriberError.unavailable }
             let analyzer = SpeechAnalyzer(modules: [module])
-            try await analyzer.prepareToAnalyze(in: format)
             let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
-
-            let engine = AVAudioEngine()
-            let input = engine.inputNode
-            let inputFormat = input.outputFormat(forBus: 0)
-            let feed = AnalyzerFeed(from: inputFormat, to: format, continuation: continuation)
-            Self.installTap(on: input, format: inputFormat, feed: feed)
-            observers = Self.observeInterruptions(of: session, engine: engine, interrupted)
-
-            results = Task {
+            let results = Task {
                 var finalized = ""
                 for try await result in module.results {
                     let text = String(result.text.characters)
@@ -96,62 +124,61 @@
                 }
                 return finalized
             }
-            self.analyzer = analyzer
-            self.engine = engine
-            self.feed = feed
+            let prepared = Analyzer(analyzer: analyzer, format: format, continuation: continuation, results: results)
             do {
+                try await analyzer.prepareToAnalyze(in: format)
                 try await analyzer.start(inputSequence: stream)
-                engine.prepare()
-                try engine.start()
             } catch {
-                await cancel()
+                await cancel(prepared)
                 throw error
             }
+            return prepared
         }
 
-        func finish() async throws -> String {
-            stopAudio()
-            defer { deactivate() }
-            guard let analyzer, let results else { throw TranscriberError.notListening }
-            try await analyzer.finalizeAndFinishThroughEndOfInput()
-            let text = try await results.value
-            self.analyzer = nil
-            self.results = nil
-            return text
+        func startInput(feeding analyzer: Analyzer, interrupted: @escaping @MainActor () -> Void) throws -> Input {
+            let engine = AVAudioEngine()
+            let node = engine.inputNode
+            let inputFormat = node.outputFormat(forBus: 0)
+            let feed = AnalyzerFeed(from: inputFormat, to: analyzer.format, continuation: analyzer.continuation)
+            Self.installTap(on: node, format: inputFormat, feed: feed)
+            let input = Input(
+                engine: engine, feed: feed, observers: Self.observeInterruptions(engine: engine, interrupted))
+            engine.prepare()
+            do {
+                try engine.start()
+            } catch {
+                stopInput(input)
+                throw error
+            }
+            return input
         }
 
-        func cancel() async {
-            stopAudio()
-            if let analyzer { await analyzer.cancelAndFinishNow() }
-            deactivate()
-            results?.cancel()
-            analyzer = nil
-            results = nil
+        func stopInput(_ input: Input) {
+            for observer in input.observers { NotificationCenter.default.removeObserver(observer) }
+            input.engine.stop()
+            input.engine.inputNode.removeTap(onBus: 0)
+            input.feed.finish()
         }
 
-        private func stopAudio() {
-            for observer in observers { NotificationCenter.default.removeObserver(observer) }
-            observers = []
-            engine?.stop()
-            engine?.inputNode.removeTap(onBus: 0)
-            engine = nil
-            feed?.finish()
-            feed = nil
+        func finish(_ analyzer: Analyzer) async throws -> String {
+            try await analyzer.analyzer.finalizeAndFinishThroughEndOfInput()
+            return try await analyzer.results.value
         }
 
-        /// Gives the audio back, so other apps' audio returns to full volume.
-        private func deactivate() {
-            guard sessionActive else { return }
-            sessionActive = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        func cancel(_ analyzer: Analyzer) async {
+            analyzer.continuation.finish()
+            await analyzer.analyzer.cancelAndFinishNow()
+            analyzer.results.cancel()
         }
 
-        /// A call, an alarm or another app taking the audio, or a route or format change that
-        /// stops the engine, ends listening.
+        /// A call, an alarm or another app taking the audio, a route change (a headset
+        /// plugged in or out, another category), or an engine configuration change ends
+        /// listening.
         private static func observeInterruptions(
-            of session: AVAudioSession, engine: AVAudioEngine, _ interrupted: @escaping @MainActor () -> Void
+            engine: AVAudioEngine, _ interrupted: @escaping @MainActor () -> Void
         ) -> [NSObjectProtocol] {
             let center = NotificationCenter.default
+            let session = AVAudioSession.sharedInstance()
             return [
                 center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) {
                     note in
@@ -159,14 +186,22 @@
                     guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
                     Task { @MainActor in interrupted() }
                 },
+                center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) {
+                    note in
+                    let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+                    let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:)) ?? .unknown
+                    Task { @MainActor in
+                        if VoiceLogAudioSession.capture.routeChangeEndsCapture(reason, now: .current()) {
+                            interrupted()
+                        }
+                    }
+                },
                 center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
                     Task { @MainActor in interrupted() }
                 },
             ]
         }
 
-        /// Nonisolated, so the tap's block is not tied to the main actor: Core Audio calls
-        /// it on its own thread.
         private nonisolated static func installTap(
             on input: AVAudioInputNode, format: AVAudioFormat, feed: AnalyzerFeed
         ) {
@@ -175,14 +210,11 @@
             }
         }
 
-        enum TranscriberError: Error {
-            case unavailable, notListening
-        }
     }
 
     /// Converts microphone buffers to the analyzer's format and passes them on. Called on
     /// the audio thread only, after setup.
-    private final class AnalyzerFeed: @unchecked Sendable {
+    final class AnalyzerFeed: @unchecked Sendable {
         private let converter: AVAudioConverter?
         private let format: AVAudioFormat
         private let continuation: AsyncStream<AnalyzerInput>.Continuation

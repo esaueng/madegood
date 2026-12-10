@@ -3,11 +3,32 @@
 
     /// The audio session category, mode and options for capturing a spoken log entry.
     ///
-    /// Play and record, not record: record silences the app's own audio, and its options
-    /// cannot duck other apps. Other apps' audio is lowered while listening. Sounds the app
-    /// plays meanwhile, such as a spoken cue, go to the speaker rather than the earpiece.
-    /// The anchor and man-overboard alarms are system alarms; they interrupt the session,
-    /// which ends listening.
+    /// Play and record, not record: record's options cannot duck other apps. Other apps'
+    /// audio is lowered while listening. Haptics and system sounds stay on while recording
+    /// (iOS mutes them by default), so a man-overboard or anchor alarm buzz is never lost.
+    /// Spoken cues are held while listening (`CueSpeaker.beginCapture()`), and a safety
+    /// event ends listening (`VoiceLogComposer`).
+    /// The shared audio session as a capture uses it, a seam for tests.
+    @MainActor protocol VoiceLogAudioSessionControlling: AnyObject {
+        /// Sets up `configuration` and activates the session.
+        func begin(_ configuration: VoiceLogAudioSession) throws
+        /// Deactivates the session, so other apps' audio comes back to full volume.
+        func end()
+    }
+
+    @MainActor
+    final class SystemVoiceLogAudioSession: VoiceLogAudioSessionControlling {
+        func begin(_ configuration: VoiceLogAudioSession) throws {
+            let session = AVAudioSession.sharedInstance()
+            try configuration.apply(to: session)
+            try session.setActive(true)
+        }
+
+        func end() {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
     struct VoiceLogAudioSession: Equatable {
         let category: AVAudioSession.Category
         let mode: AVAudioSession.Mode
@@ -43,6 +64,34 @@
 
         func apply(to session: AVAudioSession = .sharedInstance()) throws {
             try session.setCategory(category, mode: mode, options: options)
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
+        }
+
+        /// Whether a route change ends listening. A device coming or going, or no route,
+        /// always does. A category change, override or configuration change does unless the
+        /// session still keeps `self`'s setup: activating the capture session can report
+        /// those itself.
+        func routeChangeEndsCapture(_ reason: AVAudioSession.RouteChangeReason, now: VoiceLogAudioSession) -> Bool {
+            switch reason {
+            case .newDeviceAvailable, .oldDeviceUnavailable, .noSuitableRouteForCategory:
+                true
+            case .categoryChange, .override, .routeConfigurationChange, .wakeFromSleep, .unknown:
+                !now.keeps(self)
+            @unknown default:
+                true
+            }
+        }
+
+        /// Whether this setup still has `configuration`'s category, mode and options. The
+        /// system can report options they imply (ducking implies mixing), so more is fine.
+        func keeps(_ configuration: VoiceLogAudioSession) -> Bool {
+            category == configuration.category && mode == configuration.mode
+                && options.isSuperset(of: configuration.options)
+        }
+
+        /// How the shared session is set up now.
+        static func current(_ session: AVAudioSession = .sharedInstance()) -> VoiceLogAudioSession {
+            VoiceLogAudioSession(category: session.category, mode: session.mode, options: session.categoryOptions)
         }
     }
 #endif

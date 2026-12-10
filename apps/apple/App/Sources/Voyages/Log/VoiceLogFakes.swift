@@ -16,6 +16,7 @@
         /// gets ready, to test what happens meanwhile.
         var suspendReadiness = false
         var suspendStart = false
+        var suspendFinish = false
         private var gate: CheckedContinuation<Void, Never>?
         /// Whether the fake microphone is capturing.
         private(set) var isCapturing = false
@@ -62,6 +63,7 @@
 
         func finish() async throws -> String {
             isCapturing = false
+            if suspendFinish { await withCheckedContinuation { gate = $0 } }
             return transcript
         }
 
@@ -110,6 +112,43 @@
         }
     }
 
+    /// Man overboard and the anchor alarm, set by the test.
+    @MainActor
+    final class FakeVoiceLogSafety: VoiceLogSafetyMonitoring {
+        var isActive = false
+        private(set) var alert: (@MainActor () -> Void)?
+        var isWatching: Bool { alert != nil }
+
+        func watch(_ alert: @escaping @MainActor () -> Void) -> VoiceLogSafetyWatch {
+            self.alert = alert
+            return VoiceLogSafetyWatch { [weak self] in self?.alert = nil }
+        }
+
+        /// A safety event: a man-overboard mark or the anchor alarm.
+        func trigger() {
+            isActive = true
+            alert?()
+        }
+    }
+
+    /// Spoken cues as a capture sees them.
+    @MainActor
+    final class FakeVoiceLogCues: VoiceLogCueHolding {
+        /// A safety cue is speaking: a capture must wait.
+        var speakingSafetyCue = false
+        private(set) var holds = 0
+        private(set) var begun = 0
+
+        func beginCapture() -> Bool {
+            if speakingSafetyCue { return false }
+            holds += 1
+            begun += 1
+            return true
+        }
+
+        func endCapture() { holds -= 1 }
+    }
+
     extension VoiceLogComposer {
         /// The UI-test composer when `MADEGOOD_TEST_VOICE` is set (simulator only).
         static func uiTestComposer(position: @escaping @MainActor () -> VoyagePosition?) -> VoiceLogComposer? {
@@ -127,7 +166,8 @@
                 let model = environment["MADEGOOD_TEST_VOICE_MODEL"] != "off"
                 return VoiceLogComposer(
                     transcriber: FakeVoiceLogTranscriber(state: state, transcript: transcript),
-                    extractor: FakeVoiceLogExtractor(isAvailable: model), position: position)
+                    extractor: FakeVoiceLogExtractor(isAvailable: model), safety: FakeVoiceLogSafety(),
+                    cues: FakeVoiceLogCues(), position: position)
             #else
                 return nil
             #endif

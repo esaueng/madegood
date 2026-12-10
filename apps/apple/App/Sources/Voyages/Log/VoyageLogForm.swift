@@ -3,8 +3,10 @@
     import WaterKit
 
     /// The editable text of a log entry. Values show in the units the user picks and are
-    /// stored in SI. Changing a field confirms it. A field the user does not change keeps
-    /// its stored value exactly: only changed fields are read back from their text.
+    /// stored in SI. A field counts as changed only when its text differs from what was
+    /// first shown: a changed field is confirmed and read back from its text, and an
+    /// unchanged one keeps its stored value exactly. So clearing a reading the model filled
+    /// and typing the same text again leaves it unconfirmed, with its stored value.
     struct VoyageLogForm: Equatable {
         enum WindUnit: String, CaseIterable, Identifiable {
             case knots, metersPerSecond, kilometersPerHour, milesPerHour, beaufort
@@ -37,25 +39,74 @@
         let position: VoyagePosition?
         let transcript: String?
         private let locale: Locale
-        private(set) var unconfirmed: Set<VoyageLogField>
         /// The stored values, kept for the fields the user leaves alone.
         private let original: VoyageLogEntry
-        private var edited = Set<VoyageLogField>()
-        private var timeEdited = false
+        /// What the form first showed, to tell a changed field from one put back as it was.
+        private var shownFirst = Shown()
+        /// Fields the user tapped Confirm on.
+        private var confirmed = Set<VoyageLogField>()
 
-        var time: Date { didSet { timeEdited = true } }
-        var text: String { didSet { edit(.note) } }
-        var windSpeed: String { didSet { edit(.windSpeed) } }
-        var windUnit: WindUnit { didSet { edit(.windSpeed) } }
-        var windDirection: String { didSet { edit(.windDirection) } }
-        var barometer: String { didSet { edit(.barometer) } }
-        var sails: String { didSet { edit(.sails) } }
-        var reefs: Int? { didSet { edit(.reefs) } }
-        var engineOn: Bool? { didSet { edit(.engine) } }
-        var course: String { didSet { edit(.course) } }
-        var speed: String { didSet { edit(.speed) } }
-        var speedUnit: SpeedUnit { didSet { edit(.speed) } }
-        var seaState: VoyageSeaState? { didSet { edit(.seaState) } }
+        var time: Date
+        var text: String
+        var windSpeed: String
+        var windUnit: WindUnit
+        var windDirection: String
+        var barometer: String
+        var sails: String
+        var reefs: Int?
+        var engineOn: Bool?
+        var course: String
+        var speed: String
+        var speedUnit: SpeedUnit
+        var seaState: VoyageSeaState?
+
+        private struct Shown: Equatable {
+            var time = Date(timeIntervalSince1970: 0)
+            var text = ""
+            var windSpeed = ""
+            var windUnit = WindUnit.knots
+            var windDirection = ""
+            var barometer = ""
+            var sails = ""
+            var reefs: Int?
+            var engineOn: Bool?
+            var course = ""
+            var speed = ""
+            var speedUnit = SpeedUnit.knots
+            var seaState: VoyageSeaState?
+        }
+
+        private var shown: Shown {
+            func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return Shown(
+                time: time, text: trimmed(text), windSpeed: trimmed(windSpeed), windUnit: windUnit,
+                windDirection: trimmed(windDirection), barometer: trimmed(barometer), sails: trimmed(sails),
+                reefs: reefs, engineOn: engineOn, course: trimmed(course), speed: trimmed(speed), speedUnit: speedUnit,
+                seaState: seaState)
+        }
+
+        /// Readings the model filled that the user has neither confirmed nor changed.
+        var unconfirmed: Set<VoyageLogField> {
+            original.unconfirmed.subtracting(confirmed).filter { !isChanged($0) }
+        }
+
+        /// Whether the field's text or unit differs from what the form first showed.
+        func isChanged(_ field: VoyageLogField) -> Bool {
+            let now = shown
+            let first = shownFirst
+            return switch field {
+            case .note: now.text != first.text
+            case .windSpeed: now.windSpeed != first.windSpeed || now.windUnit != first.windUnit
+            case .windDirection: now.windDirection != first.windDirection
+            case .barometer: now.barometer != first.barometer
+            case .sails: now.sails != first.sails
+            case .reefs: now.reefs != first.reefs
+            case .engine: now.engineOn != first.engineOn
+            case .course: now.course != first.course
+            case .speed: now.speed != first.speed || now.speedUnit != first.speedUnit
+            case .seaState: now.seaState != first.seaState
+            }
+        }
 
         init(_ entry: VoyageLogEntry, speedUnit: SpeedUnit, locale: Locale = .current) {
             let fields = entry.fields
@@ -64,7 +115,6 @@
             position = entry.position
             transcript = entry.transcript
             self.locale = locale
-            unconfirmed = entry.unconfirmed
             time = Date(timeIntervalSince1970: entry.time)
             text = entry.text
             if let force = fields.windBeaufort {
@@ -83,19 +133,15 @@
             self.speedUnit = speedUnit
             speed = Self.format(fields.speed.map(speedUnit.fromSI), digits: 1, locale: locale)
             seaState = fields.seaState
-        }
-
-        private mutating func edit(_ field: VoyageLogField) {
-            edited.insert(field)
-            unconfirmed.remove(field)
+            shownFirst = shown
         }
 
         mutating func confirm(_ field: VoyageLogField) {
-            unconfirmed.remove(field)
+            confirmed.insert(field)
         }
 
         mutating func confirmAll() {
-            unconfirmed.removeAll()
+            confirmed.formUnion(original.unconfirmed)
         }
 
         func isUnconfirmed(_ field: VoyageLogField) -> Bool { unconfirmed.contains(field) }
@@ -120,7 +166,7 @@
         /// filled must be confirmed, edited or cleared first.
         func entry() -> Result<VoyageLogEntry, FormError> {
             var fields = original.fields
-            if edited.contains(.windSpeed) {
+            if isChanged(.windSpeed) {
                 fields.windSpeed = nil
                 fields.windBeaufort = nil
                 switch number(windSpeed) {
@@ -138,13 +184,13 @@
                     }
                 }
             }
-            if edited.contains(.windDirection) {
+            if isChanged(.windDirection) {
                 switch direction(windDirection) {
                 case .failure: return .failure(.windDirection)
                 case .success(let value): fields.windDirection = value
                 }
             }
-            if edited.contains(.barometer) {
+            if isChanged(.barometer) {
                 switch number(barometer) {
                 case .failure: return .failure(.barometer)
                 case .success(nil): fields.barometer = nil
@@ -153,19 +199,19 @@
                     fields.barometer = hectopascals * 100
                 }
             }
-            if edited.contains(.sails) {
+            if isChanged(.sails) {
                 let sailPlan = sails.trimmingCharacters(in: .whitespacesAndNewlines)
                 fields.sails = sailPlan.isEmpty ? nil : sailPlan
             }
-            if edited.contains(.reefs) { fields.reefs = reefs }
-            if edited.contains(.engine) { fields.engineOn = engineOn }
-            if edited.contains(.course) {
+            if isChanged(.reefs) { fields.reefs = reefs }
+            if isChanged(.engine) { fields.engineOn = engineOn }
+            if isChanged(.course) {
                 switch direction(course) {
                 case .failure: return .failure(.course)
                 case .success(let value): fields.course = value
                 }
             }
-            if edited.contains(.speed) {
+            if isChanged(.speed) {
                 switch number(speed) {
                 case .failure: return .failure(.speed)
                 case .success(nil): fields.speed = nil
@@ -175,13 +221,14 @@
                     fields.speed = metersPerSecond
                 }
             }
-            if edited.contains(.seaState) { fields.seaState = seaState }
-            let note = edited.contains(.note) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : original.text
+            if isChanged(.seaState) { fields.seaState = seaState }
+            let note = isChanged(.note) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : original.text
             // Marks only count on fields that still hold a value.
             let marked = unconfirmed.filter { $0 == .note ? !note.isEmpty : fields.has($0) }
             guard marked.isEmpty else { return .failure(.unconfirmed) }
             let entry = VoyageLogEntry(
-                id: id, time: timeEdited ? time.timeIntervalSince1970 : original.time, position: position, text: note,
+                id: id, time: time != shownFirst.time ? time.timeIntervalSince1970 : original.time, position: position,
+                text: note,
                 transcript: transcript, fields: fields, unconfirmed: [])
             return entry.isEmpty ? .failure(.empty) : .success(entry)
         }

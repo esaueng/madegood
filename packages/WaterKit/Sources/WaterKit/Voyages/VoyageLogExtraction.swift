@@ -39,71 +39,68 @@ public struct VoyageLogSpans: Equatable, Sendable {
 public enum VoyageLogExtraction {
     /// Fields for review. Every field filled from a span is unconfirmed. A span that is
     /// not in the transcript is dropped. A span whose value or unit is ambiguous leaves
-    /// its field empty and is added to the note, word for word.
+    /// its field empty and is added to the note, word for word. A number span the model
+    /// clipped out of a range, a fraction, a bound or an approximation ("10 knots" from
+    /// "5-10 knots", "2 knots" from "1/2 knots", "20 knots" from "20 knots maximum") is
+    /// not read either: the clause it was said in goes to the note.
     public static func draft(
         transcript: String, spans: VoyageLogSpans, time: TimeInterval, position: VoyagePosition? = nil
     ) -> VoyageLogEntry {
         var fields = VoyageLogFields()
         var unconfirmed = Set<VoyageLogField>()
         var unread: [String] = []
-        let spoken = normalized(transcript)
+        let spoken = words(transcript)
 
-        /// The span when the transcript says it, as whole words, with the word just before
-        /// it wherever it is said.
-        func said(_ span: String?) -> (span: String, before: [String])? {
+        /// The span when the transcript says it, as whole words, and whether a word or mark
+        /// next to it, anywhere it is said, changes its number.
+        func said(_ span: String?) -> (span: String, words: [String], qualified: Bool)? {
             guard let span = span?.trimmingCharacters(in: .whitespacesAndNewlines), !span.isEmpty else { return nil }
-            let words = normalized(span)
-            guard !words.isEmpty else { return nil }
-            let padded = " \(spoken) "
-            let needle = " \(words) "
+            let needle = words(span)
+            guard !needle.isEmpty, needle.count <= spoken.count else { return nil }
             var found = false
-            var before = Set<String>()
-            var start = padded.startIndex
-            while let range = padded.range(of: needle, range: start..<padded.endIndex) {
+            var qualified = false
+            for start in 0...(spoken.count - needle.count) where Array(spoken[start..<(start + needle.count)]) == needle
+            {
                 found = true
-                if let word = padded[..<range.lowerBound].split(separator: " ").last { before.insert(String(word)) }
-                start = padded.index(after: range.lowerBound)
+                if qualifies(before: spoken[..<start], after: spoken[(start + needle.count)...]) { qualified = true }
             }
-            return found ? (span, before.sorted()) : nil
+            return found ? (span, needle, qualified) : nil
         }
 
-        /// Reads a field. For a number, a span that leaves out a word changing it ("minus",
-        /// "gusting", "to" in a range) is not read: its field stays empty and the words,
-        /// with that word, go to the note.
+        /// Reads a field. A number span whose neighbors change it is not read, and neither is
+        /// one whose words don't give a clear value: its field stays empty and the words go to
+        /// the note (for a clipped span, the whole clause it was said in).
         func read<Value>(
-            _ field: VoyageLogField, _ span: String?, number: Bool = true, bounds: Bool = false,
-            _ parse: (String) -> Value?, _ set: (Value) -> Void
+            _ field: VoyageLogField, _ span: String?, number: Bool = true, _ parse: (String) -> Value?,
+            _ set: (Value) -> Void
         ) {
-            guard let (span, before) = said(span) else { return }
-            let qualifier =
-                number
-                ? before.first { VoyageLogUnits.changesTheNumber(word: $0, bounds: bounds) || rangeWords.contains($0) }
-                : nil
-            if qualifier == nil, let value = parse(span) {
+            guard let (span, needle, qualified) = said(span) else { return }
+            let clipped = number && qualified
+            if !clipped, let value = parse(span) {
                 set(value)
                 unconfirmed.insert(field)
                 return
             }
-            let words = qualifier.map { "\($0) \(span)" } ?? span
+            let words = clipped ? clause(in: transcript, containing: needle) ?? span : span
             if !unread.contains(words) { unread.append(words) }
         }
 
-        read(.windSpeed, spans.windSpeed, bounds: true, VoyageLogUnits.windSpeed) {
+        read(.windSpeed, spans.windSpeed, VoyageLogUnits.windSpeed) {
             fields.windSpeed = $0.speed
             fields.windBeaufort = $0.beaufort
         }
         read(.windDirection, spans.windDirection, VoyageLogUnits.direction) { fields.windDirection = $0 }
         read(.barometer, spans.barometer, VoyageLogUnits.barometer) { fields.barometer = $0 }
         read(.course, spans.course, VoyageLogUnits.direction) { fields.course = $0 }
-        read(.speed, spans.speed, bounds: true, VoyageLogUnits.speed) { fields.speed = $0 }
+        read(.speed, spans.speed, VoyageLogUnits.speed) { fields.speed = $0 }
         read(.engine, spans.engine, number: false, VoyageLogUnits.engine) { fields.engineOn = $0 }
         read(.seaState, spans.seaState, number: false, VoyageLogUnits.seaState) { fields.seaState = $0 }
-        if let (sails, _) = said(spans.sails) {
+        if let (sails, _, _) = said(spans.sails) {
             fields.sails = sails
             unconfirmed.insert(.sails)
         }
         // The reef count comes from its own words, or from the sail plan's.
-        if let (reefs, _) = said(spans.reefs) {
+        if let (reefs, _, _) = said(spans.reefs) {
             read(.reefs, reefs, VoyageLogUnits.reefs) { fields.reefs = $0 }
         } else if let sails = fields.sails, let reefs = VoyageLogUnits.reefs(sails) {
             fields.reefs = reefs
@@ -111,8 +108,8 @@ public enum VoyageLogExtraction {
         }
 
         var note = spans.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        for words in unread where !" \(normalized(note)) ".contains(" \(normalized(words)) ") {
-            note = note.isEmpty ? words : "\(note); \(words)"
+        for unreadWords in unread where !contains(words(note), words(unreadWords)) {
+            note = note.isEmpty ? unreadWords : "\(note); \(unreadWords)"
         }
         if !note.isEmpty { unconfirmed.insert(.note) }
         return VoyageLogEntry(
@@ -127,15 +124,89 @@ public enum VoyageLogExtraction {
         VoyageLogEntry(time: time, position: position, transcript: transcript)
     }
 
-    /// Lowercased letters and digits separated by single spaces, for matching words.
-    /// Words that put a number in a range when they come just before it.
-    static let rangeWords: Set<String> = ["to", "through", "or"]
+    // MARK: Words
 
-    /// Lowercased words, with a sign or leading decimal point spelled out ("minus",
-    /// "point") so a span cannot match a number without it.
-    static func normalized(_ text: String) -> String {
-        let pieces = VoyageLogUnits.markingSigns(text.lowercased()).split { !($0.isLetter || $0.isNumber || $0 == ".") }
-        return pieces.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
-            .filter { !$0.isEmpty }.joined(separator: " ")
+    /// Marks that join or bound numbers: "5-10", "5–10", "1/2", "~15", "<20".
+    static let markWords: Set<String> = ["-", "\u{2013}", "\u{2014}", "/", "~", "\u{2248}", "<", ">", "\u{00B1}", "+"]
+
+    /// Words just before a number that make it part of a range, a bound or an estimate.
+    static let qualifiersBefore: Set<String> = [
+        "to", "through", "or", "than", "least", "most", "up", "over", "under", "above", "below", "max", "maximum",
+        "min", "minimum", "about", "around", "approximately", "approx", "roughly", "nearly", "almost", "circa",
+        "gusting", "gusts", "gust", "gusty", "peak", "peaks", "peaking", "exceeding", "minus", "negative", "plus",
+        "point", "half", "quarter",
+    ]
+
+    /// Words just after a number span that make it part of a range, a bound or an estimate.
+    static let qualifiersAfter: Set<String> = [
+        "to", "through", "or", "max", "maximum", "min", "minimum", "plus", "ish", "approx", "approximately",
+        "roughly",
+    ]
+
+    /// Whether the words around a number span change it.
+    static func qualifies(before: ArraySlice<String>, after: ArraySlice<String>) -> Bool {
+        if let previous = before.last, markWords.contains(previous) || qualifiersBefore.contains(previous) {
+            return true
+        }
+        // "between 10 and 15 knots", "gusts of 20 knots"
+        if !before.suffix(3).filter(["between", "gust", "gusts", "gusting", "peak", "peaks"].contains).isEmpty {
+            return true
+        }
+        if let next = after.first, markWords.contains(next) || qualifiersAfter.contains(next) { return true }
+        // "20 knots at least", "15 knots at most"
+        return Array(after.prefix(2)) == ["at", "least"] || Array(after.prefix(2)) == ["at", "most"]
+    }
+
+    /// Lowercased words, numbers and the marks that join numbers ("-", "/"), for matching.
+    /// A sign or a leading decimal point is spelled out ("minus", "point") so a span can't
+    /// match a number without it.
+    static func words(_ text: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        let characters = Array(VoyageLogUnits.markingSigns(text.lowercased()))
+        func flush() {
+            let word = current.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            if !word.isEmpty { words.append(word) }
+            current = ""
+        }
+        for character in characters {
+            if character.isLetter || character.isNumber || character == "." {
+                current.append(character)
+            } else {
+                flush()
+                if markWords.contains(String(character)) { words.append(String(character)) }
+            }
+        }
+        flush()
+        return words
+    }
+
+    private static func contains(_ haystack: [String], _ needle: [String]) -> Bool {
+        guard !needle.isEmpty, needle.count <= haystack.count else { return needle.isEmpty }
+        return (0...(haystack.count - needle.count)).contains { Array(haystack[$0..<($0 + needle.count)]) == needle }
+    }
+
+    /// The clause of the transcript (between commas, semicolons or sentence ends, not the
+    /// comma or point inside a number) that contains `needle`, as said.
+    static func clause(in transcript: String, containing needle: [String]) -> String? {
+        let characters = Array(transcript)
+        var clauses: [String] = []
+        var current = ""
+        for (index, character) in characters.enumerated() {
+            let previous = index > 0 ? characters[index - 1] : nil
+            let next = index + 1 < characters.count ? characters[index + 1] : nil
+            let insideNumber =
+                (character == "," || character == ".") && previous?.isNumber == true && next?.isNumber == true
+            let leadingPoint = character == "." && next?.isNumber == true
+            if [",", ";", ".", "!", "?", "\n"].contains(character), !insideNumber, !leadingPoint {
+                clauses.append(current)
+                current = ""
+            } else {
+                current.append(character)
+            }
+        }
+        clauses.append(current)
+        return clauses.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { contains(words($0), needle) }
     }
 }
