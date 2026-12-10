@@ -48,6 +48,7 @@ struct WatchContentView: View {
                     ProgressView()
                 case .recording(_, let startedAt, let sport):
                     SessionPages(recorder: recorder, startedAt: startedAt, sport: sport)
+                        .uiTestAlwaysOn()
                 }
             }
         }
@@ -553,12 +554,15 @@ private struct MetricsPage: View {
             let elapsed = context.date.timeIntervalSince(startedAt)
             let zone = currentZone(metrics: metrics, elapsed: elapsed)
             let time = isLuminanceReduced ? Formatting.duration(elapsed) : Formatting.elapsed(elapsed)
+            // The speed target's state, in the header line so the hero keeps its width.
+            let heroTarget = hero == .speed || hero == .map ? recorder.targetZones.speed : nil
             let content = VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
-                    // The big number's name, unless a pause or lap needs the space. At the
-                    // largest sizes, where the time needs this line, each gets a line below.
-                    if !largeText { statusOrTitle(metrics: metrics, showsTitle: true) }
+                    // The big number's name, unless a pause, a lap or the speed target
+                    // needs the space. At the largest sizes, where the time needs this line,
+                    // each gets a line below.
+                    if !largeText { statusOrTitle(metrics: metrics, showsTitle: true, target: heroTarget) }
                     Spacer(minLength: 4)
                     if hero != .time {
                         Text(time).monospacedDigit().foregroundStyle(Theme.Metric.time).layoutPriority(1)
@@ -569,14 +573,13 @@ private struct MetricsPage: View {
                 if largeText {
                     Group {
                         heroTitle
-                        statusOrTitle(metrics: metrics, showsTitle: false)
+                        statusOrTitle(metrics: metrics, showsTitle: false, target: heroTarget)
                     }
                     .font(.footnote.weight(.medium))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    let heroTarget = hero == .speed || hero == .map ? recorder.targetZones.speed : nil
                     Text(heroValue(display: display, metrics: metrics, time: time))
                         .heroNumber(size: heroSize, rowSize: rowSize)
                         .accessibilityHint(hero.title)
@@ -584,7 +587,6 @@ private struct MetricsPage: View {
                         .accessibilityValue(heroTarget?.spokenTitle ?? "")
                         .accessibilityIdentifier("metric.\(hero.rawValue)")
                     if hero == .heartRate, let zone { zoneLabel(zone) }
-                    if let heroTarget { TargetBadge(zone: heroTarget).accessibilityHidden(true) }
                 }
                 if hero != .speed {
                     // The map's hero is the speed, which carries the target already.
@@ -622,18 +624,49 @@ private struct MetricsPage: View {
         }
     }
 
-    /// A pause or lap, else (when `showsTitle`) the big number's name.
+    /// A pause; else the speed target's state, after the lap or (when `showsTitle`) the
+    /// big number's name where they fit; else the lap or the name.
     @ViewBuilder
-    private func statusOrTitle(metrics: LiveMetrics?, showsTitle: Bool) -> some View {
+    private func statusOrTitle(metrics: LiveMetrics?, showsTitle: Bool, target: TargetZone?) -> some View {
+        let lap = LiveDisplay.lapLabel(metrics)
         if let state = metrics?.pauseState, let label = LiveDisplay.pauseLabel(state) {
             Text(label).foregroundStyle(.yellow)
                 .accessibilityIdentifier("pauseBadge")
-        } else if let lap = LiveDisplay.lapLabel(metrics) {
-            Text(lap).foregroundStyle(Theme.brightPetrol)
-                .accessibilityIdentifier("metric.lap")
+        } else if let target {
+            // The word where it fits, else the glyph alone. The lap keeps its place; the
+            // name gives way to the word. The hero speaks the state with its value, so the
+            // badge is hidden.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    lapOrTitle(lap, showsTitle: showsTitle)
+                    TargetBadge(zone: target).accessibilityHidden(true)
+                }
+                if lap == nil {
+                    TargetBadge(zone: target).accessibilityHidden(true)
+                }
+                HStack(spacing: 4) {
+                    lapOrTitle(lap, showsTitle: showsTitle)
+                    TargetBadge(zone: target, size: .compact).accessibilityHidden(true)
+                }
+                TargetBadge(zone: target, size: .compact).accessibilityHidden(true)
+            }
+        } else {
+            lapOrTitle(lap, showsTitle: showsTitle)
+        }
+    }
+
+    @ViewBuilder
+    private func lapOrTitle(_ lap: String?, showsTitle: Bool) -> some View {
+        if let lap {
+            lapText(lap)
         } else if showsTitle {
             heroTitle
         }
+    }
+
+    private func lapText(_ lap: String) -> some View {
+        Text(lap).foregroundStyle(Theme.brightPetrol)
+            .accessibilityIdentifier("metric.lap")
     }
 
     /// The big number's name in its color.
@@ -700,7 +733,7 @@ private struct StrokesPage: View {
             let content = VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     SportIcon(sport: sport, size: 18, labeled: true)
-                    if !largeText { strokeRateTitle }
+                    if !largeText { strokeRateTitle(metrics) }
                     Spacer(minLength: 4)
                     Text(isLuminanceReduced ? Formatting.duration(elapsed) : Formatting.elapsed(elapsed))
                         .monospacedDigit()
@@ -711,7 +744,7 @@ private struct StrokesPage: View {
                 .lineLimit(1)
                 // At the largest sizes the title takes a line of its own.
                 if largeText {
-                    strokeRateTitle.font(.footnote.weight(.medium)).lineLimit(1)
+                    strokeRateTitle(metrics).font(.footnote.weight(.medium)).lineLimit(1)
                 }
                 let target = recorder.targetZones.strokeRate
                 let rate = HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -758,8 +791,16 @@ private struct StrokesPage: View {
         }
     }
 
-    private var strokeRateTitle: some View {
-        Text("Stroke rate").foregroundStyle(Theme.brightPetrol).accessibilityHidden(true)
+    /// "Paused" while paused, as on the speed page, so the target badge that goes with
+    /// the pause has a visible reason; else the page's name.
+    @ViewBuilder
+    private func strokeRateTitle(_ metrics: LiveMetrics?) -> some View {
+        if let state = metrics?.pauseState, let label = LiveDisplay.pauseLabel(state) {
+            Text(label).foregroundStyle(.yellow)
+                .accessibilityIdentifier("strokes.pauseBadge")
+        } else {
+            Text("Stroke rate").foregroundStyle(Theme.brightPetrol).accessibilityHidden(true)
+        }
     }
 }
 
@@ -986,29 +1027,91 @@ private struct Field: View {
     let label: String
     let value: String
     var color: Color?
-    /// A paddling target's state, shown after the label.
+    /// A paddling target's state: the glyph after the label, or the badge on a line of its
+    /// own where the row has no room for it. The value never gives way to it.
     var target: TargetZone?
     @Environment(\.largeFieldValues) private var large
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(label).foregroundStyle(color ?? .secondary)
-            if let target {
-                // Spoken with the value below, as one element.
-                TargetBadge(zone: target).accessibilityHidden(true)
+        if let target {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    labelText
+                    TargetBadge(zone: target, size: .compact)
+                    Spacer(minLength: 2)
+                    valueText
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        labelText
+                        Spacer(minLength: 4)
+                        valueText
+                    }
+                    TargetBadge(zone: target)
+                }
+                // The largest sizes: the label and the glyph over the value, so neither
+                // the name nor the number is cut.
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        labelText
+                        TargetBadge(zone: target, size: .compact)
+                    }
+                    valueText.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
-            Spacer()
-            Text(value)
-                .font(large ? .title3 : .body)
-                .fontDesign(.rounded)
-                .fontWeight(large ? .semibold : .medium)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityValue(target?.spokenTitle ?? "")
-                .accessibilityIdentifier("field.\(label)")
+            .font(.body)
+            // One element, so VoiceOver names the metric with its value and state, as the
+            // stroke rate and the iPhone do.
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(label)
+            .accessibilityValue("\(value), \(target.spokenTitle)")
+            .accessibilityIdentifier("field.\(label)")
+        } else {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).foregroundStyle(color ?? .secondary)
+                Spacer()
+                valueStyle(Text(value)).accessibilityIdentifier("field.\(label)")
+            }
+            .font(.body)
         }
-        .font(.body)
+    }
+
+    /// With a target, the label keeps to one line and the value has the first claim on
+    /// the width.
+    private var labelText: some View {
+        Text(label).foregroundStyle(color ?? .secondary).lineLimit(1)
+    }
+
+    private var valueText: some View {
+        valueStyle(Text(value)).layoutPriority(1)
+    }
+
+    private func valueStyle(_ text: Text) -> some View {
+        text
+            .font(large ? .title3 : .body)
+            .fontDesign(.rounded)
+            .fontWeight(large ? .semibold : .medium)
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+}
+
+extension View {
+    /// `-uiTestAlwaysOn` (debug builds) draws the session pages as in always on, which UI
+    /// tests can't enter: the environment value only, not the system's dimming.
+    @ViewBuilder
+    fileprivate func uiTestAlwaysOn() -> some View {
+        #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-uiTestAlwaysOn") {
+                environment(\.isLuminanceReduced, true)
+            } else {
+                self
+            }
+        #else
+            self
+        #endif
     }
 }
 

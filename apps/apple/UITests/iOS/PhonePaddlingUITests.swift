@@ -39,29 +39,50 @@ final class PhonePaddlingUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 20))
     }
 
-    /// Targets below the demo's 64 SPM and 2.5 m/s: both metrics settle, hold and show
-    /// "High" (docs/metrics.md, "Paddling targets").
+    /// Targets below, above and around the demo's rate and speed: both metrics settle, hold
+    /// and show High, Low or On target (docs/metrics.md, "Paddling targets"), in light and
+    /// dark mode, on kayak and SUP, and at the largest text size.
     func testLiveTargets() {
-        let app = launchDemoApp(extraArguments: [
-            "-app.appearance", "dark",
-            "-settings.targetStrokeRate.kayak", "50,58",
-            "-settings.targetSpeed.kayak", "1.5,2",
-        ])
-        let start = app.buttons["sport.kayak"]
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
-        start.tap()
+        // (sport, stroke rate range, speed range, spoken state, appearance, text size): the
+        // demo paddles at 64 SPM (kayak) or 48 SPM (SUP) and moves at 9.0 km/h.
+        let cases: [(String, String, String, String, String, String?)] = [
+            ("kayak", "50,58", "1.5,2", "Above target", "dark", nil),
+            ("kayak", "50,58", "1.5,2", "Above target", "light", "UICTContentSizeCategoryAccessibilityXXXL"),
+            ("kayak", "70,90", "3,4", "Below target", "light", nil),
+            ("sup", "40,55", "2,3", "On target", "dark", nil),
+        ]
+        for (sport, strokeRate, speed, state, appearance, size) in cases {
+            let name = "\(sport) \(state), \(appearance)\(size == nil ? "" : ", largest text")"
+            let app = launchDemoApp(
+                extraArguments: [
+                    "-app.appearance", appearance,
+                    "-settings.targetStrokeRate.\(sport)", strokeRate,
+                    "-settings.targetSpeed.\(sport)", speed,
+                ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
+            let start = app.buttons["sport.\(sport)"]
+            XCTAssertTrue(start.waitForExistence(timeout: 15))
+            scrollTo(start, in: app)
+            start.tap()
 
-        let rate = element("metric.strokeRate", in: app)
-        XCTAssertTrue(rate.waitForExistence(timeout: 15))
-        for metric in [rate, element("metric.speed", in: app)] {
-            let high = NSPredicate(format: "value ENDSWITH %@", ", Above target")
-            XCTAssertEqual(
-                XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: high, object: metric)], timeout: 45),
-                .completed, "\(metric.identifier) never showed its target; last value: \(metric.value ?? "missing")")
+            let rate = element("metric.strokeRate", in: app)
+            XCTAssertTrue(rate.waitForExistence(timeout: 15))
+            let primary = element("metric.speed", in: app)
+            for metric in [rate, primary] {
+                let zone = NSPredicate(format: "value ENDSWITH %@", ", \(state)")
+                XCTAssertEqual(
+                    XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: zone, object: metric)], timeout: 45),
+                    .completed,
+                    "\(name): \(metric.identifier) never showed its target; last value: \(metric.value ?? "missing")")
+            }
+            // The primary speed, with its larger badge, stays within the screen's width.
+            let window = app.windows.firstMatch.frame
+            XCTAssertGreaterThanOrEqual(primary.frame.minX, window.minX, name)
+            XCTAssertLessThanOrEqual(primary.frame.maxX, window.maxX, name)
+            attachScreenshot("paddling targets: \(name)")
+            endSession(app)
+            leaveSavedSession(app)
+            app.terminate()
         }
-        attachScreenshot("paddling targets")
-        endSession(app)
-        leaveSavedSession(app)
     }
 
     func testSessionDetailStrokes() {

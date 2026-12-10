@@ -1107,7 +1107,7 @@ private struct LiveView: View {
 
     private func primaryMetric(_ metric: LiveMetric) -> some View {
         VStack(spacing: 2) {
-            metric.caption.font(.headline)
+            metric.caption(badge: .prominent, alignment: .center).font(.headline)
             // Leave room for a supporting reading above the pinned controls on short screens.
             metric.reading(
                 numberFont: .system(size: min(primarySize, 96), weight: .bold, design: .rounded),
@@ -1241,13 +1241,33 @@ private struct LiveMetric: Identifiable {
     /// title and spoken with the value.
     var target: TargetZone?
 
-    var caption: some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .fontWeight(color == nil ? .regular : .semibold)
-                .foregroundStyle(color ?? .secondary)
+    var caption: some View { caption(badge: .regular) }
+
+    /// The title and, with a target, its badge: `.prominent` beside the big number, so the
+    /// state is not the smallest thing on the screen. The badge goes under the title when
+    /// both don't fit on one line (the largest text sizes), so the title never breaks.
+    func caption(badge: TargetBadge.Size, alignment: HorizontalAlignment = .leading) -> some View {
+        let title = Text(title)
+            .fontWeight(color == nil ? .regular : .semibold)
+            .foregroundStyle(color ?? .secondary)
+        return Group {
             if let target {
-                TargetBadge(zone: target)
+                // The prominent badge stops growing at the first accessibility size, as the
+                // big number stops at 96 pt.
+                let badgeView = TargetBadge(zone: target, size: badge)
+                    .dynamicTypeSize(...(badge == .prominent ? DynamicTypeSize.accessibility1 : .accessibility5))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        title
+                        badgeView
+                    }
+                    VStack(alignment: alignment, spacing: 4) {
+                        title
+                        badgeView
+                    }
+                }
+            } else {
+                title
             }
         }
         .accessibilityHidden(true)

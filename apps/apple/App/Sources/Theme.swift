@@ -22,6 +22,29 @@ extension Theme {
         static let heartRate = dynamic(light: 0xC4303A, dark: 0xFF6B70)
     }
 
+    /// A paddling target's state on a live metric (`TargetBadge`). The states differ in
+    /// brightness, not only in hue, so they still read in glare, in greyscale and with
+    /// color-vision deficiency, and they use no hue a metric uses: High is the brightest
+    /// (amber with black text), Low the darkest (indigo with white text), and On target has
+    /// no fill, so only out-of-range states stand out. The badge always adds the word and
+    /// an arrow or check, never color alone.
+    enum Target {
+        /// Low's fill. White text: 11:1 (light), 5.4:1 (dark). Against the background:
+        /// 9.9:1 on the light grouped page, 3.1:1 on the dark card.
+        static let low = dynamic(light: 0x2B2F8F, dark: 0x5559E0)
+        static let onLow = Color.white
+        /// Low without a fill (always on): the outline and glyph, 9:1 on black in dark mode.
+        static let lowLine = dynamic(light: 0x2B2F8F, dark: 0x9EA1FF)
+        /// High's fill: black text 13:1; 10.6:1 against the dark card.
+        static let high = dynamic(light: 0xFFC23D, dark: 0xFFC23D)
+        static let onHigh = Color.black
+        /// High's outline, and its glyph without a fill: dark amber in light mode, where
+        /// the bright fill alone is only 1.6:1 against white (5.9:1 with it).
+        static let highLine = dynamic(light: 0x8A5A00, dark: 0xFFC23D)
+        /// On target: an outline and text with no fill, in the quiet secondary style.
+        static let onTarget = Color.secondary
+    }
+
     /// The man-overboard card's fill: deep enough for white text at 4.5:1 in both modes
     /// (system red holds only about 3.5:1), the same red as `ConfirmationCard`'s
     /// destructive button. Icons and the arrow on light backgrounds stay system red.

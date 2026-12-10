@@ -1,43 +1,166 @@
 import XCTest
 
-/// Paddling targets on the watch (docs/metrics.md, "Paddling targets"): with a stroke rate
-/// range below the demo's 64 SPM, the strokes page shows "High" once the rate has settled
-/// and held, at the default and the largest text size, and the speed's "High" is spoken
-/// with its value.
+/// Paddling targets on the watch (docs/metrics.md, "Paddling targets"). The demo paddles
+/// at 64 SPM (kayak) or 48 SPM (canoe and SUP) and moves at 2.5 m/s (9.0 km/h), so each
+/// range below puts both metrics in one state once they have settled and held. Each case
+/// checks the state is spoken with its value and that the Speed row keeps its whole value
+/// on screen beside the badge (design review TGT-1).
 final class WatchTargetsUITests: XCTestCase {
+    private struct Case {
+        let sport: String
+        let strokeRate: String
+        let speed: String
+        /// The spoken state for both metrics.
+        let state: String
+        let sizes: [String?]
+    }
+
+    private static let largest = "UICTContentSizeCategoryAccessibilityXXXL"
+
     override func setUp() {
         continueAfterFailure = false
     }
 
-    func testStrokeRateTarget() {
-        for size in [nil, "UICTContentSizeCategoryAccessibilityXXXL"] {
-            let app = launchDemoApp(
-                extraArguments: [
-                    "-settings.targetStrokeRate.kayak", "50,58", "-settings.targetSpeed.kayak", "1.5,2",
-                ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
-            let kayak = app.buttons["sport.kayak"]
-            XCTAssertTrue(kayak.waitForExistence(timeout: 15))
-            scrollTo(kayak, in: app)
-            kayak.tap()
-            XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
-
-            goToPage(3, app)
-            // Any type: with the badge beside it the combined element is no longer plain text.
-            let rate = element("metric.strokeRate", in: app)
-            XCTAssertTrue(rate.waitForExistence(timeout: 10))
-            let high = NSPredicate(format: "value ENDSWITH %@", ", Above target")
-            XCTAssertEqual(
-                XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: high, object: rate)], timeout: 45),
-                .completed, "stroke rate never showed its target; last value: \(rate.value ?? "missing")")
-            // The speed's target is spoken with its value, one element (review finding 5).
-            let speed = app.staticTexts["field.Speed"]
-            let spoken = NSPredicate(format: "value == %@", "Above target")
-            XCTAssertEqual(
-                XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: spoken, object: speed)], timeout: 20),
-                .completed, "speed target not spoken; value: \(speed.value ?? "missing")")
-            XCTAssertTrue(speed.label.hasSuffix(" km/h"), speed.label)
-            attachScreenshot("targets \(size == nil ? "default" : "largest") text")
-            app.terminate()
+    func testTargetStates() {
+        let cases = [
+            Case(
+                sport: "kayak", strokeRate: "50,58", speed: "1.5,2", state: "Above target",
+                sizes: [nil, Self.largest]),
+            Case(sport: "kayak", strokeRate: "70,90", speed: "3,4", state: "Below target", sizes: [nil]),
+            Case(sport: "canoe", strokeRate: "40,55", speed: "2,3", state: "On target", sizes: [nil, Self.largest]),
+        ]
+        for test in cases {
+            for size in test.sizes {
+                check(test, size: size)
+            }
         }
+    }
+
+    /// The speed target's badge sits in the header line, so the hero speed keeps the size
+    /// it has without one (design review TGT-2).
+    func testSpeedHeroKeepsItsSize() {
+        func heroFrame(targets: Bool) -> CGRect {
+            let app = launchDemoApp(
+                extraArguments: targets ? ["-settings.targetSpeed.kayak", "1.5,2"] : [])
+            start("kayak", app)
+            let hero = app.staticTexts["metric.speed"]
+            waitForLabel(hero, "9.0 km/h")
+            if targets {
+                waitFor(hero, value: "Above target", timeout: 45)
+                attachScreenshot("speed hero with a target")
+            }
+            let frame = hero.frame
+            app.terminate()
+            return frame
+        }
+        let plain = heroFrame(targets: false)
+        let withTarget = heroFrame(targets: true)
+        XCTAssertEqual(withTarget.height, plain.height, accuracy: 1, "hero changed size: \(plain) → \(withTarget)")
+        XCTAssertEqual(withTarget.width, plain.width, accuracy: 1, "hero changed size: \(plain) → \(withTarget)")
+    }
+
+    /// Pausing clears the badge; the strokes page then says why (design review TGT-11).
+    func testStrokesPageShowsPaused() {
+        let app = launchDemoApp(extraArguments: ["-settings.targetStrokeRate.kayak", "50,58"])
+        start("kayak", app)
+        goToPage(3, app)
+        let rate = element("metric.strokeRate", in: app)
+        XCTAssertTrue(rate.waitForExistence(timeout: 10))
+        waitFor(rate, valueSuffix: ", Above target", timeout: 45)
+
+        goToPage(1, app)
+        let pause = app.buttons["control.pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        pause.tap()
+        XCTAssertTrue(app.buttons["control.resume"].waitForExistence(timeout: 10))
+        goToPage(3, app)
+        let paused = app.staticTexts["strokes.pauseBadge"]
+        XCTAssertTrue(paused.waitForExistence(timeout: 10))
+        XCTAssertEqual(paused.label, "Paused")
+        XCTAssertFalse((rate.value as? String ?? "").contains("target"), rate.value as? String ?? "")
+        attachScreenshot("strokes paused")
+        app.terminate()
+    }
+
+    /// Always on (simulated with `-uiTestAlwaysOn`, the environment value only): the
+    /// badges drop their fill and word for an outline round the glyph, and the state is
+    /// still spoken (design review TGT-10). For screenshots; the real dimming needs a watch.
+    func testAlwaysOnBadges() {
+        let app = launchDemoApp(extraArguments: [
+            "-uiTestAlwaysOn",
+            "-settings.targetStrokeRate.kayak", "50,58", "-settings.targetSpeed.kayak", "3,4",
+        ])
+        start("kayak", app)
+        let hero = app.staticTexts["metric.speed"]
+        waitFor(hero, value: "Below target", timeout: 45)
+        attachScreenshot("always on: speed page")
+        goToPage(3, app)
+        let rate = element("metric.strokeRate", in: app)
+        XCTAssertTrue(rate.waitForExistence(timeout: 10))
+        waitFor(rate, valueSuffix: ", Above target", timeout: 45)
+        attachScreenshot("always on: strokes page")
+        app.terminate()
+    }
+
+    private func check(_ test: Case, size: String?) {
+        let name = "\(test.sport) \(test.state), \(size == nil ? "default" : "largest") text"
+        let app = launchDemoApp(
+            extraArguments: [
+                "-settings.targetStrokeRate.\(test.sport)", test.strokeRate,
+                "-settings.targetSpeed.\(test.sport)", test.speed,
+            ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
+        start(test.sport, app)
+        // The speed page: the hero speaks its target with its value.
+        let hero = app.staticTexts["metric.speed"]
+        waitFor(hero, value: test.state, timeout: 45)
+        attachScreenshot("\(name): speed page")
+
+        goToPage(3, app)
+        // Any type: with the badge beside it the combined element is no longer plain text.
+        let rate = element("metric.strokeRate", in: app)
+        XCTAssertTrue(rate.waitForExistence(timeout: 10))
+        waitFor(rate, valueSuffix: ", \(test.state)", timeout: 45)
+
+        // The Speed row is one element: its name, then the value and the state.
+        let speed = element("field.Speed", in: app)
+        waitFor(speed, valueSuffix: ", \(test.state)", timeout: 20)
+        // At the largest sizes the page scrolls, with the Speed row below the fold.
+        if size != nil { scrollTo(speed, in: app) }
+        attachScreenshot("\(name): strokes page")
+        XCTAssertEqual(speed.label, "Speed", name)
+        XCTAssertTrue((speed.value as? String)?.hasPrefix("9.0 km/h") == true, "\(name): \(speed.value ?? "missing")")
+        // The row spans the page and, at the default size, sits wholly on screen. The badge
+        // goes beside the value only when the whole value fits there (ViewThatFits), else
+        // on a line of its own; the attached screenshots show which.
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(speed.frame.minX, window.minX, "\(name): Speed row \(speed.frame)")
+        XCTAssertLessThanOrEqual(speed.frame.maxX, window.maxX, "\(name): Speed row \(speed.frame)")
+        if size == nil {
+            XCTAssertTrue(window.contains(speed.frame), "\(name): Speed row \(speed.frame) outside \(window)")
+        }
+        XCTAssertGreaterThanOrEqual(speed.frame.width, window.width * 0.8, "\(name): Speed row \(speed.frame)")
+        app.terminate()
+    }
+
+    private func start(_ sport: String, _ app: XCUIApplication) {
+        let button = app.buttons["sport.\(sport)"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        scrollTo(button, in: app)
+        button.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+    }
+
+    private func waitFor(_ element: XCUIElement, value: String, timeout: TimeInterval) {
+        let predicate = NSPredicate(format: "value == %@", value)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout),
+            .completed, "\(element.identifier) never read \(value); last value: \(element.value ?? "missing")")
+    }
+
+    private func waitFor(_ element: XCUIElement, valueSuffix: String, timeout: TimeInterval) {
+        let predicate = NSPredicate(format: "value ENDSWITH %@", valueSuffix)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout),
+            .completed, "\(element.identifier) never showed \(valueSuffix); last value: \(element.value ?? "missing")")
     }
 }

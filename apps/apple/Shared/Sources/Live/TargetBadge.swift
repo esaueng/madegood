@@ -1,26 +1,114 @@
 import SwiftUI
 import WaterKit
 
-/// A paddling target's state on a live metric (docs/metrics.md, "Paddling targets"): a word
-/// and an arrow on a solid fill, so it reads without color and at any text size. White text
-/// on each fill keeps at least 4.5:1 contrast, in light and dark mode and on the watch.
+/// A paddling target's state on a live metric (docs/metrics.md, "Paddling targets"): an
+/// arrow or check and a word, so it reads without color. The colors are `Theme.Target`
+/// roles, which differ in brightness as well as hue: High is a bright fill, Low a dark one,
+/// and On target only an outline, so the steady state stays quiet.
 struct TargetBadge: View {
+    enum Size {
+        /// The glyph alone in a small circle, for a row that has no room for the word.
+        case compact
+        /// The glyph and the word at caption size, for rows, cards and the watch.
+        case regular
+        /// Headline size, beside the iPhone's big number.
+        case prominent
+    }
+
     let zone: TargetZone
+    var size: Size = .regular
+    /// The watch's always-on state: the page dims and updates about once a minute, so the
+    /// badge drops its fill and its word and shows a quiet outline around the glyph.
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @ScaledMetric(relativeTo: .caption) private var compactDiameter: CGFloat = 18
 
     var body: some View {
-        Label(zone.title, systemImage: zone.symbolName)
-            .labelStyle(.titleAndIcon)
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(zone.fill, in: .capsule)
-            .fixedSize()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(zone.spokenTitle)
+        Group {
+            if size == .compact || reduced {
+                glyph(font: .caption, scale: .small)
+                    .foregroundStyle(reduced ? AnyShapeStyle(line.opacity(0.8)) : AnyShapeStyle(text))
+                    .frame(width: compactDiameter, height: compactDiameter)
+                    .background {
+                        if let fill, !reduced { Circle().fill(fill) }
+                    }
+                    .overlay {
+                        if reduced || zone != .low {
+                            Circle().strokeBorder(line, lineWidth: reduced ? 1.5 : edgeWidth)
+                        }
+                    }
+            } else {
+                HStack(spacing: size == .prominent ? 5 : 3) {
+                    // Larger beside the iPhone's big number; at caption size the heavier
+                    // weight alone, so the badge keeps the height of the text line.
+                    glyph(font: font, scale: size == .prominent ? .large : .medium)
+                    Text(zone.title)
+                }
+                .font(font)
+                .foregroundStyle(text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, size == .prominent ? 10 : 6)
+                .padding(.vertical, size == .prominent ? 4 : 2)
+                .background {
+                    if let fill { Capsule().fill(fill) }
+                }
+                .overlay {
+                    if zone != .low { Capsule().strokeBorder(line, lineWidth: edgeWidth) }
+                }
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(zone.spokenTitle)
     }
+
+    private var reduced: Bool {
+        #if DEBUG
+            // UI tests can't enter always on, and inside the pages' TimelineView the
+            // system's value replaces one set from outside (see `uiTestAlwaysOn`).
+            if ProcessInfo.processInfo.arguments.contains("-uiTestAlwaysOn") { return true }
+        #endif
+        return isLuminanceReduced
+    }
+
+    private var font: Font { size == .prominent ? .headline.weight(.bold) : .caption.weight(.bold) }
+
+    /// The arrow or check, heavier than the word so the direction reads even where the
+    /// word cannot.
+    private func glyph(font: Font, scale: Image.Scale) -> some View {
+        Image(systemName: zone.symbolName)
+            .font(font)
+            .fontWeight(.black)
+            .imageScale(scale)
+    }
+
+    private var fill: Color? {
+        switch zone {
+        case .low: Theme.Target.low
+        case .inRange: nil
+        case .high: Theme.Target.high
+        }
+    }
+
+    private var text: Color {
+        switch zone {
+        case .low: Theme.Target.onLow
+        case .inRange: Theme.Target.onTarget
+        case .high: Theme.Target.onHigh
+        }
+    }
+
+    /// The outline: High's keeps the bright fill's shape on a light background; On
+    /// target has only the outline. Also the glyph's color in always on.
+    private var line: Color {
+        switch zone {
+        case .low: Theme.Target.lowLine
+        case .inRange: Theme.Target.onTarget
+        case .high: Theme.Target.highLine
+        }
+    }
+
+    private var edgeWidth: CGFloat { zone == .inRange ? 1.5 : 1 }
 }
 
 extension TargetZone {
@@ -45,14 +133,6 @@ extension TargetZone {
         case .low: "arrow.down"
         case .inRange: "checkmark"
         case .high: "arrow.up"
-        }
-    }
-
-    fileprivate var fill: Color {
-        switch self {
-        case .low: Color(red: 0x0A / 255, green: 0x5F / 255, blue: 0xB4 / 255)
-        case .inRange: Color(red: 0x1E / 255, green: 0x7B / 255, blue: 0x3C / 255)
-        case .high: Color(red: 0xB5 / 255, green: 0x48 / 255, blue: 0x2A / 255)
         }
     }
 }
