@@ -20,7 +20,12 @@ stored in SI.
 Hold **Hold to Speak** (a large target, for wet hands) and say the entry, for example
 "Reefed the main, wind 15 knots southwest, barometer 1012". Releasing it ends listening,
 which also stops on its own after 60 seconds. With VoiceOver, double-tap to start and again
-to finish.
+to finish. Leaving the voyage screen, sending the app to the background, or a call, an
+alarm or another app taking the audio ends listening without keeping what was said.
+
+While listening, other apps' audio is lowered. MadeGood's own sounds, such as a spoken
+cue, still play, through the speaker. The anchor and man-overboard alarms are system
+alarms: they interrupt listening.
 
 1. **Transcription, on the iPhone.** Speech's `SpeechTranscriber` with `SpeechAnalyzer`
    (iOS 26), which runs only on the device. Server recognition is never used. If the
@@ -33,9 +38,10 @@ to finish.
 3. **Reading the values, in WaterKit.** `VoyageLogExtraction` drops any words that are not
    in the transcript, then `VoyageLogUnits` reads the number and the unit from the words.
 4. **Review.** The entry opens for review before it is saved. Readings the model filled are
-   marked **Unconfirmed** until the user confirms, edits or clears them, and the mark is
-   saved with the entry until then. The raw transcript is always saved with the entry and is
-   never edited.
+   marked **Unconfirmed**, and the entry can't be saved until each one is confirmed, edited
+   or cleared. **Confirm All Readings**, at the top of the form and again by Save, confirms
+   them in one tap. The raw transcript is always saved with the entry and is never edited.
+   Editing one field changes only that field: the others keep their stored values exactly.
 
 ### Units
 
@@ -49,7 +55,11 @@ When the words are ambiguous, the field stays empty and the words go into the no
 - a number without a unit ("wind 15"), a range ("15 to 20 knots") or two readings;
 - degrees without a reference ("220"), or a magnetic or compass bearing, since MadeGood has
   no declination model;
-- a value outside a plausible range.
+- a value outside a plausible range;
+- a sign, a leading decimal point or a fraction ("-5 knots", ".5 knots", "minus five",
+  "five and a half"), and for a speed, a gust or a bound ("gusting 20", "over 20 knots",
+  "up to 20"). This also applies when the model's words leave out that word, as in "25
+  knots" from "gusting 25 knots": the words go to the note with it.
 
 Two conventions are applied rather than guessed: a named compass point ("southwest", "SW")
 is a true direction, and a bare barometer reading from 900 to 1100 is in hPa, the only

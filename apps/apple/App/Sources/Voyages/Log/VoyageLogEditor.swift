@@ -3,7 +3,9 @@
     import WaterKit
 
     /// Review and edit a log entry before it is saved. Readings the on-device model filled
-    /// are marked Unconfirmed until the user confirms, edits or clears them.
+    /// are marked Unconfirmed until the user confirms, edits or clears them, and the entry
+    /// can't be saved until none are left. Confirm All sits by Save too, so wet hands can
+    /// confirm everything checked at a glance with one more tap.
     struct VoyageLogEditor: View {
         @State var form: VoyageLogForm
         let isNew: Bool
@@ -87,6 +89,19 @@
                         }
                     }
                     Section {
+                        if !form.unconfirmed.isEmpty {
+                            Button {
+                                form.confirmAll()
+                            } label: {
+                                Label("Confirm All Readings", systemImage: "checkmark.circle")
+                                    .font(.title3.weight(.semibold))
+                                    .frame(maxWidth: .infinity, minHeight: 56)
+                            }
+                            .buttonStyle(.bordered)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .accessibilityIdentifier("voyage.log.confirmAllBySave")
+                        }
                         if let problem {
                             Label(problem, systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(.red)
@@ -122,6 +137,7 @@
                     }
                 }
                 .interactiveDismissDisabled(isNew && form.transcript != nil)
+                .onChange(of: form) { problem = nil }
             }
         }
 

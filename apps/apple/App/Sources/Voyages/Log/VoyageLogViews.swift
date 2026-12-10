@@ -65,6 +65,7 @@
         let log: VoyageLogController
         let voyage: Voyage
         let recorder: VoyageRecorder
+        @Environment(\.scenePhase) private var scenePhase
 
         private struct Item: Identifiable {
             let entry: VoyageLogEntry
@@ -89,7 +90,12 @@
 
         func body(content: Content) -> some View {
             content
+                // Leaving the screen or the app ends listening and forgets the hold, so a
+                // VoiceOver start can't keep the microphone on.
                 .onDisappear { Task { await log.composer.cancel() } }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .background { Task { await log.composer.cancel() } }
+                }
                 .sheet(item: item) { item in
                     VoyageLogEditor(
                         form: VoyageLogForm(item.entry, speedUnit: VoyageLogText.speedUnit), isNew: item.isNew,

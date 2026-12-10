@@ -26,8 +26,11 @@
         /// Asks for the microphone. True when granted.
         func requestMicrophone() async -> Bool
         func downloadAssets(progress: @escaping @MainActor (Double) -> Void) async throws
-        /// Starts listening. `partial` receives the transcript so far.
-        func start(partial: @escaping @MainActor (String) -> Void) async throws
+        /// Starts listening. `partial` receives the transcript so far; `interrupted` is
+        /// called if the audio is taken away (a call, an alarm, another app, a route change).
+        func start(
+            partial: @escaping @MainActor (String) -> Void, interrupted: @escaping @MainActor () -> Void
+        ) async throws
         /// Stops listening and returns the whole transcript.
         func finish() async throws -> String
         func cancel() async
@@ -73,6 +76,9 @@
         private let position: @MainActor () -> VoyagePosition?
         /// Whether the button is held, set as soon as the touch changes.
         private var pressed = false
+        /// Counts attempts to listen. `cancel()` starts a new one, so an attempt still
+        /// waiting for speech to get ready finds it is stale and never starts capture.
+        private var attempt = 0
         private var startedAt: TimeInterval = 0
         private var limitTask: Task<Void, Never>?
 
@@ -131,14 +137,19 @@
 
         private func begin() async {
             guard pressed, phase == .idle || phase == .offerDownload else { return }
+            attempt += 1
+            let attempt = attempt
             phase = .preparing
             message = nil
             startedAt = now()
-            switch await transcriber.readiness() {
+            let readiness = await transcriber.readiness()
+            guard isCurrent(attempt) else { return }
+            switch readiness {
             case .ready:
                 break
             case .needsMicrophone:
                 let granted = await transcriber.requestMicrophone()
+                guard isCurrent(attempt) else { return }
                 phase = .idle
                 if granted {
                     message = "Microphone allowed. Hold the button and speak."
@@ -162,24 +173,37 @@
             }
             do {
                 try await transcriber.start { [weak self] text in
-                    guard let self, self.isListening else { return }
+                    guard let self, self.isCurrent(attempt), self.isListening else { return }
                     self.phase = .listening(text)
+                } interrupted: { [weak self] in
+                    guard let self, self.isCurrent(attempt) else { return }
+                    Task { await self.interrupted() }
                 }
             } catch {
+                guard isCurrent(attempt) else { return }
                 return fallBack("Couldn’t start listening. Type the entry instead.")
+            }
+            guard isCurrent(attempt) else {
+                // Cancelled while capture was starting: stop it, unless a newer attempt is
+                // already under way.
+                if !isBusy { await transcriber.cancel() }
+                return
             }
             phase = .listening("")
             limitTask = Task { [weak self] in
                 try? await Task.sleep(for: Self.maximumListening)
-                guard !Task.isCancelled else { return }
-                await self?.end()
+                guard !Task.isCancelled, let self, self.isCurrent(attempt) else { return }
+                await self.end()
             }
             if !pressed { await end() }
         }
 
+        private func isCurrent(_ attempt: Int) -> Bool { attempt == self.attempt }
+
         private func end() async {
             // While preparing, `begin` sees the release and ends listening once it starts.
             guard isListening else { return }
+            let attempt = attempt
             limitTask?.cancel()
             limitTask = nil
             phase = .transcribing
@@ -187,14 +211,16 @@
             do {
                 transcript = try await transcriber.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
+                guard isCurrent(attempt) else { return }
                 return fallBack("Couldn’t transcribe that. Type the entry instead.")
             }
+            guard isCurrent(attempt) else { return }
             guard !transcript.isEmpty else {
                 phase = .idle
                 message = "Didn’t catch anything. Hold the button while you speak."
                 return
             }
-            await compose(transcript)
+            await compose(transcript, attempt: attempt)
         }
 
         func downloadSpeech() async {
@@ -212,14 +238,27 @@
             }
         }
 
+        /// Stops whatever is under way and forgets the hold: the screen went away, the app
+        /// went to the background, or the audio was interrupted. A spoken entry not yet in
+        /// review is dropped.
         func cancel() async {
+            attempt += 1
+            pressed = false
             limitTask?.cancel()
             limitTask = nil
-            if isListening || phase == .transcribing || phase == .preparing { await transcriber.cancel() }
+            let capturing = isListening || phase == .transcribing || phase == .preparing
             if phase != .idle { phase = .idle }
+            if capturing { await transcriber.cancel() }
         }
 
-        private func compose(_ transcript: String) async {
+        /// The system took the audio away while listening.
+        private func interrupted() async {
+            guard isListening || phase == .preparing else { return }
+            await cancel()
+            message = "Listening stopped because another sound took over the audio. Hold the button to try again."
+        }
+
+        private func compose(_ transcript: String, attempt: Int) async {
             let time = startedAt
             let position = position()
             guard extractor.isAvailable else {
@@ -232,9 +271,11 @@
             phase = .filling
             do {
                 let spans = try await extractor.spans(in: transcript)
+                guard isCurrent(attempt) else { return }
                 review = VoyageLogExtraction.draft(transcript: transcript, spans: spans, time: time, position: position)
                 message = nil
             } catch {
+                guard isCurrent(attempt) else { return }
                 review = VoyageLogExtraction.transcriptOnly(transcript, time: time, position: position)
                 message = "Couldn’t fill the readings. The transcript is saved, and you can add them by hand."
             }

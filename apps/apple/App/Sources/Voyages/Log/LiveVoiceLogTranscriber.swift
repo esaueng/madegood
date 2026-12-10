@@ -12,6 +12,8 @@
         private var analyzer: SpeechAnalyzer?
         private var feed: AnalyzerFeed?
         private var results: Task<String, Error>?
+        private var observers: [NSObjectProtocol] = []
+        private var sessionActive = false
 
         private func module() async -> SpeechTranscriber? {
             guard SpeechTranscriber.isAvailable,
@@ -57,15 +59,18 @@
             progress(1)
         }
 
-        func start(partial: @escaping @MainActor (String) -> Void) async throws {
+        func start(
+            partial: @escaping @MainActor (String) -> Void, interrupted: @escaping @MainActor () -> Void
+        ) async throws {
             await cancel()
             guard let module = await module(),
                 let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module])
             else { throw TranscriberError.unavailable }
 
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+            try VoiceLogAudioSession.capture.apply(to: session)
             try session.setActive(true)
+            sessionActive = true
 
             let analyzer = SpeechAnalyzer(modules: [module])
             try await analyzer.prepareToAnalyze(in: format)
@@ -76,6 +81,7 @@
             let inputFormat = input.outputFormat(forBus: 0)
             let feed = AnalyzerFeed(from: inputFormat, to: format, continuation: continuation)
             Self.installTap(on: input, format: inputFormat, feed: feed)
+            observers = Self.observeInterruptions(of: session, engine: engine, interrupted)
 
             results = Task {
                 var finalized = ""
@@ -116,16 +122,16 @@
 
         func cancel() async {
             stopAudio()
-            if let analyzer {
-                await analyzer.cancelAndFinishNow()
-                deactivate()
-            }
+            if let analyzer { await analyzer.cancelAndFinishNow() }
+            deactivate()
             results?.cancel()
             analyzer = nil
             results = nil
         }
 
         private func stopAudio() {
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
             engine?.stop()
             engine?.inputNode.removeTap(onBus: 0)
             engine = nil
@@ -133,8 +139,30 @@
             feed = nil
         }
 
+        /// Gives the audio back, so other apps' audio returns to full volume.
         private func deactivate() {
+            guard sessionActive else { return }
+            sessionActive = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+
+        /// A call, an alarm or another app taking the audio, or a route or format change that
+        /// stops the engine, ends listening.
+        private static func observeInterruptions(
+            of session: AVAudioSession, engine: AVAudioEngine, _ interrupted: @escaping @MainActor () -> Void
+        ) -> [NSObjectProtocol] {
+            let center = NotificationCenter.default
+            return [
+                center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) {
+                    note in
+                    let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                    guard type == AVAudioSession.InterruptionType.began.rawValue else { return }
+                    Task { @MainActor in interrupted() }
+                },
+                center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { _ in
+                    Task { @MainActor in interrupted() }
+                },
+            ]
         }
 
         /// Nonisolated, so the tap's block is not tied to the main actor: Core Audio calls

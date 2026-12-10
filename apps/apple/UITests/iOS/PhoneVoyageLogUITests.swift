@@ -51,21 +51,24 @@ final class PhoneVoyageLogUITests: XCTestCase {
             scrollTo(barometer, in: app)
             XCTAssertEqual(barometer.value as? String, "1012")
             XCTAssertTrue(element("voyage.log.unconfirmed.barometer", in: app).exists)
+
+            // The barometer, direction and note are still unconfirmed, so Save explains instead.
+            app.buttons["Save"].tap()
+            let problem = element("voyage.log.problem", in: app)
+            scrollTo(problem, in: app)
+            XCTAssertTrue(problem.label.contains("Unconfirmed"), problem.label)
+            XCTAssertFalse(app.buttons["voyage.log.entry"].exists)
+
+            let confirmAll = app.buttons["voyage.log.confirmAllBySave"]
+            scrollTo(confirmAll, in: app)
+            confirmAll.tap()
+            XCTAssertFalse(confirmAll.exists)
             app.buttons["Save"].tap()
 
             let entry = app.buttons["voyage.log.entry"]
             XCTAssertTrue(entry.waitForExistence(timeout: 10))
             XCTAssertTrue(entry.label.contains("1012 hPa"), entry.label)
-            // The barometer, direction and note were never confirmed.
-            XCTAssertTrue(entry.label.contains("Unconfirmed readings"), entry.label)
-
-            // Confirm the rest from the saved entry.
-            entry.tap()
-            let confirmAll = app.buttons["voyage.log.confirmAll"]
-            XCTAssertTrue(confirmAll.waitForExistence(timeout: 10))
-            confirmAll.tap()
-            app.buttons["Save"].tap()
-            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            XCTAssertTrue(entry.label.contains("gusts 20"), entry.label)
             XCTAssertFalse(entry.label.contains("Unconfirmed readings"), entry.label)
         }
 

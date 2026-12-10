@@ -4,8 +4,10 @@ import Foundation
 /// and returns the SI value, or nil when the words do not say it unambiguously.
 ///
 /// Units are always explicit. A number without a unit, a range ("15 to 20 knots"), two
-/// readings, a magnetic bearing (MadeGood has no declination model) or a value outside a
-/// plausible range all return nil, so the caller keeps the words in the note instead of
+/// readings, a magnetic bearing (MadeGood has no declination model), a value outside a
+/// plausible range, a sign ("-5", "minus five"), a leading decimal point (".5", "point
+/// five") or a fraction ("and a half") all return nil, and so do gusts and bounds on a
+/// speed ("gusting 20", "over 20"). The caller keeps the words in the note instead of
 /// guessing. The two exceptions, both documented in docs/formats.md: a named compass point
 /// is a true direction, and a bare barometer reading from 900 to 1100 is in hPa (no other
 /// pressure unit has readings in that range).
@@ -16,6 +18,7 @@ public enum VoyageLogUnits {
     /// midpoint of that force's range and the force, so the caller can mark it approximate.
     public static func windSpeed(_ words: String) -> (speed: Double, beaufort: Int?)? {
         let tokens = tokenize(words)
+        guard !changesTheNumber(tokens, bounds: true) else { return nil }
         switch beaufort(in: tokens) {
         case .force(let force): return (beaufortMidpoint(force), force)
         case .invalid: return nil
@@ -28,6 +31,7 @@ public enum VoyageLogUnits {
     /// Boat speed in m/s, in knots, m/s, km/h or mph. Beaufort forces are not boat speeds.
     public static func speed(_ words: String) -> Double? {
         let tokens = tokenize(words)
+        guard !changesTheNumber(tokens, bounds: true) else { return nil }
         if beaufort(in: tokens) != .none { return nil }
         guard let speed = speed(in: tokens), (0...boatSpeedLimit).contains(speed) else { return nil }
         return speed
@@ -53,6 +57,7 @@ public enum VoyageLogUnits {
     /// "north-northeast", "westerly") or degrees marked true ("220 true", "220°T").
     public static func direction(_ words: String) -> Double? {
         let tokens = tokenize(words)
+        guard !changesTheNumber(tokens) else { return nil }
         var candidates: [Double] = []
         var index = 0
         while index < tokens.count {
@@ -93,6 +98,7 @@ public enum VoyageLogUnits {
     /// reading from 900 to 1100 is taken as hPa.
     public static func barometer(_ words: String) -> Double? {
         let tokens = tokenize(words)
+        guard !changesTheNumber(tokens) else { return nil }
         let numbers = numberIndices(tokens)
         guard numbers.count == 1, case .number(let value) = tokens[numbers[0]] else { return nil }
         let unit = followingWords(numbers[0], in: tokens)
@@ -117,6 +123,7 @@ public enum VoyageLogUnits {
     /// Shaking a reef out, or "reefed" without a count, returns nil.
     public static func reefs(_ words: String) -> Int? {
         let tokens = tokenize(words)
+        guard !changesTheNumber(tokens) else { return nil }
         let plain = tokens.compactMap(\.word)
         if plain.contains("out") || plain.contains("shook") || plain.contains("shake") || plain.contains("shaken") {
             return nil
@@ -197,8 +204,11 @@ public enum VoyageLogUnits {
     /// Lowercased words and numbers. Digits ("15", "1,012", "7.5") and number words
     /// ("fifteen", "twenty five", "one thousand twelve", digit by digit as in "two seven
     /// zero") become numbers. A number glued to a unit ("15kn", "F5", "220T") is split.
+    /// A sign before a number becomes the word "minus" or "plus", and a leading decimal
+    /// point (".5") the word "point", so `changesTheNumber` sees them rather than the
+    /// number losing them.
     static func tokenize(_ text: String) -> [Token] {
-        var normalized = text.lowercased()
+        var normalized = markingSigns(text.lowercased())
         for (symbol, word) in [("m/s", " mps "), ("km/h", " kmh "), ("°", " deg "), ("º", " deg ")] {
             normalized = normalized.replacingOccurrences(of: symbol, with: word)
         }
@@ -251,6 +261,30 @@ public enum VoyageLogUnits {
             }
         }
         return tokens
+    }
+
+    /// Spells out a sign before a number ("-5", "\u{2212}5", "+5") as " minus " or " plus ", and a
+    /// leading decimal point (".5") as " point ", so they survive splitting into words. A
+    /// hyphen between words or numbers ("10-15", "F-5", "north-northeast") is not a sign.
+    static func markingSigns(_ text: String) -> String {
+        let characters = Array(text)
+        var marked = ""
+        for (index, character) in characters.enumerated() {
+            let previous = index > 0 ? characters[index - 1] : nil
+            let next = index + 1 < characters.count ? characters[index + 1] : nil
+            let startsNumber =
+                next?.isNumber == true
+                || (next == "." && index + 2 < characters.count && characters[index + 2].isNumber)
+            let afterWordOrNumber = previous?.isLetter == true || previous?.isNumber == true
+            if ["-", "\u{2212}", "+"].contains(character), startsNumber, !afterWordOrNumber {
+                marked += character == "+" ? " plus " : " minus "
+            } else if character == ".", next?.isNumber == true, previous?.isNumber != true {
+                marked += " point "
+            } else {
+                marked.append(character)
+            }
+        }
+        return marked
     }
 
     private static let digitWords: [String: Int] = [
@@ -324,6 +358,25 @@ public enum VoyageLogUnits {
             consumed += 2
         }
         return (value, consumed)
+    }
+
+    /// Words that change what a number means: a sign, a decimal point with no whole part,
+    /// or a fraction. With `bounds`, also gusts and limits, which are not the speed itself.
+    private static let numberChangingWords: Set<String> = [
+        "minus", "negative", "plus", "point", "half", "halves", "quarter", "quarters",
+    ]
+    private static let boundWords: Set<String> = [
+        "gust", "gusts", "gusting", "gusty", "over", "under", "above", "below", "less", "more", "than", "up",
+        "max", "maximum", "min", "minimum", "peak", "peaks", "peaking", "exceeding",
+    ]
+
+    private static func changesTheNumber(_ tokens: [Token], bounds: Bool = false) -> Bool {
+        tokens.contains { token in token.word.map { changesTheNumber(word: $0, bounds: bounds) } == true }
+    }
+
+    /// Whether this word, next to a number, changes what it means.
+    static func changesTheNumber(word: String, bounds: Bool) -> Bool {
+        numberChangingWords.contains(word) || (bounds && boundWords.contains(word))
     }
 
     private static func numberIndices(_ tokens: [Token]) -> [Int] {

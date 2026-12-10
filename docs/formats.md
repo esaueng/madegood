@@ -589,7 +589,9 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
   `transcript` (the raw on-device transcript of a spoken entry, never edited) and
   `unconfirmed` (sorted field names the on-device model filled that the user has not
   confirmed: `windSpeed`, `windDirection`, `barometer`, `sails`, `reefs`, `engine`,
-  `course`, `speed`, `seaState`, `note`).
+  `course`, `speed`, `seaState`, `note`). The iPhone app makes the user confirm, edit or
+  clear each of these before it saves, so it doesn't write `unconfirmed` today. Readers
+  still show any marks it holds as unconfirmed.
 - Every `fields` value is optional and SI: `windSpeed` and `speed` in m/s, `windDirection`
   (where the wind blows from) and `course` in degrees true from 0 to 360, `barometer` in
   pascals, `reefs` as a count (0 is a full main), `engineOn` as a boolean, `sails` as

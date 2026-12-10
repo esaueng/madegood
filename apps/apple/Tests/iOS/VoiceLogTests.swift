@@ -1,4 +1,5 @@
 #if MADEGOOD_VOYAGES
+    import AVFAudio
     import WaterKit
     import XCTest
 
@@ -24,6 +25,21 @@
         private func speak(_ composer: VoiceLogComposer) async {
             await composer.holdBegan()
             await composer.holdEnded()
+        }
+
+        private func waitUntil(
+            _ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line
+        ) async {
+            for _ in 0..<2_000 {
+                if condition() { return }
+                await Task.yield()
+            }
+            XCTFail("Timed out", file: file, line: line)
+        }
+
+        /// Lets pending tasks run.
+        private func settle() async {
+            for _ in 0..<200 { await Task.yield() }
         }
 
         func testSpokenEntryFillsFieldsForReviewAndMarksThemUnconfirmed() async throws {
@@ -125,6 +141,65 @@
             XCTAssertEqual(failing.review?.isEmpty, true)
         }
 
+        // MARK: Leaving, backgrounding and interruptions
+
+        /// The screen goes away while speech is getting ready: capture never starts.
+        func testCancelWhileSpeechGetsReadyNeverStartsCapture() async {
+            let (composer, transcriber, _) = composer("engine on")
+            transcriber.suspendReadiness = true
+            let hold = Task { await composer.holdBegan() }
+            await waitUntil { transcriber.isSuspended }
+            await composer.cancel()
+            transcriber.resume()
+            await hold.value
+            XCTAssertEqual(composer.phase, .idle)
+            XCTAssertFalse(transcriber.isCapturing)
+            XCTAssertNil(composer.review)
+        }
+
+        /// VoiceOver's double-tap starts listening with no release to follow. Leaving while
+        /// capture starts stops it and forgets the hold, so it can't run to the time limit.
+        func testLeavingWhileCaptureStartsStopsItAndForgetsTheHold() async {
+            let (composer, transcriber, _) = composer("engine on")
+            transcriber.suspendStart = true
+            composer.press(true)
+            await waitUntil { transcriber.isSuspended }
+            await composer.cancel()
+            transcriber.resume()
+            await settle()
+            XCTAssertEqual(composer.phase, .idle)
+            XCTAssertFalse(transcriber.isCapturing)
+
+            // Back on the screen, a new hold works as usual.
+            transcriber.suspendStart = false
+            await speak(composer)
+            XCTAssertEqual(composer.review?.fields.engineOn, true)
+        }
+
+        func testAnInterruptionEndsListening() async {
+            let (composer, transcriber, _) = composer("engine on")
+            await composer.holdBegan()
+            XCTAssertTrue(composer.isListening)
+            transcriber.interrupt?()
+            await waitUntil { composer.phase == .idle }
+            XCTAssertFalse(transcriber.isCapturing)
+            XCTAssertNotNil(composer.message)
+            // The finger lifts afterwards: nothing to review.
+            await composer.holdEnded()
+            XCTAssertNil(composer.review)
+        }
+
+        func testCaptureUsesASupportedAudioSession() throws {
+            let capture = VoiceLogAudioSession.capture
+            XCTAssertTrue(capture.isSupported)
+            XCTAssertEqual(capture.category, .playAndRecord)
+            // Ducking other audio isn't allowed with the record category: iOS rejects it.
+            XCTAssertFalse(
+                VoiceLogAudioSession(category: .record, mode: .measurement, options: [.duckOthers]).isSupported)
+            XCTAssertFalse(VoiceLogAudioSession(category: .playback, mode: .default, options: []).isSupported)
+            XCTAssertNoThrow(try capture.apply())
+        }
+
         func testSilenceSavesNothing() async {
             let (composer, _, _) = composer("   ")
             await speak(composer)
@@ -150,14 +225,65 @@
             form.windSpeed = "16"
             form.clear(.barometer)
             XCTAssertEqual(form.unconfirmed, [.windDirection])
+            form.confirm(.windDirection)
             let saved = try form.entry().get()
             XCTAssertEqual(try XCTUnwrap(saved.fields.windSpeed), 16 * knot, accuracy: 1e-9)
+            XCTAssertEqual(saved.fields.windDirection, 225)
             XCTAssertNil(saved.fields.barometer)
-            XCTAssertEqual(saved.unconfirmed, [.windDirection])
+            XCTAssertTrue(saved.unconfirmed.isEmpty)
             XCTAssertEqual(saved.transcript, entry.transcript)
+        }
 
-            form.confirmAll()
-            XCTAssertTrue(try form.entry().get().unconfirmed.isEmpty)
+        /// #292: readings the model filled are confirmed, edited or cleared before saving.
+        func testUnconfirmedReadingsMustBeCheckedBeforeSaving() throws {
+            let entry = VoyageLogExtraction.draft(
+                transcript: "wind 15 knots southwest, barometer 1012",
+                spans: VoyageLogSpans(
+                    windSpeed: "wind 15 knots", windDirection: "southwest", barometer: "barometer 1012"),
+                time: 1_000)
+            var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
+            XCTAssertEqual(form.entry(), .failure(.unconfirmed))
+            form.confirm(.windSpeed)
+            form.windDirection = "230"
+            XCTAssertEqual(form.entry(), .failure(.unconfirmed))
+            form.clear(.barometer)
+            let saved = try form.entry().get()
+            XCTAssertEqual(saved.fields.windSpeed, entry.fields.windSpeed)
+            XCTAssertEqual(saved.fields.windDirection, 230)
+            XCTAssertNil(saved.fields.barometer)
+            XCTAssertTrue(saved.unconfirmed.isEmpty)
+
+            var all = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
+            all.confirmAll()
+            let confirmed = try all.entry().get()
+            XCTAssertEqual(confirmed.fields, entry.fields)
+            XCTAssertTrue(confirmed.unconfirmed.isEmpty)
+        }
+
+        /// Editing only the note keeps every stored value exactly, not as rounded for display.
+        func testANoteEditLeavesEveryOtherReadingUntouched() throws {
+            let fields = VoyageLogFields(
+                windSpeed: 7.716_666_666_7, windDirection: 22.5, barometer: 101_234.56, sails: "Main and jib",
+                reefs: 2, engineOn: true, course: 123.456, speed: 2.345_678, seaState: .moderate)
+            let fix = VoyagePosition(
+                timestamp: 990, latitude: 0, longitude: 0, horizontalAccuracy: 5, speed: 3, course: 90)
+            let entry = VoyageLogEntry(
+                time: 1_000.123_456_789, position: fix, text: "Dolphins", transcript: "dolphins", fields: fields)
+            for unit in SpeedUnit.allCases {
+                var form = VoyageLogForm(entry, speedUnit: unit, locale: Locale(identifier: "en_US_POSIX"))
+                form.text = "Dolphins off the bow"
+                let saved = try form.entry().get()
+                XCTAssertEqual(saved.fields, entry.fields, "\(unit)")
+                XCTAssertEqual(saved.time.bitPattern, entry.time.bitPattern, "\(unit)")
+                XCTAssertEqual(saved.position, entry.position)
+                XCTAssertEqual(saved.id, entry.id)
+                XCTAssertEqual(saved.text, "Dolphins off the bow")
+            }
+            let beaufort = VoyageLogEntry(
+                time: 1_000, fields: VoyageLogFields(windSpeed: VoyageLogUnits.beaufortMidpoint(5), windBeaufort: 5))
+            var form = VoyageLogForm(beaufort, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
+            form.text = "Reefing"
+            XCTAssertEqual(try form.entry().get().fields, beaufort.fields)
         }
 
         func testTypedEntryConvertsUnitsToSI() throws {

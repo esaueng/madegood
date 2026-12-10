@@ -48,40 +48,62 @@ public enum VoyageLogExtraction {
         var unread: [String] = []
         let spoken = normalized(transcript)
 
-        func said(_ span: String?) -> String? {
+        /// The span when the transcript says it, as whole words, with the word just before
+        /// it wherever it is said.
+        func said(_ span: String?) -> (span: String, before: [String])? {
             guard let span = span?.trimmingCharacters(in: .whitespacesAndNewlines), !span.isEmpty else { return nil }
             let words = normalized(span)
-            guard !words.isEmpty, " \(spoken) ".contains(" \(words) ") else { return nil }
-            return span
+            guard !words.isEmpty else { return nil }
+            let padded = " \(spoken) "
+            let needle = " \(words) "
+            var found = false
+            var before = Set<String>()
+            var start = padded.startIndex
+            while let range = padded.range(of: needle, range: start..<padded.endIndex) {
+                found = true
+                if let word = padded[..<range.lowerBound].split(separator: " ").last { before.insert(String(word)) }
+                start = padded.index(after: range.lowerBound)
+            }
+            return found ? (span, before.sorted()) : nil
         }
 
-        func read<Value>(_ field: VoyageLogField, _ span: String?, _ parse: (String) -> Value?, _ set: (Value) -> Void)
-        {
-            guard let span = said(span) else { return }
-            if let value = parse(span) {
+        /// Reads a field. For a number, a span that leaves out a word changing it ("minus",
+        /// "gusting", "to" in a range) is not read: its field stays empty and the words,
+        /// with that word, go to the note.
+        func read<Value>(
+            _ field: VoyageLogField, _ span: String?, number: Bool = true, bounds: Bool = false,
+            _ parse: (String) -> Value?, _ set: (Value) -> Void
+        ) {
+            guard let (span, before) = said(span) else { return }
+            let qualifier =
+                number
+                ? before.first { VoyageLogUnits.changesTheNumber(word: $0, bounds: bounds) || rangeWords.contains($0) }
+                : nil
+            if qualifier == nil, let value = parse(span) {
                 set(value)
                 unconfirmed.insert(field)
-            } else if !unread.contains(span) {
-                unread.append(span)
+                return
             }
+            let words = qualifier.map { "\($0) \(span)" } ?? span
+            if !unread.contains(words) { unread.append(words) }
         }
 
-        read(.windSpeed, spans.windSpeed, VoyageLogUnits.windSpeed) {
+        read(.windSpeed, spans.windSpeed, bounds: true, VoyageLogUnits.windSpeed) {
             fields.windSpeed = $0.speed
             fields.windBeaufort = $0.beaufort
         }
         read(.windDirection, spans.windDirection, VoyageLogUnits.direction) { fields.windDirection = $0 }
         read(.barometer, spans.barometer, VoyageLogUnits.barometer) { fields.barometer = $0 }
         read(.course, spans.course, VoyageLogUnits.direction) { fields.course = $0 }
-        read(.speed, spans.speed, VoyageLogUnits.speed) { fields.speed = $0 }
-        read(.engine, spans.engine, VoyageLogUnits.engine) { fields.engineOn = $0 }
-        read(.seaState, spans.seaState, VoyageLogUnits.seaState) { fields.seaState = $0 }
-        if let sails = said(spans.sails) {
+        read(.speed, spans.speed, bounds: true, VoyageLogUnits.speed) { fields.speed = $0 }
+        read(.engine, spans.engine, number: false, VoyageLogUnits.engine) { fields.engineOn = $0 }
+        read(.seaState, spans.seaState, number: false, VoyageLogUnits.seaState) { fields.seaState = $0 }
+        if let (sails, _) = said(spans.sails) {
             fields.sails = sails
             unconfirmed.insert(.sails)
         }
         // The reef count comes from its own words, or from the sail plan's.
-        if let reefs = said(spans.reefs) {
+        if let (reefs, _) = said(spans.reefs) {
             read(.reefs, reefs, VoyageLogUnits.reefs) { fields.reefs = $0 }
         } else if let sails = fields.sails, let reefs = VoyageLogUnits.reefs(sails) {
             fields.reefs = reefs
@@ -106,8 +128,13 @@ public enum VoyageLogExtraction {
     }
 
     /// Lowercased letters and digits separated by single spaces, for matching words.
+    /// Words that put a number in a range when they come just before it.
+    static let rangeWords: Set<String> = ["to", "through", "or"]
+
+    /// Lowercased words, with a sign or leading decimal point spelled out ("minus",
+    /// "point") so a span cannot match a number without it.
     static func normalized(_ text: String) -> String {
-        let pieces = text.lowercased().split { !($0.isLetter || $0.isNumber || $0 == ".") }
+        let pieces = VoyageLogUnits.markingSigns(text.lowercased()).split { !($0.isLetter || $0.isNumber || $0 == ".") }
         return pieces.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
             .filter { !$0.isEmpty }.joined(separator: " ")
     }

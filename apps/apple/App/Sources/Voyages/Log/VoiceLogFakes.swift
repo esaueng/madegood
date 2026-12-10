@@ -12,13 +12,32 @@
         var microphoneGranted = true
         var failToStart = false
         private(set) var cancelCount = 0
+        /// Hold `readiness()` or `start` until `resume()`, as live speech does while it
+        /// gets ready, to test what happens meanwhile.
+        var suspendReadiness = false
+        var suspendStart = false
+        private var gate: CheckedContinuation<Void, Never>?
+        /// Whether the fake microphone is capturing.
+        private(set) var isCapturing = false
+        /// Takes the audio away, as a call or an alarm would.
+        private(set) var interrupt: (@MainActor () -> Void)?
 
         init(state: SpeechReadiness = .ready, transcript: String) {
             self.state = state
             self.transcript = transcript
         }
 
-        func readiness() async -> SpeechReadiness { state }
+        func readiness() async -> SpeechReadiness {
+            if suspendReadiness { await withCheckedContinuation { gate = $0 } }
+            return state
+        }
+
+        var isSuspended: Bool { gate != nil }
+
+        func resume() {
+            gate?.resume()
+            gate = nil
+        }
 
         func requestMicrophone() async -> Bool {
             state = microphoneGranted ? .ready : .microphoneDenied
@@ -31,14 +50,25 @@
             progress(1)
         }
 
-        func start(partial: @escaping @MainActor (String) -> Void) async throws {
+        func start(
+            partial: @escaping @MainActor (String) -> Void, interrupted: @escaping @MainActor () -> Void
+        ) async throws {
             if failToStart { throw CancellationError() }
+            if suspendStart { await withCheckedContinuation { gate = $0 } }
+            isCapturing = true
+            interrupt = interrupted
             partial(transcript)
         }
 
-        func finish() async throws -> String { transcript }
+        func finish() async throws -> String {
+            isCapturing = false
+            return transcript
+        }
 
-        func cancel() async { cancelCount += 1 }
+        func cancel() async {
+            cancelCount += 1
+            isCapturing = false
+        }
     }
 
     /// A deterministic stand-in for the language model: each comma-separated part of the

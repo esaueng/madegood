@@ -201,6 +201,43 @@ import Testing
         #expect(VoyageLogUnits.barometer(words) == nil)
     }
 
+    /// A sign, a leading decimal point, a fraction, a gust or a bound changes what the number
+    /// means. Each must leave the field empty, never become a different plausible value.
+    @Test(arguments: [
+        "-5 knots", "\u{2212}5 knots", "minus five knots", "negative 5 knots", "+5 knots", ".5 knots",
+        "point five knots", "half a knot", "five and a half knots", "ten to fifteen knots", "10-15 knots",
+        "15 knots gusting 20", "gusting 20 knots", "gusts of 20 knots", "over 20 knots", "up to 20 knots",
+        "less than 5 knots", "max 20 knots", "wind -5 kn",
+    ])
+    func leavesSignedFractionalAndQualifiedSpeedsEmpty(words: String) {
+        #expect(VoyageLogUnits.windSpeed(words) == nil)
+        #expect(VoyageLogUnits.speed(words) == nil)
+    }
+
+    @Test(arguments: [
+        "-1012 hPa", "minus 1012 hPa", "negative 1012", ".1012 hPa", "1012 and a half", "point 9 kPa",
+    ])
+    func leavesSignedOrFractionalPressureEmpty(words: String) {
+        #expect(VoyageLogUnits.barometer(words) == nil)
+    }
+
+    @Test(arguments: ["-220 true", "minus 220 true", ".5 true", "-2 reefs", "minus two reefs", "half a reef"])
+    func leavesSignedOrFractionalDirectionsAndReefsEmpty(words: String) {
+        #expect(VoyageLogUnits.direction(words) == nil)
+        #expect(VoyageLogUnits.reefs(words) == nil)
+    }
+
+    @Test func stillReadsGroupedAndDecimalNumbers() throws {
+        let knot = 1852.0 / 3600
+        #expect(try #require(VoyageLogUnits.barometer("1,013")).isClose(to: 101_300))
+        #expect(try #require(VoyageLogUnits.barometer("1,013 hPa")).isClose(to: 101_300))
+        #expect(try #require(VoyageLogUnits.barometer("29.92 inches")).isClose(to: 101_321, within: 1))
+        #expect(try #require(VoyageLogUnits.windSpeed("twenty-five knots")).speed.isClose(to: 25 * knot))
+        #expect(VoyageLogUnits.windSpeed("F-5")?.beaufort == 5)
+        #expect(try #require(VoyageLogUnits.speed("0.5 knots")).isClose(to: 0.5 * knot))
+        #expect(VoyageLogUnits.direction("north-northeast") == 22.5)
+    }
+
     @Test func readsReefsEngineAndSeaState() {
         #expect(VoyageLogUnits.reefs("two reefs in the main") == 2)
         #expect(VoyageLogUnits.reefs("put in the second reef") == 2)
@@ -274,6 +311,31 @@ import Testing
         let partial = VoyageLogExtraction.draft(
             transcript: "wind 15 knots", spans: VoyageLogSpans(windSpeed: "5 knots"), time: 1_000)
         #expect(partial.fields.windSpeed == nil)
+    }
+
+    /// The model could copy a span that leaves out the word changing its number. The field
+    /// stays empty and the words, with that word, go to the note.
+    @Test func ignoresSpansThatLeaveOutASignGustOrRange() throws {
+        let cases: [(transcript: String, span: String, note: String)] = [
+            ("wind -5 knots", "5 knots", "minus 5 knots"),
+            ("wind minus 5 knots", "5 knots", "minus 5 knots"),
+            ("boat speed .5 knots", "5 knots", "point 5 knots"),
+            ("15 knots gusting 25 knots", "25 knots", "gusting 25 knots"),
+            ("ten to fifteen knots", "fifteen knots", "to fifteen knots"),
+        ]
+        for (transcript, span, note) in cases {
+            let entry = VoyageLogExtraction.draft(
+                transcript: transcript, spans: VoyageLogSpans(windSpeed: span, speed: span), time: 1_000)
+            #expect(entry.fields.windSpeed == nil, "\(transcript)")
+            #expect(entry.fields.speed == nil, "\(transcript)")
+            #expect(entry.text == note, "\(transcript)")
+            #expect(entry.unconfirmed == [.note], "\(transcript)")
+        }
+        // The mean wind before a gust is still read.
+        let mean = VoyageLogExtraction.draft(
+            transcript: "15 knots gusting 25", spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
+        #expect(try #require(mean.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
+        #expect(mean.text.isEmpty)
     }
 
     @Test func takesTheReefCountFromTheSailPlan() {
