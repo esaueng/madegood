@@ -383,6 +383,34 @@ final class PersonalRecordsAppTests: XCTestCase {
 
     // MARK: Text
 
+    func testTwelveHoursThroughTheRecorderStayCheap() throws {
+        // Review of #304 at 533487f: the recorder copied its record alerts out and back at
+        // every fix, so the watch's history (which grows at every fix) was copied each time:
+        // quadratic over a session (1.9 s for 12 h at 1 Hz in a debug simulator build, against
+        // 0.09 s in place). Through the recorder's own check, 12 h must stay well under that.
+        let recorder = SessionRecorder()
+        let settings = SportSettings.standard(for: .kayak)
+        recorder.recordAlerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .kayak, settings: settings, records: { [.longestTime: 100_000, .longestDistance: 1e9] },
+                speaker: CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in .none }),
+                haptic: { _ in }, anchorArmed: { false }))
+        var snapshot = metrics(elapsed: 0, movingTime: 0)
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            for second in 0...43_200 {
+                let t = Double(second)
+                snapshot.elapsed = t
+                snapshot.movingTime = t
+                snapshot.distance = 2 * t
+                snapshot.settled = SettledTotals(through: t, movingTime: t, distance: 2 * t)
+                recorder.checkPersonalRecords(snapshot)
+            }
+        }
+        XCTAssertLessThan(elapsed, .milliseconds(750), "\(elapsed)")
+        XCTAssertNil(recorder.personalRecordAlert)
+    }
+
     func testBannerAndSummaryText() {
         let alert = PersonalRecordAlert(kinds: [.speed2s, .alpha500], values: [.speed2s: 10, .alpha500: 9])
         XCTAssertEqual(alert.bannerText, "New personal bests · 2 s, Alpha 500")

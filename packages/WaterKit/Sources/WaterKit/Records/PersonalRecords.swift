@@ -83,6 +83,12 @@ public enum PersonalRecordKind: String, Sendable, Hashable, CaseIterable, Codabl
         return lowerIsBetter ? value < other - margin : value > other + margin
     }
 
+    /// Whether `value` is strictly better than `other`, with no tolerance: what the live
+    /// history counts as an improvement, so that every value `isBetter` than a record is in it.
+    func improves(_ value: Double, on other: Double) -> Bool {
+        lowerIsBetter ? value < other : value > other
+    }
+
     /// Whether `value` can be a record: finite and positive.
     func isValid(_ value: Double) -> Bool { value.isFinite && value > 0 }
 }
@@ -359,11 +365,13 @@ public struct PersonalRecordAlert: Sendable, Hashable {
 /// - Only a kind with a record can be beaten: with no records (none sent yet, or the
 ///   sport's first session) nothing is announced. `replaceRecords` takes newer ones
 ///   mid-session (the iPhone sent a record set since), so a stale one never counts.
-/// - Each kind keeps the fixes at which its live value improved, as long as they stand: a
-///   rollback (a pause dated back, a vehicle leg, a portage) that takes the value back
-///   drops the improvements it took. A record's **crossing** is the first of them that
-///   beats it, so it is known for any record, including one that arrives or changes
-///   mid-session, and a rollback that takes it back lets a later one count afresh.
+/// - Each kind keeps the fixes at which its live value improved (any strict improvement).
+///   A rollback (a pause dated back, a vehicle leg, a portage) only lowers them: those
+///   after the value it rolled back to are lowered to it. A record's **crossing** is the
+///   first of them that beats it, so it is known for any record, including one that
+///   arrives or changes mid-session; a rollback that still beats the record leaves it where
+///   it was, and one that no longer does lets a later crossing count afresh. A record whose
+///   crossing cannot be placed is dropped, never announced.
 /// - A kind is announced once its settled value beats the record (`LiveMetrics.settled`):
 ///   a rollback can no longer take it back, so an alert can come up to about a minute
 ///   after the crossing.
@@ -383,8 +391,8 @@ public struct PersonalRecordWatch: Sendable {
     public private(set) var records: [PersonalRecordKind: Double]
     /// Kinds announced this session.
     public private(set) var announced: Set<PersonalRecordKind> = []
-    /// Each kind's live value at the fixes where it improved, oldest first, each better than
-    /// the one before: those a rollback took back are gone.
+    /// Each kind's live value at the fixes where it improved, oldest first, each strictly
+    /// better than the one before, as lowered by later rollbacks.
     private var improvements: [PersonalRecordKind: [Improvement]] = [:]
     /// Spans of session time in which a crossing is dropped: from the first update at which
     /// something more important owned attention to `minimumGap` after the first at which it
@@ -433,8 +441,9 @@ public struct PersonalRecordWatch: Sendable {
             guard let record = records[kind], let value = settled[kind], kind.isValid(value),
                 kind.isBetter(value, than: record)
             else { continue }
-            // Settled, so its crossing is final: one under a safety alert drops it.
-            if isUnderSafety(crossing(of: kind, record: record) ?? now) { continue }
+            // Settled, so its crossing is final: one under a safety alert drops it, and so
+            // does one the history cannot place (never announced on a guess).
+            guard let crossing = crossing(of: kind, record: record), !isUnderSafety(crossing) else { continue }
             kinds.append(kind)
             values[kind] = value
         }
@@ -445,20 +454,42 @@ public struct PersonalRecordWatch: Sendable {
         return PersonalRecordAlert(kinds: kinds, values: values)
     }
 
-    /// Adds the live values that improved; drops the improvements a rollback took back.
+    /// Adds the live values that improved; lowers those a rollback took back.
+    ///
+    /// The history is the running best of the corrected value timeline: every fix's value,
+    /// lowered by each later rollback to the value it rolled back to. A rollback to `value`
+    /// therefore lowers every later improvement to `value` and keeps the first of them only
+    /// if it still improves on the one before: the crossing of any record `value` still
+    /// beats stays where it was. An improvement is any strict one, with no tolerance, so the
+    /// crossing of a record (`isBetter`) is the first fix whose value beat it.
     private mutating func note(_ live: [PersonalRecordKind: Double], at now: Double) {
         for kind in PersonalRecordKind.kinds(for: sport) {
             guard let value = live[kind], kind.isValid(value) else {
                 improvements[kind] = nil
                 continue
             }
-            // In place: the totals improve at every fix, so a copy would cost the session.
-            while let last = improvements[kind]?.last, kind.isBetter(last.value, than: value) {
-                improvements[kind]?.removeLast()
+            // Moved out and back so it is never copied: the totals improve at every fix.
+            var list = improvements.removeValue(forKey: kind) ?? []
+            // The first improvement strictly better than `value`: the list is strictly
+            // ordered, so a binary search.
+            var low = 0
+            var high = list.count
+            while low < high {
+                let middle = (low + high) / 2
+                if kind.improves(list[middle].value, on: value) { high = middle } else { low = middle + 1 }
             }
-            if improvements[kind]?.last.map({ kind.isBetter(value, than: $0.value) }) ?? true {
-                improvements[kind, default: []].append(Improvement(t: now, value: value))
+            if low < list.count {
+                // A rollback: lower the improvements it took back to `value`.
+                if low == 0 || kind.improves(value, on: list[low - 1].value) {
+                    list[low].value = value
+                    list.removeSubrange((low + 1)...)
+                } else {
+                    list.removeSubrange(low...)
+                }
+            } else if list.last.map({ kind.improves(value, on: $0.value) }) ?? true {
+                list.append(Improvement(t: now, value: value))
             }
+            improvements[kind] = list
         }
     }
 

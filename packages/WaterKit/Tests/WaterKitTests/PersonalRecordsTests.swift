@@ -640,6 +640,123 @@ import Testing
         #expect(watch.crossing(of: .longestTime, record: 20_000) == 20_001)
     }
 
+    @Test func aPartialRollbackKeepsTheCrossingWhereItWas() {
+        // Review of #304 at 533487f: a 205.25 s moving-time record, crossed at 206 s under man
+        // overboard (200 s to 210 s). At 243 s a rollback takes moving time back to 205.5 s,
+        // which still beats the record. The history dropped the 206 s improvement, so the
+        // crossing moved to 243 s, clear of the mark, and the record was announced at 318 s.
+        // The rollback only lowers it: the crossing stays at 206 s and the record is dropped.
+        func live(_ t: Double) -> Double { t < 243 ? t : 205.5 + (t - 243) }
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.longestTime: 205.25])
+        for second in 0...600 {
+            let t = Double(second)
+            var snapshot = metrics(elapsed: t, movingTime: live(t))
+            snapshot.settled = SettledTotals(through: max(0, t - 75), movingTime: max(0, live(t) - 75), distance: 0)
+            #expect(watch.update(snapshot) { t >= 200 && t < 210 } == nil, "announced at \(t) s")
+            if t >= 206 { #expect(watch.crossing(of: .longestTime, record: 205.25) == 206, "at \(t) s") }
+        }
+        // A rollback below the record takes the crossing back; the next one counts.
+        #expect(watch.crossing(of: .longestTime, record: 205.6) == 244)
+    }
+
+    @Test(arguments: [(50.0, false), (110.0, true)])
+    func aValueWithinTheToleranceDoesNotHideACrossing(mob: Double, dropped: Bool) {
+        // Review of #304 at 533487f: against a 10 m/s record, 10.000000009 m/s at 100 s is a
+        // tie (within the tolerance) and 10.000000011 m/s at 110 s beats it. The history
+        // skipped the second, as no better than the first by the tolerance; with no crossing,
+        // the watch took "now", so a record crossed under man overboard was announced after
+        // it. Under a mark from 110 s to 115 s it is dropped; one from 50 s to 55 s is clear.
+        var watch = PersonalRecordWatch(sport: .windsurfing, records: [.speed2s: 10])
+        var announced: [Double] = []
+        for second in 0...300 {
+            let t = Double(second)
+            let max2s = t < 100 ? 9.0 : t < 110 ? 10.000000009 : 10.000000011
+            if watch.update(metrics(elapsed: t, max2s: max2s), suppressed: { t >= mob && t < mob + 5 }) != nil {
+                announced.append(t)
+            }
+        }
+        #expect(watch.crossing(of: .speed2s, record: 10) == 110)
+        #expect(announced == (dropped ? [] : [110]))
+    }
+
+    @Test func aRecordWhoseCrossingCannotBePlacedIsNeverAnnounced() {
+        // Review of #304 at 533487f: a settled value beat the record with no live value in the
+        // history (here, the live moving time is missing); the watch placed the crossing at
+        // "now" and announced it. It cannot place it, so it drops it.
+        var watch = PersonalRecordWatch(sport: .motorboating, records: [.longestTime: 100])
+        for second in 0...200 {
+            let t = Double(second)
+            var snapshot = metrics(elapsed: t, movingTime: 0)
+            snapshot.settled = SettledTotals(through: t, movingTime: t, distance: 0)
+            #expect(watch.update(snapshot) == nil, "announced at \(t) s")
+        }
+        #expect(watch.crossing(of: .longestTime, record: 100) == nil)
+    }
+
+    @Test func theCrossingIsTheFirstFixWhoseCorrectedValueBeatsTheRecord() {
+        // Property (review of #304 at 533487f): values that rise and stall, with random
+        // rollbacks, some partial (still above some records) and some full. Each fix's
+        // corrected value is its own lowered by every later rollback (the lowest value from
+        // it on). At every fix, the watch's crossing of any record is the first fix whose
+        // corrected value beats it, records straddling the tolerance included.
+        var random = Seeded(state: 0x5EED_0533)
+        var rollbacks = (partial: 0, toAnEarlierValue: 0)
+        var crossings = (found: 0, none: 0)
+        for scenario in 0..<200 {
+            // Higher is better for moving time; lower for the 500 m.
+            let kind: PersonalRecordKind = scenario.isMultiple(of: 2) ? .longestTime : .paddle500m
+            var watch = PersonalRecordWatch(sport: .kayak, records: [:])
+            var timeline: [Double] = []
+            // In the better direction: moving time itself, or the 500 m as 1000 minus it.
+            var score = Double.random(in: 1...50, using: &random)
+            for step in 0..<Int.random(in: 20...160, using: &random) {
+                let t = Double(step)
+                switch Double.random(in: 0..<1, using: &random) {
+                case ..<0.08 where timeline.count > 2:
+                    // Back to an earlier value, or between two.
+                    let earlier = timeline[Int.random(in: 0..<timeline.count, using: &random)]
+                    let ceiling = kind == .longestTime ? earlier : 1_000 - earlier
+                    score = Bool.random(using: &random) ? ceiling : Double.random(in: 1...ceiling, using: &random)
+                case ..<0.25: break
+                case ..<0.3: score = score.nextUp
+                default: score += Double.random(in: 0.01...3, using: &random)
+                }
+                let value = kind == .longestTime ? score : 1_000 - score
+                timeline.append(value)
+                if kind == .longestTime {
+                    _ = watch.update(metrics(elapsed: t, movingTime: value))
+                } else {
+                    _ = watch.update(metrics(elapsed: t, movingTime: 0, best500: value))
+                }
+                // The corrected timeline: each fix lowered by every later value.
+                var corrected = timeline
+                for index in corrected.indices.reversed().dropFirst() {
+                    if kind.improves(corrected[index], on: corrected[index + 1]) { corrected[index] = corrected[index + 1] }
+                }
+                // Records at, just past and between the values, and straddling the tolerance.
+                var records: [Double] = []
+                for _ in 0..<6 {
+                    let base = timeline[Int.random(in: 0..<timeline.count, using: &random)]
+                    let nudge = [0, 9e-10, -9e-10, 1.1e-9, -1.1e-9, 0.5, -0.5].randomElement(using: &random)!
+                    records.append(base * (1 + nudge))
+                }
+                for record in records {
+                    let expected = corrected.firstIndex { kind.isBetter($0, than: record) }.map(Double.init)
+                    if expected == nil { crossings.none += 1 } else { crossings.found += 1 }
+                    #expect(
+                        watch.crossing(of: kind, record: record) == expected,
+                        "\(kind) \(record) at \(t) s: timeline \(timeline)")
+                }
+                // A rollback: to an earlier value, or between earlier ones.
+                if timeline.count > 1, let last = timeline.last, kind.improves(timeline[timeline.count - 2], on: last) {
+                    if timeline.dropLast().contains(last) { rollbacks.toAnEarlierValue += 1 } else { rollbacks.partial += 1 }
+                }
+            }
+        }
+        #expect(rollbacks.partial >= 100 && rollbacks.toAnEarlierValue >= 50, "\(rollbacks)")
+        #expect(crossings.found >= 1_000 && crossings.none >= 1_000, "\(crossings)")
+    }
+
     /// SplitMix64, so the property test's sessions are the same on every run.
     private struct Seeded: RandomNumberGenerator {
         var state: UInt64

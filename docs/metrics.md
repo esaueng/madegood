@@ -1694,12 +1694,16 @@ It is on by default per sport (Alerts and cues → New personal best).
   once. A paddling distance record is announced up to about 75 s after the span ended
   (the vehicle leg and portage windows), and a tow or portage rolled back in that time
   never sets one.
-- **Crossing.** Each kind keeps the fixes at which its live value improved, as long as
-  they stand: a rollback that takes the value back drops the improvements it took. A
-  record's crossing is the first of them that beats it, so it is known for any record,
-  including one the iPhone sends mid-session or the first one to arrive, and a rollback
-  that takes it back lets a later crossing count afresh. This history is kept from the
-  start of the session, whether or not there are records yet.
+- **Crossing.** Each kind keeps the fixes at which its live value improved, counting
+  any strict improvement (no tolerance). A rollback only lowers them: each improvement
+  after the value it rolled back to is lowered to that value, and kept only while it
+  still improves on the one before. A record's crossing is the first fix whose value, so
+  corrected, beats it (with the tolerance records use). It is known for any record,
+  including one the iPhone sends mid-session or the first one to arrive; a rollback that
+  still beats the record leaves its crossing where it was, and one that takes it back
+  lets a later crossing count afresh. This history is kept from the start of the session,
+  whether or not there are records yet. A record whose crossing cannot be placed is
+  dropped, never announced.
 - **Once.** Each record is announced at most once a session, at the first fix where a
   settled value beats it; alerts are at least 30 s apart, and records settled in between
   are announced together at the next one. Nothing is announced after the session ends.

@@ -210,8 +210,10 @@ final class SessionRecorder {
     private var returnToLaunch: ReturnToLaunch?
     private var turnaround: TurnaroundAlert?
     /// The session's running bests against the personal records (docs/metrics.md "Personal
-    /// records"); nil when the sport's record alert is off or there are no records yet.
-    private var recordAlerts: SessionRecordAlerts?
+    /// records"); nil when the sport's record alert is off. Not observed, and only ever
+    /// mutated in place: its history grows at every fix, so a copy would cost the session.
+    /// Internal so tests can install one.
+    @ObservationIgnored var recordAlerts: SessionRecordAlerts?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -857,11 +859,9 @@ final class SessionRecorder {
 
     /// A new personal record: the taps and speech play in `SessionRecordAlerts`; the banner
     /// shows `personalRecordAlert`.
-    private func checkPersonalRecords(_ snapshot: LiveMetrics) {
-        guard var alerts = recordAlerts else { return }
-        let alert = alerts.update(snapshot, cues: &cues)
-        recordAlerts = alerts
-        guard let alert else { return }
+    func checkPersonalRecords(_ snapshot: LiveMetrics) {
+        // In place, not copied out and back: see `recordAlerts`.
+        guard let alert = recordAlerts?.update(snapshot, cues: &cues) else { return }
         personalRecordAlert = PersonalRecordAlertEvent(id: nextCueEvent(), alert: alert.alert, cue: alert.cue)
     }
 
