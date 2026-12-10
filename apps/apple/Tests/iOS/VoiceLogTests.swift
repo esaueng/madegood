@@ -67,13 +67,13 @@
         }
 
         func testAmbiguousUnitLeavesTheFieldEmptyAndKeepsTheWords() async throws {
-            let (composer, _) = composer("Wind 15 from 220, engine on")
+            let (composer, _) = composer("Wind 15 from 220. Engine on")
             await speak(composer)
             let entry = try XCTUnwrap(composer.review)
             XCTAssertNil(entry.fields.windSpeed)
             XCTAssertNil(entry.fields.windDirection)
             XCTAssertEqual(entry.fields.engineOn, true)
-            XCTAssertEqual(entry.text, "Wind 15 from 220, engine on")
+            XCTAssertEqual(entry.text, "Wind 15 from 220. Engine on")
             XCTAssertEqual(entry.unconfirmed, [.engine])
         }
 
@@ -466,7 +466,7 @@
         /// user's own, even after Confirm All; and Confirm All confirms only readings that
         /// hold spoken values now (#310 re-check).
         func testClearingAReadingDropsTheModelsValue() throws {
-            let entry = VoyageLogExtraction.draft(transcript: "wind from the north northeast, engine on", time: 1_000)
+            let entry = VoyageLogExtraction.draft(transcript: "wind from the north northeast. engine on", time: 1_000)
             XCTAssertEqual(entry.unconfirmed, [.windDirection, .engine])
             let posix = Locale(identifier: "en_US_POSIX")
 

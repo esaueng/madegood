@@ -33,11 +33,6 @@ public enum VoyageLogUnits {
     static let degreeWords: Set<String> = ["degrees", "degree", "deg", "degs"]
     static let magneticWords: Set<String> = ["magnetic", "mag", "compass"]
     static let reefWords: Set<String> = ["reef", "reefs"]
-    /// Words that, said as a whole number's neighbor, are part of a count: "first reef",
-    /// "double reefed".
-    static let countWords: Set<String> = [
-        "first", "second", "third", "fourth", "fifth", "single", "double", "triple", "twice", "thrice",
-    ]
 
     // MARK: Numbers
 

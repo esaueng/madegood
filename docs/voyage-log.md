@@ -18,8 +18,8 @@ stored in SI.
 ## Spoken entries
 
 Hold **Hold to Speak** (a large target, for wet hands) and say the entry, one reading per
-sentence, for example "Wind 15 knots from southwest. Barometer 1012. Two reefs." Releasing it ends listening,
-which also stops on its own after 60 seconds. With VoiceOver, double-tap to start and again
+sentence and nothing else in that sentence, for example "Wind 15 knots from southwest.
+Barometer 1012. Two reefs." Releasing it ends listening, which also stops on its own after 60 seconds. With VoiceOver, double-tap to start and again
 to finish. Leaving the voyage screen or sending the app to the background ends listening
 without keeping what was said. Anything else that ends it early keeps what was heard so
 far and opens it for review as the entry's transcript: a call, an alarm or another app
@@ -85,19 +85,13 @@ the note (the whole transcript) for typing.
 - `<N>` is digits, with an optional decimal point and thousands comma ("7.5", "1,013"), or
   a whole number in words, read to its last word: "twenty five" is 25, never 5; "one zero
   one two" is 1012; "seven point five" is 7.5.
-- A direction is a compass point ("southwest", "south west", "south-southwest", "SW",
+- A direction is a compass point ("southwest", "south west", "south southwest", "SW",
   "N.E."), with an optional "the", or `<N> [degrees] true`.
 - Knot spellings: knots, knot, kn, kt, kts. Pressure: hPa, hectopascals, mb, mbar,
   millibars, inches (of mercury). A bare barometer reading from 900 to 1100 is hPa, the
   only pressure unit with readings in that range; "pressure" always needs its unit.
 - Douglas names: calm, smooth, slight, moderate, rough, very rough, high, very high,
   phenomenal.
-- **A phrase is a whole clause.** Clauses end at a sentence end or at any mark: a comma, a
-  colon, a dash, a bracket or a quote. The phrase must be the entire clause, word for word,
-  so a word before or after it fills nothing: "Engine off the boat for servicing",
-  "Moderate sea breeze", "One reef ahead", "Wind from N.E. ahead", "15 knots from 220" (no
-  true or magnetic) and "southwest by south". The only continuation is `from <direction>`
-  after a wind phrase.
 - After the number, only the units listed above may follow; any other word leaves the
   field empty ("Barometer 1012 pascals").
 
@@ -108,35 +102,38 @@ outside 850 to 1100 hPa, a reef count over 4).
 
 A field fills only when all of these hold; otherwise it stays empty:
 
+- **The sentence is the phrase alone.** The phrase's sentence holds the phrase (with
+  `from <direction>` after a wind phrase, and a listed unit) and its end, and nothing else:
+  no other word or number, and no mark of any kind (a comma, a dash, a slash, a bracket, a
+  quote, a colon, an ellipsis, "~", "+"). It is not a question. "Wind 15 knots from
+  southwest." and "Barometer 1012." fill; "Wind 15 knots, nice day.", "Engine off the boat
+  for servicing", "One reef — ahead", "Engine on / off", "Wind five/six knots", "Barometer
+  29.92 inches (of water)" and "Wind 15 knots gusting 25" fill nothing.
 - **One phrase.** Its phrase is said exactly once in the whole transcript, counting every
   spelling: "Wind 15 knots. Wind 15knots" fills nothing.
-- **Nothing else said about it.** None of the field's words appears anywhere else in the
-  transcript, in any sentence, with or without a number: its keywords (wind, breeze, force,
-  Beaufort; barometer, baro, pressure; course, heading, bearing; speed; reef, reefs, reefed,
-  reefing; engine, motor, motoring; sea, seas, swell, waves and the Douglas names), its units
-  (knots and the other knot spellings; hPa, millibars, inches, mercury, pascals, kPa, bar,
-  psi, torr, mmHg; degrees), its references (true, magnetic), a bare number from 900 to 1100
-  (for the barometer), or a compass point (for the wind direction). "Wind 15 knots. Now 20
-  knots" leaves the wind empty, and "Course 180 true. Magnetic, correction." leaves the
-  course empty. Words joined by a dash or slash count as separate words, so "Wind-speed
+- **Nothing else said about it.** None of the field's words appears in any other sentence,
+  with or without a number: its keywords (wind, breeze, force, Beaufort; barometer, baro,
+  pressure; course, heading, bearing; speed; reef, reefs, reefed, reefing; engine, motor,
+  motoring; sea, seas, swell, waves and the Douglas names), its units (knots and the other
+  knot spellings; hPa, millibars, inches, mercury, pascals, kPa, bar, psi, torr, mmHg;
+  degrees), its references (true, magnetic), a bare number from 900 to 1100 (for the
+  barometer), or a compass point (for the wind direction). "Wind 15 knots. Now 20 knots"
+  leaves the wind empty, and "Course 180 true. Magnetic, correction." leaves the course
+  empty. Words joined by a dash or slash count as separate words here, so "Wind-speed
   15-knots" repeats the wind phrase.
-- **A plain sentence.** The phrase's sentence is not a question and has no marker at all: a
-  range or an alternative ("to", "or", "between"), a hedge ("maybe", "about", "approx.",
-  "like", "probably"), a bound ("over", "at least", "max", "more", "less"), a gust or a
-  squall, a change ("up", "down", "increasing", "dropping", "veering", "later", "was"), a
-  forecast or an apparent or average wind, a negation ("not", "no"), a sign or a fraction
-  ("minus", "point five", "half"), "~", "≈", "+", "±", "<", ">", or a dash or slash next to a
-  number ("5-10", "1/2", "-5"). For a number or a direction, the sentence also has no other
-  number. Sentences end at . ; ! ? … and line breaks, not at commas, and not at the point in
-  "29.92", ".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?", "...?", "!!")
-  is one end, and the sentence is a question if the run has a "?". A transcript with no
-  punctuation is one sentence.
+
+Sentences end at . ; ! ? and line breaks, not at commas, and not at the point in "29.92",
+".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?", "?!", "!!") is one end,
+and the sentence is a question if the run has a "?". An ellipsis ("…", "...") is never an
+end: it is a mark, so it blocks every sentence it touches, the one it is in and the ones
+on either side when only ends or spaces separate them ("Wind 15 knots… or so", "Engine
+off. … Sea calm", and "Wind 15 knots…" at the very end all fill nothing). A transcript
+with no punctuation is one sentence.
 
 Rejecting too much is the safe failure: an empty field to type into, with the words in the
-note. "Wind 15 knots gusting 25" leaves the mean wind empty, and "Wind 15 knots, two reefs"
-fills neither; "Wind 15 knots. Two reefs." fills both. Speeds are stored in m/s, pressures in
-pascals and directions in degrees true. A Beaufort force is stored as the midpoint of its
-range and marked as converted and approximate.
+note. "Wind 15 knots, two reefs" fills neither; "Wind 15 knots. Two reefs." fills both.
+Speeds are stored in m/s, pressures in pascals and directions in degrees true. A Beaufort
+force is stored as the midpoint of its range and marked as converted and approximate.
 
 ### Fallbacks
 

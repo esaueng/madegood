@@ -138,14 +138,15 @@ import Testing
         ("wind twenty five knots", VoyageLogFields(windSpeed: 25 * knot)),
         ("Wind speed 12 kn from SW", VoyageLogFields(windSpeed: 12 * knot, windDirection: 225)),
         ("Wind 15kts from N.E.", VoyageLogFields(windSpeed: 15 * knot, windDirection: 45)),
-        ("Wind 15 knots from south-southwest", VoyageLogFields(windSpeed: 15 * knot, windDirection: 202.5)),
+        ("Wind 15 knots from south southwest", VoyageLogFields(windSpeed: 15 * knot, windDirection: 202.5)),
         ("Wind 15 knots from 220 degrees true", VoyageLogFields(windSpeed: 15 * knot, windDirection: 220)),
         ("Wind force 5", VoyageLogFields(windSpeed: VoyageLogUnits.beaufortMidpoint(5), windBeaufort: 5)),
         (
             "Wind force five from west",
             VoyageLogFields(windSpeed: VoyageLogUnits.beaufortMidpoint(5), windBeaufort: 5, windDirection: 270)
         ),
-        ("Wind from north-northeast", VoyageLogFields(windDirection: 22.5)),
+        ("Wind from north northeast", VoyageLogFields(windDirection: 22.5)),
+        ("Wind from N.E.", VoyageLogFields(windDirection: 45)),
         // Review round 5: a hedge in another sentence leaves the reading alone.
         ("Wind 15 knots; maybe we'll tack later", VoyageLogFields(windSpeed: 15 * knot)),
         ("Barometer 1012", VoyageLogFields(barometer: 101_200)),
@@ -164,7 +165,6 @@ import Testing
         ("Reef 1", VoyageLogFields(reefs: 1)),
         ("Engine on", VoyageLogFields(engineOn: true)),
         ("Motor stopped", VoyageLogFields(engineOn: false)),
-        ("Engine on, three boats in sight", VoyageLogFields(engineOn: true)),
         ("Sea moderate", VoyageLogFields(seaState: .moderate)),
         ("Sea state slight", VoyageLogFields(seaState: .slight)),
         ("Calm sea", VoyageLogFields(seaState: .calm)),
@@ -174,10 +174,17 @@ import Testing
             "Wind 15 knots from southwest\nbarometer 1012",
             VoyageLogFields(windSpeed: 15 * knot, windDirection: 225, barometer: 101_200)
         ),
-        ("Engine off, two reefs", VoyageLogFields(reefs: 2, engineOn: false)),
         ("Wind 15 knots!", VoyageLogFields(windSpeed: 15 * knot)),
-        ("Wind 15 knots... Engine off!!", VoyageLogFields(windSpeed: 15 * knot, engineOn: false)),
-        ("Crew fine, wind from N.E., all well", VoyageLogFields(windDirection: 45)),
+        // Review round 8: a sentence that is the phrase alone fills; other sentences can say
+        // anything that isn't the field's.
+        ("Wind 15 knots from southwest.", VoyageLogFields(windSpeed: 15 * knot, windDirection: 225)),
+        ("Barometer 1012.", VoyageLogFields(barometer: 101_200)),
+        ("Crew fine, all well. Engine off.", VoyageLogFields(engineOn: false)),
+        // An ellipsis blocks only the sentences beside it.
+        (
+            "Wind 15 knots. Barometer 1012\u{2026} Engine off. Two reefs.",
+            VoyageLogFields(windSpeed: 15 * knot, reefs: 2)
+        ),
         (
             "Wind 15 knots from southwest. Barometer 1012. Course 180 true. Speed 6 knots. Two reefs. Engine off. Moderate sea.",
             VoyageLogFields(
@@ -231,6 +238,18 @@ import Testing
         ("Moderate sea breeze", .seaState), ("One reef ahead", .reefs),
         ("Wind 15 knots. Wind-speed 15-knots.", .windSpeed), ("Course 180 true. Magnetic, correction.", .course),
         ("Wind 15 knots!?", .windSpeed), ("Wind 15 knots...?", .windSpeed), ("Wind from N.E. ahead", .windDirection),
+        // Round 8: the sentence must be the phrase alone; ellipses and dashes or slashes
+        // between words are marks
+        ("Wind five/six knots", .windSpeed), ("Wind five\u{2014}six knots", .windSpeed),
+        ("Wind from north/east", .windDirection), ("Wind 15 knots\u{2026} or so", .windSpeed),
+        ("Wind 15 knots\u{2026} gusting", .windSpeed), ("One reef \u{2014} ahead", .reefs),
+        ("Engine on / off", .engine), ("Barometer 29.92 inches (of water)", .barometer),
+        ("Wind 15 knots... or so", .windSpeed), ("Wind 15 knots\u{2026}", .windSpeed),
+        ("Engine off. \u{2026} Wind 15 knots", .engine), ("Engine off!... Crew fine", .engine),
+        ("Wind 15 knots from south-southwest", .windDirection), ("Wind from north-northeast", .windDirection),
+        ("Engine on, three boats in sight", .engine), ("Engine off, two reefs", .engine),
+        ("Engine off, two reefs", .reefs), ("Crew fine, wind from N.E., all well", .windDirection),
+        ("Wind 15 knots, nice day.", .windSpeed), ("\"Wind 15 knots\"", .windSpeed),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -269,13 +288,30 @@ import Testing
         // No punctuation: one sentence.
         #expect(VoyageLogExtraction.sentences("wind 15 knots barometer 1012").count == 1)
         // A run of ends is one end, a question if it has a "?".
-        let runs = VoyageLogExtraction.sentences("Wind 15 knots!? Engine off...? Sea calm\u{2026} Two reefs. . Ok")
-        #expect(runs.map(\.isQuestion) == [true, true, false, false, false])
-        // Words joined by a dash or slash are separate words; next to a number it's a mark.
+        let runs = VoyageLogExtraction.sentences("Wind 15 knots!? Engine off?! Sea calm. . Ok")
+        #expect(runs.map(\.isQuestion) == [true, true, false, false])
+        // A dash or slash is a mark between words, and between numbers said in words.
         #expect(
-            VoyageLogExtraction.sentences("wind-speed 15-knots south-southwest knots/hPa")[0].tokens == [
-                .word("wind"), .word("speed"), .number(15), .mark("-"), .word("knots"), .word("south"),
-                .word("southwest"), .word("knots"), .word("hpa"),
+            VoyageLogExtraction.sentences("wind-speed 15-knots five/six")[0].tokens == [
+                .word("wind"), .mark("-"), .word("speed"), .number(15), .mark("-"), .word("knots"), .number(5),
+                .mark("/"), .number(6),
+            ])
+        // An ellipsis is a mark, never an end; after an end it marks the sentence before too.
+        let ellipses = VoyageLogExtraction.sentences("Wind 15 knots\u{2026} or so. Engine off. ... Sea calm...? Ok")
+        #expect(ellipses.count == 4)
+        #expect(
+            ellipses[0].tokens == [
+                .word("wind"), .number(15), .word("knots"), .mark("\u{2026}"), .word("or"), .word("so"),
+            ])
+        #expect(ellipses[1].tokens == [.word("engine"), .word("off"), .mark("\u{2026}")])
+        #expect(
+            ellipses[2]
+                == .init(tokens: [.mark("\u{2026}"), .word("sea"), .word("calm"), .mark("\u{2026}")], isQuestion: true))
+        #expect(ellipses[3].tokens == [.mark("\u{2026}"), .word("ok")])
+        #expect(VoyageLogExtraction.sentences("Engine off...?").count == 1)
+        #expect(
+            VoyageLogExtraction.sentences("Wind from N.E...")[0].tokens == [
+                .word("wind"), .word("from"), .word("ne"), .abbreviationEnd, .mark("\u{2026}"),
             ])
     }
 
@@ -401,10 +437,11 @@ import Testing
     }
 
     /// Sentences made from the grammar, with markers, other numbers, trailing words, unknown
-    /// units, repeats (hyphenated too), the field's words in other sentences and compound
-    /// ends placed at random. A field fills exactly when its phrase is a whole clause said
-    /// once, nothing else names the field, and its sentence is plain: no marker, no
-    /// question, and, for a number or a direction, no other number. Every word is kept.
+    /// units, dashes and slashes between words, ellipses, repeats (hyphenated too), the
+    /// field's words in other sentences and compound ends placed at random. A field fills
+    /// exactly when its sentence is the phrase alone and not a question, no ellipsis touches
+    /// that sentence, the phrase is said once, and no other sentence names the field. Every
+    /// word is kept.
     @Test func fillsOnlyASingleExactPhraseInAPlainSentence() {
         let markers = [
             "maybe", "perhaps", "possibly", "probably", "about", "around", "roughly", "approximately", "approx.",
@@ -415,7 +452,9 @@ import Testing
         let fillers = ["all well", "crew fine", "lovely day", "tacked onto port"]
         let ends = [
             ". ", "; ", "! ", "\n", "? ", "!? ", "...? ", "?! ", "\u{2026} ", "?? ", ".. ", "!! ", ". \u{2026} ",
+            "!... ",
         ]
+        func hasEllipsis(_ end: String) -> Bool { end.contains("..") || end.contains("\u{2026}") }
         let trailingWords = ["ahead", "for servicing", "today", "the boat", "now", "astern", "steady"]
         var random = Generator(state: 311)
         var filledCount = 0
@@ -426,20 +465,33 @@ import Testing
                 return "\(random.chance(50) ? Self.spelled(boats) : String(boats)) boats in sight"
             }
             func markerClause() -> String { "\(random.pick(markers)) \(random.pick(fillers))" }
+            /// A plain end most of the time, otherwise a compound one, a question or an ellipsis.
+            func end() -> String { random.chance(65) ? random.pick([". ", "; ", "! ", "\n"]) : random.pick(ends) }
 
-            // The phrase's own sentence: the phrase, or one with an unknown unit or words
-            // after it in the same clause.
+            // The phrase's own sentence: the phrase alone, or with anything else in it.
+            var extra = reading.phrase.contains("-")  // "north-northeast"
             let unknownUnit = reading.unknownUnit != nil && random.chance(10)
             var sentence = unknownUnit ? reading.unknownUnit! : reading.phrase
-            let trailing = random.chance(12)
-            if trailing { sentence += " \(random.pick(trailingWords))" }
-            if random.chance(20) {
-                // A plain comma clause is another clause: the phrase still reads.
+            extra = extra || unknownUnit
+            if random.chance(10), let space = sentence.firstIndex(of: " ") {
+                // A dash or slash between words: "wind/15 knots", "engine\u{2014}off".
+                sentence.replaceSubrange(space...space, with: random.pick(["-", "/", "\u{2014}", " / ", " - "]))
+                extra = true
+            }
+            if random.chance(12) {
+                sentence += " \(random.pick(trailingWords))"
+                extra = true
+            }
+            if random.chance(8) {
+                sentence += "\(random.pick(["\u{2026}", "...", " \u{2026}"])) \(random.pick(fillers))"
+                extra = true
+            }
+            if random.chance(15) {
                 sentence =
                     random.chance(50) ? "\(random.pick(fillers)), \(sentence)" : "\(sentence), \(random.pick(fillers))"
+                extra = true
             }
-            let markerHere = random.chance(30)
-            if markerHere {
+            if random.chance(20) {
                 let marker = random.pick(markers)
                 switch random.next(4) {
                 case 0: sentence = "\(marker) \(sentence)"
@@ -447,13 +499,14 @@ import Testing
                 case 2: sentence = "\(marker) \(random.pick(fillers)), \(sentence)"
                 default: sentence = "\(sentence), \(marker) \(random.pick(fillers))"
                 }
+                extra = true
             }
-            let numberHere = random.chance(25)
-            if numberHere {
+            if random.chance(15) {
                 sentence = random.chance(50) ? "\(otherNumber()), \(sentence)" : "\(sentence), \(otherNumber())"
+                extra = true
             }
 
-            // Adjacent sentences: markers, other numbers, the same field said again.
+            // Other sentences: markers, other numbers, the same field said again, its words.
             var before: [String] = []
             var after: [String] = []
             func place(_ text: String) {
@@ -475,22 +528,20 @@ import Testing
             }
 
             var transcript = ""
-            for text in before { transcript += text + random.pick(ends) }
-            transcript += sentence
-            let question: Bool
-            if after.isEmpty {
-                let end = random.pick(["", ".", "!", "?", "!?", "...?", "\u{2026}", "?!", "!!"])
-                question = end.contains("?")
-                transcript += end
-            } else {
-                let end = random.pick(ends)
-                question = end.contains("?")
-                transcript += end + after.map { $0 + random.pick(ends) }.joined()
+            var endBefore = ""
+            for text in before {
+                endBefore = end()
+                transcript += text + endBefore
             }
+            transcript += sentence
+            let lastEnds = ["?", "!?", "...?", "\u{2026}", "?!", "!!", "..."]
+            let endAfter =
+                !after.isEmpty ? end() : random.chance(65) ? random.pick(["", ".", "!"]) : random.pick(lastEnds)
+            transcript += endAfter + after.map { $0 + random.pick(ends) }.joined()
+            let question = endAfter.contains("?")
+            let ellipsisBeside = hasEllipsis(endBefore) || hasEllipsis(endAfter)
 
-            let fills =
-                !markerHere && !(numberHere && reading.field.isNumeric) && !repeated && !question && !trailing
-                && !unknownUnit && !mentioned
+            let fills = !extra && !repeated && !question && !mentioned && !ellipsisBeside
             let entry = VoyageLogExtraction.draft(transcript: transcript, time: 1_000)
             if fills {
                 filledCount += 1
@@ -504,7 +555,7 @@ import Testing
             #expect(entry.text == transcript.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         // Both outcomes are exercised.
-        #expect(filledCount > 100 && filledCount < 900)
+        #expect(filledCount > 100 && filledCount < 900, "\(filledCount) filled")
     }
 
     /// Another phrase for the same field, in any spelling and with any value.

@@ -3,8 +3,7 @@ import Foundation
 /// Fills log entry fields from a spoken transcript with a small closed grammar: one fixed
 /// phrase per field, read by the app. No language model picks words or numbers.
 ///
-/// Each phrase must be a whole clause, word for word: a clause runs between sentence ends,
-/// commas and other marks. The phrases (docs/voyage-log.md has the full list):
+/// The phrases (docs/voyage-log.md has the full list):
 ///
 /// - wind: "wind [speed] <N> knots" or "wind force <N>", optionally followed by "from
 ///   <direction>"; or "wind from <direction>". A direction is a compass point
@@ -23,19 +22,21 @@ import Foundation
 ///
 /// A field fills only when all of these hold, and stays empty otherwise:
 ///
+/// - **The sentence is the phrase alone.** Its sentence holds nothing but the phrase and
+///   its end: no other word, number or mark (a comma, a dash, a slash, a bracket, a quote,
+///   an ellipsis), and it is not a question.
 /// - **One phrase.** Its phrase is said exactly once in the transcript, counting every
 ///   spelling ("15 knots", "15kn", "fifteen knots").
 /// - **Nothing else said about it.** None of the field's words (its keyword, units and
 ///   references: "wind", "knots", "barometer", "hPa", "pascals", "course", "true",
 ///   "magnetic", "reef", "engine", "sea", …), a compass point (for the wind direction) or a
-///   bare number from 900 to 1100 (for the barometer) appears anywhere else in the
-///   transcript. Words joined by a dash or slash count separately ("wind-speed").
-/// - **A plain sentence.** The phrase's sentence has no marker at all (a range, an
-///   alternative, a hedge, a bound, a gust, a change, a negation, a question, "~", "+"),
-///   and, for a reading that is a number or a direction, no other number. A sentence ends
-///   at a run of . ! ? … ; or line breaks (a question when the run has a "?"), but not at
-///   the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). A transcript with
-///   no punctuation is one sentence.
+///   bare number from 900 to 1100 (for the barometer) appears in any other sentence.
+///
+/// A sentence ends at a run of . ! ? ; or line breaks (a question when the run has a
+/// "?"), but not at the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). An
+/// ellipsis ("…", "...") is a mark, not an end, so it blocks the sentence on each side of
+/// it. A dash or slash between words is a mark too ("five/six", "north/east"). A
+/// transcript with no punctuation is one sentence.
 ///
 /// The entry's note is always the whole transcript, word for word, so nothing said is
 /// lost, and every filled field is marked unconfirmed for review.
@@ -65,21 +66,14 @@ public enum VoyageLogExtraction {
         let sentences = sentences(transcript)
         var matches: [Match] = []
         for (number, sentence) in sentences.enumerated() {
-            for clause in clauses(sentence.tokens) {
-                let words = Array(sentence.tokens[clause])
-                for phrase in phrases {
-                    if let readings = phrase(words) {
-                        matches.append(Match(sentence: number, range: clause, readings: readings))
-                    }
-                }
+            guard let words = phraseWords(sentence.tokens) else { continue }
+            for phrase in phrases {
+                if let readings = phrase(words) { matches.append(Match(sentence: number, readings: readings)) }
             }
         }
         var mentioned = Set<VoyageLogField>()
-        for (number, sentence) in sentences.enumerated() {
-            let covered = matches.filter { $0.sentence == number }.map(\.range)
-            for index in sentence.tokens.indices where !covered.contains(where: { $0.contains(index) }) {
-                mentioned.formUnion(mentions(sentence.tokens[index]))
-            }
+        for (number, sentence) in sentences.enumerated() where !matches.contains(where: { $0.sentence == number }) {
+            for token in sentence.tokens { mentioned.formUnion(mentions(token)) }
         }
 
         var fields = VoyageLogFields()
@@ -87,8 +81,8 @@ public enum VoyageLogExtraction {
         for field in VoyageLogField.allCases {
             let said = matches.filter { $0.readings.contains { $0.field == field } }
             guard said.count == 1, !mentioned.contains(field), let match = said.first,
-                let value = match.readings.first(where: { $0.field == field })?.value,
-                isPlain(sentences[match.sentence], around: match.range, numeric: field.isNumeric)
+                !sentences[match.sentence].isQuestion,
+                let value = match.readings.first(where: { $0.field == field })?.value
             else { continue }
             switch (field, value) {
             case (.windSpeed, .number(let speed)): fields.windSpeed = speed
@@ -109,15 +103,14 @@ public enum VoyageLogExtraction {
         return (fields, filled)
     }
 
-    // MARK: Tokens, sentences and clauses
+    // MARK: Tokens and sentences
 
     enum Token: Equatable {
         case word(String)
         case number(Double)
-        /// Punctuation inside a sentence: a comma, a dash, a slash, "~". It ends a clause.
+        /// Punctuation inside a sentence: a comma, a dash, a slash, an ellipsis ("…"), "~".
         case mark(Character)
-        /// The point after an abbreviation ("approx.", "N.E."): not the end of a sentence,
-        /// but the end of a clause.
+        /// The point after an abbreviation ("approx.", "N.E."): not the end of a sentence.
         case abbreviationEnd
 
         var word: String? {
@@ -141,31 +134,41 @@ public enum VoyageLogExtraction {
         "hr", "hrs", "mr", "mrs", "ms", "dr", "capt", "cpt", "lt",
     ]
 
-    /// Marks that join words or numbers: "south-southwest", "wind-speed", "5-10", "1/2".
-    static let joiningMarks: Set<Character> = ["-", "\u{2212}", "\u{2013}", "\u{2014}", "\u{2010}", "/"]
-
-    /// A transcript's sentences as lowercased words, numbers and marks. Words joined by a
-    /// dash or slash are separate words ("wind-speed" is "wind speed"); a dash or slash
-    /// next to a number is a mark ("5-10", "-5", "15-knots").
+    /// A transcript's sentences as lowercased words, numbers and marks. A dash or slash is
+    /// a mark between its words ("wind-speed" is "wind", "-", "speed"). An ellipsis is a
+    /// mark, never an end, and it marks every sentence it touches: the one it is in, the
+    /// one before when it follows an end, and the one after when an end follows it.
     static func sentences(_ text: String) -> [Sentence] {
         let characters = Array(text.lowercased())
         var sentences: [Sentence] = []
         var raw: [Token] = []
+        let ellipsisMark = Token.mark("\u{2026}")
         func end(question: Bool) {
             sentences.append(Sentence(tokens: readNumbers(raw), isQuestion: question))
-            raw = []
+            // An ellipsis right before an end ("...?") marks the next sentence too.
+            raw = raw.last == ellipsisMark ? [ellipsisMark] : []
         }
         func isDigit(_ index: Int) -> Bool {
             characters.indices.contains(index) && characters[index].isASCII && characters[index].isNumber
         }
         func isLetter(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index].isLetter }
         func isPoint(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index] == "." }
-        /// A character that ends a sentence, unless it is a point before digits (".5").
+        /// The length of the ellipsis at `index`: "…", or two or more points in a row.
+        func ellipsis(at index: Int) -> Int? {
+            var next = index
+            while characters.indices.contains(next), characters[next] == "." || characters[next] == "\u{2026}" {
+                next += 1
+            }
+            let length = next - index
+            return length >= 2 || (length == 1 && characters[index] == "\u{2026}") ? length : nil
+        }
+        /// A character that ends a sentence, unless it is a point before digits (".5") or
+        /// the start of an ellipsis.
         func isEnd(_ index: Int) -> Bool {
             guard characters.indices.contains(index) else { return false }
             let character = characters[index]
-            if character == "." { return !isDigit(index + 1) }
-            return "!?\u{2026};".contains(character) || character.isNewline
+            if character == "." { return !isDigit(index + 1) && ellipsis(at: index) == nil }
+            return "!?;".contains(character) || character.isNewline
         }
 
         var index = 0
@@ -206,13 +209,9 @@ public enum VoyageLogExtraction {
                     next += 1
                 }
                 raw.append(.word(word))
-                if isPoint(next), abbreviations.contains(word) {
+                if isPoint(next), ellipsis(at: next) == nil, abbreviations.contains(word) {
                     raw.append(.abbreviationEnd)
                     next += 1
-                } else if characters.indices.contains(next), joiningMarks.contains(characters[next]),
-                    isLetter(next + 1)
-                {
-                    next += 1  // "south-southwest", "wind-speed": two words
                 }
                 index = next
             } else if isDigit(index) {
@@ -234,11 +233,16 @@ public enum VoyageLogExtraction {
                 }
                 raw.append(.number(Double(digits)!))
                 index = next
+            } else if let length = ellipsis(at: index) {
+                // Right after an end ("Engine off. ... Sea calm"), it marks the sentence before too.
+                if raw.isEmpty, !sentences.isEmpty { sentences[sentences.count - 1].tokens.append(ellipsisMark) }
+                if raw.last != ellipsisMark { raw.append(ellipsisMark) }
+                index += length
             } else if character == "." && isDigit(index + 1) {
                 raw.append(.word("point"))  // ".5"
                 index += 1
             } else if isEnd(index) {
-                // One run of ends, spaces between them included: "!?", "...?", ". …".
+                // One run of ends, spaces between them included: "!?", "?!", ". .".
                 var question = false
                 var next = index
                 while next < characters.count {
@@ -266,7 +270,7 @@ public enum VoyageLogExtraction {
                 index += 1
             }
         }
-        if !raw.isEmpty || sentences.isEmpty { end(question: false) }
+        if raw.contains(where: { $0 != ellipsisMark }) || sentences.isEmpty { end(question: false) }
         return sentences
     }
 
@@ -297,42 +301,18 @@ public enum VoyageLogExtraction {
         return tokens
     }
 
-    /// The clauses of a sentence: the runs between marks. An abbreviation's point ends a
-    /// clause only at the end of the sentence or before a mark ("wind from N.E."); inside
-    /// a clause it stays, so no phrase reads it ("wind from N.E. ahead", "wind approx.
-    /// 15 kn").
-    static func clauses(_ tokens: [Token]) -> [Range<Int>] {
-        var clauses: [Range<Int>] = []
-        var start = 0
-        for (index, token) in tokens.enumerated() {
-            let endsClause: Bool
-            switch token {
-            case .mark: endsClause = true
-            case .abbreviationEnd:
-                if index + 1 == tokens.count {
-                    endsClause = true
-                } else if case .mark = tokens[index + 1] {
-                    endsClause = true
-                } else {
-                    endsClause = false
-                }
-            case .word, .number: endsClause = false
-            }
-            if endsClause {
-                if index > start { clauses.append(start..<index) }
-                start = index + 1
-            }
-        }
-        if tokens.count > start { clauses.append(start..<tokens.count) }
-        return clauses
+    /// A sentence's words and numbers, if it has nothing else: no mark, and an
+    /// abbreviation's point only at its end ("wind from N.E."). Nil otherwise, so no
+    /// phrase reads it.
+    static func phraseWords(_ tokens: [Token]) -> [Token]? {
+        let words = tokens.last == .abbreviationEnd ? Array(tokens.dropLast()) : tokens
+        return words.allSatisfy { $0.word != nil || $0.number != nil } ? words : nil
     }
 
     // MARK: Phrases
 
     struct Match {
         var sentence: Int
-        /// The phrase's clause in its sentence.
-        var range: Range<Int>
         var readings: [Reading]
     }
 
@@ -350,38 +330,38 @@ public enum VoyageLogExtraction {
         case sea(VoyageSeaState)
     }
 
-    /// Reads a whole clause as a phrase: nil unless every word of it fits.
-    typealias Phrase = @Sendable (_ clause: [Token]) -> [Reading]?
+    /// Reads a whole sentence as a phrase: nil unless every word of it fits.
+    typealias Phrase = @Sendable (_ sentence: [Token]) -> [Reading]?
 
     static let phrases: [Phrase] = [wind, barometer, course, boatSpeed, reefs, engine, seaState]
 
     /// "wind [speed] <N> knots [from <direction>]", "wind force <N> [from <direction>]",
     /// "wind from <direction>".
-    static func wind(_ clause: [Token]) -> [Reading]? {
-        guard word(clause, 0) == "wind" else { return nil }
+    static func wind(_ sentence: [Token]) -> [Reading]? {
+        guard word(sentence, 0) == "wind" else { return nil }
         var next = 1
         var readings: [Reading] = []
-        if word(clause, next) == "speed" { next += 1 }
-        if let knots = number(clause, next), let unit = word(clause, next + 1),
+        if word(sentence, next) == "speed" { next += 1 }
+        if let knots = number(sentence, next), let unit = word(sentence, next + 1),
             VoyageLogUnits.knotWords.contains(unit)
         {
             let speed = SpeedUnit.knots.toSI(knots)
             readings.append(
                 Reading(field: .windSpeed, value: speed <= VoyageLogUnits.windSpeedLimit ? .number(speed) : nil))
             next += 2
-        } else if word(clause, next) == "force", let force = number(clause, next + 1) {
+        } else if word(sentence, next) == "force", let force = number(sentence, next + 1) {
             let valid = force == force.rounded() && (0...12).contains(force)
             readings.append(Reading(field: .windSpeed, value: valid ? .beaufort(Int(force)) : nil))
             next += 2
         } else if next != 1 {
             return nil
         }
-        if word(clause, next) == "from" {
-            guard let bearing = direction(Array(clause[(next + 1)...])) else { return nil }
+        if word(sentence, next) == "from" {
+            guard let bearing = direction(Array(sentence[(next + 1)...])) else { return nil }
             readings.append(Reading(field: .windDirection, value: bearing.map(Value.number)))
-            next = clause.count
+            next = sentence.count
         }
-        return !readings.isEmpty && next == clause.count ? readings : nil
+        return !readings.isEmpty && next == sentence.count ? readings : nil
     }
 
     /// The whole of `words` as a direction: a compass point, or "<N> [degrees] true", with
@@ -408,12 +388,12 @@ public enum VoyageLogExtraction {
     /// "barometer <N> [hPa | millibars | inches [of mercury]]", "pressure <N> (hPa |
     /// millibars | inches [of mercury])". Any other word after the number, an unknown
     /// unit included, means no phrase.
-    static func barometer(_ clause: [Token]) -> [Reading]? {
-        guard let keyword = word(clause, 0), ["barometer", "baro", "pressure"].contains(keyword),
-            let reading = number(clause, 1)
+    static func barometer(_ sentence: [Token]) -> [Reading]? {
+        guard let keyword = word(sentence, 0), ["barometer", "baro", "pressure"].contains(keyword),
+            let reading = number(sentence, 1)
         else { return nil }
         let pascals: Double
-        let unit = Array(clause[2...])
+        let unit = Array(sentence[2...])
         if unit.isEmpty {
             guard keyword != "pressure", (900...1100).contains(reading) else { return nil }
             pascals = reading * 100
@@ -432,30 +412,30 @@ public enum VoyageLogExtraction {
 
     /// "course <N> [degrees] true", "heading <N> [degrees] true"; magnetic is said but
     /// not read.
-    static func course(_ clause: [Token]) -> [Reading]? {
-        guard let keyword = word(clause, 0), keyword == "course" || keyword == "heading",
-            number(clause, 1) != nil, let bearing = direction(Array(clause[1...]))
+    static func course(_ sentence: [Token]) -> [Reading]? {
+        guard let keyword = word(sentence, 0), keyword == "course" || keyword == "heading",
+            number(sentence, 1) != nil, let bearing = direction(Array(sentence[1...]))
         else { return nil }
         return [Reading(field: .course, value: bearing.map(Value.number))]
     }
 
     /// "[boat] speed <N> knots".
-    static func boatSpeed(_ clause: [Token]) -> [Reading]? {
-        let start = word(clause, 0) == "boat" ? 1 : 0
-        guard word(clause, start) == "speed", let knots = number(clause, start + 1),
-            let unit = word(clause, start + 2), VoyageLogUnits.knotWords.contains(unit), clause.count == start + 3
+    static func boatSpeed(_ sentence: [Token]) -> [Reading]? {
+        let start = word(sentence, 0) == "boat" ? 1 : 0
+        guard word(sentence, start) == "speed", let knots = number(sentence, start + 1),
+            let unit = word(sentence, start + 2), VoyageLogUnits.knotWords.contains(unit), sentence.count == start + 3
         else { return nil }
         let speed = SpeedUnit.knots.toSI(knots)
         return [Reading(field: .speed, value: speed <= VoyageLogUnits.boatSpeedLimit ? .number(speed) : nil)]
     }
 
     /// "<N> reefs", "reef <N>".
-    static func reefs(_ clause: [Token]) -> [Reading]? {
-        guard clause.count == 2 else { return nil }
+    static func reefs(_ sentence: [Token]) -> [Reading]? {
+        guard sentence.count == 2 else { return nil }
         let count: Double
-        if let said = number(clause, 0), let unit = word(clause, 1), VoyageLogUnits.reefWords.contains(unit) {
+        if let said = number(sentence, 0), let unit = word(sentence, 1), VoyageLogUnits.reefWords.contains(unit) {
             count = said
-        } else if word(clause, 0) == "reef", let said = number(clause, 1) {
+        } else if word(sentence, 0) == "reef", let said = number(sentence, 1) {
             count = said
         } else {
             return nil
@@ -465,11 +445,11 @@ public enum VoyageLogExtraction {
     }
 
     /// "engine on | off | running | stopped", or "motor …".
-    static func engine(_ clause: [Token]) -> [Reading]? {
-        guard clause.count == 2, let keyword = word(clause, 0), keyword == "engine" || keyword == "motor" else {
+    static func engine(_ sentence: [Token]) -> [Reading]? {
+        guard sentence.count == 2, let keyword = word(sentence, 0), keyword == "engine" || keyword == "motor" else {
             return nil
         }
-        switch word(clause, 1) {
+        switch word(sentence, 1) {
         case "on", "running": return [Reading(field: .engine, value: .on(true))]
         case "off", "stopped": return [Reading(field: .engine, value: .on(false))]
         default: return nil
@@ -477,14 +457,14 @@ public enum VoyageLogExtraction {
     }
 
     /// "sea [state] <Douglas name>", "<Douglas name> sea".
-    static func seaState(_ clause: [Token]) -> [Reading]? {
-        if let keyword = word(clause, 0), keyword == "sea" || keyword == "seas" {
-            let start = word(clause, 1) == "state" ? 2 : 1
-            guard let (state, length) = douglas(clause, start), start + length == clause.count else { return nil }
+    static func seaState(_ sentence: [Token]) -> [Reading]? {
+        if let keyword = word(sentence, 0), keyword == "sea" || keyword == "seas" {
+            let start = word(sentence, 1) == "state" ? 2 : 1
+            guard let (state, length) = douglas(sentence, start), start + length == sentence.count else { return nil }
             return [Reading(field: .seaState, value: .sea(state))]
         }
-        guard let (state, length) = douglas(clause, 0), let keyword = word(clause, length),
-            keyword == "sea" || keyword == "seas", clause.count == length + 1
+        guard let (state, length) = douglas(sentence, 0), let keyword = word(sentence, length),
+            keyword == "sea" || keyword == "seas", sentence.count == length + 1
         else { return nil }
         return [Reading(field: .seaState, value: .sea(state))]
     }
@@ -556,81 +536,4 @@ public enum VoyageLogExtraction {
         add([.seaState], douglasNames.keys)
         return words
     }()
-
-    /// Whether the sentence around a phrase is plain: not a question, no marker anywhere,
-    /// and, for a number or a direction, no number outside the phrase.
-    static func isPlain(_ sentence: Sentence, around phrase: Range<Int>, numeric: Bool) -> Bool {
-        if sentence.isQuestion { return false }
-        let tokens = sentence.tokens
-        for (index, token) in tokens.enumerated() {
-            switch token {
-            case .word(let word):
-                if isMarker(word) { return false }
-                if numeric, !phrase.contains(index), VoyageLogUnits.countWords.contains(word) { return false }
-            case .number:
-                if numeric, !phrase.contains(index) { return false }
-            case .mark(let mark):
-                if markerMarks.contains(mark) { return false }
-                // "5-10", "1/2", "-5", "15-knots"
-                if joiningMarks.contains(mark), number(tokens, index - 1) != nil || number(tokens, index + 1) != nil {
-                    return false
-                }
-            case .abbreviationEnd: break
-            }
-        }
-        return true
-    }
-
-    static let markerMarks: Set<Character> = [
-        "~", "\u{2248}", "+", "\u{00B1}", "<", ">", "\u{2264}", "\u{2265}", "%", "\u{00BD}", "\u{00BC}", "\u{00BE}",
-    ]
-
-    static func isMarker(_ word: String) -> Bool {
-        markers.contains(word) || word.hasSuffix("n't") || (word.hasSuffix("ish") && word.count > 3)
-    }
-
-    /// Words that, anywhere in a sentence, keep its readings from being read: they make a
-    /// number a range, an alternative, an estimate, a bound, a gust, a change, a forecast
-    /// or a negation, or hedge the sentence.
-    static let markers: Set<String> = [
-        // Ranges and alternatives
-        "to", "through", "thru", "till", "until", "or", "between", "either",
-        // Estimates and hedges
-        "about", "around", "approximately", "approx", "appx", "apx", "abt", "roughly", "nearly", "almost", "circa",
-        "ca", "ish", "so", "odd", "some", "like", "est", "estimated", "estimate", "guess", "think", "maybe",
-        "perhaps", "possibly", "probably", "likely", "might", "may", "could", "would", "should", "if", "unless",
-        "seems", "seemed", "unsure", "uncertain",
-        // Bounds
-        "than", "least", "most", "over", "under", "above", "below", "max", "maximum", "min", "minimum", "higher",
-        "lower", "more", "less", "fewer", "exceeding", "top", "peak", "peaks", "peaking", "upwards", "plus",
-        // Gusts and squalls
-        "gust", "gusts", "gusting", "gusty", "squall", "squalls", "squally",
-        // Changes
-        "up", "down", "increase", "increased", "increasing", "decrease", "decreased", "decreasing", "drop", "dropped",
-        "dropping", "fall", "fell", "fallen", "falling", "rise", "rose", "risen", "rising", "build", "built",
-        "building", "ease", "eased", "easing", "freshen", "freshened", "freshening", "moderated", "moderating",
-        "veer", "veered", "veering", "back", "backed", "backing", "shift", "shifted", "shifting", "picking", "dying",
-        "died", "getting", "becoming", "became", "changing", "changed", "then", "later", "earlier", "before",
-        "after", "was", "were", "had",
-        // Not the reading now, or not this boat's
-        "forecast", "forecasted", "expected", "expect", "predicted", "apparent", "relative", "average", "averaging",
-        "avg", "mean",
-        // Negations
-        "not", "no", "never", "without", "nor",
-        // Signs and fractions
-        "minus", "negative", "point", "half", "halves", "quarter", "quarters", "third", "thirds",
-        // Vague counts
-        "couple", "few", "several", "dozen", "dozens",
-    ]
-}
-
-extension VoyageLogField {
-    /// Whether the field is a number or a direction, so any other number in its sentence
-    /// leaves it empty.
-    var isNumeric: Bool {
-        switch self {
-        case .windSpeed, .windDirection, .barometer, .reefs, .course, .speed: true
-        case .sails, .engine, .seaState, .note: false
-        }
-    }
 }
