@@ -61,7 +61,7 @@ struct FakeDebriefModel: DebriefModel {
         result: .success(
             DebriefDraft(
                 observations: [.highlight("distance"), .compare("max_speed_10s", "average_speed", .higher)],
-                title: .steady)))
+                title: .laps)))
 }
 
 struct DebriefModelError: Error, Equatable {}

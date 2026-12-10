@@ -10,11 +10,12 @@ every sentence. It is off by default, behind
 
 The app uses `SystemLanguageModel.default` and nothing else: no Private Cloud Compute,
 server model, adapter, tool calls or network request. The model runs on the iPhone, and
-the debrief is never uploaded, synced, exported or saved to disk. Drafts are cached in
-memory for the app's run (`SessionDebriefStore`, at most 64), keyed by the session ID and
-a hash of the input, so reopening a session doesn't ask the model again. A trim, a wind
-edit or a change to the analysis changes the hash and writes a new debrief. Changing units
-does not; the cached draft holds the model's choices, not values.
+the debrief is never uploaded, synced, exported or saved to disk. The model's drafts are
+cached in memory for the app's run (`SessionDebriefStore`, at most 64), as returned and
+unchecked, keyed by the session ID and a hash of the input, so reopening a session doesn't
+ask the model again. A trim, a wind edit or a change to the analysis changes the hash and
+asks for a new draft. Changing units does not: the card checks the cached draft again in
+the new units (see "The check").
 
 The setting is device-local, like Local Conditions: it is not one of the settings synced
 with the watch (`SettingsSync`), because the watch has no on-device model and whether the
@@ -29,12 +30,14 @@ shows, for the displayed selection (after any trim):
 - total time (or the note "There were no pauses." when it equals moving time), moving
   time, distance, average speed, best 10 s and 2 s speeds, and time
   under way (motorboating);
-- laps: the lap count and the fastest and slowest lap over every lap, and each lap's
-  distance, moving time and average speed for the first 12 laps, with a note that the
-  figures cover only the first laps when there are more. Laps are ranked only among laps
-  of a minute or more, and only when the fastest is at least 0.1 m/s faster than the
-  slowest, so tied laps never are: speeds show one decimal, and 0.1 m/s is the coarsest
-  step of any unit;
+- laps: the lap count, over every lap. Laps shorter than a minute then drop out of the
+  rest, with a note: one set of laps gets both the figures (distance, moving time and
+  average speed, for the first 12 of them, with a note when there are more) and the
+  ranking, so the model can never compare a lap that the ranking left out. The fastest
+  (slowest) lap is named only when its average speed reads differently from every other
+  lap's in every speed unit the app shows (`SpeedUnit.display`, as the card writes it): a
+  tie at the top, even one only in km/h ("108 km/h" for 30.00 and 30.11 m/s), means no
+  fastest lap;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
   500), planing time and share, and the estimated gybe count;
 - sailing: where the wind direction came from (entered or estimated); with a known side,
@@ -43,9 +46,13 @@ shows, for the displayed selection (after any trim):
   known, the same figures for tacks and gybes together, and VMG and angle along the axis.
   The sailor's entered wind is used; the Apple Weather comparison is not;
 - paddling: stroke count, average stroke rate, distance per stroke, the share of strokes
-  on the side paddled first, and the average stroke rate in each half of the paddling
-  time (`StrokeAnalysis.rateHalves`: the counted cycles' periods summed in order, so a trim,
-  a pause or a sensor gap never moves the halfway point).
+  on the side paddled first, and the stroke rate in each half of the paddling time
+  (`StrokeAnalysis.rateHalves`). The paddling time is the counted cycles' periods laid end
+  to end, so a trim, a pause or a sensor gap never moves the halfway point. Each half's rate
+  is its strokes over its time, like the average rate, never an average of rolling rates
+  (which bleed across the split and can reverse a trend). A cycle across the halfway point
+  is split by time: its strokes go to each half in proportion to the part of its period in
+  that half, so the two halves average to the average rate.
 
 Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `tack_count`), a
 label, a kind (distance, duration, speed, count, percent, angle, stroke rate, short length,
@@ -62,8 +69,8 @@ prompt contain no session ID, device model, start time or year.
 
 The model writes no text. Guided generation (`@Generable`) returns two to four
 observations, each either a **highlight** of one fact or a **comparison** of two facts with a
-relation from a closed set (`higher`, `lower`, `same`), and a title style from a fixed list
-(`steady`, `brisk`, `easy`, `laps`, or none). Fact IDs are the only strings it returns, and
+relation from a closed set (`higher`, `lower`, `same`), and a title from a fixed list
+(`laps`, or none). Fact IDs are the only strings it returns, and
 they are matched exactly against the input.
 
 The first prototype had the model write sentences with `{fact_id}` placeholders and screened
@@ -87,8 +94,8 @@ An observation that fails, or repeats one already kept (the same pair in either 
 as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison
 already shows; at most four are kept. With fewer than two left, the
 card shows a quiet "Debrief unavailable". The `laps` title needs at least two laps. The check
-runs when the draft arrives (in the sport's standard units) and again when the card is
-drawn, in the user's units, so "the same" always reads the same on screen. Model errors
+runs when the card is drawn, in the user's units, so "the same" always reads the same on
+screen and a change of units can bring a debrief back without asking the model again. Model errors
 (guardrails, refusals, an exceeded context, an unsupported language) show the same
 "Debrief unavailable".
 
@@ -96,11 +103,11 @@ The app then writes each observation from a fixed sentence around the fact's lab
 own formatted value: "Distance: 4.17 km.", "Lap 2 average speed, 7.6 km/h, was faster than
 lap 1 average speed, 7.5 km/h.", "Lap 1 distance and lap 2 distance were the same, 2.36 nm."
 Speeds are faster or slower; distances and durations longer or shorter; counts, percentages,
-angles and stroke rates higher or lower. Titles are "Steady session", "Brisk session",
-"Easy session" and "Lap session". So every word and number on the card comes from MadeGood:
-no number the app didn't measure, no false comparison, and no advice, safety, health or
-navigation wording. What the model still decides is which facts are worth pointing out, and
-the title style, which is a matter of taste and is only offered as a suggestion.
+angles and stroke rates higher or lower. The only title is "Lap session", for a session
+with at least two laps: a title that characterizes the session ("Brisk session") would be a
+claim nothing checks. So every word and number on the card comes from MadeGood: no number
+the app didn't measure, no false comparison, and no advice, safety, health or navigation
+wording. What the model still decides is which facts are worth pointing out.
 
 ## Availability
 

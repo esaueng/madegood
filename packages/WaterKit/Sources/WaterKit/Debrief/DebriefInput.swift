@@ -51,10 +51,9 @@ public struct DebriefInput: Sendable, Hashable, Codable {
     /// context. The lap count and the fastest and slowest lap always cover every lap.
     public static let maximumLaps = 12
 
-    /// How much faster, m/s, the fastest lap must be than the slowest for either to be
-    /// named. Speeds show one decimal in every unit, and the coarsest step is 0.1 m/s, so
-    /// laps this far apart never read the same.
-    public static let lapRankingMargin = 0.1
+    /// Laps shorter than this, s, get no figures and are not ranked: a few seconds of a
+    /// just-started lap says nothing, and a lap that can be compared can also be ranked.
+    public static let minimumLapTime = 60.0
 
     public var sport: Sport
     public var facts: [Fact]
@@ -110,26 +109,28 @@ extension DebriefInput {
         if !metrics.laps.isEmpty {
             let laps = metrics.laps + [metrics.currentLap]
             builder.add("lap_count", "Number of laps", .count, Double(laps.count))
-            for lap in laps.prefix(Self.maximumLaps) {
+            // One set of laps for both the figures and the ranking, so a lap the model can
+            // compare is never left out of "fastest".
+            let described = laps.filter { $0.movingTime >= Self.minimumLapTime && $0.averageSpeed != nil }
+            for lap in described.prefix(Self.maximumLaps) {
                 let id = "lap_\(lap.index)"
                 builder.add("\(id)_distance", "Lap \(lap.index) distance", .distance, lap.distance)
                 builder.add("\(id)_moving_time", "Lap \(lap.index) moving time", .duration, lap.movingTime)
                 builder.add("\(id)_average_speed", "Lap \(lap.index) average speed", .speed, lap.averageSpeed)
             }
-            // Laps long enough to compare: a few seconds of a just-started lap says nothing.
-            let compared = laps.filter { $0.movingTime >= 60 && $0.averageSpeed != nil }
-            // Named only when they can't read the same: tied laps have no fastest.
-            if compared.count >= 2,
-                let fastest = compared.max(by: { $0.averageSpeed! < $1.averageSpeed! }),
-                let slowest = compared.min(by: { $0.averageSpeed! < $1.averageSpeed! }),
-                fastest.averageSpeed! - slowest.averageSpeed! >= Self.lapRankingMargin
-            {
-                builder.add("fastest_lap", "Lap with the highest average speed", .lapNumber, Double(fastest.index))
-                builder.add("slowest_lap", "Lap with the lowest average speed", .lapNumber, Double(slowest.index))
+            let speeds = described.map { (index: $0.index, speed: $0.averageSpeed!) }
+            if let fastest = Self.unmatched(speeds, by: >) {
+                builder.add("fastest_lap", "Lap with the highest average speed", .lapNumber, Double(fastest))
             }
-            if laps.count > Self.maximumLaps {
+            if let slowest = Self.unmatched(speeds, by: <) {
+                builder.add("slowest_lap", "Lap with the lowest average speed", .lapNumber, Double(slowest))
+            }
+            if described.count < laps.count {
+                notes.append("Laps shorter than a minute have no figures and are not ranked.")
+            }
+            if described.count > Self.maximumLaps {
                 notes.append(
-                    "Figures are listed for the first laps only; the lap count and the fastest and slowest lap cover every lap."
+                    "Figures are listed for the first laps only; the fastest and slowest lap cover every lap of a minute or more."
                 )
             }
             let auto = laps.contains(where: \.isAuto)
@@ -210,6 +211,18 @@ extension DebriefInput {
             builder.add("stroke_rate_first_half", "Average stroke rate in the first half", .strokeRate, halves.first)
             builder.add("stroke_rate_second_half", "Average stroke rate in the second half", .strokeRate, halves.second)
         }
+    }
+
+    /// The lap whose speed comes first by `order` (`>` for the fastest), when it reads
+    /// differently from every other lap's in every speed unit the app shows; nil with fewer
+    /// than two laps or a tie as the user would read it, in any unit.
+    static func unmatched(_ laps: [(index: Int, speed: Double)], by order: (Double, Double) -> Bool) -> Int? {
+        guard laps.count >= 2, let top = laps.min(by: { order($0.speed, $1.speed) }) else { return nil }
+        for unit in SpeedUnit.allCases {
+            let text = unit.display(top.speed).text
+            if laps.contains(where: { $0.index != top.index && unit.display($0.speed).text == text }) { return nil }
+        }
+        return top.index
     }
 
     private static func mean(_ values: [Double]) -> Double? {

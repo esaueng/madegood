@@ -97,9 +97,9 @@ struct DebriefTests {
             Lap(index: index, start: 0, end: time, movingTime: time, distance: distance, isAuto: false)
         }
         var metrics = try Self.metrics()
-        // Lap 13 is the fastest, lap 20 the slowest.
+        // Lap 13 is the fastest, lap 20 the slowest (1.0 m/s, against 1.1 for lap 19).
         metrics.laps = (1...20).map { index in
-            lap(index, distance: index == 13 ? 900 : 600 - Double(index), time: 200)
+            lap(index, distance: index == 13 ? 900 : 600 - 20 * Double(index), time: 200)
         }
         metrics.currentLap = lap(21, distance: 10, time: 5)
         let input = DebriefInput(
@@ -123,23 +123,61 @@ struct DebriefTests {
         #expect(!few.notes.contains { $0.hasPrefix("Figures are listed") })
     }
 
-    /// Found trying the real model on #309: with two identical laps, `max` and `min` picked
-    /// different laps, so the debrief said the laps were the same and that lap 1 was the
-    /// fastest. Laps that could read the same are not ranked.
-    @Test func lapsThatCouldReadTheSameAreNotRanked() throws {
-        func lap(_ index: Int, distance: Double) -> Lap {
-            Lap(index: index, start: 0, end: 1_000, movingTime: 1_000, distance: distance, isAuto: false)
-        }
+    private static func lapInput(_ laps: [(speed: Double, time: Double)]) throws -> DebriefInput {
         var metrics = try Self.metrics()
-        for (second, ranked) in [(3_000.0, false), (3_040, false), (3_100, true)] {
-            // 3.00 m/s against 3.00, 3.04 and 3.10 m/s.
-            metrics.laps = [lap(1, distance: 3_000)]
-            metrics.currentLap = lap(2, distance: second)
-            let input = DebriefInput(
-                sport: .sailing, metrics: metrics, totalTime: 2_000, sailing: nil, strokes: nil, windsurf: nil)
-            #expect((input.fact("fastest_lap") != nil) == ranked, "\(second)")
-            #expect((input.fact("slowest_lap") != nil) == ranked, "\(second)")
-            if ranked { #expect(input.fact("fastest_lap")?.value == 2) }
+        let all = laps.enumerated().map { offset, lap in
+            Lap(
+                index: offset + 1, start: 0, end: lap.time, movingTime: lap.time, distance: lap.speed * lap.time,
+                isAuto: false)
+        }
+        metrics.laps = Array(all.dropLast())
+        metrics.currentLap = all.last!
+        return DebriefInput(
+            sport: .sailing, metrics: metrics, totalTime: 10_000, sailing: nil, strokes: nil, windsurf: nil)
+    }
+
+    /// Re-check of #309: lap 1 (40 s) was left out of the ranking but kept its figures, so
+    /// the card could rank lap 2 the fastest and also say lap 1 was faster than lap 2. One
+    /// set of laps now gets both figures and ranking.
+    @Test func aLapTooShortToRankHasNoFiguresEither() throws {
+        let input = try Self.lapInput([(4, 40), (3, 600), (2, 600)])
+        #expect(input.fact("lap_count")?.value == 3)
+        #expect(input.fact("lap_1_average_speed") == nil)
+        #expect(input.fact("lap_1_distance") == nil)
+        #expect(input.fact("lap_2_average_speed")?.value == 3)
+        #expect(input.fact("fastest_lap")?.value == 2)
+        #expect(input.fact("slowest_lap")?.value == 3)
+        #expect(input.notes.contains("Laps shorter than a minute have no figures and are not ranked."))
+        // The model can't compare a lap it has no figures for.
+        let draft = DebriefDraft(
+            observations: [.compare("lap_1_average_speed", "lap_2_average_speed", .higher)], title: nil)
+        #expect(
+            DebriefCheck.verify(draft.observations[0], input: input, format: Self.format)
+                == .failure(.unknownFact("lap_1_average_speed")))
+    }
+
+    /// Re-check of #309: 30.00 and 30.11 m/s are 0.11 apart but both read "108 km/h", and
+    /// laps at 2, 3 and 3 m/s had a single "fastest" lap. A lap is ranked only when its
+    /// speed reads differently from every other lap's in every unit the app shows. Found
+    /// first with the real model: two identical laps were ranked fastest and slowest.
+    @Test(arguments: [
+        ([30.00, 30.11], nil, nil),
+        ([2.0, 3.0, 3.0], nil, 1),
+        ([3.0, 3.0], nil, nil),
+        ([3.0, 3.0, 2.0], nil, 3),
+        ([2.0, 2.5, 3.0], 3, 1),
+    ] as [([Double], Int?, Int?)])
+    func lapsAreRankedOnlyWhenNoOtherLapReadsTheSame(speeds: [Double], fastest: Int?, slowest: Int?) throws {
+        let input = try Self.lapInput(speeds.map { ($0, 600) })
+        #expect(input.fact("fastest_lap").map { Int($0.value) } == fastest)
+        #expect(input.fact("slowest_lap").map { Int($0.value) } == slowest)
+        for unit in SpeedUnit.allCases {
+            for (id, rank) in [("fastest_lap", fastest), ("slowest_lap", slowest)] {
+                guard let rank else { continue }
+                let text = unit.display(speeds[rank - 1]).text
+                let others = speeds.indices.filter { $0 != rank - 1 }.map { unit.display(speeds[$0]).text }
+                #expect(!others.contains(text), "\(id) reads like another lap in \(unit)")
+            }
         }
     }
 
@@ -162,8 +200,8 @@ struct DebriefTests {
         let strokes = StrokeAnalysis(
             detection: detection, sport: .kayak, distance: 2_000, retained: [0...120, 240...600])
         let halves = try #require(strokes.rateHalves)
-        #expect(abs(halves.first - 120) < 0.5, "\(halves.first)")
-        #expect(abs(halves.second - 80) < 1.5, "\(halves.second)")
+        #expect(abs(halves.first - 120) < 1e-9, "\(halves.first)")
+        #expect(abs(halves.second - 80) < 1e-9, "\(halves.second)")
 
         let input = DebriefInput(
             sport: .kayak, metrics: try Self.metrics(), totalTime: 480, sailing: nil, strokes: strokes,
@@ -184,6 +222,58 @@ struct DebriefTests {
         let values = Set(input.facts.map(\.value))
         for value in [12.345_678, -45.678_901, 141, 177, 211] { #expect(!values.contains(value)) }
         #expect(!input.facts.contains { $0.label.localizedCaseInsensitiveContains("heart") })
+    }
+
+    private static func kayak(periods: [Double]) -> StrokeAnalysis {
+        var t = 0.0
+        var cycles = [StrokeDetector.Cycle(t: 0, period: nil, side: nil)]
+        for period in periods {
+            t += period
+            cycles.append(StrokeDetector.Cycle(t: t, period: period, side: nil))
+        }
+        let detection = StrokeAnalysis.Detection(
+            cycles: cycles, strokes: cycles.map { StrokeAnalysis.Stroke(t: $0.t, side: nil) })
+        return StrokeAnalysis(detection: detection, sport: .kayak, distance: 1_000)
+    }
+
+    /// Re-check of #309: five kayak cycles in 6 s, then six in 6 s, is 100 then 120 spm.
+    /// Averaging the rolling rates bled the slow cycles into the second half (113, then
+    /// 110), so the card said the rate fell when it rose.
+    @Test func strokeRateHalvesAreStrokesOverTimeAndKeepTheTrend() throws {
+        let halves = try #require(Self.kayak(periods: Array(repeating: 1.2, count: 5) + Array(repeating: 1.0, count: 6)).rateHalves)
+        #expect(abs(halves.first - 100) < 1e-9, "\(halves.first)")
+        #expect(abs(halves.second - 120) < 1e-9, "\(halves.second)")
+    }
+
+    /// A cycle across the halfway point is split by time: 1 s, 1 s, 2 s, 1 s, 1 s has its
+    /// middle cycle half in each half, so each half has 3 s and 2.5 cycles (5 strokes).
+    @Test func aCycleAcrossTheHalfwayPointIsSplitByTime() throws {
+        let halves = try #require(Self.kayak(periods: [1, 1, 2, 1, 1]).rateHalves)
+        #expect(abs(halves.first - 100) < 1e-9)
+        #expect(abs(halves.second - 100) < 1e-9)
+    }
+
+    @Test(arguments: 0..<50)
+    func strokeRateHalvesFollowTheCadence(seed: Int) throws {
+        var state = UInt64(seed + 1) &* 0x9E37_79B9_7F4A_7C15
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        let periods = (0..<(8 + seed % 40)).map { _ in 0.8 + random() * 1.2 }
+        let strokes = Self.kayak(periods: periods)
+        let halves = try #require(strokes.rateHalves)
+        let average = try #require(strokes.averageStrokeRate)
+        // Equal halves of time: the halves average to the session's rate.
+        #expect(abs((halves.first + halves.second) / 2 - average) < 1e-9)
+        // Speeding up throughout (shorter and shorter periods) never reads as slowing down.
+        let faster = Self.kayak(periods: periods.sorted(by: >)).rateHalves!
+        #expect(faster.second >= faster.first - 1e-9)
+        let slower = Self.kayak(periods: periods.sorted()).rateHalves!
+        #expect(slower.second <= slower.first + 1e-9)
+        // A steady cadence reads the same in both halves.
+        let steady = Self.kayak(periods: Array(repeating: periods[0], count: periods.count)).rateHalves!
+        #expect(abs(steady.first - steady.second) < 1e-9)
     }
 
     // MARK: Cache key
@@ -331,17 +421,17 @@ struct DebriefTests {
     }
 
     /// Review of #309: a free-text title such as "Half the session" carried a number past
-    /// the check. Titles are now one of a fixed list; "laps" needs laps.
-    @Test func titlesComeFromAFixedListAndLapsNeedsLaps() throws {
+    /// the check; the re-check found "Brisk session" possible for a session spent paused.
+    /// The only title is now the factual "laps", and it needs laps.
+    @Test func theOnlyTitleIsLapsAndItNeedsLaps() throws {
         let observations: [DebriefDraft.Observation] = [.highlight("distance"), .highlight("tack_count")]
-        #expect(try Self.check(observations, title: .steady).get().suggestedTitle == .steady)
         #expect(try Self.check(observations, title: nil).get().suggestedTitle == nil)
         #expect(try Self.check(observations, title: .laps).get().suggestedTitle == nil)
         let withLaps = DebriefInput(
             sport: .kayak, facts: Self.input.facts + [.init(id: "lap_count", label: "Laps", kind: .count, value: 3)],
             notes: [])
         #expect(DebriefCheck.checkedTitle(.laps, input: withLaps) == .laps)
-        #expect(DebriefDraft.Title.allCases.map(\.rawValue) == ["steady", "brisk", "easy", "laps"])
+        #expect(DebriefDraft.Title.allCases.map(\.rawValue) == ["laps"])
     }
 
     @Test func promptListsEveryFactWithItsKindAndFormattedValue() {

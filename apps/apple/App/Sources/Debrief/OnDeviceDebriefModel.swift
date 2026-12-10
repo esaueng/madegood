@@ -22,9 +22,6 @@ struct OnDeviceDebriefModel: DebriefModel {
 
     @Generable
     enum Title {
-        case steady
-        case brisk
-        case easy
         case laps
         case none
     }
@@ -49,7 +46,7 @@ struct OnDeviceDebriefModel: DebriefModel {
         @Guide(description: "Two to four observations about the session", .count(2...4))
         var observations: [Observation]
 
-        @Guide(description: "The session's title style, or none")
+        @Guide(description: "laps when there are at least two laps, otherwise none")
         var title: Title
     }
 
@@ -104,9 +101,6 @@ struct OnDeviceDebriefModel: DebriefModel {
 
     private static func title(_ title: Title) -> DebriefDraft.Title? {
         switch title {
-        case .steady: .steady
-        case .brisk: .brisk
-        case .easy: .easy
         case .laps: .laps
         case .none: nil
         }

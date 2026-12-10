@@ -40,6 +40,7 @@ final class SessionDebriefTests: XCTestCase {
             .init(id: "tack_count", label: "Tacks", kind: .count, value: 6),
             .init(id: "gybe_count", label: "Gybes", kind: .count, value: 2),
             .init(id: "upwind_vmg", label: "VMG upwind", kind: .speed, value: 2),
+            .init(id: "lap_count", label: "Number of laps", kind: .count, value: 2),
         ],
         notes: ["Sport: kayaking."])
 
@@ -48,7 +49,7 @@ final class SessionDebriefTests: XCTestCase {
 
     private static let goodDraft = DebriefDraft(
         observations: [.highlight("distance"), .compare("max_speed_10s", "average_speed", .higher)],
-        title: .steady)
+        title: .laps)
 
     // MARK: Availability hides the setting and the card
 
@@ -130,20 +131,61 @@ final class SessionDebriefTests: XCTestCase {
         XCTAssertEqual(calls, 3)
     }
 
-    func testRejectedOrFailedDraftsShowNothingAndAreNotRetried() async {
-        // The comparison is the wrong way round, so only one observation holds.
-        let invented = DebriefDraft(
-            observations: [.highlight("distance"), .compare("average_speed", "max_speed_10s", .higher)],
+    func testModelErrorsShowNothingAndAreNotRetried() async {
+        let model = CountingModel(result: .failure(DebriefModelError()))
+        let store = SessionDebriefStore(model: model)
+        let key = SessionDebriefStore.key(sessionID: UUID(), input: Self.input)
+        let outcome = await store.outcome(for: key, input: Self.input)
+        XCTAssertEqual(outcome, .failed)
+        _ = await store.outcome(for: key, input: Self.input)
+        let calls = await model.calls.count
+        XCTAssertEqual(calls, 1)
+    }
+
+    /// Re-check of #309: the store checked a draft in the units it was written in and
+    /// cached the verdict, so a draft rejected in km/h stayed "unavailable" after a switch to
+    /// knots, where it holds. The store now keeps the draft as returned; the card checks it
+    /// in the units it is drawn in.
+    func testDraftsAreKeptAsReturnedAndCheckedInTheUnitsTheyAreDrawnIn() async throws {
+        let input = DebriefInput(
+            sport: .kayak,
+            facts: [
+                .init(id: "distance", label: "Distance", kind: .distance, value: 5_000),
+                .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.0),
+                .init(id: "lap_2_average_speed", label: "Lap 2 average speed", kind: .speed, value: 2.02),
+            ],
+            notes: [])
+        // 7.2 and 7.3 km/h (a kayak's standard units), but 3.9 kn both.
+        let draft = DebriefDraft(
+            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_2_average_speed", .same)],
             title: nil)
-        for result in [Result<DebriefDraft, DebriefModelError>.success(invented), .failure(DebriefModelError())] {
-            let model = CountingModel(result: result)
-            let store = SessionDebriefStore(model: model)
-            let key = SessionDebriefStore.key(sessionID: UUID(), input: Self.input)
-            let outcome = await store.outcome(for: key, input: Self.input)
-            XCTAssertEqual(outcome, .failed)
-            _ = await store.outcome(for: key, input: Self.input)
-            let calls = await model.calls.count
-            XCTAssertEqual(calls, 1)
+        let model = CountingModel(result: .success(draft))
+        let store = SessionDebriefStore(model: model)
+        let key = SessionDebriefStore.key(sessionID: UUID(), input: input)
+        let outcome = await store.outcome(for: key, input: input)
+        XCTAssertEqual(outcome, .ready(draft))
+        XCTAssertEqual(store.cached(key), .ready(draft))
+        func check(_ display: LiveDisplay) -> Debrief? {
+            try? DebriefCheck.check(draft, input: input) { SessionDebriefFormat.text($0, display: display) }.get()
+        }
+        XCTAssertNil(check(LiveDisplay.standard(for: .kayak)))
+        XCTAssertNotNil(check(LiveDisplay(speed: .knots, distance: .nauticalMiles)))
+        // A draft that holds in no unit is kept too, and not asked for again: the card shows
+        // "Debrief unavailable" in every unit.
+        let wrong = DebriefDraft(
+            observations: [.highlight("distance"), .compare("average_speed", "max_speed_10s", .higher)], title: nil)
+        let wrongModel = CountingModel(result: .success(wrong))
+        let wrongStore = SessionDebriefStore(model: wrongModel)
+        let wrongKey = SessionDebriefStore.key(sessionID: UUID(), input: Self.input)
+        _ = await wrongStore.outcome(for: wrongKey, input: Self.input)
+        _ = await wrongStore.outcome(for: wrongKey, input: Self.input)
+        let calls = await wrongModel.calls.count
+        XCTAssertEqual(calls, 1)
+        for speed in SpeedUnit.allCases {
+            let display = LiveDisplay(speed: speed, distance: .metric)
+            XCTAssertNil(
+                try? DebriefCheck.check(wrong, input: Self.input) { SessionDebriefFormat.text($0, display: display) }
+                    .get())
         }
     }
 
@@ -178,7 +220,7 @@ final class SessionDebriefTests: XCTestCase {
                 "Distance: \(u(kilometers.distance(5_000))).",
                 "Best 10-second speed, \(u(kilometers.speed(2.5))), was faster than average speed, \(u(kilometers.speed(2))).",
             ])
-        XCTAssertEqual(debrief?.suggestedTitle.map(SessionDebriefFormat.title), "Steady session")
+        XCTAssertEqual(debrief?.suggestedTitle.map(SessionDebriefFormat.title), "Lap session")
     }
 
     // MARK: The app writes every word
@@ -216,7 +258,7 @@ final class SessionDebriefTests: XCTestCase {
         }
         XCTAssertEqual(
             DebriefDraft.Title.allCases.map(SessionDebriefFormat.title),
-            ["Steady session", "Brisk session", "Easy session", "Lap session"])
+            ["Lap session"])
     }
 
     /// "The same" is checked in the user's units when the card is drawn, not only in the

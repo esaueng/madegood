@@ -19,11 +19,9 @@ public struct DebriefDraft: Sendable, Hashable, Codable {
         case compare(String, String, Relation)
     }
 
-    /// A suggested session name, from a fixed list.
+    /// A suggested session name, from a fixed list of names that state a fact the check
+    /// can confirm: nothing that characterizes the session ("brisk", "steady").
     public enum Title: String, Sendable, Hashable, Codable, CaseIterable {
-        case steady
-        case brisk
-        case easy
         /// Only for a session with at least two laps.
         case laps
     }
@@ -107,8 +105,7 @@ public enum DebriefCheck {
         - Prefer comparisons that show something: between laps, between the two halves, \
         between tacks and gybes, between the two tacks.
         - Use only fact IDs from the list, exactly as written.
-        - Choose a title: steady, brisk or easy for the session's character, laps only when \
-        there are laps, or none.
+        - Choose the title laps only when there are at least two laps; otherwise none.
         """
 
     /// The prompt: the notes, and each fact with its ID, kind, label and value as the

@@ -30,11 +30,11 @@ final class PhoneSessionDebriefUITests: XCTestCase {
         // The suggested name fills in the editor; Cancel keeps the session unnamed.
         let useTitle = app.buttons["debrief.useTitle"]
         scrollTo(useTitle, in: app, column: 0.025)
-        XCTAssertEqual(useTitle.label, "Suggested name, Steady session")
+        XCTAssertEqual(useTitle.label, "Suggested name, Lap session")
         useTitle.tap()
         let name = element("details.name", in: app)
         XCTAssertTrue(name.waitForExistence(timeout: 5))
-        XCTAssertEqual(name.value as? String, "Steady session")
+        XCTAssertEqual(name.value as? String, "Lap session")
         XCTAssertTrue(app.buttons["details.save"].isEnabled)
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.navigationBars["Sailing"].waitForExistence(timeout: 5))

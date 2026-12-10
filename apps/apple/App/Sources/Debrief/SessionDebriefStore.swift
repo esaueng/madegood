@@ -3,10 +3,11 @@ import Observation
 import os
 import WaterKit
 
-/// Debriefs written this launch, per session and per input, so reopening a session does
-/// not ask the model again. A draft is kept only after it passed `DebriefCheck`; it holds
-/// the model's choices, not values, so a change of units writes it again without the model.
-/// Failures are kept too, so a refused or rejected draft is not retried on every visit.
+/// The model's drafts this launch, per session and per input, so reopening a session does
+/// not ask the model again. A draft is kept as the model returned it: the card checks it
+/// (`DebriefCheck`) each time it is drawn, in the user's units then, so a change of units
+/// can turn "Debrief unavailable" into a debrief, or back, without the model. Model errors
+/// are kept too, so a refused request is not retried on every visit.
 @MainActor
 @Observable
 final class SessionDebriefStore {
@@ -40,27 +41,23 @@ final class SessionDebriefStore {
 
     func cached(_ key: Key) -> Outcome? { outcomes[key] }
 
-    /// The cached outcome, or a new draft from the model, checked against `input`. Returns
-    /// nil, caching nothing, when the task is cancelled (the screen closed).
+    /// The cached outcome, or a new draft from the model. Returns nil, caching nothing, when
+    /// the task is cancelled (the screen closed).
     func outcome(for key: Key, input: DebriefInput) async -> Outcome? {
         if let cached = outcomes[key] { return cached }
         // The prompt uses the sport's standard units, so the same numbers always make the
-        // same prompt; the check does not depend on units.
+        // same prompt.
         let display = LiveDisplay.standard(for: input.sport)
         let prompt = DebriefCheck.prompt(for: input) { SessionDebriefFormat.text($0, display: display) }
         let outcome: Outcome
         do {
             let draft = try await model.draft(instructions: DebriefCheck.instructions, prompt: prompt)
             try Task.checkCancellation()
-            let checked = DebriefCheck.check(draft, input: input) { SessionDebriefFormat.text($0, display: display) }
-            switch checked {
-            case .success: outcome = .ready(draft)
-            case .failure(.tooFewObservations(let kept, let rejected)):
-                // Counts only: nothing the model chose reaches the log.
-                Self.log.info("Debrief rejected: \(kept, privacy: .public) kept, \(rejected.count, privacy: .public) dropped")
-                outcome = .failed
-            }
+            outcome = .ready(draft)
             #if DEBUG
+                let checked = DebriefCheck.check(draft, input: input) {
+                    SessionDebriefFormat.text($0, display: display)
+                }
                 Self.debugDump("DRAFT \(draft) -> \(checked)")
             #endif
         } catch {
@@ -120,9 +117,6 @@ enum SessionDebriefFormat {
 
     static func title(_ title: DebriefDraft.Title) -> String {
         switch title {
-        case .steady: String(localized: "Steady session")
-        case .brisk: String(localized: "Brisk session")
-        case .easy: String(localized: "Easy session")
         case .laps: String(localized: "Lap session")
         }
     }

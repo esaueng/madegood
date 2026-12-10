@@ -17,8 +17,25 @@ public struct StrokeAnalysis: Sendable, Hashable {
     }
 
     public struct RateHalves: Sendable, Hashable {
+        /// Strokes per minute.
         public var first: Double
         public var second: Double
+    }
+
+    /// See `rateHalves`: strokes over time in each half of `periods` laid end to end.
+    static func rateHalves(periods: [Double], strokesPerCycle: Int) -> RateHalves? {
+        let total = periods.reduce(0, +)
+        guard total > 0 else { return nil }
+        let half = total / 2
+        var start = 0.0
+        var firstStrokes = 0.0
+        for period in periods {
+            let inFirst = min(max(half - start, 0), period)
+            firstStrokes += Double(strokesPerCycle) * inFirst / period
+            start += period
+        }
+        let secondStrokes = Double(periods.count * strokesPerCycle) - firstStrokes
+        return RateHalves(first: 60 * firstStrokes / half, second: 60 * secondStrokes / half)
     }
 
     public struct RatePoint: Sendable, Hashable {
@@ -34,9 +51,13 @@ public struct StrokeAnalysis: Sendable, Hashable {
     /// cycles in a row.
     public let averageStrokeRate: Double?
     public let rateSeries: [RatePoint]
-    /// The average stroke rate in the first and second half of the counted paddling time
-    /// (the cycles' periods summed in order), so a trim, a pause or a sensor gap never moves
-    /// the halfway point; nil unless both halves have a rate.
+    /// The stroke rate in the first and second half of the counted paddling time: the
+    /// counted cycles' periods laid end to end, so a trim, a pause or a sensor gap never moves
+    /// the halfway point. Each half's rate is its strokes over its time, like
+    /// `averageStrokeRate`, never an average of rolling rates (which bleed across the split).
+    /// A cycle that straddles the halfway point is split by time: its strokes go to each half
+    /// in proportion to the part of its period in that half. So the two rates average to
+    /// `averageStrokeRate`. Nil when `averageStrokeRate` is.
     public let rateHalves: RateHalves?
     /// Distance over stroke count, m; nil without strokes or distance.
     public let distancePerStroke: Double?
@@ -215,8 +236,8 @@ public struct StrokeAnalysis: Sendable, Hashable {
         let strokes = detection.strokes.filter { isRetained($0.t) }.map { Stroke(t: clock($0.t), side: $0.side) }
 
         var rates: [RatePoint] = []
-        // Each rate with the counted paddling time at its cycle's start, for `rateHalves`.
-        var countedRates: [(counted: Double, rate: Double)] = []
+        // Each counted cycle's period, in order, for `rateHalves`.
+        var countedPeriods: [Double] = []
         var recent: [Double] = []
         var countedTime = 0.0
         var countedStrokes = 0
@@ -226,14 +247,13 @@ public struct StrokeAnalysis: Sendable, Hashable {
                 if let period = cycle.period, !owner.contains(cycle.t - period) { cycle.period = nil }
             }
             if let period = cycle.period {
-                let start = countedTime
+                countedPeriods.append(period)
                 countedTime += period
                 countedStrokes += strokesPerCycle
                 recent.append(period)
                 if recent.count > 4 { recent.removeFirst() }
                 if let rate = StrokeDetector.rate(periods: recent, strokesPerCycle: strokesPerCycle) {
                     rates.append(RatePoint(t: clock(cycle.t), strokeRate: rate))
-                    countedRates.append((start, rate))
                 }
             } else {
                 recent.removeAll()
@@ -243,15 +263,9 @@ public struct StrokeAnalysis: Sendable, Hashable {
         self.strokes = strokes
         averageStrokeRate = countedStrokes >= 2 * strokesPerCycle ? 60 * Double(countedStrokes) / countedTime : nil
         rateSeries = rates
-        let half = countedTime / 2
-        let firstHalf = countedRates.filter { $0.counted < half }.map(\.rate)
-        let secondHalf = countedRates.filter { $0.counted >= half }.map(\.rate)
         rateHalves =
-            firstHalf.isEmpty || secondHalf.isEmpty
-            ? nil
-            : RateHalves(
-                first: firstHalf.reduce(0, +) / Double(firstHalf.count),
-                second: secondHalf.reduce(0, +) / Double(secondHalf.count))
+            countedStrokes < 2 * strokesPerCycle
+            ? nil : Self.rateHalves(periods: countedPeriods, strokesPerCycle: strokesPerCycle)
         if let distance, distance > 0, !strokes.isEmpty {
             distancePerStroke = distance / Double(strokes.count)
         } else {
