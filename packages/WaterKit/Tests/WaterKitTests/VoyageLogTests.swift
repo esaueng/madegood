@@ -154,6 +154,9 @@ import Testing
         ("Pressure 1009 millibars", VoyageLogFields(barometer: 100_900)),
         ("Barometer 29.92 inches of mercury", VoyageLogFields(barometer: 29.92 * 3386.389)),
         ("Barometer one zero one two", VoyageLogFields(barometer: 101_200)),
+        // Review round 9: "and" right after "hundred" or "thousand" is part of the number.
+        ("Barometer one thousand and twelve", VoyageLogFields(barometer: 101_200)),
+        ("Course one hundred and twelve true", VoyageLogFields(course: 112)),
         ("Course 270 true", VoyageLogFields(course: 270)),
         ("Heading two seven zero degrees true", VoyageLogFields(course: 270)),
         ("Course 360 true", VoyageLogFields(course: 0)),
@@ -250,6 +253,33 @@ import Testing
         ("Engine on, three boats in sight", .engine), ("Engine off, two reefs", .engine),
         ("Engine off, two reefs", .reefs), ("Crew fine, wind from N.E., all well", .windDirection),
         ("Wind 15 knots, nice day.", .windSpeed), ("\"Wind 15 knots\"", .windSpeed),
+        // Round 9: two or more points, spaced or not, are an ellipsis, also after an
+        // abbreviation, a number or an end, and at the very end
+        ("Wind 15 knots from N.E.. or variable.", .windSpeed),
+        ("Wind 15 knots from N.E.. or variable.", .windDirection),
+        ("Wind 15 knots . . . or so.", .windSpeed), ("Wind 15 knots. . or so", .windSpeed),
+        ("Wind from S.W.. Engine off.", .windDirection), ("Wind from S.W.. Engine off.", .engine),
+        ("Barometer 1012. . . falling", .barometer), ("Barometer 1012 . . falling", .barometer),
+        ("Two reefs . . or three", .reefs), ("Course 180 true. . maybe", .course), ("Wind 15 knots. .", .windSpeed),
+        ("Wind from N.E. .", .windDirection), ("Speed 6 knots.\n.", .speed), ("Engine off. \u{2026}", .engine),
+        // … a contraction or possessive names its field, in every field, with straight and
+        // curly apostrophes; a contracted phrase never fills
+        ("Wind 15 knots. Wind's now 20.", .windSpeed), ("Wind 15 knots. Wind\u{2019}s now 20.", .windSpeed),
+        ("Wind from southwest. The northwest's dark.", .windDirection),
+        ("Wind from southwest. Northwest\u{2019}s clearing.", .windDirection),
+        ("Barometer 1012. Baro's falling.", .barometer), ("Barometer 1012. Pressure\u{2019}s dropping.", .barometer),
+        ("Course 270 true. Heading's off.", .course), ("Course 270 true. Course\u{2019}ll change.", .course),
+        ("Speed 6 knots. Speed's dropping.", .speed), ("Speed 6 knots. Speed\u{02BC}s up.", .speed),
+        ("Two reefs. Reef's shaken out.", .reefs), ("Two reefs. Reef\u{2019}s in.", .reefs),
+        ("Two reefs. Reef\u{2018}d again.", .reefs), ("Two reefs. The reefs' lines are tidy.", .reefs),
+        ("Engine on. Motor\u{2019}s stopped.", .engine), ("Engine on. Motor's stopped.", .engine),
+        ("Engine on. Engine'd overheat.", .engine), ("Sea moderate. Sea's building.", .seaState),
+        ("Sea moderate. Swell\u{2019}s up.", .seaState), ("Engine's on", .engine), ("Wind's 15 knots", .windSpeed),
+        ("Wind\u{2019}s from southwest", .windDirection),
+        // … "and" inside a spoken number only right after "hundred" or "thousand"
+        ("Wind twenty and five knots.", .windSpeed), ("Course two hundred twenty and five true", .course),
+        ("Barometer nine hundred ninety and nine", .barometer), ("Speed twenty and two knots", .speed),
+        ("Two and two reefs", .reefs),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -288,7 +318,7 @@ import Testing
         // No punctuation: one sentence.
         #expect(VoyageLogExtraction.sentences("wind 15 knots barometer 1012").count == 1)
         // A run of ends is one end, a question if it has a "?".
-        let runs = VoyageLogExtraction.sentences("Wind 15 knots!? Engine off?! Sea calm. . Ok")
+        let runs = VoyageLogExtraction.sentences("Wind 15 knots!? Engine off?! Sea calm. Ok")
         #expect(runs.map(\.isQuestion) == [true, true, false, false])
         // A dash or slash is a mark between words, and between numbers said in words.
         #expect(
@@ -297,7 +327,7 @@ import Testing
                 .mark("/"), .number(6),
             ])
         // An ellipsis is a mark, never an end; after an end it marks the sentence before too.
-        let ellipses = VoyageLogExtraction.sentences("Wind 15 knots\u{2026} or so. Engine off. ... Sea calm...? Ok")
+        let ellipses = VoyageLogExtraction.sentences("Wind 15 knots\u{2026} or so. Engine off! ... Sea calm...? Ok")
         #expect(ellipses.count == 4)
         #expect(
             ellipses[0].tokens == [
@@ -309,10 +339,32 @@ import Testing
                 == .init(tokens: [.mark("\u{2026}"), .word("sea"), .word("calm"), .mark("\u{2026}")], isQuestion: true))
         #expect(ellipses[3].tokens == [.mark("\u{2026}"), .word("ok")])
         #expect(VoyageLogExtraction.sentences("Engine off...?").count == 1)
+        // Ellipses are found first: two or more points, spaced or not, take no abbreviation
+        // or end's point ("N.E..", ". .", ". . .").
+        let ellipsis = VoyageLogExtraction.Token.mark("\u{2026}")
         #expect(
-            VoyageLogExtraction.sentences("Wind from N.E...")[0].tokens == [
-                .word("wind"), .word("from"), .word("ne"), .abbreviationEnd, .mark("\u{2026}"),
-            ])
+            VoyageLogExtraction.sentences("Wind from N.E...")
+                == [.init(tokens: [.word("wind"), .word("from"), .word("ne"), ellipsis])])
+        #expect(
+            VoyageLogExtraction.sentences("Wind from N.E.. or variable.")
+                == [
+                    .init(tokens: [.word("wind"), .word("from"), .word("ne"), ellipsis, .word("or"), .word("variable")])
+                ])
+        #expect(
+            VoyageLogExtraction.sentences("Wind 15 knots . . . or so.")
+                == [.init(tokens: [.word("wind"), .number(15), .word("knots"), ellipsis, .word("or"), .word("so")])])
+        #expect(
+            VoyageLogExtraction.sentences("Barometer 1012. . falling")
+                == [.init(tokens: [.word("barometer"), .number(1012), ellipsis, .word("falling")])])
+        #expect(
+            VoyageLogExtraction.sentences("Wind 15 knots. .")
+                == [.init(tokens: [.word("wind"), .number(15), .word("knots"), ellipsis])])
+        // One point is still an end, a decimal point or an abbreviation's.
+        #expect(VoyageLogExtraction.sentences("Barometer 29.92 inches. Wind from N.E.").count == 2)
+        // Every apostrophe is read as "'".
+        #expect(
+            VoyageLogExtraction.sentences("Motor's motor\u{2019}s motor\u{2018}s motor\u{02BC}s")[0].tokens
+                == Array(repeating: .word("motor's"), count: 4))
     }
 
     @Test func readsSpelledNumbersToTheirLastWord() {
@@ -452,9 +504,14 @@ import Testing
         let fillers = ["all well", "crew fine", "lovely day", "tacked onto port"]
         let ends = [
             ". ", "; ", "! ", "\n", "? ", "!? ", "...? ", "?! ", "\u{2026} ", "?? ", ".. ", "!! ", ". \u{2026} ",
-            "!... ",
+            "!... ", ". . ", " . . . ", ".\n. ",
         ]
-        func hasEllipsis(_ end: String) -> Bool { end.contains("..") || end.contains("\u{2026}") }
+        /// Two or more points, spaced or not, or a "…": an ellipsis.
+        func hasEllipsis(_ text: String) -> Bool { text.filter { $0 == "." }.count >= 2 || text.contains("\u{2026}") }
+        /// The points a text ends with ("N.E." ends with one), which join the end after it.
+        func pointsAtEnd(_ text: String) -> String { String(text.reversed().prefix { $0 == "." }) }
+        let tensAndUnits =
+            #"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) (one|two|three|four|five|six|seven|eight|nine)\b"#
         let trailingWords = ["ahead", "for servicing", "today", "the boat", "now", "astern", "steady"]
         var random = Generator(state: 311)
         var filledCount = 0
@@ -473,6 +530,12 @@ import Testing
             let unknownUnit = reading.unknownUnit != nil && random.chance(10)
             var sentence = unknownUnit ? reading.unknownUnit! : reading.phrase
             extra = extra || unknownUnit
+            if let range = sentence.range(of: tensAndUnits, options: .regularExpression), random.chance(40) {
+                // "twenty and five": "and" ends the number, so this isn't the phrase.
+                let words = sentence[range].split(separator: " ")
+                sentence.replaceSubrange(range, with: "\(words[0]) and \(words[1])")
+                extra = true
+            }
             if random.chance(10), let space = sentence.firstIndex(of: " ") {
                 // A dash or slash between words: "wind/15 knots", "engine\u{2014}off".
                 sentence.replaceSubrange(space...space, with: random.pick(["-", "/", "\u{2014}", " / ", " - "]))
@@ -523,15 +586,20 @@ import Testing
             }
             let mentioned = random.chance(12)
             if mentioned {
-                let word = random.pick(Self.fieldMentions[reading.field]!)
+                var word = random.pick(Self.fieldMentions[reading.field]!)
+                if random.chance(50) {
+                    // A contraction or possessive: "motor's", "wind\u{2019}ll".
+                    word += random.pick(["'s", "\u{2019}s", "\u{2018}ll", "\u{02BC}d", "'re", "\u{2019}ve"])
+                }
                 place(random.chance(50) ? "\(word) noted" : "\(word), correction")
             }
 
             var transcript = ""
             var endBefore = ""
             for text in before {
-                endBefore = end()
-                transcript += text + endBefore
+                let separator = end()
+                transcript += text + separator
+                endBefore = pointsAtEnd(text) + separator
             }
             transcript += sentence
             let lastEnds = ["?", "!?", "...?", "\u{2026}", "?!", "!!", "..."]
@@ -539,7 +607,7 @@ import Testing
                 !after.isEmpty ? end() : random.chance(65) ? random.pick(["", ".", "!"]) : random.pick(lastEnds)
             transcript += endAfter + after.map { $0 + random.pick(ends) }.joined()
             let question = endAfter.contains("?")
-            let ellipsisBeside = hasEllipsis(endBefore) || hasEllipsis(endAfter)
+            let ellipsisBeside = hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter)
 
             let fills = !extra && !repeated && !question && !mentioned && !ellipsisBeside
             let entry = VoyageLogExtraction.draft(transcript: transcript, time: 1_000)

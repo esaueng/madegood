@@ -50,8 +50,8 @@ public enum VoyageLogUnits {
 
     /// The whole number spelled in words starting at `start`, and how many words it took.
     /// It always takes every word of the number: "twenty five" is 25, never 20 and 5;
-    /// "one zero one two" (digit by digit) is 1012; "one hundred and twelve" is 112; "seven
-    /// point five" is 7.5. "oh" alone is not a number.
+    /// "one zero one two" (digit by digit) is 1012; "one hundred and twelve" is 112 ("and" only right
+    /// after "hundred" or "thousand"); "seven point five" is 7.5. "oh" alone is not a number.
     static func spelledNumber(_ words: [String], at start: Int) -> (value: Double, length: Int)? {
         // Digit by digit: "two seven zero" is 270.
         if digitWords[words[start]] != nil, start + 1 < words.count, digitWords[words[start + 1]] != nil {
@@ -91,11 +91,13 @@ public enum VoyageLogUnits {
                 group = 0
                 groupHasTens = false
                 groupHasUnits = false
-            } else if word == "and", consumed > 0, index + 1 < words.count,
+            } else if word == "and", index > start, ["hundred", "thousand"].contains(words[index - 1]),
+                index + 1 < words.count,
                 digitWords[words[index + 1]] != nil || teenWords[words[index + 1]] != nil
                     || tensWords[words[index + 1]] != nil
             {
-                // "one hundred and twelve"
+                // "one hundred and twelve", "one thousand and twelve"; anywhere else "and"
+                // ends the number ("twenty and five" is 20, "and", 5).
             } else {
                 break
             }

@@ -34,9 +34,11 @@ import Foundation
 ///
 /// A sentence ends at a run of . ! ? ; or line breaks (a question when the run has a
 /// "?"), but not at the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). An
-/// ellipsis ("…", "...") is a mark, not an end, so it blocks the sentence on each side of
-/// it. A dash or slash between words is a mark too ("five/six", "north/east"). A
-/// transcript with no punctuation is one sentence.
+/// ellipsis ("…", or two or more points, spaces between them or not: "..", ". . .",
+/// "N.E..") is a mark, not an end, so it blocks the sentence on each side of it. A dash or
+/// slash between words is a mark too ("five/six", "north/east"). A transcript with no
+/// punctuation is one sentence. A word with an apostrophe also names the word before it
+/// ("motor's" names the engine), and the phrases never take one.
 ///
 /// The entry's note is always the whole transcript, word for word, so nothing said is
 /// lost, and every filled field is marked unconfirmed for review.
@@ -138,8 +140,10 @@ public enum VoyageLogExtraction {
     /// a mark between its words ("wind-speed" is "wind", "-", "speed"). An ellipsis is a
     /// mark, never an end, and it marks every sentence it touches: the one it is in, the
     /// one before when it follows an end, and the one after when an end follows it.
+    /// Ellipses are found before anything else (`markingEllipses`), so no abbreviation or
+    /// end takes one of their points.
     static func sentences(_ text: String) -> [Sentence] {
-        let characters = Array(text.lowercased())
+        let characters = markingEllipses(text.lowercased().map { apostrophes.contains($0) ? "'" : $0 })
         var sentences: [Sentence] = []
         var raw: [Token] = []
         let ellipsisMark = Token.mark("\u{2026}")
@@ -153,21 +157,11 @@ public enum VoyageLogExtraction {
         }
         func isLetter(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index].isLetter }
         func isPoint(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index] == "." }
-        /// The length of the ellipsis at `index`: "…", or two or more points in a row.
-        func ellipsis(at index: Int) -> Int? {
-            var next = index
-            while characters.indices.contains(next), characters[next] == "." || characters[next] == "\u{2026}" {
-                next += 1
-            }
-            let length = next - index
-            return length >= 2 || (length == 1 && characters[index] == "\u{2026}") ? length : nil
-        }
-        /// A character that ends a sentence, unless it is a point before digits (".5") or
-        /// the start of an ellipsis.
+        /// A character that ends a sentence, unless it is a point before digits (".5").
         func isEnd(_ index: Int) -> Bool {
             guard characters.indices.contains(index) else { return false }
             let character = characters[index]
-            if character == "." { return !isDigit(index + 1) && ellipsis(at: index) == nil }
+            if character == "." { return !isDigit(index + 1) }
             return "!?;".contains(character) || character.isNewline
         }
 
@@ -201,7 +195,7 @@ public enum VoyageLogExtraction {
                     let current = characters[next]
                     if current.isLetter {
                         word.append(current)
-                    } else if current == "'" || current == "\u{2019}", isLetter(next - 1), isLetter(next + 1) {
+                    } else if current == "'", isLetter(next - 1), isLetter(next + 1) {
                         word.append("'")
                     } else {
                         break
@@ -209,7 +203,7 @@ public enum VoyageLogExtraction {
                     next += 1
                 }
                 raw.append(.word(word))
-                if isPoint(next), ellipsis(at: next) == nil, abbreviations.contains(word) {
+                if isPoint(next), abbreviations.contains(word) {
                     raw.append(.abbreviationEnd)
                     next += 1
                 }
@@ -233,11 +227,11 @@ public enum VoyageLogExtraction {
                 }
                 raw.append(.number(Double(digits)!))
                 index = next
-            } else if let length = ellipsis(at: index) {
+            } else if character == "\u{2026}" {
                 // Right after an end ("Engine off. ... Sea calm"), it marks the sentence before too.
                 if raw.isEmpty, !sentences.isEmpty { sentences[sentences.count - 1].tokens.append(ellipsisMark) }
                 if raw.last != ellipsisMark { raw.append(ellipsisMark) }
-                index += length
+                index += 1
             } else if character == "." && isDigit(index + 1) {
                 raw.append(.word("point"))  // ".5"
                 index += 1
@@ -272,6 +266,48 @@ public enum VoyageLogExtraction {
         }
         if raw.contains(where: { $0 != ellipsisMark }) || sentences.isEmpty { end(question: false) }
         return sentences
+    }
+
+    /// Apostrophes, all read as "'": "motor’s" is "motor's".
+    static let apostrophes: Set<Character> = ["'", "\u{2019}", "\u{2018}", "\u{02BC}"]
+
+    /// The characters with every ellipsis made one "…": a run of two or more points, with
+    /// or without spaces between them, and any "…" ("..", ". . .", "N.E.. ", "… ."). The
+    /// run's first point may be an abbreviation's or an end's; it is the ellipsis's now.
+    static func markingEllipses(_ characters: [Character]) -> [Character] {
+        var marked: [Character] = []
+        var index = 0
+        while index < characters.count {
+            let character = characters[index]
+            guard character == "." || character == "\u{2026}" else {
+                marked.append(character)
+                index += 1
+                continue
+            }
+            var points = 0
+            var last = index
+            var next = index
+            while next < characters.count {
+                let current = characters[next]
+                if current == "." {
+                    points += 1
+                } else if current == "\u{2026}" {
+                    points += 2
+                } else if !current.isWhitespace {
+                    break
+                }
+                if !current.isWhitespace { last = next }
+                next += 1
+            }
+            if points >= 2 {
+                marked.append("\u{2026}")
+                index = last + 1
+            } else {
+                marked.append(character)
+                index += 1
+            }
+        }
+        return marked
     }
 
     /// Reads numbers said in words, each to its last word: "twenty five" is one number.
@@ -498,13 +534,18 @@ public enum VoyageLogExtraction {
 
     /// The fields a word or number outside every phrase says something about: one of a
     /// field's words (keywords, units, references), a compass point, or a bare
-    /// barometer-like number (900 to 1100).
+    /// barometer-like number (900 to 1100). A word with an apostrophe counts as the word
+    /// before it as well ("motor's", "wind's", "sea'll").
     static func mentions(_ token: Token) -> Set<VoyageLogField> {
         switch token {
         case .mark, .abbreviationEnd: return []
         case .word(let word):
-            var fields = fieldWords[word] ?? []
-            if VoyageLogUnits.isCompassWord(word) { fields.insert(.windDirection) }
+            // A contraction or possessive names its word too: "motor's", "wind'll".
+            var fields = Set<VoyageLogField>()
+            for name in [word, String(word.prefix { $0 != "'" })] {
+                fields.formUnion(fieldWords[name] ?? [])
+                if VoyageLogUnits.isCompassWord(name) { fields.insert(.windDirection) }
+            }
             return fields
         case .number(let value): return (900...1100).contains(value) ? [.barometer] : []
         }

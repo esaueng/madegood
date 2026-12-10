@@ -84,7 +84,9 @@ the note (the whole transcript) for typing.
 
 - `<N>` is digits, with an optional decimal point and thousands comma ("7.5", "1,013"), or
   a whole number in words, read to its last word: "twenty five" is 25, never 5; "one zero
-  one two" is 1012; "seven point five" is 7.5.
+  one two" is 1012; "seven point five" is 7.5. "And" belongs to a number only right after
+  "hundred" or "thousand" ("one hundred and twelve" is 112, "one thousand and twelve" is
+  1012); anywhere else it ends the number, so "wind twenty and five knots" fills nothing.
 - A direction is a compass point ("southwest", "south west", "south southwest", "SW",
   "N.E."), with an optional "the", or `<N> [degrees] true`.
 - Knot spellings: knots, knot, kn, kt, kts. Pressure: hPa, hectopascals, mb, mbar,
@@ -120,15 +122,21 @@ A field fills only when all of these hold; otherwise it stays empty:
   barometer), or a compass point (for the wind direction). "Wind 15 knots. Now 20 knots"
   leaves the wind empty, and "Course 180 true. Magnetic, correction." leaves the course
   empty. Words joined by a dash or slash count as separate words here, so "Wind-speed
-  15-knots" repeats the wind phrase.
+  15-knots" repeats the wind phrase. A word with an apostrophe (straight or curly) also
+  counts as the word before it: "Engine on. Motor's stopped." leaves the engine empty, and
+  so do "wind's", "baro's", "heading's", "speed's", "reef's", "sea's" and the rest. A phrase
+  never takes one: "Engine's on" fills nothing.
 
 Sentences end at . ; ! ? and line breaks, not at commas, and not at the point in "29.92",
 ".5" or an abbreviation ("approx.", "N.E."). A run of ends ("!?", "?!", "!!") is one end,
-and the sentence is a question if the run has a "?". An ellipsis ("…", "...") is never an
-end: it is a mark, so it blocks every sentence it touches, the one it is in and the ones
-on either side when only ends or spaces separate them ("Wind 15 knots… or so", "Engine
-off. … Sea calm", and "Wind 15 knots…" at the very end all fill nothing). A transcript
-with no punctuation is one sentence.
+and the sentence is a question if the run has a "?". An ellipsis is never an end: it is a
+mark, so it blocks every sentence it touches, the one it is in and the ones on either side
+when only ends or spaces separate them ("Wind 15 knots… or so", "Engine off. … Sea calm",
+and "Wind 15 knots…" at the very end all fill nothing). An ellipsis is a "…" or any two or
+more points, with or without spaces between them, and it is found before anything else,
+so it takes the point of an abbreviation, a number or an end next to it: "Wind from
+N.E.. or variable", "Wind 15 knots . . . or so", "Barometer 1012. . falling" and "Wind 15
+knots. ." fill nothing. A transcript with no punctuation is one sentence.
 
 Rejecting too much is the safe failure: an empty field to type into, with the words in the
 note. "Wind 15 knots, two reefs" fills neither; "Wind 15 knots. Two reefs." fills both.
