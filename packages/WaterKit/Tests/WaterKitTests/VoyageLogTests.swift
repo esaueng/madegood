@@ -175,6 +175,9 @@ import Testing
             VoyageLogFields(windSpeed: 15 * knot, windDirection: 225, barometer: 101_200)
         ),
         ("Engine off, two reefs", VoyageLogFields(reefs: 2, engineOn: false)),
+        ("Wind 15 knots!", VoyageLogFields(windSpeed: 15 * knot)),
+        ("Wind 15 knots... Engine off!!", VoyageLogFields(windSpeed: 15 * knot, engineOn: false)),
+        ("Crew fine, wind from N.E., all well", VoyageLogFields(windDirection: 45)),
         (
             "Wind 15 knots from southwest. Barometer 1012. Course 180 true. Speed 6 knots. Two reefs. Engine off. Moderate sea.",
             VoyageLogFields(
@@ -223,6 +226,11 @@ import Testing
         ("Maybe N.E. wind 15 knots", .windDirection), ("Course 180. True wind was light.", .course),
         ("Wind 15 knots. Wind 15knots", .windSpeed), ("Barometer 1,013 hPa. \u{2026} Barometer 1013 hPa", .barometer),
         ("Wind up 15 knots", .windSpeed),
+        // Round 7: a phrase must be its whole clause; every mention counts; compound ends
+        ("Barometer 1012 pascals", .barometer), ("Engine off the boat for servicing", .engine),
+        ("Moderate sea breeze", .seaState), ("One reef ahead", .reefs),
+        ("Wind 15 knots. Wind-speed 15-knots.", .windSpeed), ("Course 180 true. Magnetic, correction.", .course),
+        ("Wind 15 knots!?", .windSpeed), ("Wind 15 knots...?", .windSpeed), ("Wind from N.E. ahead", .windDirection),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -260,6 +268,15 @@ import Testing
         #expect(sentences[4].tokens == [.word("point"), .number(5)])
         // No punctuation: one sentence.
         #expect(VoyageLogExtraction.sentences("wind 15 knots barometer 1012").count == 1)
+        // A run of ends is one end, a question if it has a "?".
+        let runs = VoyageLogExtraction.sentences("Wind 15 knots!? Engine off...? Sea calm\u{2026} Two reefs. . Ok")
+        #expect(runs.map(\.isQuestion) == [true, true, false, false, false])
+        // Words joined by a dash or slash are separate words; next to a number it's a mark.
+        #expect(
+            VoyageLogExtraction.sentences("wind-speed 15-knots south-southwest knots/hPa")[0].tokens == [
+                .word("wind"), .word("speed"), .number(15), .mark("-"), .word("knots"), .word("south"),
+                .word("southwest"), .word("knots"), .word("hpa"),
+            ])
     }
 
     @Test func readsSpelledNumbersToTheirLastWord() {
@@ -289,7 +306,18 @@ import Testing
         var phrase: String
         var field: VoyageLogField
         var fields: VoyageLogFields
+        /// The same reading with a unit the grammar doesn't know, for fields with units.
+        var unknownUnit: String? = nil
     }
+
+    /// Words of each field: said in another sentence, they leave it empty.
+    static let fieldMentions: [VoyageLogField: [String]] = [
+        .windSpeed: ["wind", "knots", "breeze"], .windDirection: ["wind", "west", "true", "magnetic"],
+        .barometer: ["barometer", "pressure", "hPa", "pascals", "millibars"],
+        .course: ["course", "heading", "true", "magnetic", "degrees"], .speed: ["speed", "knots", "SOG"],
+        .reefs: ["reef", "reefs", "reefed"], .engine: ["engine", "motor", "motoring"],
+        .seaState: ["sea", "swell", "rough", "calm"],
+    ]
 
     private static let ones = [
         "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -323,7 +351,8 @@ import Testing
             let unit = random.pick(["knots", "kn", "kts"])
             return SaidReading(
                 phrase: "wind \(number(knots)) \(unit)", field: .windSpeed,
-                fields: VoyageLogFields(windSpeed: Double(knots) * knot))
+                fields: VoyageLogFields(windSpeed: Double(knots) * knot),
+                unknownUnit: "wind \(knots) \(random.pick(["mph", "km/h", "metres per second"]))")
         case 1:
             let (name, bearing) = random.pick([
                 ("southwest", 225.0), ("south west", 225), ("SW", 225), ("north-northeast", 22.5), ("west", 270),
@@ -338,17 +367,22 @@ import Testing
                 "pressure \(number(hectopascals)) millibars",
             ])
             return SaidReading(
-                phrase: phrase, field: .barometer, fields: VoyageLogFields(barometer: Double(hectopascals) * 100))
+                phrase: phrase, field: .barometer, fields: VoyageLogFields(barometer: Double(hectopascals) * 100),
+                unknownUnit: "barometer \(hectopascals) \(random.pick(["pascals", "psi", "torr", "bars"]))")
         case 3:
             let bearing = random.next(360)
             let digits = String(format: "%03d", bearing)
             let said = random.chance(50) ? digits.map { ones[Int(String($0))!] }.joined(separator: " ") : digits
             let phrase = random.pick(["course \(said) true", "heading \(said) degrees true"])
-            return SaidReading(phrase: phrase, field: .course, fields: VoyageLogFields(course: Double(bearing)))
+            return SaidReading(
+                phrase: phrase, field: .course, fields: VoyageLogFields(course: Double(bearing)),
+                unknownUnit: "course \(bearing) \(random.pick(["grads", "relative", "grid"]))")
         case 4:
             let knots = random.next(12) + 1
             let phrase = random.pick(["speed \(number(knots)) knots", "boat speed \(number(knots)) kn"])
-            return SaidReading(phrase: phrase, field: .speed, fields: VoyageLogFields(speed: Double(knots) * knot))
+            return SaidReading(
+                phrase: phrase, field: .speed, fields: VoyageLogFields(speed: Double(knots) * knot),
+                unknownUnit: "speed \(knots) \(random.pick(["mph", "km/h"]))")
         case 5:
             let reefs = random.next(4)
             let phrase = random.pick(["\(number(reefs)) reefs", "reef \(number(reefs))"])
@@ -366,10 +400,11 @@ import Testing
         }
     }
 
-    /// Sentences made from the grammar, with markers, other numbers and repeats placed at
-    /// random in the same sentence, a comma clause, or an adjacent sentence. A field fills
-    /// exactly when its phrase is said once, in a plain sentence: no marker, no question,
-    /// and, for a number or a direction, no other number. Every word said is kept.
+    /// Sentences made from the grammar, with markers, other numbers, trailing words, unknown
+    /// units, repeats (hyphenated too), the field's words in other sentences and compound
+    /// ends placed at random. A field fills exactly when its phrase is a whole clause said
+    /// once, nothing else names the field, and its sentence is plain: no marker, no
+    /// question, and, for a number or a direction, no other number. Every word is kept.
     @Test func fillsOnlyASingleExactPhraseInAPlainSentence() {
         let markers = [
             "maybe", "perhaps", "possibly", "probably", "about", "around", "roughly", "approximately", "approx.",
@@ -378,7 +413,10 @@ import Testing
             "increasing", "dropping", "up", "down", "more", "less", "not", "~", "+", "\u{2248}", "<", ">",
         ]
         let fillers = ["all well", "crew fine", "lovely day", "tacked onto port"]
-        let ends = [". ", "; ", "! ", "\n", "? "]
+        let ends = [
+            ". ", "; ", "! ", "\n", "? ", "!? ", "...? ", "?! ", "\u{2026} ", "?? ", ".. ", "!! ", ". \u{2026} ",
+        ]
+        let trailingWords = ["ahead", "for servicing", "today", "the boat", "now", "astern", "steady"]
         var random = Generator(state: 311)
         var filledCount = 0
         for _ in 0..<1_000 {
@@ -389,8 +427,17 @@ import Testing
             }
             func markerClause() -> String { "\(random.pick(markers)) \(random.pick(fillers))" }
 
-            // The phrase's own sentence.
-            var sentence = reading.phrase
+            // The phrase's own sentence: the phrase, or one with an unknown unit or words
+            // after it in the same clause.
+            let unknownUnit = reading.unknownUnit != nil && random.chance(10)
+            var sentence = unknownUnit ? reading.unknownUnit! : reading.phrase
+            let trailing = random.chance(12)
+            if trailing { sentence += " \(random.pick(trailingWords))" }
+            if random.chance(20) {
+                // A plain comma clause is another clause: the phrase still reads.
+                sentence =
+                    random.chance(50) ? "\(random.pick(fillers)), \(sentence)" : "\(sentence), \(random.pick(fillers))"
+            }
             let markerHere = random.chance(30)
             if markerHere {
                 let marker = random.pick(markers)
@@ -415,22 +462,35 @@ import Testing
             if random.chance(40) { place(markerClause()) }
             if random.chance(40) { place(otherNumber()) }
             let repeated = random.chance(20)
-            if repeated { place(Self.randomReading(sameField: reading.field, &random).phrase) }
+            if repeated {
+                let again = Self.randomReading(sameField: reading.field, &random).phrase
+                place(
+                    random.chance(50)
+                        ? again.replacingOccurrences(of: " ", with: random.pick(["-", "\u{2013}", "/"])) : again)
+            }
+            let mentioned = random.chance(12)
+            if mentioned {
+                let word = random.pick(Self.fieldMentions[reading.field]!)
+                place(random.chance(50) ? "\(word) noted" : "\(word), correction")
+            }
 
             var transcript = ""
             for text in before { transcript += text + random.pick(ends) }
             transcript += sentence
             let question: Bool
             if after.isEmpty {
-                question = random.chance(10)
-                transcript += question ? "?" : random.pick([".", ""])
+                let end = random.pick(["", ".", "!", "?", "!?", "...?", "\u{2026}", "?!", "!!"])
+                question = end.contains("?")
+                transcript += end
             } else {
                 let end = random.pick(ends)
-                question = end == "? "
+                question = end.contains("?")
                 transcript += end + after.map { $0 + random.pick(ends) }.joined()
             }
 
-            let fills = !markerHere && !(numberHere && reading.field.isNumeric) && !repeated && !question
+            let fills =
+                !markerHere && !(numberHere && reading.field.isNumeric) && !repeated && !question && !trailing
+                && !unknownUnit && !mentioned
             let entry = VoyageLogExtraction.draft(transcript: transcript, time: 1_000)
             if fills {
                 filledCount += 1
