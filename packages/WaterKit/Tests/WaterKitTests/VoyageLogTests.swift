@@ -279,23 +279,22 @@ import Testing
         #expect(entry.fields.barometer == 101_200)
         #expect(entry.fields.sails == "reefed the main")
         #expect(entry.fields.reefs == nil)
-        #expect(entry.text.isEmpty)
+        #expect(entry.text == "Reefed the main, wind 15 knots southwest, barometer 1012.")
         #expect(entry.unconfirmed == [.windSpeed, .windDirection, .barometer, .sails])
     }
 
-    @Test func keepsAmbiguousWordsInTheNoteAndLeavesTheFieldEmpty() {
+    @Test func leavesAmbiguousFieldsEmptyWithTheTranscriptAsTheNote() {
         let entry = VoyageLogExtraction.draft(
             transcript: "wind 15 from 220, course 270 magnetic, engine on",
             spans: VoyageLogSpans(
-                windSpeed: "wind 15", windDirection: "220", engine: "engine on", course: "course 270 magnetic",
-                note: "Motoring out"),
+                windSpeed: "wind 15", windDirection: "220", engine: "engine on", course: "course 270 magnetic"),
             time: 1_000)
         #expect(entry.fields.windSpeed == nil)
         #expect(entry.fields.windDirection == nil)
         #expect(entry.fields.course == nil)
         #expect(entry.fields.engineOn == true)
-        #expect(entry.text == "Motoring out; wind 15; 220; course 270 magnetic")
-        #expect(entry.unconfirmed == [.engine, .note])
+        #expect(entry.text == "wind 15 from 220, course 270 magnetic, engine on")
+        #expect(entry.unconfirmed == [.engine])
     }
 
     @Test func dropsWordsThatAreNotInTheTranscript() {
@@ -304,7 +303,7 @@ import Testing
             spans: VoyageLogSpans(windSpeed: "15 knots", barometer: "1012 hPa"),
             time: 1_000)
         #expect(entry.fields == VoyageLogFields())
-        #expect(entry.text.isEmpty)
+        #expect(entry.text == "wind fifteen knots")
         #expect(entry.unconfirmed.isEmpty)
         #expect(entry.transcript == "wind fifteen knots")
         // A span must match whole words: "5 knots" is not in "15 knots".
@@ -314,7 +313,7 @@ import Testing
     }
 
     /// The model could copy a span that leaves out the word changing its number. The field
-    /// stays empty and the words, with that word, go to the note.
+    /// stays empty; the note is the transcript.
     @Test func ignoresSpansThatLeaveOutASignGustOrRange() throws {
         let cases: [(transcript: String, span: String, note: String)] = [
             ("wind -5 knots", "5 knots", "wind -5 knots"),
@@ -329,13 +328,17 @@ import Testing
             #expect(entry.fields.windSpeed == nil, "\(transcript)")
             #expect(entry.fields.speed == nil, "\(transcript)")
             #expect(entry.text == note, "\(transcript)")
-            #expect(entry.unconfirmed == [.note], "\(transcript)")
+            #expect(entry.unconfirmed.isEmpty, "\(transcript)")
         }
-        // The mean wind before a gust is still read.
-        let mean = VoyageLogExtraction.draft(
+        // A gust reaches the whole sentence, the mean wind too; said in its own sentence, the
+        // mean wind is read.
+        let gusting = VoyageLogExtraction.draft(
             transcript: "15 knots gusting 25", spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
+        #expect(gusting.fields.windSpeed == nil)
+        let mean = VoyageLogExtraction.draft(
+            transcript: "15 knots. Gusting 25", spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
         #expect(try #require(mean.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
-        #expect(mean.text.isEmpty)
+        #expect(mean.text == "15 knots. Gusting 25")
     }
 
     /// A span clipped out of a range, a fraction or a bound must not become an exact
@@ -364,7 +367,7 @@ import Testing
         #expect(entry.fields.windSpeed == nil)
         #expect(entry.fields.speed == nil)
         #expect(entry.text == transcript)
-        #expect(entry.unconfirmed == [.note])
+        #expect(entry.unconfirmed.isEmpty)
     }
 
     @Test(arguments: [
@@ -392,7 +395,7 @@ import Testing
         #expect(try #require(entry.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
         #expect(entry.fields.windDirection == 220)
         #expect(try #require(entry.fields.speed).isClose(to: 6 * 1852 / 3600))
-        #expect(entry.text.isEmpty)
+        #expect(entry.text == "Barometer 1012 and falling, wind 15 knots at 220 true, boat speed of 6 knots")
     }
 
     @Test(arguments: ["about 15 knots", "around 15 knots", "roughly 15 knots", "15 knots or so", "15ish knots"])
@@ -416,7 +419,7 @@ import Testing
         #expect(entry.fields.windSpeed == nil)
         #expect(entry.fields.speed == nil)
         #expect(entry.text == transcript)
-        #expect(entry.unconfirmed == [.note])
+        #expect(entry.unconfirmed.isEmpty)
     }
 
     /// A qualifier anywhere in the span counts, not only next to the number: a unit can
@@ -432,7 +435,7 @@ import Testing
             time: 1_000)
         #expect(entry.fields == VoyageLogFields())
         #expect(entry.text == transcript)
-        #expect(entry.unconfirmed == [.note])
+        #expect(entry.unconfirmed.isEmpty)
     }
 
     /// A reef count the words only imply ("full main" is 0, "no reefs" is 0) goes through
@@ -556,7 +559,7 @@ import Testing
             spans: VoyageLogSpans(windSpeed: "F-5", speed: "seven point five knots"), time: 1_000)
         #expect(entry.fields.windBeaufort == 5)
         #expect(try #require(entry.fields.speed).isClose(to: 7.5 * 1852 / 3600))
-        #expect(entry.text.isEmpty)
+        #expect(entry.text == "wind F-5, a 15-knot breeze, speed seven point five knots")
     }
 
     @Test func takesTheReefCountFromTheSailPlan() {
@@ -573,9 +576,168 @@ import Testing
         let entry = VoyageLogExtraction.transcriptOnly("wind 15 knots", time: 1_000)
         #expect(entry.transcript == "wind 15 knots")
         #expect(entry.fields == VoyageLogFields())
-        #expect(entry.text.isEmpty)
+        #expect(entry.text == "wind 15 knots")
         #expect(entry.unconfirmed.isEmpty)
         #expect(!entry.isEmpty)
+    }
+
+    // MARK: Sentences (#310 re-check, round 5)
+
+    /// A hedge in an earlier comma clause of the same sentence reaches the reading.
+    @Test func aHedgeEarlierInTheSentenceLeavesTheReadingEmpty() {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "Maybe a bit more, 15 knots", spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
+        #expect(entry.fields.windSpeed == nil)
+        #expect(entry.text == "Maybe a bit more, 15 knots")
+    }
+
+    /// A hedge in another sentence doesn't: ";" ends a sentence.
+    @Test func aHedgeInAnotherSentenceLeavesTheReadingAlone() throws {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "Wind 15 knots; maybe we'll tack later", spans: VoyageLogSpans(windSpeed: "15 knots"),
+            time: 1_000)
+        #expect(try #require(entry.fields.windSpeed).isClose(to: 15 * 1852 / 3600))
+        #expect(entry.text == "Wind 15 knots; maybe we'll tack later")
+    }
+
+    /// An implied count goes through the same guard, and the note keeps every word.
+    @Test func anImpliedReefCountWithAHedgeIsNotRead() {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "A reef, possibly two", spans: VoyageLogSpans(sails: "a reef"), time: 1_000)
+        #expect(entry.fields.sails == nil)
+        #expect(entry.fields.reefs == nil)
+        #expect(entry.text == "A reef, possibly two")
+    }
+
+    /// A span said twice can't be placed, so its field stays empty, and the note keeps
+    /// every word, including the hedge after the second one.
+    @Test func aSpanSaidTwiceIsNotReadAndNothingIsDropped() {
+        let transcript = "Wind 15 knots. Now wind 15 knots, maybe more"
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(windSpeed: "15 knots"), time: 1_000)
+        #expect(entry.fields.windSpeed == nil)
+        #expect(entry.text == transcript)
+        #expect(entry.transcript == transcript)
+    }
+
+    /// A span cut from a hyphenated or slashed word is not read: "southwest" from
+    /// "south-southwest". The whole word still reads.
+    @Test func ignoresASpanCutFromAJoinedWord() {
+        let cut = VoyageLogExtraction.draft(
+            transcript: "wind south-southwest", spans: VoyageLogSpans(windDirection: "southwest"), time: 1_000)
+        #expect(cut.fields.windDirection == nil)
+        let whole = VoyageLogExtraction.draft(
+            transcript: "wind north-northeast", spans: VoyageLogSpans(windDirection: "north-northeast"), time: 1_000)
+        #expect(whole.fields.windDirection == 22.5)
+    }
+
+    /// Implied counts: "a reef" and "one reef" are 1, "full main" and "no reef" are 0,
+    /// "second reef" is 2. Each reads on its own and goes through the guard.
+    @Test(arguments: [
+        ("a reef", 1), ("one reef", 1), ("full main", 0), ("no reef", 0), ("second reef", 2), ("unreefed", 0),
+    ])
+    func readsImpliedReefCountsThroughTheGuard(words: String, reefs: Int) {
+        let plain = VoyageLogExtraction.draft(transcript: words, spans: VoyageLogSpans(sails: words), time: 1_000)
+        #expect(plain.fields.reefs == reefs)
+        #expect(plain.fields.sails == words)
+        let hedged = "\(words), maybe more"
+        let guarded = VoyageLogExtraction.draft(transcript: hedged, spans: VoyageLogSpans(sails: words), time: 1_000)
+        #expect(guarded.fields.reefs == nil)
+        #expect(guarded.fields.sails == nil)
+        #expect(guarded.text == hedged)
+    }
+
+    /// Exact readings with hedge, range and bound markers placed at random: in the same
+    /// sentence (next to the reading or in another comma clause) the field always stays
+    /// empty; in an adjacent sentence it is read. Either way the entry keeps every word.
+    @Test func markersInTheSameSentenceAlwaysLeaveTheFieldEmpty() {
+        struct Generator {
+            var state: UInt64
+            mutating func next(_ count: Int) -> Int {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Int((state >> 33) % UInt64(count))
+            }
+        }
+        /// A reading as said, the span the model gives, and whether the field was read.
+        let readings: [(Int) -> (said: String, span: String, spans: VoyageLogSpans, read: (VoyageLogFields) -> Bool)] =
+            [
+                { n in
+                    (
+                        "wind \(n % 40 + 1) knots", "\(n % 40 + 1) knots", .init(windSpeed: "\(n % 40 + 1) knots"),
+                        { $0.windSpeed != nil }
+                    )
+                },
+                { n in
+                    (
+                        "barometer \(990 + n % 40) hPa", "\(990 + n % 40) hPa", .init(barometer: "\(990 + n % 40) hPa"),
+                        { $0.barometer != nil }
+                    )
+                },
+                { n in
+                    (
+                        "course \(n % 359) degrees true", "\(n % 359) degrees true",
+                        .init(course: "\(n % 359) degrees true"), { $0.course != nil }
+                    )
+                },
+                { n in
+                    (
+                        "boat speed \(n % 9 + 1) knots", "\(n % 9 + 1) knots", .init(speed: "\(n % 9 + 1) knots"),
+                        { $0.speed != nil }
+                    )
+                },
+                { n in
+                    (
+                        "wind from the southwest", "southwest", .init(windDirection: "southwest"),
+                        { $0.windDirection != nil }
+                    )
+                },
+                { n in
+                    (
+                        "\(["two", "three", "one"][n % 3]) reefs in the main",
+                        "\(["two", "three", "one"][n % 3]) reefs in the main",
+                        .init(sails: "\(["two", "three", "one"][n % 3]) reefs in the main"), { $0.reefs != nil }
+                    )
+                },
+                { _ in ("full main", "full main", .init(sails: "full main"), { $0.reefs != nil }) },
+                { _ in ("a reef", "a reef", .init(sails: "a reef"), { $0.reefs != nil }) },
+            ]
+        let markers = [
+            "maybe", "perhaps", "possibly", "probably", "about", "around", "roughly", "approximately", "nearly",
+            "almost", "up to", "at least", "at most", "over", "under", "above", "below", "max", "maximum", "minimum",
+            "or so", "or more", "or less", "or higher", "or lower", "gusting", "between", "~", "+", "\u{2248}", "<",
+            ">",
+        ]
+        let fillers = ["a bit", "later", "now", "this time", "we think"]
+        let sentenceEnds = [". ", "; ", "! ", "? ", "\n"]
+        var random = Generator(state: 310)
+        for _ in 0..<600 {
+            let make = readings[random.next(readings.count)]
+            let (reading, _, spans, wasRead) = make(random.next(1_000))
+            let marker = markers[random.next(markers.count)]
+            let clause = "\(marker) \(fillers[random.next(fillers.count)])"
+            let placement = random.next(5)
+            let transcript: String
+            switch placement {
+            case 0: transcript = "\(clause), \(reading)"
+            case 1: transcript = "\(reading), \(clause)"
+            case 2: transcript = "\(marker) \(reading)"
+            case 3: transcript = "\(reading) \(marker)"
+            default:
+                let end = sentenceEnds[random.next(sentenceEnds.count)]
+                transcript = random.next(2) == 0 ? "\(reading)\(end)\(clause)" : "\(clause)\(end)\(reading)"
+            }
+            let entry = VoyageLogExtraction.draft(transcript: transcript, spans: spans, time: 1_000)
+            if placement < 4 {
+                #expect(!wasRead(entry.fields), "read from \(transcript)")
+            } else {
+                #expect(wasRead(entry.fields), "not read from \(transcript)")
+            }
+            // Nothing spoken is lost.
+            #expect(entry.transcript == transcript)
+            #expect(entry.text == transcript.trimmingCharacters(in: .whitespacesAndNewlines))
+            let kept = Set(VoyageLogExtraction.words(entry.text))
+            #expect(VoyageLogExtraction.words(transcript).allSatisfy(kept.contains), "\(transcript)")
+        }
     }
 
     private func indexVersion(in folder: TempFolder) throws -> Int? {

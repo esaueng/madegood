@@ -77,8 +77,8 @@
         }
     }
 
-    /// A deterministic stand-in for the language model: each comma-separated part of the
-    /// transcript goes to the field its keyword names, the rest to the note.
+    /// A deterministic stand-in for the language model: each part of the transcript between
+    /// commas or sentence ends goes to the field its keyword names.
     @MainActor
     final class FakeVoiceLogExtractor: VoiceLogExtracting {
         var isAvailable: Bool
@@ -91,8 +91,8 @@
         func spans(in transcript: String) async throws -> VoyageLogSpans {
             if fail { throw CancellationError() }
             var spans = VoyageLogSpans()
-            var rest: [String] = []
-            for part in transcript.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            let parts = transcript.split(whereSeparator: { ",.;".contains($0) })
+            for part in parts.map({ $0.trimmingCharacters(in: .whitespaces) }) {
                 let lower = part.lowercased()
                 if lower.hasPrefix("wind") {
                     spans.windSpeed = part
@@ -107,11 +107,8 @@
                     spans.course = part
                 } else if lower.hasPrefix("sea") {
                     spans.seaState = part
-                } else if !part.isEmpty {
-                    rest.append(part)
                 }
             }
-            spans.note = rest.isEmpty ? nil : rest.joined(separator: ", ")
             return spans
         }
     }

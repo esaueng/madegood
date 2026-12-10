@@ -60,8 +60,9 @@
             XCTAssertEqual(entry.fields.windDirection, 225)
             XCTAssertEqual(entry.fields.barometer, 101_200)
             XCTAssertEqual(entry.fields.sails, "reefed the main")
-            XCTAssertEqual(entry.text, "saw dolphins")
-            XCTAssertEqual(entry.unconfirmed, [.windSpeed, .windDirection, .barometer, .sails, .note])
+            // Nothing spoken is lost: the note starts as the transcript.
+            XCTAssertEqual(entry.text, transcript)
+            XCTAssertEqual(entry.unconfirmed, [.windSpeed, .windDirection, .barometer, .sails])
             XCTAssertEqual(composer.phase, .idle)
             XCTAssertNil(composer.message)
         }
@@ -73,8 +74,8 @@
             XCTAssertNil(entry.fields.windSpeed)
             XCTAssertNil(entry.fields.windDirection)
             XCTAssertEqual(entry.fields.engineOn, true)
-            XCTAssertEqual(entry.text, "Wind 15 from 220")
-            XCTAssertEqual(entry.unconfirmed, [.engine, .note])
+            XCTAssertEqual(entry.text, "Wind 15 from 220, engine on")
+            XCTAssertEqual(entry.unconfirmed, [.engine])
         }
 
         func testWithoutAppleIntelligenceSavesTheTranscriptOnly() async throws {
@@ -84,7 +85,7 @@
             XCTAssertEqual(entry.transcript, "Wind 15 knots southwest")
             XCTAssertEqual(entry.fields, VoyageLogFields())
             XCTAssertTrue(entry.unconfirmed.isEmpty)
-            XCTAssertEqual(entry.text, "")
+            XCTAssertEqual(entry.text, "Wind 15 knots southwest")
             XCTAssertNotNil(composer.message)
         }
 

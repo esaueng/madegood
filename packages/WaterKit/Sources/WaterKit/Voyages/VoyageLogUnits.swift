@@ -119,7 +119,7 @@ public enum VoyageLogUnits {
 
     // MARK: Sails, engine, sea
 
-    /// Reefs in the main. "two reefs", "second reef", "double reefed", "full main" (0).
+    /// Reefs in the main. "two reefs", "a reef", "second reef", "double reefed", "full main" (0).
     /// Shaking a reef out, or "reefed" without a count, returns nil.
     public static func reefs(_ words: String) -> Int? {
         let tokens = tokenize(words)
@@ -146,6 +146,7 @@ public enum VoyageLogUnits {
                     candidates.insert(multiple)
                 }
                 if word == "no", next == "reef" || next == "reefs" { candidates.insert(0) }
+                if word == "a", next == "reef" { candidates.insert(1) }
                 if word == "unreefed" { candidates.insert(0) }
                 if word == "full", next == "main" || next == "mainsail" { candidates.insert(0) }
             default: break
@@ -155,8 +156,8 @@ public enum VoyageLogUnits {
     }
 
     /// Whether the words give or imply a reef count, whether or not it reads: a number, an
-    /// ordinal or multiple ("second reef", "double reefed"), "full main", "no reef" or
-    /// "unreefed".
+    /// ordinal or multiple ("second reef", "double reefed"), "a reef", "full main", "no
+    /// reef" or "unreefed".
     static func mentionsReefCount(_ words: String) -> Bool {
         let tokens = tokenize(words)
         return tokens.indices.contains { index in
@@ -166,7 +167,7 @@ public enum VoyageLogUnits {
             case .word(let word):
                 return ordinalReefs[word] != nil || multipleReefs[word] != nil || word == "unreefed"
                     || (word == "full" && (next == "main" || next == "mainsail"))
-                    || (word == "no" && (next == "reef" || next == "reefs"))
+                    || (word == "no" && (next == "reef" || next == "reefs")) || (word == "a" && next == "reef")
             }
         }
     }

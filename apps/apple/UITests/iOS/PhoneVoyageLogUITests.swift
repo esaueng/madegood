@@ -31,7 +31,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             continueAfterFailure = false
             let app = launchWithVoyage(voice: [
                 "MADEGOOD_TEST_VOICE": "ready",
-                "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind 15 knots southwest, barometer 1012, gusts 20",
+                "MADEGOOD_TEST_VOICE_TRANSCRIPT": "Wind 15 knots southwest, barometer 1012. Gusts 20",
             ])
             let speak = element("voyage.log.speak", in: app)
             scrollTo(speak, in: app)
@@ -39,9 +39,12 @@ final class PhoneVoyageLogUITests: XCTestCase {
 
             let transcript = app.staticTexts["voyage.log.transcript"]
             XCTAssertTrue(transcript.waitForExistence(timeout: 10))
-            XCTAssertEqual(transcript.label, "Wind 15 knots southwest, barometer 1012, gusts 20")
-            // The model's readings wait for confirmation; the speed without a unit stays in the note.
-            XCTAssertEqual(element("voyage.log.note", in: app).value as? String, "gusts 20")
+            XCTAssertEqual(transcript.label, "Wind 15 knots southwest, barometer 1012. Gusts 20")
+            // The model's readings wait for confirmation; nothing spoken is lost: the note starts
+            // as the transcript.
+            XCTAssertEqual(
+                element("voyage.log.note", in: app).value as? String,
+                "Wind 15 knots southwest, barometer 1012. Gusts 20")
             XCTAssertTrue(element("voyage.log.unconfirmed.windSpeed", in: app).exists)
             XCTAssertEqual(app.textFields["voyage.log.windSpeed"].value as? String, "15")
             app.buttons["voyage.log.confirm.windSpeed"].tap()
@@ -52,7 +55,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             XCTAssertEqual(barometer.value as? String, "1012")
             XCTAssertTrue(element("voyage.log.unconfirmed.barometer", in: app).exists)
 
-            // The barometer, direction and note are still unconfirmed, so Save explains instead.
+            // The barometer and direction are still unconfirmed, so Save explains instead.
             app.buttons["Save"].tap()
             let problem = element("voyage.log.problem", in: app)
             scrollTo(problem, in: app)
@@ -68,7 +71,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             let entry = app.buttons["voyage.log.entry"]
             XCTAssertTrue(entry.waitForExistence(timeout: 10))
             XCTAssertTrue(entry.label.contains("1012 hPa"), entry.label)
-            XCTAssertTrue(entry.label.contains("gusts 20"), entry.label)
+            XCTAssertTrue(entry.label.contains("Gusts 20"), entry.label)
             XCTAssertFalse(entry.label.contains("Unconfirmed readings"), entry.label)
         }
 

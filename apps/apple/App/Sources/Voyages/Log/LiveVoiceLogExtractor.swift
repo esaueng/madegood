@@ -52,13 +52,11 @@
         var speed: String?
         @Guide(description: "The words that describe the sea, such as 'moderate sea' or 'flat calm'.")
         var seaState: String?
-        @Guide(description: "A short note with anything else in the entry, in the sailor's words.")
-        var note: String?
 
         var spans: VoyageLogSpans {
             VoyageLogSpans(
                 windSpeed: windSpeed, windDirection: windDirection, barometer: barometer, sails: sails, reefs: reefs,
-                engine: engine, course: course, speed: speed, seaState: seaState, note: note)
+                engine: engine, course: course, speed: speed, seaState: seaState)
         }
     }
 #endif

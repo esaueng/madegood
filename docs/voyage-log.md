@@ -52,13 +52,15 @@ the button again when it ends. While listening, other apps' audio is lowered.
 2. **Finding the readings, on the iPhone.** The on-device Foundation Models language model
    (`SystemLanguageModel`, never Private Cloud Compute or a server model) uses guided
    generation to copy, for each field, the words of the transcript that state it, such as
-   "15 knots" or "barometer 1012", plus a short note. It never converts a value.
+   "15 knots" or "barometer 1012". It never converts a value or writes the note.
 3. **Reading the values, in WaterKit.** `VoyageLogExtraction` drops any words that are not
    in the transcript, then `VoyageLogUnits` reads the number and the unit from the words.
 4. **Review.** The entry opens for review before it is saved. Readings the model filled are
    marked **Unconfirmed**, and the entry can't be saved until each one is confirmed, edited
    or cleared. **Confirm All Readings**, at the top of the form and again by Save, confirms
-   them in one tap. The raw transcript is always saved with the entry and is never edited.
+   them in one tap. Nothing spoken is lost: the note starts as the whole transcript, word
+   for word, whatever the readings, and the raw transcript is also saved with the entry and
+   is never edited.
    Editing one field changes only that field: the others keep their stored values exactly.
    Editing a reading and putting the shown text back leaves it unconfirmed, with its exact
    stored value (a north-northeast wind stays 22.5°T, though it shows as 22). Emptying a
@@ -73,7 +75,8 @@ m/s. A Beaufort force ("force 5", "F5") is stored as the midpoint of its range a
 converted and approximate. Pressures in hPa, mbar, kPa or inches of mercury are converted to
 pascals. Directions are degrees true.
 
-When the words are ambiguous, the field stays empty and the words go into the note:
+When the words are ambiguous, the field stays empty (the words are in the note, which is the
+transcript):
 
 - a number without a unit ("wind 15"), a range ("15 to 20 knots") or two readings;
 - degrees without a reference ("220"), or a magnetic or compass bearing, since MadeGood has
@@ -83,14 +86,18 @@ When the words are ambiguous, the field stays empty and the words go into the no
   "minus five", "five and a half", "about 15 knots", "15ish"), or a gust or a bound
   ("gusting 20", "over 20 knots", "up to 20", "20 knots maximum").
 
-Every number a field reads goes through one check of the words and marks on both sides of
-the model's span and inside it, punctuation included. "10 knots" taken from "5-10 knots",
-"2 knots" from "1/2 knots", "20 knots" from "20 knots maximum", "25 knots" from "gusting 25
-knots", a whole span with a qualifier anywhere in it, such as "~15 knots", "15 kts+" or
-"20 knots or higher", a hedged reading ("15 knots, maybe 20"), and a sail plan's reef count,
-said or implied ("three reefs in the main" from "two to three reefs in the main", "full
-main" from "full main or first reef") are not read. The field stays empty and the clause it was said in goes to the note. A dash that
-isn't a range ("F-5", "a 15-knot breeze") still reads.
+A hedge reaches the whole sentence. A number, said or implied ("southwest", "full main" is
+0 reefs, "a reef" is 1), fills its field only if nothing anywhere in the sentence it was
+said in makes it a range, an alternative, an estimate, a bound, a gust or a guess: "to",
+"or", "between", "about", "~", "+", "at least", "over", "gusting", "maybe", "possibly" and
+the like, or a dash or slash joining numbers ("5-10", "1/2") or cutting the span from a
+word ("southwest" from "south-southwest"). Sentences end at . ; ! ? and line breaks, not at
+commas: "Maybe a bit more, 15 knots" leaves the wind empty, and "Wind 15 knots; maybe we'll
+tack later" reads it. This rejects some plain readings that share a sentence with a hedge
+("15 knots gusting 25" leaves the mean wind empty too); the safe failure is an empty field
+to type into. A span the model gives must be said exactly once: one said twice, or not at
+all, leaves its field empty. A dash that isn't a range ("F-5", "a 15-knot breeze") still
+reads.
 
 Two conventions are applied rather than guessed: a named compass point ("southwest", "SW")
 is a true direction, and a bare barometer reading from 900 to 1100 is in hPa, the only
