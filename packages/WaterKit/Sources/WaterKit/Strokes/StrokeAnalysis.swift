@@ -22,20 +22,44 @@ public struct StrokeAnalysis: Sendable, Hashable {
         public var second: Double
     }
 
-    /// See `rateHalves`: strokes over time in each half of `periods` laid end to end.
+    /// See `rateHalves`: strokes over time in each half of `periods` laid end to end. Each
+    /// half's rate is its own strokes over its own summed time, computed the same way for
+    /// both halves, so a steady cadence gives the same rate in each. A cycle that ends
+    /// within a billionth of the total from the halfway point counts as ending on it, so
+    /// rounding never splits off a sliver of a cycle. The rates are rounded to a millionth
+    /// of a stroke per minute: that removes floating-point noise (67.49999999999999 for
+    /// 67.5), which would otherwise show a steady cadence as 68 then 67 spm.
     static func rateHalves(periods: [Double], strokesPerCycle: Int) -> RateHalves? {
         let total = periods.reduce(0, +)
         guard total > 0 else { return nil }
         let half = total / 2
+        let snap = total * 1e-9
+        let strokes = Double(strokesPerCycle)
+        var first = (strokes: 0.0, time: 0.0)
+        var second = (strokes: 0.0, time: 0.0)
         var start = 0.0
-        var firstStrokes = 0.0
         for period in periods {
-            let inFirst = min(max(half - start, 0), period)
-            firstStrokes += Double(strokesPerCycle) * inFirst / period
-            start += period
+            let end = start + period
+            if end <= half + snap {
+                first.strokes += strokes
+                first.time += period
+            } else if start >= half - snap {
+                second.strokes += strokes
+                second.time += period
+            } else {
+                let share = (half - start) / period
+                first.strokes += strokes * share
+                first.time += period * share
+                second.strokes += strokes * (1 - share)
+                second.time += period * (1 - share)
+            }
+            start = end
         }
-        let secondStrokes = Double(periods.count * strokesPerCycle) - firstStrokes
-        return RateHalves(first: 60 * firstStrokes / half, second: 60 * secondStrokes / half)
+        guard first.time > 0, second.time > 0 else { return nil }
+        func rate(_ half: (strokes: Double, time: Double)) -> Double {
+            (60 * half.strokes / half.time * 1e6).rounded() / 1e6
+        }
+        return RateHalves(first: rate(first), second: rate(second))
     }
 
     public struct RatePoint: Sendable, Hashable {

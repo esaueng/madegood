@@ -37,7 +37,10 @@ shows, for the displayed selection (after any trim):
   (slowest) lap is named only when its average speed reads differently from every other
   lap's in every speed unit the app shows (`SpeedUnit.display`, as the card writes it): a
   tie at the top, even one only in km/h ("108 km/h" for 30.00 and 30.11 m/s), means no
-  fastest lap;
+  fastest lap. The ranking runs over every lap the session screen lists, short ones and
+  the current lap included, and names a lap only if it has figures: a 40-second lap faster
+  than all the others means no fastest lap, never "lap 2" while lap 1 shows faster. It
+  takes two laps of a minute or more to name either;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
   500), planing time and share, and the estimated gybe count;
 - sailing: where the wind direction came from (entered or estimated); with a known side,
@@ -52,7 +55,10 @@ shows, for the displayed selection (after any trim):
   is its strokes over its time, like the average rate, never an average of rolling rates
   (which bleed across the split and can reverse a trend). A cycle across the halfway point
   is split by time: its strokes go to each half in proportion to the part of its period in
-  that half, so the two halves average to the average rate.
+  that half, so the two halves average to the average rate. Both halves are computed the
+  same way (whole cycles' strokes and periods summed, plus the share of the split cycle) and
+  rounded to a millionth of a stroke per minute, so a steady cadence gives identical halves:
+  float noise (67.49999999999999 for 67.5) would otherwise show as 68 then 67 spm.
 
 Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `tack_count`), a
 label, a kind (distance, duration, speed, count, percent, angle, stroke rate, short length,
@@ -88,7 +94,8 @@ those cases by construction.
 - a comparison names two different facts of the same kind, and not lap numbers;
 - the relation holds for the values as the user reads them: `same` only when both read
   the same, `higher` or `lower` only when they read differently and the first value is
-  larger or smaller.
+  larger or smaller. This holds for every kind: each formatter rounds monotonically, so
+  when two values read differently, the raw order is the order the user reads.
 
 An observation that fails, or repeats one already kept (the same pair in either order counts
 as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison

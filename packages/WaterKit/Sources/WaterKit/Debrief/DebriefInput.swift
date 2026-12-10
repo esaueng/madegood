@@ -118,15 +118,19 @@ extension DebriefInput {
                 builder.add("\(id)_moving_time", "Lap \(lap.index) moving time", .duration, lap.movingTime)
                 builder.add("\(id)_average_speed", "Lap \(lap.index) average speed", .speed, lap.averageSpeed)
             }
-            let speeds = described.map { (index: $0.index, speed: $0.averageSpeed!) }
-            if let fastest = Self.unmatched(speeds, by: >) {
+            // Ranked against every lap the session screen lists, short ones included: a
+            // short lap that is faster (or reads the same) means no lap is named fastest.
+            // It takes two laps of a minute or more to name either.
+            let speeds = laps.compactMap { lap in lap.averageSpeed.map { (index: lap.index, speed: $0) } }
+            let ranked = described.count >= 2 ? Set(described.map(\.index)) : []
+            if let fastest = Self.unmatched(speeds, by: >), ranked.contains(fastest) {
                 builder.add("fastest_lap", "Lap with the highest average speed", .lapNumber, Double(fastest))
             }
-            if let slowest = Self.unmatched(speeds, by: <) {
+            if let slowest = Self.unmatched(speeds, by: <), ranked.contains(slowest) {
                 builder.add("slowest_lap", "Lap with the lowest average speed", .lapNumber, Double(slowest))
             }
             if described.count < laps.count {
-                notes.append("Laps shorter than a minute have no figures and are not ranked.")
+                notes.append("Laps shorter than a minute have no figures and are never named fastest or slowest.")
             }
             if described.count > Self.maximumLaps {
                 notes.append(

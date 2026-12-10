@@ -145,15 +145,52 @@ struct DebriefTests {
         #expect(input.fact("lap_1_average_speed") == nil)
         #expect(input.fact("lap_1_distance") == nil)
         #expect(input.fact("lap_2_average_speed")?.value == 3)
-        #expect(input.fact("fastest_lap")?.value == 2)
+        // Lap 1 is still on the session screen and faster than lap 2, so no lap is fastest.
+        #expect(input.fact("fastest_lap") == nil)
         #expect(input.fact("slowest_lap")?.value == 3)
-        #expect(input.notes.contains("Laps shorter than a minute have no figures and are not ranked."))
+        #expect(
+            input.notes.contains(
+                "Laps shorter than a minute have no figures and are never named fastest or slowest."))
         // The model can't compare a lap it has no figures for.
         let draft = DebriefDraft(
             observations: [.compare("lap_1_average_speed", "lap_2_average_speed", .higher)], title: nil)
         #expect(
             DebriefCheck.verify(draft.observations[0], input: input, format: Self.format)
                 == .failure(.unknownFact("lap_1_average_speed")))
+    }
+
+    /// Third re-check of #309: laps of 40 s at 4 m/s, 600 s at 3 m/s and 600 s at 2 m/s
+    /// named lap 2 the lap with the highest average speed, while lap 1, listed on the same
+    /// session screen, was faster. A lap is named fastest or slowest only when it beats (or
+    /// undercuts) every lap, short ones included, as displayed in every unit.
+    @Test(arguments: [
+        ([(4.0, 40.0), (3.0, 600.0), (2.0, 600.0)], nil, 3),  // short lap fastest
+        ([(1.0, 40.0), (3.0, 600.0), (2.0, 600.0)], 2, nil),  // short lap slowest
+        ([(2.5, 40.0), (3.0, 600.0), (2.0, 600.0)], 2, 3),  // short lap in between
+        ([(3.0, 40.0), (3.0, 600.0), (2.0, 600.0)], nil, 3),  // short lap reads the same as the fastest
+        ([(3.0, 600.0), (2.0, 600.0), (9.0, 30.0)], nil, 2),  // the current lap, short and fastest
+    ] as [([(Double, Double)], Int?, Int?)])
+    func aShortLapThatWouldBeatTheNamedLapStopsTheRanking(
+        laps: [(Double, Double)], fastest: Int?, slowest: Int?
+    ) throws {
+        let input = try Self.lapInput(laps.map { (speed: $0.0, time: $0.1) })
+        #expect(input.fact("fastest_lap").map { Int($0.value) } == fastest)
+        #expect(input.fact("slowest_lap").map { Int($0.value) } == slowest)
+        // Whatever is named, no lap on the session screen reads faster (or slower) in any unit.
+        for unit in SpeedUnit.allCases {
+            if let fastest {
+                let named = unit.display(laps[fastest - 1].0)
+                for (index, lap) in laps.enumerated() where index != fastest - 1 {
+                    #expect(lap.0 < laps[fastest - 1].0 && unit.display(lap.0).text != named.text)
+                }
+            }
+            if let slowest {
+                let named = unit.display(laps[slowest - 1].0)
+                for (index, lap) in laps.enumerated() where index != slowest - 1 {
+                    #expect(lap.0 > laps[slowest - 1].0 && unit.display(lap.0).text != named.text)
+                }
+            }
+        }
     }
 
     /// Re-check of #309: 30.00 and 30.11 m/s are 0.11 apart but both read "108 km/h", and
@@ -264,8 +301,9 @@ struct DebriefTests {
         let strokes = Self.kayak(periods: periods)
         let halves = try #require(strokes.rateHalves)
         let average = try #require(strokes.averageStrokeRate)
-        // Equal halves of time: the halves average to the session's rate.
-        #expect(abs((halves.first + halves.second) / 2 - average) < 1e-9)
+        // Equal halves of time: the halves average to the session's rate (each half is
+        // rounded to a millionth of a stroke per minute).
+        #expect(abs((halves.first + halves.second) / 2 - average) < 1e-6)
         // Speeding up throughout (shorter and shorter periods) never reads as slowing down.
         let faster = Self.kayak(periods: periods.sorted(by: >)).rateHalves!
         #expect(faster.second >= faster.first - 1e-9)
@@ -273,7 +311,52 @@ struct DebriefTests {
         #expect(slower.second <= slower.first + 1e-9)
         // A steady cadence reads the same in both halves.
         let steady = Self.kayak(periods: Array(repeating: periods[0], count: periods.count)).rateHalves!
-        #expect(abs(steady.first - steady.second) < 1e-9)
+        #expect(steady.first == steady.second)
+    }
+
+    /// Third re-check of #309: six kayak cycles of 120/67.5 s gave halves of 67.5 and
+    /// 67.49999999999999 spm, which the card shows as 68 and 67 spm, so "the stroke rate
+    /// fell" passed the check. A steady cadence now gives identical halves.
+    @Test func aSteadyCadenceGivesIdenticalHalves() throws {
+        let halves = try #require(Self.kayak(periods: Array(repeating: 120 / 67.5, count: 6)).rateHalves)
+        #expect(halves.first == 67.5)
+        #expect(halves.second == 67.5)
+        let input = DebriefInput(
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil,
+            strokes: Self.kayak(periods: Array(repeating: 120 / 67.5, count: 6)), windsurf: nil)
+        let second = DebriefDraft.Observation.compare("stroke_rate_second_half", "stroke_rate_first_half", .lower)
+        #expect(
+            DebriefCheck.verify(second, input: input, format: Self.format)
+                == .failure(.relationDoesNotHold))
+        let same = DebriefDraft.Observation.compare("stroke_rate_second_half", "stroke_rate_first_half", .same)
+        #expect((try? DebriefCheck.verify(same, input: input, format: Self.format).get()) != nil)
+    }
+
+    /// Steady cadences, many of them on a .5 boundary of the displayed spm, never read as
+    /// a higher or lower rate in the second half, with an even or odd number of cycles.
+    @Test(arguments: 0..<200)
+    func aSteadyCadenceNeverReadsHigherOrLower(seed: Int) throws {
+        var state = UInt64(seed + 7) &* 0x9E37_79B9_7F4A_7C15
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        // Half the seeds land on k + 0.5 spm (20.5 to 149.5), the rest anywhere from 20 to 150.
+        let rate = seed % 2 == 0 ? Double(20 + Int(random() * 130)) + 0.5 : 20 + random() * 130
+        let count = 4 + Int(random() * 200)
+        let strokes = Self.kayak(periods: Array(repeating: 120 / rate, count: count))
+        let halves = try #require(strokes.rateHalves)
+        #expect(halves.first == halves.second, "\(rate) spm, \(count) cycles: \(halves.first) vs \(halves.second)")
+        let input = DebriefInput(
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil, strokes: strokes,
+            windsurf: nil)
+        for relation in [DebriefDraft.Relation.higher, .lower] {
+            let observation = DebriefDraft.Observation.compare(
+                "stroke_rate_second_half", "stroke_rate_first_half", relation)
+            #expect(
+                DebriefCheck.verify(observation, input: input, format: Self.format)
+                    == .failure(.relationDoesNotHold), "\(rate) spm, \(count) cycles, \(relation)")
+        }
     }
 
     // MARK: Cache key

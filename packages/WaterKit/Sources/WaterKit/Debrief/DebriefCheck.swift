@@ -164,6 +164,12 @@ public enum DebriefCheck {
     }
 
     /// One observation with its facts, or why it does not hold.
+    ///
+    /// Every comparison is decided on the values as displayed, for every kind: "same" when
+    /// the two formatted values are identical, "higher" or "lower" only when they differ.
+    /// When they differ, the raw order is the displayed order, because every formatter the
+    /// app passes rounds monotonically (a larger value never displays as a smaller one), so
+    /// the card can never say one figure beat another that it shows as equal or larger.
     public static func verify(
         _ observation: DebriefDraft.Observation, input: DebriefInput, format: (DebriefInput.Fact) -> String
     ) -> Result<Debrief.Observation, Rejection> {
