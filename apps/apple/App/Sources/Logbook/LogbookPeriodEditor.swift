@@ -37,80 +37,112 @@ struct LogbookPeriodEditor: Hashable {
     /// The earliest Gregorian year offered, as the validator's.
     static let earliestYear = 2000
 
-    var mode: Mode
-    var days: Int
-    /// Gregorian months, 1...12.
-    var fromMonth: Int
-    var throughMonth: Int
-    /// A Gregorian year; nil is the latest such span that has begun.
-    var year: Int?
-    var start: Date
-    var end: Date
+    /// What the sheet shows. Unchanged since the sheet opened, Apply keeps the period it opened
+    /// on, so a preset stays itself ("This year" is the iPhone's calendar year, which in the
+    /// Hebrew calendar starts in September), never its Gregorian look-alike.
+    struct Fields: Hashable {
+        var mode: Mode
+        /// As typed: only a whole number of days in `days` applies.
+        var daysText: String
+        /// Gregorian months, 1...12.
+        var fromMonth: Int
+        var throughMonth: Int
+        /// A Gregorian year; nil is the latest such span that has begun.
+        var year: Int?
+        var start: Date
+        var end: Date
+    }
+
+    let original: LogbookPeriod
+    let calendar: Calendar
+    private let opened: Fields
+    var fields: Fields
 
     init(period: LogbookPeriod, now: Date, calendar: Calendar) {
         let gregorian = LogbookPeriod.gregorian(matching: calendar)
         let month = gregorian.component(.month, from: now)
         let year = gregorian.component(.year, from: now)
-        mode = .lastDays
-        days = 30
-        fromMonth = month
-        throughMonth = month
-        self.year = nil
         // The days the period covers, or today; the range ends at the start of the next day.
         let range = period.range(now: now, calendar: calendar)
-        start = range?.lowerBound ?? now
-        end = range?.upperBound.addingTimeInterval(-1) ?? now
-
+        var fields = Fields(
+            mode: .lastDays, daysText: "30", fromMonth: month, throughMonth: month, year: nil,
+            start: range?.lowerBound ?? now, end: range?.upperBound.addingTimeInterval(-1) ?? now)
         switch period {
         case .allTime: break
-        case .lastDays(let count): days = count
-        case .thisWeek, .dates: mode = .dates
-        case .thisMonth: mode = .months
+        case .lastDays(let count): fields.daysText = String(count)
+        case .thisWeek, .dates: fields.mode = .dates
+        case .thisMonth: fields.mode = .months
         case .lastMonth:
-            mode = .months
+            fields.mode = .months
             let previous = gregorian.date(byAdding: .month, value: -1, to: now) ?? now
-            fromMonth = gregorian.component(.month, from: previous)
-            throughMonth = fromMonth
-            self.year = gregorian.component(.year, from: previous)
+            fields.fromMonth = gregorian.component(.month, from: previous)
+            fields.throughMonth = fields.fromMonth
+            fields.year = gregorian.component(.year, from: previous)
         case .thisYear, .lastYear:
-            mode = .months
-            fromMonth = 1
-            throughMonth = 12
-            if period == .lastYear { self.year = year - 1 }
+            fields.mode = .months
+            fields.fromMonth = 1
+            fields.throughMonth = 12
+            if period == .lastYear { fields.year = year - 1 }
         case .months(let from, let through, let year):
-            mode = .months
-            fromMonth = from
-            throughMonth = through
-            self.year = year
+            fields.mode = .months
+            fields.fromMonth = from
+            fields.throughMonth = through
+            fields.year = year
         }
+        original = period
+        self.calendar = calendar
+        opened = fields
+        self.fields = fields
     }
 
     /// The named season the months make up, if any.
     var season: Season? {
-        get { Season.allCases.first { $0.months == (fromMonth, throughMonth) } }
+        get { Season.allCases.first { $0.months == (fields.fromMonth, fields.throughMonth) } }
         set {
             guard let newValue else { return }
-            (fromMonth, throughMonth) = newValue.months
+            (fields.fromMonth, fields.throughMonth) = newValue.months
         }
     }
 
-    /// Whether Apply can make a period: custom dates must not run backward.
-    func isValid(calendar: Calendar) -> Bool {
-        mode != .dates || calendar.startOfDay(for: start) <= calendar.startOfDay(for: end)
+    /// The typed number of days, or nil unless it is a whole number in `days`.
+    var days: Int? {
+        let text = fields.daysText.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, text.allSatisfy(\.isASCII), text.allSatisfy(\.isNumber), text.count <= 6,
+            let days = Int(text), Self.days.contains(days)
+        else { return nil }
+        return days
     }
 
-    var period: LogbookPeriod {
-        switch mode {
-        case .lastDays: .lastDays(min(max(days, Self.days.lowerBound), Self.days.upperBound))
-        case .months: .months(from: fromMonth, through: throughMonth, year: year)
-        case .dates: .dates(start: start, end: end)
+    /// Why Apply is off, shown under the fields; nil when what they show can apply.
+    var problem: String? {
+        switch fields.mode {
+        case .lastDays:
+            return days == nil
+                ? "Enter a whole number of days from \(Self.days.lowerBound) to \(Self.days.upperBound.formatted())."
+                : nil
+        case .months: return nil
+        case .dates:
+            return calendar.startOfDay(for: fields.start) > calendar.startOfDay(for: fields.end)
+                ? "Through must be on or after From." : nil
         }
     }
 
-    /// Gregorian years from this one back to `earliestYear`, newest first.
+    /// The period exactly as shown, or nil while it can't apply (see `problem`). Unchanged, the
+    /// period the sheet opened on.
+    var period: LogbookPeriod? {
+        if fields == opened { return original }
+        guard problem == nil else { return nil }
+        switch fields.mode {
+        case .lastDays: return days.map(LogbookPeriod.lastDays)
+        case .months: return .months(from: fields.fromMonth, through: fields.throughMonth, year: fields.year)
+        case .dates: return .dates(start: fields.start, end: fields.end)
+        }
+    }
+
+    /// Gregorian years from this one back to `earliestYear`, newest first: the years the
+    /// validator accepts from the model.
     static func years(now: Date, calendar: Calendar) -> [Int] {
-        let latest = max(LogbookPeriod.gregorian(matching: calendar).component(.year, from: now), earliestYear)
-        return Array((earliestYear...latest).reversed())
+        Array((earliestYear...max(LogbookQuery.latestYear(now: now, calendar: calendar), earliestYear)).reversed())
     }
 }
 
@@ -119,14 +151,11 @@ struct LogbookPeriodSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.calendar) private var calendar
     @State private var editor: LogbookPeriodEditor
-    @State private var daysText: String
     let now: Date
     let apply: (LogbookPeriod) -> Void
 
     init(period: LogbookPeriod, now: Date, calendar: Calendar, apply: @escaping (LogbookPeriod) -> Void) {
-        let editor = LogbookPeriodEditor(period: period, now: now, calendar: calendar)
-        _editor = State(initialValue: editor)
-        _daysText = State(initialValue: String(editor.days))
+        _editor = State(initialValue: LogbookPeriodEditor(period: period, now: now, calendar: calendar))
         self.now = now
         self.apply = apply
     }
@@ -134,7 +163,7 @@ struct LogbookPeriodSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Picker("Kind", selection: $editor.mode) {
+                Picker("Kind", selection: $editor.fields.mode) {
                     ForEach(LogbookPeriodEditor.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -142,7 +171,7 @@ struct LogbookPeriodSheet: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
 
-                switch editor.mode {
+                switch editor.fields.mode {
                 case .lastDays: lastDays
                 case .months: months
                 case .dates: dates
@@ -154,13 +183,23 @@ struct LogbookPeriodSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Apply") {
-                        apply(editor.period)
+                        guard let period = editor.period else { return }
+                        apply(period)
                         dismiss()
                     }
-                    .disabled(!editor.isValid(calendar: calendar))
+                    .disabled(editor.period == nil)
                     .accessibilityIdentifier("logbook.period.apply")
                 }
             }
+        }
+    }
+
+    /// The reason Apply is off, under the fields it concerns.
+    @ViewBuilder private var problem: some View {
+        if let problem = editor.problem {
+            Text(problem)
+                .foregroundStyle(.red)
+                .accessibilityIdentifier("logbook.period.problem")
         }
     }
 
@@ -168,23 +207,24 @@ struct LogbookPeriodSheet: View {
         Section {
             HStack {
                 Text("Days")
-                TextField("Days", text: $daysText)
+                TextField("Days", text: $editor.fields.daysText)
                     .keyboardType(.numberPad)
                     .multilineTextAlignment(.trailing)
                     .accessibilityIdentifier("logbook.period.days")
-                    .onChange(of: daysText) { _, text in
-                        if let days = Int(text.filter(\.isNumber)), LogbookPeriodEditor.days.contains(days) {
-                            editor.days = days
-                        }
-                    }
-                Stepper("Days", value: $editor.days, in: LogbookPeriodEditor.days)
-                    .labelsHidden()
-                    .onChange(of: editor.days) { _, days in
-                        if Int(daysText) != days { daysText = String(days) }
-                    }
+                Stepper(
+                    "Days",
+                    value: Binding(
+                        get: { editor.days ?? LogbookPeriodEditor.days.lowerBound },
+                        set: { editor.fields.daysText = String($0) }),
+                    in: LogbookPeriodEditor.days
+                )
+                .labelsHidden()
             }
         } footer: {
-            Text("Today and the days before it.")
+            VStack(alignment: .leading, spacing: 4) {
+                problem
+                Text("Today and the days before it.")
+            }
         }
     }
 
@@ -198,16 +238,16 @@ struct LogbookPeriodSheet: View {
                 }
             }
             .accessibilityIdentifier("logbook.period.season")
-            Picker("From", selection: $editor.fromMonth) {
+            Picker("From", selection: $editor.fields.fromMonth) {
                 ForEach(1...12, id: \.self) { Text(gregorian.monthSymbols[$0 - 1]).tag($0) }
             }
-            Picker("Through", selection: $editor.throughMonth) {
+            Picker("Through", selection: $editor.fields.throughMonth) {
                 ForEach(1...12, id: \.self) { Text(gregorian.monthSymbols[$0 - 1]).tag($0) }
             }
-            Picker("Year", selection: $editor.year) {
+            Picker("Year", selection: $editor.fields.year) {
                 Text("Latest").tag(Int?.none)
                 ForEach(LogbookPeriodEditor.years(now: now, calendar: calendar), id: \.self) {
-                    Text(LogbookText.year($0, month: editor.fromMonth, calendar: calendar)).tag(Int?.some($0))
+                    Text(LogbookText.year($0, month: editor.fields.fromMonth, calendar: calendar)).tag(Int?.some($0))
                 }
             }
             .accessibilityIdentifier("logbook.period.year")
@@ -218,8 +258,10 @@ struct LogbookPeriodSheet: View {
 
     private var dates: some View {
         Section {
-            DatePicker("From", selection: $editor.start, displayedComponents: .date)
-            DatePicker("Through", selection: $editor.end, displayedComponents: .date)
+            DatePicker("From", selection: $editor.fields.start, displayedComponents: .date)
+            DatePicker("Through", selection: $editor.fields.end, displayedComponents: .date)
+        } footer: {
+            problem
         }
         .datePickerStyle(.compact)
     }

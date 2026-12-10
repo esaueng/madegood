@@ -57,7 +57,7 @@ final class LogbookQueryTests: XCTestCase {
         autumn.distanceUnit = "nm"
         autumn.minimumMinutes = 30
         XCTAssertEqual(
-            try LogbookQuery(draft: autumn),
+            try LogbookQuery(draft: autumn, latestYear: 2026),
             LogbookQuery(
                 sport: .sport(.sup), metric: .maxSpeed10s, aggregation: .best,
                 period: .months(from: 9, through: 11, year: nil),
@@ -67,7 +67,7 @@ final class LogbookQueryTests: XCTestCase {
     func testTheModelDecliningIsNotAnswerable() {
         var declined = draft()
         declined.answerable = false
-        XCTAssertThrowsError(try LogbookQuery(draft: declined)) {
+        XCTAssertThrowsError(try LogbookQuery(draft: declined, latestYear: 2026)) {
             XCTAssertEqual($0 as? LogbookQueryError, .notAnswerable)
         }
     }
@@ -96,7 +96,7 @@ final class LogbookQueryTests: XCTestCase {
             (negative, "minimumMinutes"), (infinite, "minimumDistance"),
         ]
         for (draft, field) in cases {
-            XCTAssertThrowsError(try LogbookQuery(draft: draft), field) {
+            XCTAssertThrowsError(try LogbookQuery(draft: draft, latestYear: 2026), field) {
                 XCTAssertEqual($0 as? LogbookQueryError, .malformed(field))
             }
         }
@@ -108,7 +108,7 @@ final class LogbookQueryTests: XCTestCase {
             draft(metric: "sessions", aggregation: "best"), draft(metric: "distance", aggregation: "count"),
             draft(metric: "sessions", aggregation: "total"),
         ] {
-            XCTAssertThrowsError(try LogbookQuery(draft: draft), "\(draft.metric) \(draft.aggregation)") {
+            XCTAssertThrowsError(try LogbookQuery(draft: draft, latestYear: 2026), "\(draft.metric) \(draft.aggregation)") {
                 XCTAssertEqual($0 as? LogbookQueryError, .unsupportedCombination)
             }
         }
@@ -117,7 +117,7 @@ final class LogbookQueryTests: XCTestCase {
     /// "How many tacks" reads as a count of tacks: a total.
     func testACountOfManeuversIsTheirTotal() throws {
         XCTAssertEqual(
-            try LogbookQuery(draft: draft(sport: "sailing", metric: "tacks", aggregation: "count")),
+            try LogbookQuery(draft: draft(sport: "sailing", metric: "tacks", aggregation: "count"), latestYear: 2026),
             LogbookQuery(sport: .sport(.sailing), metric: .tacks, aggregation: .total))
     }
 
@@ -360,9 +360,9 @@ final class LogbookQueryTests: XCTestCase {
         let model = FakeLogbookModel.demo
         let draft = try await model.interpret("  How far did I paddle?  ")
         XCTAssertEqual(
-            try LogbookQuery(draft: draft), LogbookQuery(sport: .paddling, metric: .distance, aggregation: .total))
+            try LogbookQuery(draft: draft, latestYear: 2026), LogbookQuery(sport: .paddling, metric: .distance, aggregation: .total))
         let other = try await model.interpret("Which sail is best?")
-        XCTAssertThrowsError(try LogbookQuery(draft: other)) {
+        XCTAssertThrowsError(try LogbookQuery(draft: other, latestYear: 2026)) {
             XCTAssertEqual($0 as? LogbookQueryError, .notAnswerable)
         }
     }
@@ -423,49 +423,110 @@ final class LogbookQueryTests: XCTestCase {
     /// "this autumn" read as this year. It also takes a named month in a year, and custom days.
     func testThePeriodEditorCorrectsMisreadPeriods() {
         let now = date(2026, 12, 10, 15)
+        func text(_ period: LogbookPeriod?) -> String? { period.map { LogbookText.period($0, calendar: calendar) } }
         var sixty = LogbookPeriodEditor(period: .lastDays(30), now: now, calendar: calendar)
-        XCTAssertEqual(sixty.mode, .lastDays)
-        XCTAssertEqual(sixty.days, 30)
-        sixty.days = 60
+        XCTAssertEqual(sixty.fields.mode, .lastDays)
+        XCTAssertEqual(sixty.fields.daysText, "30")
+        sixty.fields.daysText = "60"
         XCTAssertEqual(sixty.period, .lastDays(60))
-        XCTAssertEqual(LogbookText.period(sixty.period, calendar: calendar), "Last 60 days")
-        sixty.days = 99_999
-        XCTAssertEqual(sixty.period, .lastDays(LogbookQuery.maximumDays))
+        XCTAssertEqual(text(sixty.period), "Last 60 days")
 
         var autumn = LogbookPeriodEditor(period: .thisYear, now: now, calendar: calendar)
-        XCTAssertEqual(autumn.mode, .months)
+        XCTAssertEqual(autumn.fields.mode, .months)
         XCTAssertNil(autumn.season)
         autumn.season = .autumn
         XCTAssertEqual(autumn.period, .months(from: 9, through: 11, year: nil))
-        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "Sep–Nov")
+        XCTAssertEqual(text(autumn.period), "Sep–Nov")
         autumn.season = .winter
-        autumn.year = 2025
-        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "Dec 2025–Feb 2026")
-        autumn.fromMonth = 9
-        autumn.throughMonth = 9
-        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "September 2025")
-        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: calendar).first, 2026)
-        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: calendar).last, 2000)
+        autumn.fields.year = 2025
+        XCTAssertEqual(text(autumn.period), "Dec 2025–Feb 2026")
+        autumn.fields.fromMonth = 9
+        autumn.fields.throughMonth = 9
+        XCTAssertEqual(text(autumn.period), "September 2025")
 
         var custom = LogbookPeriodEditor(period: .thisWeek, now: now, calendar: calendar)
-        XCTAssertEqual(custom.mode, .dates)
-        custom.start = date(2026, 10, 3, 18)
-        custom.end = date(2026, 10, 5, 7)
-        XCTAssertTrue(custom.isValid(calendar: calendar))
-        XCTAssertEqual(custom.period.range(now: now, calendar: calendar), date(2026, 10, 3, 0)..<date(2026, 10, 6, 0))
-        XCTAssertEqual(LogbookText.period(custom.period, calendar: calendar), "Oct 3, 2026 – Oct 5, 2026")
-        custom.end = date(2026, 10, 2)
-        XCTAssertFalse(custom.isValid(calendar: calendar))
+        XCTAssertEqual(custom.fields.mode, .dates)
+        custom.fields.start = date(2026, 10, 3, 18)
+        custom.fields.end = date(2026, 10, 5, 7)
+        XCTAssertNil(custom.problem)
+        XCTAssertEqual(custom.period?.range(now: now, calendar: calendar), date(2026, 10, 3, 0)..<date(2026, 10, 6, 0))
+        XCTAssertEqual(text(custom.period), "Oct 3, 2026 – Oct 5, 2026")
+        custom.fields.end = date(2026, 10, 2)
+        XCTAssertNil(custom.period)
+        XCTAssertEqual(custom.problem, "Through must be on or after From.")
     }
 
-    /// Opening the editor on any preset and applying unchanged keeps the same days.
-    func testThePeriodEditorKeepsEachPresetsDays() {
+    /// Apply without a change keeps the period the sheet opened on, in every calendar: in the
+    /// Hebrew calendar "This year" began in September (on 12 September 2026), and stays that
+    /// year, not January to December 2026. Each preset's range is the same as before the sheet
+    /// opened, in each calendar and the iPhone's time zone.
+    func testThePeriodEditorKeepsEveryPresetUnchanged() {
+        let calendars: [Calendar] = [
+            calendar, zoned("Asia/Jerusalem", .hebrew), zoned("Asia/Bangkok", .buddhist),
+            zoned("Asia/Riyadh", .islamicUmmAlQura),
+        ]
+        for calendar in calendars {
+            let now = local(calendar, 2026, 12, 10, 15)
+            for period in LogbookPeriod.presets + [.lastDays(60), .months(from: 9, through: 11, year: 2025)] {
+                var editor = LogbookPeriodEditor(period: period, now: now, calendar: calendar)
+                let label = "\(calendar.identifier) \(period)"
+                XCTAssertEqual(editor.period, period, label)
+                XCTAssertEqual(
+                    editor.period?.range(now: now, calendar: calendar), period.range(now: now, calendar: calendar),
+                    label)
+                // Switching kind and back is no change either.
+                let mode = editor.fields.mode
+                editor.fields.mode = mode == .dates ? .months : .dates
+                editor.fields.mode = mode
+                XCTAssertEqual(editor.period, period, label)
+            }
+        }
+        let jerusalem = zoned("Asia/Jerusalem", .hebrew)
+        let hebrewYear = LogbookPeriod.thisYear.range(now: local(jerusalem, 2026, 12, 10, 15), calendar: jerusalem)
+        XCTAssertEqual(hebrewYear?.lowerBound, local(jerusalem, 2026, 9, 12, 0))
+    }
+
+    /// Only the days shown apply: 0, more than the limit, nothing, or not a number turn Apply
+    /// off with a reason, rather than applying the count from before.
+    func testTheDaysFieldAppliesOnlyWhatItShows() {
         let now = date(2026, 12, 10, 15)
-        for period in LogbookPeriod.presets where period != .allTime {
-            let editor = LogbookPeriodEditor(period: period, now: now, calendar: calendar)
-            XCTAssertEqual(
-                editor.period.range(now: now, calendar: calendar), period.range(now: now, calendar: calendar),
-                "\(period)")
+        var editor = LogbookPeriodEditor(period: .lastDays(30), now: now, calendar: calendar)
+        for text in ["0", "99999", "", "  ", "abc", "6O", "-5", "1.5", "٣٠", "3661"] {
+            editor.fields.daysText = text
+            XCTAssertNil(editor.period, "\"\(text)\"")
+            XCTAssertNotNil(editor.problem, "\"\(text)\"")
+        }
+        for (text, days) in [("1", 1), ("60", 60), (" 90 ", 90), ("3660", 3660), ("030", 30)] {
+            editor.fields.daysText = text
+            XCTAssertNil(editor.problem, text)
+            // "030" is still the 30 days it opened on.
+            XCTAssertEqual(editor.period, .lastDays(days), text)
+        }
+    }
+
+    /// The model's years and the editor's agree: 2000 through this year. A later year, such as
+    /// September 2027 asked in December 2026, is malformed rather than unpickable.
+    func testYearsRunFrom2000ThroughThisYear() {
+        let now = date(2026, 12, 10, 15)
+        XCTAssertEqual(LogbookQuery.latestYear(now: now, calendar: calendar), 2026)
+        let years = LogbookPeriodEditor.years(now: now, calendar: calendar)
+        XCTAssertEqual(years.first, 2026)
+        XCTAssertEqual(years.last, 2000)
+        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: zoned("Asia/Bangkok", .buddhist)).first, 2026)
+        func months(year: Int) -> LogbookQueryDraft {
+            var months = draft(period: "months")
+            months.fromMonth = 9
+            months.throughMonth = 9
+            months.year = year
+            return months
+        }
+        for year in years {
+            XCTAssertNoThrow(try LogbookQuery(draft: months(year: year), latestYear: 2026), "\(year)")
+        }
+        for year in [1999, 2027, 2200] {
+            XCTAssertThrowsError(try LogbookQuery(draft: months(year: year), latestYear: 2026), "\(year)") {
+                XCTAssertEqual($0 as? LogbookQueryError, .malformed("year"))
+            }
         }
     }
 
@@ -492,14 +553,14 @@ final class LogbookQueryTests: XCTestCase {
             (days, "days"), (unusedDays, "days"), (year, "year"),
         ]
         for (draft, field) in cases {
-            XCTAssertThrowsError(try LogbookQuery(draft: draft), field) {
+            XCTAssertThrowsError(try LogbookQuery(draft: draft, latestYear: 2026), field) {
                 XCTAssertEqual($0 as? LogbookQueryError, .malformed(field))
             }
         }
         // The largest a draft may give shows as a duration.
         var longest = draft()
         longest.minimumMinutes = LogbookQueryDraft.Limits.minimumMinutes.upperBound
-        let query = try? LogbookQuery(draft: longest)
+        let query = try? LogbookQuery(draft: longest, latestYear: 2026)
         XCTAssertEqual(query?.filters.minimumMovingTime, 600_000)
         let chips = query.map { LogbookText.chips(for: $0, display: metric, calendar: calendar) } ?? []
         XCTAssertEqual(chips.last?.kind, .minimumMovingTime)
@@ -513,7 +574,7 @@ final class LogbookQueryTests: XCTestCase {
         september.fromMonth = 9
         september.throughMonth = 9
         september.year = 2025
-        let period = try LogbookQuery(draft: september).period
+        let period = try LogbookQuery(draft: september, latestYear: 2026).period
         let now = date(2026, 12, 10)
         XCTAssertEqual(period.range(now: now, calendar: buddhist), date(2025, 9, 1, 0)..<date(2025, 10, 1, 0))
         XCTAssertEqual(LogbookText.period(period, calendar: buddhist), "September 2568")

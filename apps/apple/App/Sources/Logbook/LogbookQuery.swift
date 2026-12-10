@@ -365,9 +365,16 @@ extension LogbookQuery {
     /// Longest look-back for "the last n days", about ten years.
     static let maximumDays = 3660
 
+    /// The latest Gregorian year a question can name: this one. A logbook has no sessions in a
+    /// year still ahead, and the model never sees today's date to know which year that is.
+    static func latestYear(now: Date, calendar: Calendar) -> Int {
+        LogbookPeriod.gregorian(matching: calendar).component(.year, from: now)
+    }
+
     /// Checks the model's draft field by field. Anything unknown, out of range or not
-    /// meaningful together throws, and the app says it can't answer rather than guess.
-    init(draft: LogbookQueryDraft) throws(LogbookQueryError) {
+    /// meaningful together throws, and the app says it can't answer rather than guess. Years
+    /// run from 2000 through `latestYear`, as the period editor offers them.
+    init(draft: LogbookQueryDraft, latestYear: Int) throws(LogbookQueryError) {
         guard draft.answerable else { throw .notAnswerable }
         guard let sport = LogbookSport(draftValue: draft.sport) else { throw .malformed("sport") }
         guard let metric = LogbookMetric(rawValue: draft.metric) else { throw .malformed("metric") }
@@ -398,7 +405,9 @@ extension LogbookQuery {
         case .lastYear: period = .lastYear
         case .months:
             guard draft.fromMonth >= 1, draft.throughMonth >= 1 else { throw .malformed("months") }
-            guard draft.year == 0 || draft.year >= 2000 else { throw .malformed("year") }
+            guard draft.year == 0 || (LogbookPeriodEditor.earliestYear...latestYear).contains(draft.year) else {
+                throw .malformed("year")
+            }
             period = .months(
                 from: draft.fromMonth, through: draft.throughMonth, year: draft.year == 0 ? nil : draft.year)
         }

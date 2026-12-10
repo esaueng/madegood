@@ -57,8 +57,10 @@ even today's), names, notes or heart rate. It never computes or states an answer
    advice. The topic is a choice of names rather than a yes/no field: on the model tried
    (iOS 27.2 simulator), a yes/no field came out the same for every question.
 2. Every number in the draft must fall within the range guided generation gives it (days up
-   to 3,660, a year up to 2200, a minimum distance up to 100,000 units, a minimum moving time
-   up to 10,000 minutes); NaN and infinity are rejected. The check doesn't rely on the model
+   to 3,660, a minimum distance up to 100,000 units, a minimum moving time up to 10,000
+   minutes); NaN and infinity are rejected. A year must be from 2000 through the current one,
+   the years the period editor offers: the model never sees today's date, and a logbook has
+   no sessions in a year still ahead. The check doesn't rely on the model
    keeping to its guides, and duration formatting shows "–" for a value that isn't finite.
 3. Periods are resolved on the iPhone against the local calendar, with the same day
    boundaries as History's date filter: every bound is the start of its own day or month
@@ -73,7 +75,11 @@ even today's), names, notes or heart rate. It never computes or states an answer
    question is visible. Each chip can be changed, and the answer is computed again. The
    period chip offers the presets and **Choose Dates…**, which can set any period a question
    can ask for: the last *n* days for any *n*, a season or a span of months in a given or the
-   latest year, or custom From and Through days.
+   latest year, or custom From and Through days. Apply is off, with the reason shown, while
+   the days typed aren't a whole number from 1 to 3,660 or Through is before From; it never
+   applies anything but what the sheet shows. Applied without a change, it keeps the period
+   it opened on, so a preset stays in the iPhone's calendar ("This year" in the Hebrew
+   calendar starts at Rosh Hashanah, as in History and Siri).
 5. `LogbookExecutor` answers from History's stored summaries. It reads only the sessions in
    History; sessions in Recently Deleted are never counted or linked. Sessions still being
    analyzed are left out, and the answer says how many. Values stay SI and are converted to

@@ -102,7 +102,8 @@ final class PhoneLogbookUITests: XCTestCase {
         XCTAssertTrue(chip("period", in: app).waitForLabel("This year", timeout: 10), chip("period", in: app).label)
         let sheet = openPeriodEditor(in: app)
         // This year opens as months: pick the season.
-        let season = app.buttons["logbook.period.season"].exists
+        let season =
+            app.buttons["logbook.period.season"].exists
             ? app.buttons["logbook.period.season"]
             : app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Season'")).firstMatch
         season.tap()
@@ -117,9 +118,17 @@ final class PhoneLogbookUITests: XCTestCase {
         let daysSheet = openPeriodEditor(in: app)
         let days = app.textFields["logbook.period.days"]
         XCTAssertTrue(days.waitForExistence(timeout: 5), "the days field")
-        // Select the number read from the question and type over it.
-        days.doubleTap()
+        // Only what the field shows applies: out of range, or empty, Apply is off and says why.
+        let apply = daysSheet.buttons["Apply"]
+        for typed in ["0", "99999", XCUIKeyboardKey.delete.rawValue] {
+            days.doubleTap()  // Select the number shown and type over it.
+            days.typeText(typed)
+            XCTAssertTrue(apply.waitForEnabled(false), "Apply after \(typed.debugDescription)")
+            XCTAssertTrue(
+                element("logbook.period.problem", in: app).exists, "the reason, after \(typed.debugDescription)")
+        }
         days.typeText("60")
+        XCTAssertTrue(apply.waitForEnabled(true), "Apply with 60 days")
         XCTAssertTrue(days.waitForValue("60"), "\(days.value ?? "")")
         attachScreenshot("logbook period editor days")
         daysSheet.buttons["Apply"].tap()
@@ -152,6 +161,13 @@ final class PhoneLogbookUITests: XCTestCase {
 }
 
 extension XCUIElement {
+    /// Waits for the element to become enabled or not.
+    fileprivate func waitForEnabled(_ enabled: Bool, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: "isEnabled == %@", NSNumber(value: enabled))
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout)
+            == .completed
+    }
+
     /// Waits for the element's value to become `value`.
     fileprivate func waitForValue(_ value: String, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "value == %@", value)

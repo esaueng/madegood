@@ -65,7 +65,8 @@ struct LogbookAnswerView: View {
         let result: Phase
         do {
             let draft = try await model.interpret(question.text)
-            result = (try? LogbookQuery(draft: draft)).map(Phase.interpreted) ?? .cantAnswer
+            let latestYear = LogbookQuery.latestYear(now: DemoClock.now, calendar: calendar)
+            result = (try? LogbookQuery(draft: draft, latestYear: latestYear)).map(Phase.interpreted) ?? .cantAnswer
         } catch {
             result = .failed(error)
         }
