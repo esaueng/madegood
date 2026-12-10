@@ -72,6 +72,19 @@ final class VoyageRecorder {
         if perform({ try store?.endLeg(at: Self.now) }) != nil { stopUpdates() }
     }
 
+    /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
+    func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) -> Bool {
+        perform { try store?.addLogEntry(entry, to: voyageID) } != nil
+    }
+
+    func updateLogEntry(_ entry: VoyageLogEntry, in voyageID: UUID) -> Bool {
+        perform { try store?.updateLogEntry(entry, in: voyageID) } != nil
+    }
+
+    func deleteLogEntry(_ entryID: UUID, in voyageID: UUID) -> Bool {
+        perform { try store?.deleteLogEntry(entryID, in: voyageID) } != nil
+    }
+
     func track(for leg: VoyageLeg) throws -> [VoyageTrackPoint] {
         guard let store else { throw CocoaError(.fileReadUnknown) }
         return try store.track(for: leg)

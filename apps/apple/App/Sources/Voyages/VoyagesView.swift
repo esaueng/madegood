@@ -77,6 +77,15 @@ struct VoyagesView: View {
 private struct VoyageDetailView: View {
     let id: UUID
     let recorder: VoyageRecorder
+    #if MADEGOOD_VOYAGES
+        @State private var log: VoyageLogController
+
+        init(id: UUID, recorder: VoyageRecorder) {
+            self.id = id
+            self.recorder = recorder
+            _log = State(initialValue: VoyageLogController(voyageID: id, recorder: recorder))
+        }
+    #endif
 
     var body: some View {
         if let voyage = recorder.voyages.first(where: { $0.id == id }) {
@@ -100,6 +109,9 @@ private struct VoyageDetailView: View {
                 if let sharing = recorder.liveSharing, !voyage.legs.isEmpty {
                     LiveVoyageSharingSection(service: sharing, voyage: voyage)
                 }
+                #if MADEGOOD_VOYAGES
+                    VoyageLogSection(voyage: voyage, log: log)
+                #endif
                 let finished = voyage.legs.filter { $0.endedAt != nil }
                 if !finished.isEmpty {
                     Section("Saved Legs") {
@@ -121,6 +133,9 @@ private struct VoyageDetailView: View {
                     }
                 }
             }
+            #if MADEGOOD_VOYAGES
+                .voyageLogEditor(log, voyage: voyage, recorder: recorder)
+            #endif
             .navigationTitle(voyage.name)
             .navigationBarTitleDisplayMode(.inline)
         }

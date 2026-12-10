@@ -13,6 +13,9 @@ import WaterKit
 /// alarm owns the audio, and a cue never waits for them: it is dropped. One that starts
 /// owning the audio mid-cue cuts the cue off at the next word.
 ///
+/// While the microphone captures a spoken voyage log entry (`beginCapture()`), cues are held
+/// the same way, as muted, and the audio session is left to the capture.
+///
 /// A safety cue (`CuePriority.safety`, such as the turnaround alert's "Turn back") is never
 /// cut off by a routine one: a routine cue that arrives while a safety cue is speaking or
 /// queued is dropped, and a safety cue cuts off a routine one. The blockers above still win
@@ -44,6 +47,8 @@ final class CueSpeaker {
     private(set) var holdsSession = false
     /// `holdingCues` calls in progress.
     private var holds = 0
+    /// Captures in progress (`beginCapture()`).
+    private var captures = 0
     /// The priority of the cue last handed to the synthesizer; it matters only while that
     /// cue is still speaking or queued.
     private(set) var currentPriority = CuePriority.routine
@@ -65,7 +70,7 @@ final class CueSpeaker {
     var blockers: SpokenCueBlockers { readBlockers(self) }
 
     /// Whether a cue may speak now.
-    var isBlocked: Bool { holds > 0 || blockers.isBlocked }
+    var isBlocked: Bool { holds > 0 || captures > 0 || blockers.isBlocked }
 
     /// A man-overboard press is holding cues (`holdingCues`).
     var isHoldingCues: Bool { holds > 0 }
@@ -76,7 +81,9 @@ final class CueSpeaker {
     /// check reads the audio route).
     @discardableResult
     func refreshMuteReason() -> CueMuteReason? {
-        let reason = holds > 0 ? .manOverboard : CueMuteReason(blockers)
+        var reason = holds > 0 ? .manOverboard : CueMuteReason(blockers)
+        // Safety owners first; a capture before a countdown or water lock.
+        if captures > 0, reason != .manOverboard, reason != .anchorAlarm { reason = .voiceLog }
         if reason != muteReason { muteReason = reason }
         return reason
     }
@@ -121,6 +128,25 @@ final class CueSpeaker {
         return try body()
     }
 
+    /// Holds every cue while the microphone captures a spoken log entry: a routine cue
+    /// speaking now stops and gives the audio back first, so it is neither heard over the
+    /// capture nor transcribed, and no cue touches the audio session until `endCapture()`.
+    /// Returns false, holding nothing, while a safety cue is speaking: it isn't cut off.
+    func beginCapture() -> Bool {
+        if synthesizer.isSpeaking, currentPriority == .safety { return false }
+        captures += 1
+        synthesizer.stopNow()
+        releaseSession()
+        refreshMuteReason()
+        return true
+    }
+
+    func endCapture() {
+        guard captures > 0 else { return }
+        captures -= 1
+        refreshMuteReason()
+    }
+
     private func handle(_ event: CueSynthesizerEvent) {
         switch event {
         case .word:
@@ -152,6 +178,8 @@ enum CueMuteReason: Equatable, Sendable {
     case manOverboard
     case anchorAlarm
     case countdown
+    /// The microphone is capturing a spoken voyage log entry.
+    case voiceLog
     /// The watch speaker under water lock, with no headphones.
     case waterLock
 
@@ -176,6 +204,7 @@ enum CueMuteReason: Equatable, Sendable {
         case .manOverboard: "man overboard"
         case .anchorAlarm: "anchor alarm"
         case .countdown: "countdown"
+        case .voiceLog: "voice log entry"
         case .waterLock: "water lock"
         }
     }

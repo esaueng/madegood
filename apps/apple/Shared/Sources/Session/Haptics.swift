@@ -142,6 +142,10 @@ final class HapticGate {
     /// enough that a routine haptic after a cleared mark is not lost for long.
     nonisolated static let guardWindow: TimeInterval = 3
 
+    /// Posted on the main actor right after a safety haptic plays, for work that must stop
+    /// for it (a spoken voyage log entry stops listening).
+    nonisolated static let safetyHapticPlayed = Notification.Name("MadeGood.safetyHapticPlayed")
+
     private let clock: () -> TimeInterval
     private let isSafetyActive: @MainActor () -> Bool
     private let player: @MainActor (Haptics.Event) -> Void
@@ -178,6 +182,12 @@ final class HapticGate {
             if isHoldingRoutine { return false }
         }
         player(event)
+        #if MADEGOOD_VOYAGES
+            // Only the voyage log listens (Debug builds, where voyages are on).
+            if event.priority == .safety {
+                NotificationCenter.default.post(name: Self.safetyHapticPlayed, object: nil)
+            }
+        #endif
         return true
     }
 

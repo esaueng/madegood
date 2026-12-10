@@ -97,5 +97,7 @@ and has not been measured.
 
 ## Formats
 
-These changes do not alter any stored format. The voyage index and leg journals keep
-their current fields. The detector's state lives in memory.
+The sampling and departure changes do not alter any stored format. The detector's state
+lives in memory. The voyage index and leg journals are described in
+[formats.md](formats.md#voyage-library-iphone); log entries (#292) added
+version 2 of the index ([voyage-log.md](voyage-log.md)).
