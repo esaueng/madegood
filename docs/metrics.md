@@ -1682,16 +1682,26 @@ windsurfing run callouts' "New top speed", which is a best of this session only.
 It is on by default per sport (Alerts and cues → New personal best).
 
 - **Which records.** Every kind of the sport except upwind VMG (a live session has no
-  wind side). Paddling distance bests wait while the speed is above a paddler's
-  (8 m/s, as in vehicle legs): a confirmed vehicle leg is rolled back, so it never
-  sets a record.
-- **Once.** Each record is announced at most once a session, at the first fix that beats
-  it; alerts are at least 30 s apart, and records beaten in between are announced
-  together at the next one. Nothing is announced after the session ends.
+  wind side). With the alert off, the live engine does not track the paddling distance
+  bests at all (session detail still shows them).
+- **Settled values only.** The engine can still take back what it has counted: an
+  auto-pause is dated back to where the boat slowed (up to 10 s, more while the stroke
+  rhythm held it), a vehicle leg to the last slow fix up to 60 s before its 10 s hold, and
+  a portage to where it began (75 s of history). So the longest and farthest session
+  compare the moving time and distance as they stood before the earliest point any of
+  those could still reach, and a paddling distance best counts only once its span ends
+  before that point. Speed bests are windowed bests of the fixes and are compared at once.
+  A paddling distance record is announced up to about 75 s after the span ended (the
+  vehicle leg and portage windows), and a tow or portage rolled back in that time never
+  sets one.
+- **Once.** Each record is announced at most once a session, at the first fix where a
+  settled value beats it; alerts are at least 30 s apart, and records beaten in between
+  are announced together at the next one. Nothing is announced after the session ends.
 - **Safety first.** While a countdown, a man-overboard mark (or a press setting one), the
   anchor alarm or a safety cue (such as the turnaround alert) owns the user's attention,
   the alert is dropped, not queued: no taps, banner or speech, and that record is not
-  announced later in the session. The spoken sentence also follows the spoken cue rules
+  announced later in the session. That holds within the 30 s gap too: a record beaten
+  under a safety alert is dropped then, not announced with the next one. The spoken sentence also follows the spoken cue rules
   (10 s gap, water lock); the taps and banner play under water lock, the banner then
   noting "Cue muted: water lock".
 - **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
@@ -1708,8 +1718,11 @@ It is on by default per sport (Alerts and cues → New personal best).
   just recorded on the watch, not yet transferred); they can raise a record on that
   device but never lower one. With no records from the iPhone (never paired, a newer
   format it can't read, or the sport's first session) there is nothing to beat and no
-  alert plays. A stale copy can miss a record, never announce a false one. Demo launches
-  neither read, write nor send records.
+  alert plays. A session reads the device's current copy at every fix, so a better record
+  the iPhone sends mid-session replaces the one the session started with, and a stale
+  copy can miss a record, never announce a false one. Launches with a demo argument
+  (such as `-demoSession` or `-demoOffWater`) keep records in memory only: they neither
+  read, write nor send stored records.
 
 ## Session summary
 

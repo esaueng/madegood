@@ -87,6 +87,28 @@ public struct LiveMetrics: Sendable, Hashable {
     public var sailing: LiveSailing? = nil
     /// Fastest 500 m, 1 km and 5 km, for sports whose profile tracks them (paddling).
     public var paddlingBests: PaddlingDistanceBests? = nil
+    /// The totals no later fix can take back (`SettledTotals`); nil before the first fix.
+    public var settled: SettledTotals? = nil
+}
+
+/// Totals that are final: a pause dated back, a vehicle leg or a portage can roll the
+/// session back to a moment before the latest fix, taking the steps since then away, but
+/// never to before `through` (docs/metrics.md "Personal records", "New record alert"). The
+/// new record alert reads these, so it never announces a record the engine then takes
+/// back. Once the session is finished, everything is settled.
+public struct SettledTotals: Sendable, Hashable {
+    /// Session time through which no rollback can reach, s. A step that ended by then stays.
+    public var through: Double
+    /// Moving time and distance as of a moment at or before `through`: never more than the
+    /// session will keep, s and m.
+    public var movingTime: Double
+    public var distance: Double
+
+    public init(through: Double, movingTime: Double, distance: Double) {
+        self.through = through
+        self.movingTime = movingTime
+        self.distance = distance
+    }
 }
 
 extension Optional where Wrapped == SessionEngine {
@@ -200,11 +222,23 @@ public struct SessionEngine: LiveAnalyzer {
     /// Opt-in for post-session analysis, and for the distance bests live and in replay.
     private(set) var movementIntervals: [MovementInterval]?
     /// The distance bests over `movementIntervals` (`SportProfile.tracksDistanceBests`), with
-    /// how many intervals it has read and the last one, so a rollback that changed them
-    /// (a vehicle leg, a pause dated back) is seen and the bests are found again.
+    /// how many intervals it has read.
     private var distanceBests: PaddlingDistanceBestTracker?
     private var distanceBestsRead = 0
-    private var distanceBestsLast: MovementInterval?
+    /// The first interval a rollback (a vehicle leg, a pause dated back) removed or clipped
+    /// since the bests last read them; the bests are found again from a saved state before it.
+    private var distanceBestsChangedFrom: Int?
+    /// The tracker as it was after reading `read` intervals, every `distanceBestsSaveEvery`
+    /// intervals over the last `distanceBestsSaveSpan` seconds (plus one older), so a rollback
+    /// re-reads a few intervals instead of the whole session.
+    private var distanceBestsSaves: [(read: Int, end: Double, tracker: PaddlingDistanceBestTracker)] = []
+    static let distanceBestsSaveEvery = 32
+    static let distanceBestsSaveSpan = 300.0
+    /// For tests: intervals the distance bests have read, re-reads after a rollback included.
+    private(set) var distanceBestsWork = 0
+    /// Totals at recent fixes, oldest first, back to the newest one at or before
+    /// `settledFloor` (`SettledTotals`). A rollback drops those after the time it reaches.
+    private var settledLog: [SettledTotals] = []
     private var pendingResumeIntervals: [MovementInterval] = []
 
     private var mode = Mode.moving
@@ -403,24 +437,83 @@ public struct SessionEngine: LiveAnalyzer {
         }
         settleHeartRates()
         updateDistanceBests()
+        logSettled()
+    }
+
+    /// The earliest time a later fix could roll the session back to, s (`SettledTotals`):
+    /// an auto-pause dates back to the first slow fix of the stop going on; a vehicle leg to
+    /// the last slow fix, at most `lookback` before a hold of `after` (over gaps up to
+    /// `maxGap`); a portage to the fix before the walk, kept for `portageHistory`.
+    private var settledFloor: Double? {
+        guard let last = lastAccepted?.t else { return nil }
+        var floor = last
+        if let slow { floor = min(floor, slow.since) }
+        if let first = slowDuringRhythm.first { floor = min(floor, first.since) }
+        if let transport = profile.transport { floor = min(floor, last - transport.lookback - transport.after - transport.maxGap) }
+        if profile.activity?.detectsPortage == true { floor = min(floor, last - Self.portageHistory) }
+        return floor
+    }
+
+    /// Notes the totals through the latest fix, and forgets those no rollback can reach.
+    private mutating func logSettled() {
+        guard let last = lastAccepted?.t, let floor = settledFloor else { return }
+        let entry = SettledTotals(through: last, movingTime: movingTime, distance: distance)
+        if let previous = settledLog.last, previous.through >= last {
+            settledLog[settledLog.count - 1] = entry
+        } else {
+            settledLog.append(entry)
+        }
+        if let keep = settledLog.lastIndex(where: { $0.through <= floor }), keep > 0 {
+            settledLog.removeFirst(keep)
+        }
+    }
+
+    private var settledTotals: SettledTotals? {
+        if finished { return SettledTotals(through: latestTime, movingTime: movingTime, distance: distance) }
+        guard let floor = settledFloor, let entry = settledLog.last(where: { $0.through <= floor }) else { return nil }
+        return SettledTotals(through: floor, movingTime: entry.movingTime, distance: entry.distance)
     }
 
     /// Reads the moving steps added since the last sample into the distance bests. Steps are
-    /// only ever removed from the end (a rollback); when the ones already read changed, the
-    /// bests are found again from the start, so they never keep a step the totals dropped.
+    /// only ever removed from the end (a rollback); then the bests go back to a saved state
+    /// from before the first step removed and read on from there, so they never keep a step
+    /// the totals dropped, and a routine pause re-reads a few dozen steps, not the session.
     private mutating func updateDistanceBests() {
         guard var tracker = distanceBests, let intervals = movementIntervals else { return }
-        if distanceBestsRead > intervals.count
-            || (distanceBestsRead > 0 && intervals[distanceBestsRead - 1] != distanceBestsLast)
-        {
-            tracker = PaddlingDistanceBestTracker()
-            distanceBestsRead = 0
+        var read = distanceBestsRead
+        if let changed = distanceBestsChangedFrom ?? (read > intervals.count ? intervals.count : nil), changed < read {
+            while let save = distanceBestsSaves.last, save.read > changed { distanceBestsSaves.removeLast() }
+            if let save = distanceBestsSaves.last {
+                tracker = save.tracker
+                read = save.read
+            } else {
+                tracker = PaddlingDistanceBestTracker()
+                read = 0
+            }
         }
-        guard distanceBestsRead < intervals.count || distanceBestsRead == 0 else { return }
+        distanceBestsChangedFrom = nil
+        guard read < intervals.count else {
+            distanceBests = tracker
+            distanceBestsRead = read
+            return
+        }
+        // Moved out first, so adding to it does not copy its buffers.
         distanceBests = nil
-        for interval in intervals[distanceBestsRead...] { tracker.add(interval) }
-        distanceBestsRead = intervals.count
-        distanceBestsLast = intervals.last
+        while read < intervals.count {
+            tracker.add(intervals[read])
+            read += 1
+            distanceBestsWork += 1
+            if read % Self.distanceBestsSaveEvery == 0 {
+                let end = intervals[read - 1].elapsedRange.upperBound
+                distanceBestsSaves.append((read, end, tracker))
+                // Keep the saves a rollback can reach, and one older.
+                let keep = end - Self.distanceBestsSaveSpan
+                if let first = distanceBestsSaves.lastIndex(where: { $0.end < keep }), first > 0 {
+                    distanceBestsSaves.removeFirst(first)
+                }
+            }
+        }
+        distanceBestsRead = read
         distanceBests = tracker
     }
 
@@ -487,7 +580,8 @@ public struct SessionEngine: LiveAnalyzer {
             heartRateAverage: heartRates.average, heartRateMax: heartRates.max,
             pauseState: pauseState, laps: laps, currentLap: lap(endingAt: latestTime, isAuto: false),
             acceptedFixes: acceptedFixes, rejectedFixes: rejectedFixes, isFinished: finished,
-            speedCategories: speedCategories, sailing: sailing, paddlingBests: distanceBests?.bests)
+            speedCategories: speedCategories, sailing: sailing, paddlingBests: distanceBests?.bests,
+            settled: settledTotals)
     }
 
     /// For tests: see `SailingTracker.storageCopies`.
@@ -1284,8 +1378,17 @@ public struct SessionEngine: LiveAnalyzer {
     /// A rollback clamped to a lap boundary keeps the portion already credited to
     /// the closed lap, even when the boundary falls inside an accepted step.
     private mutating func rollBackMovement(to time: Double) {
+        // The totals are back to what they were at `time` (the callers set them first).
+        settledLog.removeAll { $0.through > time }
+        settledLog.append(SettledTotals(through: time, movingTime: movingTime, distance: distance))
+        // How many intervals stay as they were: the distance bests go back to before the rest.
+        var kept = movementIntervals?.count ?? 0
+        defer {
+            if kept < distanceBestsRead { distanceBestsChangedFrom = min(distanceBestsChangedFrom ?? kept, kept) }
+        }
         while let last = movementIntervals?.last, last.elapsedRange.upperBound > time {
             movementIntervals?.removeLast()
+            kept -= 1
             let start = last.elapsedRange.lowerBound
             if start < time {
                 movementIntervals?.append(

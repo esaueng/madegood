@@ -8,8 +8,8 @@ import WaterKit
 /// itself until the iPhone's records include them, so a record set on the watch an hour ago
 /// still counts before the recording has reached the phone.
 ///
-/// Device-local and never synced as settings. A launch with an isolated demo library or
-/// `-demoSession` keeps everything in memory, so UI tests never touch the real records.
+/// Device-local and never synced as settings. A demo or test launch (any `-demo` argument)
+/// keeps everything in memory, so UI tests and demo libraries never touch the real records.
 @MainActor
 final class PersonalRecordsStore {
     static let shared = PersonalRecordsStore(
@@ -22,9 +22,12 @@ final class PersonalRecordsStore {
         static let local = "records.localSessions"
     }
 
-    /// Whether a launch with these arguments reads and writes the stored records.
+    /// Whether a launch with these arguments reads and writes the stored records (and sends
+    /// them to the watch). Any demo or test launch (`-demoSession`, `-demoHistory`,
+    /// `-demoOffWater`, ...) keeps its own in memory: their synthetic sessions must never
+    /// replace a real record or reach the watch.
     static func persists(arguments: [String]) -> Bool {
-        RecordingTransfer.syncsSettings(arguments: arguments) && RecordingStore.demoNamespace(arguments: arguments) == nil
+        RecordingTransfer.syncsSettings(arguments: arguments) && !arguments.contains { $0.hasPrefix("-demo") }
     }
 
     private let defaults: UserDefaults
@@ -91,30 +94,34 @@ final class PersonalRecordsStore {
 @MainActor
 struct SessionRecordAlerts {
     private var watch: PersonalRecordWatch
+    /// The records as they are now: read at every check, so a better record the iPhone sent
+    /// mid-session counts at once instead of the one this recording started with.
+    private let records: @MainActor () -> [PersonalRecordKind: Double]
     private let speaker: CueSpeaker?
     private let playHaptic: @MainActor (Haptics.Event) -> Void
 
-    /// Nil when the sport's record alert is off, or there is no record to beat (none sent
-    /// yet, or the sport's first session).
+    /// Nil when the sport's record alert is off. With no record to beat (none sent yet, or
+    /// the sport's first session) it stays quiet.
     init?(
-        sport: Sport, settings: SportSettings, records: [PersonalRecordKind: Double], speaker: CueSpeaker? = nil,
-        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }
+        sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
+        speaker: CueSpeaker? = nil, haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }
     ) {
         guard settings.recordAlert else { return nil }
-        let watch = PersonalRecordWatch(sport: sport, records: records)
-        guard !watch.isEmpty else { return nil }
-        self.watch = watch
+        watch = PersonalRecordWatch(sport: sport, records: records())
+        self.records = records
         self.speaker = speaker
         playHaptic = haptic
     }
 
     /// The alert to show, with what became of its sentence (`notSpoken` with cues off), when
-    /// `metrics` beat a record and it may play now.
+    /// `metrics` beat a record and it may play now. A record beaten while something more
+    /// important owns the user's attention is dropped for the session.
     mutating func update(_ metrics: LiveMetrics, cues: inout SessionCues?) -> (
         alert: PersonalRecordAlert, cue: CueOutcome
     )? {
-        guard let alert = watch.update(metrics) else { return nil }
-        guard !(speaker ?? CueSpeaker.shared).safetyOwnsAttention else { return nil }
+        watch.replaceRecords(records())
+        let speaker = speaker ?? CueSpeaker.shared
+        guard let alert = watch.update(metrics, suppressed: { speaker.safetyOwnsAttention }) else { return nil }
         playHaptic(.personalRecord)
         let cue = cues?.personalRecord(alert, metrics: metrics) ?? .notSpoken
         return (alert, cue)

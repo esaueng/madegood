@@ -368,7 +368,11 @@ final class SessionRecorder {
             version: version, analysisSettings: .init(profile: profile))
         self.meta = meta
         writeMeta()
-        engine = SessionEngine(profile: profile)
+        // The live distance bests only feed the new record alert (session detail replays
+        // them): with the alert off, the engine does not track them.
+        var liveProfile = profile
+        liveProfile.tracksDistanceBests = profile.tracksDistanceBests && UserSettings.settings(for: sport).recordAlert
+        engine = SessionEngine(profile: liveProfile)
         liveSession = sessionId
         heldFixes = FixHold()
         startUnix = clock.startUnix
@@ -391,8 +395,9 @@ final class SessionRecorder {
         let settings = UserSettings.settings(for: sport)
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
         cues = SessionCues(sport: sport, settings: settings)
+        // Read at every check, not once: records the iPhone sends mid-session count at once.
         recordAlerts = SessionRecordAlerts(
-            sport: sport, settings: settings, records: PersonalRecordsStore.shared.records(for: sport))
+            sport: sport, settings: settings, records: { PersonalRecordsStore.shared.records(for: sport) })
         personalRecordAlert = nil
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets

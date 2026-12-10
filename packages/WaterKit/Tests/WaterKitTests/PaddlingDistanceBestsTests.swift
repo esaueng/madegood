@@ -138,6 +138,41 @@ import Testing
         #expect(best.range.upperBound <= 600)
     }
 
+    @Test func routinePausesReReadAFewStepsNotTheSession() throws {
+        // Review of #304: 6 h at 1 Hz with a stop every 10 minutes. Each auto-pause dates back
+        // and takes a few steps away; the bests go back to a saved state and re-read a few dozen
+        // steps, instead of all of them (about 21,600 by the end) at every pause.
+        let leg = TransportLeg { t in t.truncatingRemainder(dividingBy: 600) >= 580 ? 0 : 2 }
+        var engine = SessionEngine(sport: .kayak)
+        let clock = ContinuousClock()
+        let started = clock.now
+        var pauses = 0
+        var wasPaused = false
+        for fix in leg.fixes(0...21_600) {
+            engine.ingest(.gps(fix))
+            let paused = engine.snapshot.pauseState != .moving
+            if paused, !wasPaused { pauses += 1 }
+            wasPaused = paused
+        }
+        let elapsed = clock.now - started
+        let intervals = try #require(engine.movementIntervals)
+        #expect(pauses >= 30)
+        // Every step once, plus at most a save's worth and the steps dated back per pause.
+        let bound = intervals.count + pauses * (SessionEngine.distanceBestsSaveEvery + 20)
+        #expect(engine.distanceBestsWork <= bound, "read \(engine.distanceBestsWork) for \(intervals.count) steps")
+        #expect(engine.snapshot.paddlingBests == PaddlingDistanceBests.compute(intervals))
+        print("6 h at 1 Hz with \(pauses) auto-pauses: \(engine.distanceBestsWork) steps read, \(elapsed)")
+    }
+
+    @Test func withoutTheRecordAlertTheLiveEngineDoesNotTrackThem() {
+        var profile = SportProfile.standard(for: .kayak)
+        profile.tracksDistanceBests = false
+        var engine = SessionEngine(profile: profile)
+        for fix in TransportLeg(speed: { _ in 2 }).fixes(0...600) { engine.ingest(.gps(fix)) }
+        #expect(engine.snapshot.paddlingBests == nil)
+        #expect(engine.distanceBestsWork == 0)
+    }
+
     // MARK: Helpers
 
     private func steps(count: Int, speed: (Double) -> Double, from start: Double = 0) -> [Interval] {

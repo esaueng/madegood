@@ -71,6 +71,10 @@ final class PersonalRecordsAppTests: XCTestCase {
 
         XCTAssertFalse(PersonalRecordsStore.persists(arguments: ["-demoSession"]))
         XCTAssertTrue(PersonalRecordsStore.persists(arguments: []))
+        // Review of #304: the off-water demo keeps its own History but used the real records,
+        // so its synthetic 249 m outing could replace a real one and reach the watch.
+        XCTAssertFalse(PersonalRecordsStore.persists(arguments: ["-demoOffWater"]))
+        XCTAssertFalse(PersonalRecordsStore.persists(arguments: ["-demoMoments", "-demoHistoryNamespace", "x"]))
     }
 
     func testTheWatchKeepsItsCopyWithoutRecordsAndDropsOneItCannotRead() throws {
@@ -143,10 +147,19 @@ final class PersonalRecordsAppTests: XCTestCase {
         func deactivate() {}
     }
 
-    private func metrics(elapsed: Double, movingTime: Double) -> LiveMetrics {
+    /// A snapshot whose totals are settled (nothing left for a rollback to take back).
+    private func metrics(elapsed: Double, movingTime: Double, distance: Double = 0, best500: Double? = nil)
+        -> LiveMetrics
+    {
         var metrics = SessionEngine(sport: .sailing).snapshot
         metrics.elapsed = elapsed
         metrics.movingTime = movingTime
+        metrics.distance = distance
+        metrics.settled = SettledTotals(through: elapsed, movingTime: movingTime, distance: distance)
+        if let best500 {
+            metrics.paddlingBests = PaddlingDistanceBests(
+                best500m: PaddlingDistanceBest(distance: 500, time: best500, range: 0...best500))
+        }
         return metrics
     }
 
@@ -159,7 +172,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker, haptic: { log.haptics.append($0) })
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: [.longestTime: 3_600], speaker: speaker,
+                sport: .sailing, settings: settings, records: { [.longestTime: 3_600] }, speaker: speaker,
                 haptic: { log.haptics.append($0) }))
 
         XCTAssertNil(alerts.update(metrics(elapsed: 3_500, movingTime: 3_500), cues: &cues))
@@ -182,7 +195,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertNil(cues)
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: [.longestTime: 60], speaker: speaker,
+                sport: .sailing, settings: settings, records: { [.longestTime: 60] }, speaker: speaker,
                 haptic: { log.haptics.append($0) }))
         XCTAssertEqual(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues)?.cue, .notSpoken)
         XCTAssertEqual(log.haptics, [.personalRecord])
@@ -199,12 +212,9 @@ final class PersonalRecordsAppTests: XCTestCase {
         var cues = SessionCues(sport: .kayak, settings: settings, speaker: speaker)
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .kayak, settings: settings, records: [.longestTime: 60], speaker: speaker,
+                sport: .kayak, settings: settings, records: { [.longestTime: 60] }, speaker: speaker,
                 haptic: { log.haptics.append($0) }))
-        var live = SessionEngine(sport: .kayak).snapshot
-        live.elapsed = 100
-        live.movingTime = 61
-        let played = try XCTUnwrap(alerts.update(live, cues: &cues))
+        let played = try XCTUnwrap(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
         XCTAssertEqual(played.cue, .muted(.waterLock))
         XCTAssertEqual(log.haptics, [.personalRecord])
         XCTAssertTrue(synthesizer.spoken.isEmpty)
@@ -218,13 +228,60 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertTrue(banner.kind > .distanceAlert, "a distance alert in the same second does not cover it")
     }
 
-    func testNoAlertWhenOffOrWithoutRecords() {
+    func testNoAlertWhenOffOrWithoutRecords() throws {
         var off = SportSettings.standard(for: .kayak)
         off.recordAlert = false
-        XCTAssertNil(SessionRecordAlerts(sport: .kayak, settings: off, records: [.longestTime: 60]))
-        XCTAssertNil(
-            SessionRecordAlerts(sport: .kayak, settings: .standard(for: .kayak), records: [:]),
-            "the first session, or a watch the iPhone has not sent records to")
+        XCTAssertNil(SessionRecordAlerts(sport: .kayak, settings: off, records: { [.longestTime: 60] }))
+        // The first session, or a watch the iPhone has not sent records to: nothing to beat.
+        var none = try XCTUnwrap(SessionRecordAlerts(sport: .kayak, settings: .standard(for: .kayak), records: { [:] }))
+        var cues: SessionCues?
+        XCTAssertNil(none.update(metrics(elapsed: 3_600, movingTime: 3_600, distance: 9_000), cues: &cues))
+    }
+
+    func testARecordTheIPhoneSendsMidSessionCountsAtOnce() throws {
+        // Review of #304: the watch starts against a 150 s 500 m; the iPhone restores a 120 s
+        // session and sends it before the paddler finishes 500 m in 140 s. No false record.
+        let store = PersonalRecordsStore(defaults: try defaults(), persists: true)
+        store.receive(
+            PersonalRecordsSnapshot(values: [.kayak: [.paddle500m: 150]], recentSessions: [], computedAt: 1)
+                .propertyList)
+        let log = Log()
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .kayak, settings: .standard(for: .kayak), records: { store.records(for: .kayak) },
+                speaker: CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in .none }),
+                haptic: { log.haptics.append($0) }))
+        var cues: SessionCues?
+        store.receive(
+            PersonalRecordsSnapshot(values: [.kayak: [.paddle500m: 120]], recentSessions: [], computedAt: 2)
+                .propertyList)
+        XCTAssertNil(alerts.update(metrics(elapsed: 300, movingTime: 300, best500: 140), cues: &cues))
+        XCTAssertTrue(log.haptics.isEmpty)
+        // Beating the newer one still counts.
+        XCTAssertEqual(alerts.update(metrics(elapsed: 400, movingTime: 400, best500: 110), cues: &cues)?.alert.kinds, [.paddle500m])
+    }
+
+    func testARecordBeatenUnderManOverboardInTheGapIsNeverPlayed() throws {
+        // Review of #304: one record at 100 s; a second at 110 s under a man-overboard mark,
+        // cleared at 125 s. It must not play once the 30 s gap is over (130 s).
+        var blockers = SpokenCueBlockers.none
+        let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in blockers })
+        let log = Log()
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .sailing, settings: .standard(for: .sailing),
+                records: { [.longestTime: 60, .longestDistance: 1_000] }, speaker: speaker,
+                haptic: { log.haptics.append($0) }))
+        var cues: SessionCues?
+        XCTAssertNotNil(alerts.update(metrics(elapsed: 100, movingTime: 61, distance: 900), cues: &cues))
+        blockers = SpokenCueBlockers(manOverboard: true)
+        XCTAssertNil(alerts.update(metrics(elapsed: 110, movingTime: 70, distance: 1_001), cues: &cues))
+        blockers = .none
+        for t in stride(from: 125.0, through: 200, by: 5) {
+            XCTAssertNil(
+                alerts.update(metrics(elapsed: t, movingTime: t - 40, distance: 1_002 + t), cues: &cues), "played at \(t) s")
+        }
+        XCTAssertEqual(log.haptics, [.personalRecord])
     }
 
     func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {
@@ -237,7 +294,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker)
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: [.longestTime: 60, .longestDistance: 100],
+                sport: .sailing, settings: settings, records: { [.longestTime: 60, .longestDistance: 100] },
                 speaker: speaker, haptic: { log.haptics.append($0) }))
         XCTAssertNil(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
         // Cleared later: the dropped record does not come back late.

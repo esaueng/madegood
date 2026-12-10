@@ -216,12 +216,15 @@ import Testing
 
     private func metrics(
         elapsed: Double, movingTime: Double = 0, distance: Double = 0, speed: Double? = 2,
-        best500: Double? = nil, max2s: Double? = nil, finished: Bool = false
+        best500: Double? = nil, max2s: Double? = nil, max10s: Double? = nil, finished: Bool = false
     ) -> LiveMetrics {
         var metrics = LiveMetrics.empty
         metrics.elapsed = elapsed
         metrics.movingTime = movingTime
         metrics.distance = distance
+        // Settled as it stands: nothing left to roll back.
+        metrics.settled = SettledTotals(through: elapsed, movingTime: movingTime, distance: distance)
+        metrics.maxSpeed10s = max10s
         metrics.speed = speed
         metrics.maxSpeed2s = max2s
         metrics.isFinished = finished
@@ -270,13 +273,129 @@ import Testing
         #expect(next.values[.longestDistance] == 5_002)
     }
 
-    @Test func distanceBestsWaitWhileMovingAtVehicleSpeed() throws {
-        var watch = PersonalRecordWatch(sport: .canoe, records: [.paddle500m: 150])
-        let result8 = watch.update(metrics(elapsed: 100, speed: 12, best500: 90))
-        #expect(result8 == nil)
-        // Back at paddling speed (a vehicle leg would have been rolled back by now).
-        let result9 = watch.update(metrics(elapsed: 140, speed: 3, best500: 140))
-        #expect(try #require(result9).kinds == [.paddle500m])
+    /// Positions that agree with each fix's speed over the second after it, heading east.
+    private func route(_ seconds: ClosedRange<Int>, speed: (Double) -> Double) -> [GPSFix] {
+        var along = 0.0
+        return seconds.map { second in
+            let t = Double(second)
+            if second > seconds.lowerBound { along += speed(t - 1) }
+            let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: along)
+            return GPSFix(
+                t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: speed(t),
+                speedAccuracy: 0.3, course: 90)
+        }
+    }
+
+    @Test func aTowRolledBackLaterNeverSetsARecord() throws {
+        // Review of #304: paddle 496 m at 2 m/s, stop for 3 s, then a tow sets off, slower
+        // than a paddler's top speed for its first fixes. The live 500 m crosses a 260 s record
+        // at 6 m/s; the vehicle is confirmed 10 s into the fast fixes and the session rolls back
+        // to the stop, so the session keeps 496 m and no 500 m at all.
+        let fixes = route(0...300) { t in
+            switch t {
+            case ..<248: 2
+            case ..<251: 0
+            case ..<252: 3
+            case ..<254: 6
+            default: 12
+            }
+        }
+        var engine = SessionEngine(sport: .kayak)
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.paddle500m: 260])
+        var liveCrossed = false
+        for fix in fixes {
+            engine.ingest(.gps(fix))
+            let snapshot = engine.snapshot
+            if let best = snapshot.paddlingBests?.best500m, best.time < 260, (snapshot.speed ?? 0) <= 8 {
+                liveCrossed = true
+            }
+            let alert = watch.update(snapshot)
+            #expect(alert == nil, "announced at \(fix.t) s")
+        }
+        // The old check (live value, held only above 8 m/s) would have announced it.
+        #expect(liveCrossed)
+        #expect(!engine.transportIntervals.isEmpty)
+        #expect(engine.snapshot.paddlingBests?.best500m == nil)
+    }
+
+    @Test func aRealRecordIsAnnouncedOnceSettled() throws {
+        // 2.5 m/s: 500 m in 200 s, set at 200 s. A vehicle leg can still date back 75 s, so the
+        // alert comes once that is past, with the time the session keeps.
+        var engine = SessionEngine(sport: .kayak)
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.paddle500m: 260])
+        var announced: (t: Double, alert: PersonalRecordAlert)?
+        for fix in route(0...400, speed: { _ in 2.5 }) {
+            engine.ingest(.gps(fix))
+            if let alert = watch.update(engine.snapshot), announced == nil { announced = (fix.t, alert) }
+        }
+        let (t, alert) = try #require(announced)
+        #expect(t >= 270 && t <= 280)
+        #expect(alert.kinds == [.paddle500m])
+        #expect(abs((alert.values[.paddle500m] ?? 0) - 200) < 1e-6)
+    }
+
+    @Test func aPauseDatedBackNeverSetsTheLongestSession() throws {
+        // Sailing with auto-pause: 100 s under way, then drifting. Moving time runs on while
+        // the pause is unconfirmed (to 109 s), then the pause dates back to 100 s: a 100 s
+        // record was never beaten. It is once sailing again.
+        var profile = SportProfile.standard(for: .sailing)
+        profile.autoPause.enabled = true
+        var engine = SessionEngine(profile: profile)
+        var watch = PersonalRecordWatch(sport: .sailing, records: [.longestTime: 100])
+        var liveBeat = false
+        var announcedAt: Double?
+        for fix in route(0...200, speed: { t in t < 100 || t >= 140 ? 2 : 0.1 }) {
+            engine.ingest(.gps(fix))
+            let snapshot = engine.snapshot
+            if snapshot.movingTime > 100, fix.t < 140 { liveBeat = true }
+            if watch.update(snapshot) != nil, announcedAt == nil { announcedAt = fix.t }
+        }
+        #expect(liveBeat)
+        let t = try #require(announcedAt)
+        #expect(t > 140)
+    }
+
+    @Test func aRecordBeatenUnderASafetyAlertIsDroppedNotPlayedLater() throws {
+        // Review of #304: one record at 100 s; a second falls at 110 s under a man-overboard
+        // mark, which clears at 125 s. Within the gap, it must still be dropped, not played at
+        // 130 s.
+        var watch = PersonalRecordWatch(sport: .windsurfing, records: [.speed2s: 10, .speed10s: 9])
+        let first = watch.update(metrics(elapsed: 100, max2s: 11), suppressed: { false })
+        #expect(try #require(first).kinds == [.speed2s])
+        var asked = false
+        let underMOB = watch.update(metrics(elapsed: 110, max2s: 11, max10s: 9.5)) {
+            asked = true
+            return true
+        }
+        #expect(underMOB == nil)
+        #expect(asked, "safety is checked before the gap")
+        for t in stride(from: 125.0, through: 200, by: 5) {
+            let later = watch.update(metrics(elapsed: t, max2s: 11, max10s: 9.6), suppressed: { false })
+            #expect(later == nil, "played at \(t) s")
+        }
+        #expect(watch.announced == [.speed2s, .speed10s])
+    }
+
+    @Test func aNewerBetterRecordReplacesTheOneTheSessionStartedWith() {
+        // Review of #304: the session starts against 150 s; the iPhone then sends 120 s (a
+        // restored session). A 140 s 500 m is not a record.
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.paddle500m: 150])
+        watch.replaceRecords([.paddle500m: 120])
+        let result = watch.update(metrics(elapsed: 300, best500: 140))
+        #expect(result == nil)
+        #expect(watch.records == [.paddle500m: 120])
+    }
+
+    @Test func unsettledValuesAreNotCompared() {
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.paddle500m: 150, .longestTime: 60])
+        var live = metrics(elapsed: 300, movingTime: 290, best500: 140)
+        // The best ended after what is settled, and the settled moving time is short of it.
+        live.settled = SettledTotals(through: 100, movingTime: 50, distance: 200)
+        let partly = watch.update(live)
+        #expect(partly == nil)
+        live.settled = nil
+        let none = watch.update(live)
+        #expect(none == nil)
     }
 
     @Test func nothingIsAnnouncedAfterTheSessionEnds() {

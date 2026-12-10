@@ -356,53 +356,86 @@ public struct PersonalRecordAlert: Sendable, Hashable {
 /// "Personal records", "New record alert"). Feed it every engine snapshot.
 ///
 /// - Only a kind with a record can be beaten: with no records (none sent yet, or the
-///   sport's first session) nothing is ever announced.
+///   sport's first session) nothing is ever announced. `replaceRecords` takes newer ones
+///   mid-session (the iPhone sent a record set since), so a stale one never counts.
+/// - Totals and paddling distance bests count only once settled (`LiveMetrics.settled`):
+///   a pause dated back, a vehicle leg or a portage can still take the latest steps away,
+///   so an alert can come up to about a minute late, but never for a record the session
+///   then loses.
+/// - A record beaten while something more important owns the user's attention (`suppressed`)
+///   is dropped, not kept for later: it is never announced this session.
 /// - Each kind is announced at most once a session.
 /// - Alerts are at least `minimumGap` apart; kinds beaten in between wait and are announced
-///   together at the next one.
-/// - Paddling distance bests wait while the speed is above a paddler's (`Transport.Config
-///   .above`): a vehicle leg is rolled back once confirmed, and its steps with it.
+///   together at the next one, unless something more important comes first.
 /// - Nothing is announced once the engine has finished.
 public struct PersonalRecordWatch: Sendable {
     /// Seconds of session time between two alerts.
     public static let minimumGap = 30.0
 
     public let sport: Sport
-    public let records: [PersonalRecordKind: Double]
+    public private(set) var records: [PersonalRecordKind: Double]
     /// Kinds announced (or dropped while something else owned the alerts) this session.
     public private(set) var announced: Set<PersonalRecordKind> = []
     private var lastAlertAt: Double?
-    private let vehicleSpeed: Double
 
-    public init(sport: Sport, records: [PersonalRecordKind: Double], vehicleSpeed: Double = Transport.Config().above) {
+    public init(sport: Sport, records: [PersonalRecordKind: Double]) {
         self.sport = sport
-        let kinds = Set(PersonalRecordKind.kinds(for: sport))
-        self.records = records.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
-        self.vehicleSpeed = vehicleSpeed
+        self.records = [:]
+        replaceRecords(records)
     }
 
     /// Whether any record can be beaten.
     public var isEmpty: Bool { records.isEmpty }
 
+    /// Takes the records as they are now (the iPhone may have sent newer ones).
+    public mutating func replaceRecords(_ new: [PersonalRecordKind: Double]) {
+        let kinds = Set(PersonalRecordKind.kinds(for: sport))
+        records = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
+    }
+
     /// The records `metrics` beat that have not been announced, when an alert may play now.
-    public mutating func update(_ metrics: LiveMetrics) -> PersonalRecordAlert? {
+    /// `suppressed` is asked only when one is beaten: true drops them for the session.
+    public mutating func update(_ metrics: LiveMetrics, suppressed: () -> Bool = { false }) -> PersonalRecordAlert? {
         guard !records.isEmpty, !metrics.isFinished, metrics.elapsed.isFinite else { return nil }
-        if let last = lastAlertAt, metrics.elapsed - last < Self.minimumGap, metrics.elapsed >= last { return nil }
-        let live = PersonalRecordSession.values(sport: sport, metrics: metrics)
-        let fast = (metrics.speed ?? 0) > vehicleSpeed
+        let live = Self.settledValues(sport: sport, metrics: metrics)
         var kinds: [PersonalRecordKind] = []
         var values: [PersonalRecordKind: Double] = [:]
         for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
             guard let record = records[kind], let value = live[kind], kind.isValid(value),
                 kind.isBetter(value, than: record)
             else { continue }
-            if kind.paddlingDistance != nil, fast { continue }
             kinds.append(kind)
             values[kind] = value
         }
         guard !kinds.isEmpty else { return nil }
+        // Safety first, before the gap: a record beaten under a man-overboard mark is dropped
+        // then, not announced once the gap is over.
+        if suppressed() {
+            announced.formUnion(kinds)
+            return nil
+        }
+        if let last = lastAlertAt, metrics.elapsed - last < Self.minimumGap, metrics.elapsed >= last { return nil }
         announced.formUnion(kinds)
         lastAlertAt = metrics.elapsed
         return PersonalRecordAlert(kinds: kinds, values: values)
+    }
+
+    /// The record values of `metrics` that no rollback can take back: settled moving time and
+    /// distance, paddling bests that ended by then, and speeds (no sport with speed records
+    /// rolls its speeds back).
+    static func settledValues(sport: Sport, metrics: LiveMetrics) -> [PersonalRecordKind: Double] {
+        var values = PersonalRecordSession.values(sport: sport, metrics: metrics)
+        guard let settled = metrics.settled else {
+            return values.filter { $0.key.isSpeed }
+        }
+        values[.longestTime] = settled.movingTime
+        values[.longestDistance] = settled.distance
+        if let bests = metrics.paddlingBests {
+            for (kind, best) in [(PersonalRecordKind.paddle500m, bests.best500m), (.paddle1km, bests.best1km), (.paddle5km, bests.best5km)]
+            where best.map({ $0.range.upperBound > settled.through }) ?? false {
+                values[kind] = nil
+            }
+        }
+        return values
     }
 }
