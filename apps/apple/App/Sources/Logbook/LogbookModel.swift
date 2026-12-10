@@ -82,6 +82,13 @@ struct FakeLogbookModel: LogbookModel {
             "my fastest 1 km on the sup this autumn": LogbookQueryDraft(
                 answerable: true, sport: "sup", metric: "best1km", aggregation: "best", period: "months",
                 fromMonth: 9, throughMonth: 11),
+            // Misreads the real model has made, for the UI test that corrects them with the
+            // period chip: "this autumn" as this year, and 60 days as 30.
+            "how far did i paddle this autumn?": LogbookQueryDraft(
+                answerable: true, sport: "paddling", metric: "distance", aggregation: "total", period: "thisYear"),
+            "kayak sessions in the last 60 days": LogbookQueryDraft(
+                answerable: true, sport: "kayak", metric: "sessions", aggregation: "list", period: "lastDays",
+                days: 30),
         ])
 }
 

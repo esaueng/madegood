@@ -24,17 +24,24 @@ enum HistoryDates: Hashable {
         case .thisYear:
             return calendar.dateInterval(of: .year, for: now).map { $0.start..<$0.end }
         case .lastWeek, .lastMonth:
-            let today = calendar.startOfDay(for: now)
-            guard let start = calendar.date(byAdding: .day, value: self == .lastWeek ? -6 : -29, to: today) else {
-                return nil
-            }
-            return Self.days(from: start, through: today, calendar: calendar)
+            return Self.lastDays(self == .lastWeek ? 7 : 30, on: now, calendar: calendar)
         case .custom(let start, let end):
             return Self.days(from: start, through: end, calendar: calendar)
         }
     }
 
-    private static func days(from start: Date, through end: Date, calendar: Calendar) -> Range<Date>? {
+    /// The last `count` local days, today included. Shared with the logbook's "last n days".
+    static func lastDays(_ count: Int, on now: Date, calendar: Calendar) -> Range<Date>? {
+        let today = calendar.startOfDay(for: now)
+        guard let start = calendar.date(byAdding: .day, value: -(max(count, 1) - 1), to: today) else { return nil }
+        return days(from: start, through: today, calendar: calendar)
+    }
+
+    /// Whole local days from `start`'s through `end`'s. Each bound is the start of its own day
+    /// (`startOfDay`, `dateInterval(of: .day)`), never a time of day carried from another date:
+    /// where a daylight-saving change skips midnight, that day starts at 01:00 and the others
+    /// still at 00:00. Shared with the logbook's periods.
+    static func days(from start: Date, through end: Date, calendar: Calendar) -> Range<Date>? {
         let firstDay = calendar.startOfDay(for: start)
         guard let nextDay = calendar.dateInterval(of: .day, for: end)?.end, firstDay < nextDay else { return nil }
         return firstDay..<nextDay

@@ -28,19 +28,19 @@ struct OnDeviceLogbookModel: LogbookModel {
         @Guide(description: "When.", .anyOf(LogbookQueryDraft.PeriodKind.allCases.map(\.rawValue)))
         var period: String
 
-        @Guide(description: "For lastDays: how many days, else 0.", .range(0...LogbookQuery.maximumDays))
+        @Guide(description: "For lastDays: how many days, else 0.", .range(LogbookQueryDraft.Limits.days))
         var days: Int
 
-        @Guide(description: "For months: the first month, 1 to 12, else 0.", .range(0...12))
+        @Guide(description: "For months: the first month, 1 to 12, else 0.", .range(LogbookQueryDraft.Limits.month))
         var fromMonth: Int
 
-        @Guide(description: "For months: the last month, 1 to 12, else 0.", .range(0...12))
+        @Guide(description: "For months: the last month, 1 to 12, else 0.", .range(LogbookQueryDraft.Limits.month))
         var throughMonth: Int
 
-        @Guide(description: "For months: the year only if the question names one, else 0.", .range(0...2200))
+        @Guide(description: "For months: the year only if the question names one, else 0.", .range(LogbookQueryDraft.Limits.year))
         var year: Int
 
-        @Guide(description: "Only sessions at least this far, in distanceUnit; 0 for no limit.", .range(0...100_000))
+        @Guide(description: "Only sessions at least this far, in distanceUnit; 0 for no limit.", .range(LogbookQueryDraft.Limits.minimumDistance))
         var minimumDistance: Double
 
         @Guide(
@@ -49,7 +49,7 @@ struct OnDeviceLogbookModel: LogbookModel {
 
         @Guide(
             description: "Only sessions with at least this many minutes of moving time; 0 for no limit.",
-            .range(0...10_000))
+            .range(LogbookQueryDraft.Limits.minimumMinutes))
         var minimumMinutes: Double
     }
 

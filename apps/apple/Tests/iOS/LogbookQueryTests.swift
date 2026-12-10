@@ -366,4 +366,183 @@ final class LogbookQueryTests: XCTestCase {
             XCTAssertEqual($0 as? LogbookQueryError, .notAnswerable)
         }
     }
+
+    // MARK: Review fixes (#307)
+
+    private func zoned(_ identifier: String, _ calendarIdentifier: Calendar.Identifier = .gregorian) -> Calendar {
+        var calendar = Calendar(identifier: calendarIdentifier)
+        calendar.timeZone = TimeZone(identifier: identifier)!
+        calendar.locale = Locale(identifier: "en_US")
+        return calendar
+    }
+
+    private func local(
+        _ calendar: Calendar, _ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0
+    ) -> Date {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    /// In Asunción, daylight saving began at midnight on 1 October 2023, so that day started at
+    /// 01:00. October must still end at midnight on 1 November, not at 01:00: a session at
+    /// 00:30 on 1 November is November's.
+    func testAMonthEndsAtTheNextMonthsMidnightAcrossDaylightSaving() {
+        let asuncion = zoned("America/Asuncion")
+        let october = LogbookQuery(metric: .sessions, aggregation: .list, period: .months(from: 10, through: 10, year: 2023))
+        let november = session(.kayak, local(asuncion, 2023, 11, 1, 0, 30))
+        let lastOfOctober = session(.kayak, local(asuncion, 2023, 10, 31, 23, 30))
+        let firstOfOctober = session(.kayak, local(asuncion, 2023, 10, 1, 1, 30))
+        let matching = LogbookExecutor().matching(
+            october, sessions: [november, lastOfOctober, firstOfOctober], now: local(asuncion, 2023, 12, 1, 12),
+            calendar: asuncion)
+        XCTAssertEqual(matching.map(\.sessionId), [lastOfOctober.sessionId, firstOfOctober.sessionId])
+        XCTAssertEqual(
+            october.period.range(now: local(asuncion, 2023, 12, 1, 12), calendar: asuncion),
+            local(asuncion, 2023, 10, 1, 1)..<local(asuncion, 2023, 11, 1, 0))
+    }
+
+    /// In São Paulo, daylight saving began at midnight on 4 November 2018. "Last 30 days" on
+    /// that day starts at midnight on 6 October, as History's "Last 30 Days" does, so a session
+    /// at 00:30 that day counts.
+    func testLastDaysStartAtMidnightAcrossDaylightSavingAsHistoryDoes() {
+        let saoPaulo = zoned("America/Sao_Paulo")
+        let now = local(saoPaulo, 2018, 11, 4, 12)
+        let range = LogbookPeriod.lastDays(30).range(now: now, calendar: saoPaulo)
+        XCTAssertEqual(range, local(saoPaulo, 2018, 10, 6, 0)..<local(saoPaulo, 2018, 11, 5, 0))
+        XCTAssertEqual(range, HistoryDates.lastMonth.range(on: now, calendar: saoPaulo))
+        XCTAssertEqual(LogbookPeriod.lastDays(7).range(now: now, calendar: saoPaulo), HistoryDates.lastWeek.range(on: now, calendar: saoPaulo))
+        let early = session(.kayak, local(saoPaulo, 2018, 10, 6, 0, 30))
+        let query = LogbookQuery(metric: .sessions, aggregation: .count, period: .lastDays(30))
+        XCTAssertEqual(
+            LogbookExecutor().matching(query, sessions: [early], now: now, calendar: saoPaulo).map(\.sessionId),
+            [early.sessionId])
+    }
+
+    /// The period chip can say what the model misread: "the last 60 days" read as 30, and
+    /// "this autumn" read as this year. It also takes a named month in a year, and custom days.
+    func testThePeriodEditorCorrectsMisreadPeriods() {
+        let now = date(2026, 12, 10, 15)
+        var sixty = LogbookPeriodEditor(period: .lastDays(30), now: now, calendar: calendar)
+        XCTAssertEqual(sixty.mode, .lastDays)
+        XCTAssertEqual(sixty.days, 30)
+        sixty.days = 60
+        XCTAssertEqual(sixty.period, .lastDays(60))
+        XCTAssertEqual(LogbookText.period(sixty.period, calendar: calendar), "Last 60 days")
+        sixty.days = 99_999
+        XCTAssertEqual(sixty.period, .lastDays(LogbookQuery.maximumDays))
+
+        var autumn = LogbookPeriodEditor(period: .thisYear, now: now, calendar: calendar)
+        XCTAssertEqual(autumn.mode, .months)
+        XCTAssertNil(autumn.season)
+        autumn.season = .autumn
+        XCTAssertEqual(autumn.period, .months(from: 9, through: 11, year: nil))
+        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "Sep–Nov")
+        autumn.season = .winter
+        autumn.year = 2025
+        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "Dec 2025–Feb 2026")
+        autumn.fromMonth = 9
+        autumn.throughMonth = 9
+        XCTAssertEqual(LogbookText.period(autumn.period, calendar: calendar), "September 2025")
+        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: calendar).first, 2026)
+        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: calendar).last, 2000)
+
+        var custom = LogbookPeriodEditor(period: .thisWeek, now: now, calendar: calendar)
+        XCTAssertEqual(custom.mode, .dates)
+        custom.start = date(2026, 10, 3, 18)
+        custom.end = date(2026, 10, 5, 7)
+        XCTAssertTrue(custom.isValid(calendar: calendar))
+        XCTAssertEqual(custom.period.range(now: now, calendar: calendar), date(2026, 10, 3, 0)..<date(2026, 10, 6, 0))
+        XCTAssertEqual(LogbookText.period(custom.period, calendar: calendar), "Oct 3, 2026 – Oct 5, 2026")
+        custom.end = date(2026, 10, 2)
+        XCTAssertFalse(custom.isValid(calendar: calendar))
+    }
+
+    /// Opening the editor on any preset and applying unchanged keeps the same days.
+    func testThePeriodEditorKeepsEachPresetsDays() {
+        let now = date(2026, 12, 10, 15)
+        for period in LogbookPeriod.presets where period != .allTime {
+            let editor = LogbookPeriodEditor(period: period, now: now, calendar: calendar)
+            XCTAssertEqual(
+                editor.period.range(now: now, calendar: calendar), period.range(now: now, calendar: calendar),
+                "\(period)")
+        }
+    }
+
+    /// Guided generation keeps each number in range, but the check doesn't rely on it: a draft
+    /// from anywhere with a number past its range is malformed, never an infinite filter for
+    /// the duration formatter to trap on.
+    func testNumbersOutsideTheirGuidedRangesAreMalformed() {
+        var minutes = draft()
+        minutes.minimumMinutes = .greatestFiniteMagnitude
+        var notANumber = draft()
+        notANumber.minimumMinutes = .nan
+        var distance = draft()
+        distance.minimumDistance = 100_001
+        var days = draft(period: "lastDays")
+        days.days = LogbookQuery.maximumDays + 1
+        var unusedDays = draft()
+        unusedDays.days = -1
+        var year = draft(period: "months")
+        year.fromMonth = 9
+        year.throughMonth = 9
+        year.year = 2201
+        let cases: [(LogbookQueryDraft, String)] = [
+            (minutes, "minimumMinutes"), (notANumber, "minimumMinutes"), (distance, "minimumDistance"),
+            (days, "days"), (unusedDays, "days"), (year, "year"),
+        ]
+        for (draft, field) in cases {
+            XCTAssertThrowsError(try LogbookQuery(draft: draft), field) {
+                XCTAssertEqual($0 as? LogbookQueryError, .malformed(field))
+            }
+        }
+        // The largest a draft may give shows as a duration.
+        var longest = draft()
+        longest.minimumMinutes = LogbookQueryDraft.Limits.minimumMinutes.upperBound
+        let query = try? LogbookQuery(draft: longest)
+        XCTAssertEqual(query?.filters.minimumMovingTime, 600_000)
+        let chips = query.map { LogbookText.chips(for: $0, display: metric, calendar: calendar) } ?? []
+        XCTAssertEqual(chips.last?.kind, .minimumMovingTime)
+    }
+
+    /// Model years and months are Gregorian whatever the iPhone's calendar: in the Buddhist
+    /// calendar, "September 2025" is September 2025 CE (not 1482 CE), shown as 2568.
+    func testModelYearsAreGregorianAndShownInTheIPhonesCalendar() throws {
+        let buddhist = zoned("America/New_York", .buddhist)
+        var september = draft(period: "months")
+        september.fromMonth = 9
+        september.throughMonth = 9
+        september.year = 2025
+        let period = try LogbookQuery(draft: september).period
+        let now = date(2026, 12, 10)
+        XCTAssertEqual(period.range(now: now, calendar: buddhist), date(2025, 9, 1, 0)..<date(2025, 10, 1, 0))
+        XCTAssertEqual(LogbookText.period(period, calendar: buddhist), "September 2568")
+        XCTAssertEqual(
+            LogbookText.period(.months(from: 12, through: 2, year: 2025), calendar: buddhist), "Dec 2568–Feb 2569")
+        XCTAssertEqual(
+            LogbookPeriod.months(from: 9, through: 11, year: nil).range(now: now, calendar: buddhist),
+            date(2026, 9, 1, 0)..<date(2026, 12, 1, 0))
+        XCTAssertEqual(LogbookPeriodEditor.years(now: now, calendar: buddhist).first, 2026)
+        XCTAssertEqual(LogbookText.year(2026, calendar: buddhist), "2569")
+    }
+
+    /// Units come from the sessions that answer, as History's totals do: sailing last year and
+    /// a kayak trip this month, asked about this month, read in the kayaker's units.
+    func testAnswerUnitsFollowTheSessionsThatMatch() {
+        let nautical = LiveDisplay(speed: .knots, distance: .nauticalMiles)
+        let kilometers = LiveDisplay(speed: .kilometresPerHour, distance: .metric)
+        func display(_ sport: Sport) -> LiveDisplay { sport == .sailing ? nautical : kilometers }
+        let sessions = [
+            session(.sailing, date(2025, 6, 1)), session(.sailing, date(2025, 7, 1)),
+            session(.kayak, date(2026, 12, 3)),
+        ]
+        let now = date(2026, 12, 10)
+        let thisMonth = LogbookQuery(metric: .distance, aggregation: .total, period: .thisMonth)
+        let matching = LogbookExecutor().matching(thisMonth, sessions: sessions, now: now, calendar: calendar)
+        XCTAssertEqual(matching.map(\.sport), [.kayak])
+        XCTAssertEqual(LogbookText.display(for: thisMonth, matching: matching, display: display).distance, .metric)
+        let allTime = LogbookQuery(metric: .distance, aggregation: .total)
+        let all = LogbookExecutor().matching(allTime, sessions: sessions, now: now, calendar: calendar)
+        XCTAssertEqual(LogbookText.display(for: allTime, matching: all, display: display).distance, .nauticalMiles)
+    }
 }

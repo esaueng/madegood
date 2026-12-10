@@ -56,16 +56,31 @@ even today's), names, notes or heart rate. It never computes or states an answer
    any topic other than the user's sessions: weather, which sail or board, other people or
    advice. The topic is a choice of names rather than a yes/no field: on the model tried
    (iOS 27.2 simulator), a yes/no field came out the same for every question.
-2. Periods are resolved on the iPhone against the local calendar. A span of months without a
-   year means the latest one that has begun, so in February "this autumn" means last
-   September to November.
-3. The query is shown as chips, for example "SUP · fastest 10 s · Sep–Nov", so a misread
-   question is visible. Each chip can be changed, and the answer is computed again.
-4. `LogbookExecutor` answers from History's stored summaries. It reads only the sessions in
+2. Every number in the draft must fall within the range guided generation gives it (days up
+   to 3,660, a year up to 2200, a minimum distance up to 100,000 units, a minimum moving time
+   up to 10,000 minutes); NaN and infinity are rejected. The check doesn't rely on the model
+   keeping to its guides, and duration formatting shows "–" for a value that isn't finite.
+3. Periods are resolved on the iPhone against the local calendar, with the same day
+   boundaries as History's date filter: every bound is the start of its own day or month
+   (`startOfDay`, `dateInterval(of:for:)`), so a day where daylight saving skips midnight
+   doesn't shift the next one. "The last *n* days" uses History's "Last 7 Days" and "Last 30
+   Days" code. Months and years from the model are Gregorian whatever calendar the iPhone
+   uses, and are shown in the iPhone's calendar (September 2025 shows as "September 2568" in
+   the Buddhist calendar). History has no model-given years; its presets use the iPhone's
+   calendar. A span of months without a year means the latest one that has begun, so in
+   February "this autumn" means last September to November.
+4. The query is shown as chips, for example "SUP · fastest 10 s · Sep–Nov", so a misread
+   question is visible. Each chip can be changed, and the answer is computed again. The
+   period chip offers the presets and **Choose Dates…**, which can set any period a question
+   can ask for: the last *n* days for any *n*, a season or a span of months in a given or the
+   latest year, or custom From and Through days.
+5. `LogbookExecutor` answers from History's stored summaries. It reads only the sessions in
    History; sessions in Recently Deleted are never counted or linked. Sessions still being
    analyzed are left out, and the answer says how many. Values stay SI and are converted to
-   the sport's units only for display. On a tie for best, every tied session is listed.
-5. The answer links to its sessions.
+   display units only for display: the sport's, or for several sports, those most of the
+   matching sessions use (after the period and filters), as History's totals do. On a tie
+   for best, every tied session is listed.
+6. The answer links to its sessions.
 
 **Personal records:** the fastest 1 km, the fastest 5 km and the best upwind VMG come from
 the personal records store (#249), not the stored summaries. Until that store provides them

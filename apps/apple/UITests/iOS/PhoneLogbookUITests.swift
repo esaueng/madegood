@@ -91,6 +91,53 @@ final class PhoneLogbookUITests: XCTestCase {
         attachScreenshot("logbook record")
     }
 
+    /// The period chip corrects what the model misread (#307): "this autumn" read as this
+    /// year, and "the last 60 days" read as 30.
+    @MainActor
+    func testCorrectAMisreadPeriod() {
+        let app = launchDemoHistory(extraArguments: ["-demoLogbook", "-logbookQuestions.enabled", "1"])
+        openHistory(app)
+
+        ask("How far did I paddle this autumn?", in: app)
+        XCTAssertTrue(chip("period", in: app).waitForLabel("This year", timeout: 10), chip("period", in: app).label)
+        let sheet = openPeriodEditor(in: app)
+        // This year opens as months: pick the season.
+        let season = app.buttons["logbook.period.season"].exists
+            ? app.buttons["logbook.period.season"]
+            : app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Season'")).firstMatch
+        season.tap()
+        app.buttons["Autumn"].tap()
+        attachScreenshot("logbook period editor autumn")
+        sheet.buttons["Apply"].tap()
+        XCTAssertTrue(chip("period", in: app).waitForLabel("Sep–Nov"), chip("period", in: app).label)
+
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        ask("Kayak sessions in the last 60 days", in: app)
+        XCTAssertTrue(chip("period", in: app).waitForLabel("Last 30 days", timeout: 10), chip("period", in: app).label)
+        let daysSheet = openPeriodEditor(in: app)
+        let days = app.textFields["logbook.period.days"]
+        XCTAssertTrue(days.waitForExistence(timeout: 5), "the days field")
+        // Select the number read from the question and type over it.
+        days.doubleTap()
+        days.typeText("60")
+        XCTAssertTrue(days.waitForValue("60"), "\(days.value ?? "")")
+        attachScreenshot("logbook period editor days")
+        daysSheet.buttons["Apply"].tap()
+        XCTAssertTrue(chip("period", in: app).waitForLabel("Last 60 days"), chip("period", in: app).label)
+        attachScreenshot("logbook corrected period")
+    }
+
+    /// Opens the period chip's "Choose Dates…" sheet and returns its navigation bar.
+    private func openPeriodEditor(in app: XCUIApplication) -> XCUIElement {
+        chip("period", in: app).tap()
+        let choose = app.buttons["Choose Dates…"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 5), "Choose Dates in the period menu")
+        choose.tap()
+        let bar = app.navigationBars["Choose Dates"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the period editor")
+        return bar
+    }
+
     /// Without the model, neither the setting nor the field shows, even when turned on.
     @MainActor
     func testHiddenWhenTheModelIsUnavailable() {
@@ -105,6 +152,13 @@ final class PhoneLogbookUITests: XCTestCase {
 }
 
 extension XCUIElement {
+    /// Waits for the element's value to become `value`.
+    fileprivate func waitForValue(_ value: String, timeout: TimeInterval = 5) -> Bool {
+        let predicate = NSPredicate(format: "value == %@", value)
+        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout)
+            == .completed
+    }
+
     /// Waits for the element's label to become `label`.
     fileprivate func waitForLabel(_ label: String, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "label == %@", label)

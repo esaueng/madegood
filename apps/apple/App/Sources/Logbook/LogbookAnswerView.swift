@@ -87,7 +87,8 @@ struct LogbookAnswerView: View {
 
     @ViewBuilder private func interpreted(_ query: LogbookQuery) -> some View {
         let (sessions, pending) = LogbookSession.sessions(in: library.items)
-        let display = display(for: query, sessions: sessions)
+        let matching = executor.matching(query, sessions: sessions, now: DemoClock.now, calendar: calendar)
+        let display = LogbookText.display(for: query, matching: matching, display: UserSettings.display(for:))
         let answer = executor.answer(query, sessions: sessions, now: DemoClock.now, calendar: calendar)
         Section {
             LogbookChips(
@@ -104,14 +105,6 @@ struct LogbookAnswerView: View {
                 Text("\(pending) awaiting metrics, not counted.")
             }
         }
-    }
-
-    /// The sport's units, or for several sports the units most of their sessions use, as
-    /// History's totals do.
-    private func display(for query: LogbookQuery, sessions: [LogbookSession]) -> LiveDisplay {
-        if let sport = query.sport.single { return UserSettings.display(for: sport) }
-        let sports = sessions.filter { query.sport.includes($0.sport) }.map(\.sport)
-        return HistoryView.sharedDisplay(sports: sports, display: UserSettings.display(for:))
     }
 
     // MARK: Can't answer
@@ -139,6 +132,7 @@ private struct LogbookChips: View {
     let metrics: [LogbookMetric]
     let change: (LogbookQuery) -> Void
     @Environment(\.calendar) private var calendar
+    @State private var choosingDates = false
 
     var body: some View {
         let chips = LogbookText.chips(for: query, display: display, calendar: calendar)
@@ -149,6 +143,13 @@ private struct LogbookChips: View {
             }
         }
         .buttonStyle(.borderless)
+        .sheet(isPresented: $choosingDates) {
+            LogbookPeriodSheet(period: query.period, now: DemoClock.now, calendar: calendar) { period in
+                var changed = query
+                changed.period = period
+                change(changed)
+            }
+        }
     }
 
     @ViewBuilder private func menu(for chip: LogbookChip) -> some View {
@@ -184,6 +185,8 @@ private struct LogbookChips: View {
                         Text(LogbookText.period(query.period, calendar: calendar)).tag(query.period)
                     }
                 }
+                // Any other span: last N days, seasons and months, or custom dates.
+                Button("Choose Dates…", systemImage: "calendar") { choosingDates = true }
             case .minimumDistance:
                 Button("Remove", systemImage: "xmark") {
                     var changed = query

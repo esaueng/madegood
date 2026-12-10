@@ -102,12 +102,13 @@ struct LogbookExecutor {
         !metric.isRecord || records.metrics.contains(metric)
     }
 
-    func answer(
+    /// The sessions the query selects, by sport, period and filters, newest first: those the
+    /// answer reads and whose units it shows.
+    func matching(
         _ query: LogbookQuery, sessions: [LogbookSession], now: Date, calendar: Calendar
-    ) -> LogbookAnswer {
-        guard canAnswer(query.metric) else { return .unavailableMetric(query.metric) }
+    ) -> [LogbookSession] {
         let range = query.period.range(now: now, calendar: calendar)
-        let matching = sessions.filter { session in
+        return sessions.filter { session in
             guard query.sport.includes(session.sport) else { return false }
             if let range, !range.contains(session.startedAt) { return false }
             if let minimum = query.filters.minimumDistance, session.metrics.distance < minimum { return false }
@@ -115,6 +116,13 @@ struct LogbookExecutor {
             return true
         }
         .sorted { $0.startedAt > $1.startedAt }
+    }
+
+    func answer(
+        _ query: LogbookQuery, sessions: [LogbookSession], now: Date, calendar: Calendar
+    ) -> LogbookAnswer {
+        guard canAnswer(query.metric) else { return .unavailableMetric(query.metric) }
+        let matching = matching(query, sessions: sessions, now: now, calendar: calendar)
         let rows = matching.compactMap { session in
             value(query.metric, of: session).map { LogbookAnswer.Row(session: session, value: $0) }
         }

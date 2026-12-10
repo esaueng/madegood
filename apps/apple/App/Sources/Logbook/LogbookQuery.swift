@@ -218,23 +218,32 @@ enum LogbookAggregation: String, CaseIterable, Hashable, Sendable {
 }
 
 /// A span of dates, resolved against the local calendar and the current date in app code, so
-/// the model never needs today's date.
+/// the model never needs today's date. Every bound is the start of its own local day (through
+/// `startOfDay` or `dateInterval(of:for:)` on the date it bounds), as History's are: where a
+/// daylight-saving change skips midnight, that day starts at 01:00 and the others at 00:00.
 enum LogbookPeriod: Hashable, Sendable {
     case allTime
-    /// The last `n` days including today, as History's rolling presets.
+    /// The last `n` days including today, as History's "Last 7 Days" and "Last 30 Days".
     case lastDays(Int)
     case thisWeek
     case thisMonth
     case thisYear
     case lastMonth
     case lastYear
-    /// From the start of month `from` through the end of month `through` (1...12; `through`
-    /// before `from` crosses New Year). Without a year, the latest such span that has begun.
+    /// Gregorian months, as the model names them: from the start of month `from` through the
+    /// end of month `through` (1...12; `through` before `from` crosses New Year). Without a
+    /// year, the latest such span that has begun.
     case months(from: Int, through: Int, year: Int?)
+    /// Whole local days from `start`'s through `end`'s, as History's custom dates. Set by the
+    /// user, never by the model.
+    case dates(start: Date, end: Date)
 
-    static let presets: [LogbookPeriod] = [.allTime, .lastDays(30), .thisMonth, .thisYear, .lastYear]
+    static let presets: [LogbookPeriod] = [
+        .allTime, .thisWeek, .lastDays(7), .lastDays(30), .thisMonth, .lastMonth, .thisYear, .lastYear,
+    ]
 
     func range(now: Date, calendar: Calendar) -> Range<Date>? {
+        /// The calendar period containing the date `offset` periods from now.
         func interval(_ component: Calendar.Component, offset: Int = 0) -> Range<Date>? {
             guard let date = calendar.date(byAdding: component, value: offset, to: now),
                 let interval = calendar.dateInterval(of: component, for: date)
@@ -242,33 +251,48 @@ enum LogbookPeriod: Hashable, Sendable {
             return interval.start..<interval.end
         }
         switch self {
-        case .allTime:
-            return nil
-        case .lastDays(let days):
-            let today = calendar.startOfDay(for: now)
-            guard let start = calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today),
-                let end = calendar.dateInterval(of: .day, for: now)?.end
-            else { return nil }
-            return start..<end
-        case .thisWeek: return interval(.weekOfYear)
-        case .thisMonth: return interval(.month)
-        case .thisYear: return interval(.year)
-        case .lastMonth: return interval(.month, offset: -1)
+        case .allTime: return nil
+        case .lastDays(let days): return HistoryDates.lastDays(days, on: now, calendar: calendar)
+        // The periods Siri and Shortcuts also ask about, resolved by the same code.
+        case .thisWeek: return SessionPeriod.thisWeek.range(on: now, calendar: calendar)
+        case .thisMonth: return SessionPeriod.thisMonth.range(on: now, calendar: calendar)
+        case .thisYear: return SessionPeriod.thisYear.range(on: now, calendar: calendar)
+        case .lastMonth: return SessionPeriod.lastMonth.range(on: now, calendar: calendar)
         case .lastYear: return interval(.year, offset: -1)
+        case .dates(let start, let end): return HistoryDates.days(from: start, through: end, calendar: calendar)
         case .months(let from, let through, let year):
-            let span = (through - from + 12) % 12 + 1
+            let gregorian = Self.gregorian(matching: calendar)
             func range(startingIn startYear: Int) -> Range<Date>? {
-                guard let start = calendar.date(from: DateComponents(year: startYear, month: from, day: 1)),
-                    let end = calendar.date(byAdding: .month, value: span, to: start)
+                guard let first = Self.month(from, of: startYear, in: gregorian),
+                    let last = Self.month(through, of: through < from ? startYear + 1 : startYear, in: gregorian)
                 else { return nil }
-                return start..<end
+                return first.start..<last.end
             }
             if let year { return range(startingIn: year) }
             // The latest span that has begun: this year's, or last year's if it is still ahead.
-            let thisYear = calendar.component(.year, from: now)
+            let thisYear = gregorian.component(.year, from: now)
             if let current = range(startingIn: thisYear), current.lowerBound <= now { return current }
             return range(startingIn: thisYear - 1)
         }
+    }
+
+    /// The Gregorian calendar in `calendar`'s time zone and locale: model-given months and years
+    /// are Gregorian whatever calendar the iPhone uses (in the Buddhist calendar, year 2025 is
+    /// 1482 CE).
+    static func gregorian(matching calendar: Calendar) -> Calendar {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        gregorian.locale = calendar.locale
+        return gregorian
+    }
+
+    /// A Gregorian month, from the start of its first day to the start of the next month's.
+    static func month(_ month: Int, of year: Int, in gregorian: Calendar) -> DateInterval? {
+        // Mid-month, so the month found never depends on where its first day starts.
+        guard let middle = gregorian.date(from: DateComponents(year: year, month: month, day: 15, hour: 12)) else {
+            return nil
+        }
+        return gregorian.dateInterval(of: .month, for: middle)
     }
 }
 
@@ -314,6 +338,17 @@ struct LogbookQueryDraft: Hashable, Sendable {
         case all, lastDays, thisWeek, thisMonth, thisYear, lastMonth, lastYear, months
     }
 
+    /// The ranges guided generation allows each number, and the check enforces them again, so a
+    /// draft from anywhere can't carry a value the app would overflow on.
+    enum Limits {
+        static let days = 0...LogbookQuery.maximumDays
+        static let month = 0...12
+        static let year = 0...2200
+        /// In `distanceUnit`.
+        static let minimumDistance = 0.0...100_000.0
+        static let minimumMinutes = 0.0...10_000.0
+    }
+
     static let distanceUnits: [String: Double] = ["km": 1000, "m": 1, "mi": 1609.344, "nm": 1852]
 }
 
@@ -340,11 +375,21 @@ extension LogbookQuery {
             throw .malformed("aggregation")
         }
         guard let kind = LogbookQueryDraft.PeriodKind(rawValue: draft.period) else { throw .malformed("period") }
+        // Every number within its generation range, used or not, so nothing out of range is
+        // ever carried along. `contains` is false for NaN and infinity.
+        typealias Limits = LogbookQueryDraft.Limits
+        guard Limits.days.contains(draft.days) else { throw .malformed("days") }
+        guard Limits.month.contains(draft.fromMonth), Limits.month.contains(draft.throughMonth) else {
+            throw .malformed("months")
+        }
+        guard Limits.year.contains(draft.year) else { throw .malformed("year") }
+        guard Limits.minimumDistance.contains(draft.minimumDistance) else { throw .malformed("minimumDistance") }
+        guard Limits.minimumMinutes.contains(draft.minimumMinutes) else { throw .malformed("minimumMinutes") }
         let period: LogbookPeriod
         switch kind {
         case .all: period = .allTime
         case .lastDays:
-            guard (1...Self.maximumDays).contains(draft.days) else { throw .malformed("days") }
+            guard draft.days >= 1 else { throw .malformed("days") }
             period = .lastDays(draft.days)
         case .thisWeek: period = .thisWeek
         case .thisMonth: period = .thisMonth
@@ -352,22 +397,18 @@ extension LogbookQuery {
         case .lastMonth: period = .lastMonth
         case .lastYear: period = .lastYear
         case .months:
-            guard (1...12).contains(draft.fromMonth), (1...12).contains(draft.throughMonth) else {
-                throw .malformed("months")
-            }
-            guard draft.year == 0 || (2000...2200).contains(draft.year) else { throw .malformed("year") }
+            guard draft.fromMonth >= 1, draft.throughMonth >= 1 else { throw .malformed("months") }
+            guard draft.year == 0 || draft.year >= 2000 else { throw .malformed("year") }
             period = .months(
                 from: draft.fromMonth, through: draft.throughMonth, year: draft.year == 0 ? nil : draft.year)
         }
         var filters = LogbookFilters()
-        guard draft.minimumDistance.isFinite, draft.minimumDistance >= 0 else { throw .malformed("minimumDistance") }
         if draft.minimumDistance > 0 {
-            guard let metres = LogbookQueryDraft.distanceUnits[draft.distanceUnit] else {
+            guard let meters = LogbookQueryDraft.distanceUnits[draft.distanceUnit] else {
                 throw .malformed("distanceUnit")
             }
-            filters.minimumDistance = draft.minimumDistance * metres
+            filters.minimumDistance = draft.minimumDistance * meters
         }
-        guard draft.minimumMinutes.isFinite, draft.minimumMinutes >= 0 else { throw .malformed("minimumMinutes") }
         if draft.minimumMinutes > 0 { filters.minimumMovingTime = draft.minimumMinutes * 60 }
         // A count of something other than sessions ("how many tacks") is a total, if it adds up.
         var resolvedAggregation = aggregation

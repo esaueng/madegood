@@ -34,6 +34,15 @@ enum LogbookText {
         chips(for: query, display: display, calendar: calendar).map(\.title).joined(separator: " · ")
     }
 
+    /// The units for an answer: the sport's, or for several sports those most of the matching
+    /// sessions (after the period and filters) use, as History's totals do for its filters.
+    static func display(
+        for query: LogbookQuery, matching: [LogbookSession], display: (Sport) -> LiveDisplay
+    ) -> LiveDisplay {
+        if let sport = query.sport.single { return display(sport) }
+        return HistoryView.sharedDisplay(sports: matching.map(\.sport), display: display)
+    }
+
     static func sport(_ sport: LogbookSport) -> String {
         switch sport {
         case .all: "All sports"
@@ -63,16 +72,40 @@ enum LogbookText {
         case .lastMonth: return "Last month"
         case .lastYear: return "Last year"
         case .months(let from, let through, let year):
-            if from == through {
-                let name = calendar.monthSymbols[from - 1]
-                return year.map { "\(name) \($0)" } ?? name
+            // Gregorian months, as the period is; each year as the iPhone's calendar numbers it.
+            let gregorian = LogbookPeriod.gregorian(matching: calendar)
+            func shown(_ gregorianYear: Int, month: Int) -> String {
+                Self.year(gregorianYear, month: month, calendar: calendar)
             }
-            let first = calendar.shortMonthSymbols[from - 1]
-            let last = calendar.shortMonthSymbols[through - 1]
+            if from == through {
+                let name = gregorian.monthSymbols[from - 1]
+                return year.map { "\(name) \(shown($0, month: from))" } ?? name
+            }
+            let first = gregorian.shortMonthSymbols[from - 1]
+            let last = gregorian.shortMonthSymbols[through - 1]
             guard let year else { return "\(first)–\(last)" }
-            // Across New Year, each end gets its year.
-            return through < from ? "\(first) \(year)–\(last) \(year + 1)" : "\(first)–\(last) \(year)"
+            let endYear = through < from ? year + 1 : year
+            let firstYear = shown(year, month: from)
+            let lastYear = shown(endYear, month: through)
+            // Each end gets its year when they differ (across New Year).
+            return firstYear == lastYear ? "\(first)–\(last) \(lastYear)" : "\(first) \(firstYear)–\(last) \(lastYear)"
+        case .dates(let start, let end):
+            var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+            style.calendar = calendar
+            style.timeZone = calendar.timeZone
+            style.locale = calendar.locale ?? .current
+            return "\(start.formatted(style)) – \(end.formatted(style))"
         }
+    }
+
+    /// A Gregorian year as `calendar` numbers it, in the middle of `month`: "2025", or "2568"
+    /// in the Buddhist calendar.
+    static func year(_ gregorianYear: Int, month: Int = 7, calendar: Calendar) -> String {
+        let gregorian = LogbookPeriod.gregorian(matching: calendar)
+        guard let interval = LogbookPeriod.month(month, of: gregorianYear, in: gregorian) else {
+            return String(gregorianYear)
+        }
+        return String(calendar.component(.year, from: interval.start + interval.duration / 2))
     }
 
     /// A metric's value for display: "12.4 km", "1 h 5 min", "14.2 kn", "151 bpm", "8 tacks".
