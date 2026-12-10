@@ -172,7 +172,7 @@ recordings to calibrate it.
 |---|---|---|---|
 | All | Spoken cues for laps, distance alerts and a timed summary (AirPods or speaker) | ✅ #267 | #247 |
 | All | Back to launch: bearing, distance and time home | ✅ #268 | #248 |
-| All | Turnaround alert: turn back in time to reach launch | ⬜ | #273 |
+| All | Turnaround alert: turn back in time to reach launch | 🟡 #300; calibration: #289 | #273 |
 | All | Personal records across sessions, with a new-record alert | ⬜ | #249 |
 | Paddling | Stroke-rate and pace target ranges with out-of-range haptics | ✅ #269 | #250 |
 | Paddling | Interval workouts (work / rest repeats) on top of the target ranges | ⬜ | #251 |
