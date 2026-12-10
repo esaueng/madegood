@@ -182,9 +182,14 @@ final class TurnaroundAlertAppTests: XCTestCase {
         let notDue = TurnaroundAlertState(session: session, alerts: 1, isDue: false)
         let due = TurnaroundAlertState(session: session, alerts: 1, isDue: true)
         XCTAssertNotEqual(notDue, due)
-        XCTAssertFalse(store.deliver(session: notDue.session, alerts: notDue.alerts, held: false, isDue: notDue.isDue, headedBack: nil))
-        XCTAssertTrue(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue, headedBack: nil))
-        XCTAssertFalse(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue, headedBack: nil))
+        func deliver(_ state: TurnaroundAlertState) -> Bool {
+            store.deliver(
+                session: state.session, alerts: state.alerts, held: false, isDue: state.isDue,
+                headedBack: state.headedBack)
+        }
+        XCTAssertFalse(deliver(notDue))
+        XCTAssertTrue(deliver(due))
+        XCTAssertFalse(deliver(due))
     }
 
     /// Review of #300 (round 6), 2: the phone was away when alert 1 fired and the watch user
