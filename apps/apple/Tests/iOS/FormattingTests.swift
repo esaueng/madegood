@@ -16,4 +16,19 @@ final class FormattingTests: XCTestCase {
             Formatting.metricLine(["1 session", "1 awaiting metrics"]),
             "1\u{00A0}session\u{00A0}· 1\u{00A0}awaiting metrics")
     }
+
+    /// Review of #307: a logbook filter of `Double.greatestFiniteMagnitude` minutes became an
+    /// infinite moving time, and `Int(_:)` in the formatters trapped on it.
+    func testDurationsSurviveNonFiniteAndHugeValues() {
+        for value in [TimeInterval.infinity, -.infinity, .nan] {
+            XCTAssertEqual(Formatting.duration(value), "–")
+            XCTAssertEqual(Formatting.elapsed(value), "–")
+        }
+        let huge = Formatting.duration(.greatestFiniteMagnitude)
+        XCTAssertEqual(huge, Formatting.duration(Formatting.maximumSeconds))
+        XCTAssertEqual(Formatting.elapsed(.greatestFiniteMagnitude), Formatting.elapsed(Formatting.maximumSeconds))
+        XCTAssertEqual(Formatting.duration(-5), "0 s")
+        XCTAssertEqual(Formatting.duration(3_900), "1 h 5 min")
+        XCTAssertEqual(Formatting.elapsed(3_725.9), "1:02:05")
+    }
 }
