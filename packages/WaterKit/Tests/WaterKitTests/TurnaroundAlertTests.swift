@@ -147,7 +147,7 @@ import Testing
 
     /// 1. 190 m at 1 m/s, then still: the moving-pace reference alerts at about 26 min. The rest
     /// counts as stopped, so this alerts earlier, at 11:04, and keeps a time home all along.
-    @Test func scenario01StillAfter190Metres() throws {
+    @Test func scenario01StillAfter190Meters() throws {
         let outing = Self.moving(1, 190) + Self.still(1700)
         let run = Self.simulate(outing)
         let reference = try #require(Self.movingPace(outing).first)
