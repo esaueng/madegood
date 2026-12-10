@@ -157,6 +157,12 @@ import Testing
         // Review round 9: "and" right after "hundred" or "thousand" is part of the number.
         ("Barometer one thousand and twelve", VoyageLogFields(barometer: 101_200)),
         ("Course one hundred and twelve true", VoyageLogFields(course: 112)),
+        // Review round 10: a spoken number in one of its value's own forms, and "°".
+        ("Course zero four five true", VoyageLogFields(course: 45)),
+        ("Course one hundred twenty true", VoyageLogFields(course: 120)),
+        ("Barometer one oh one two", VoyageLogFields(barometer: 101_200)),
+        ("Wind one five knots", VoyageLogFields(windSpeed: 15 * knot)),
+        ("Course 270\u{00B0} true", VoyageLogFields(course: 270)),
         ("Course 270 true", VoyageLogFields(course: 270)),
         ("Heading two seven zero degrees true", VoyageLogFields(course: 270)),
         ("Course 360 true", VoyageLogFields(course: 0)),
@@ -280,6 +286,23 @@ import Testing
         ("Wind twenty and five knots.", .windSpeed), ("Course two hundred twenty and five true", .course),
         ("Barometer nine hundred ninety and nine", .barometer), ("Speed twenty and two knots", .speed),
         ("Two and two reefs", .reefs),
+        // Round 10: a spoken number only in one of its value's own forms, in every numeric
+        // field
+        ("Course one hundred and twenty zero true.", .course), ("Wind twenty zero knots", .windSpeed),
+        ("Wind 15 knots from two hundred twenty zero true", .windDirection),
+        ("Barometer one thousand twenty zero", .barometer), ("Speed zero five knots", .speed),
+        ("Zero two reefs", .reefs), ("Reef zero zero", .reefs), ("Wind force zero five", .windSpeed),
+        ("Wind ten five knots", .windSpeed), ("Course one hundred hundred true", .course),
+        // … and only allowlisted characters: any other blocks its sentence and the one
+        // beside it
+        ("Wind 15 knots. \u{2025} or so.", .windSpeed), ("Wind 15 knots. \u{2024} or so.", .windSpeed),
+        ("Wind 15 knots. \u{22EF} or so", .windSpeed), ("Wind 15 knots. \u{FE19} or so", .windSpeed),
+        ("Wind 15 knots.\u{FF0E} or so", .windSpeed), ("Wind 15 knots. \u{3002}Gusting", .windSpeed),
+        ("Wind 15 knots. \u{2022} two reefs", .windSpeed), ("Wind 15 knots. ~20 later", .windSpeed),
+        ("Two reefs.\u{2014}Maybe three", .reefs), ("Wind 15 knots.\u{00A0}or so", .windSpeed),
+        ("Wind 15 knots. \u{FF27}usting", .windSpeed), ("Engine on.\u{2025}", .engine),
+        ("Engine on. Checked the motor\u{FF53}", .engine),
+        ("Barometer 1012 \u{2025}", .barometer), ("Wind 15 knots\u{FF0E}", .windSpeed),
         // The grammar's own rules: something else said about the field anywhere
         ("Wind 15 knots. Now 20 knots", .windSpeed), ("Speed 6 knots. Later 7 knots", .speed),
         ("Barometer 1012. It read 1009 an hour ago", .barometer),
@@ -361,6 +384,22 @@ import Testing
                 == [.init(tokens: [.word("wind"), .number(15), .word("knots"), ellipsis])])
         // One point is still an end, a decimal point or an abbreviation's.
         #expect(VoyageLogExtraction.sentences("Barometer 29.92 inches. Wind from N.E.").count == 2)
+        // Every character outside the allowlist is a blocking mark, like an ellipsis.
+        let leader = VoyageLogExtraction.Token.mark("\u{2025}")
+        #expect(
+            VoyageLogExtraction.sentences("Wind 15 knots. \u{2025} or so. Engine off")
+                == [
+                    .init(tokens: [.word("wind"), .number(15), .word("knots"), leader]),
+                    .init(tokens: [leader, .word("or"), .word("so")]), .init(tokens: [.word("engine"), .word("off")]),
+                ])
+        #expect(
+            VoyageLogExtraction.sentences("Wind 15 knots\u{FF0E} Engine off\u{3002}")
+                == [
+                    .init(tokens: [
+                        .word("wind"), .number(15), .word("knots"), .mark("\u{FF0E}"), .word("engine"), .word("off"),
+                        .mark("\u{3002}"),
+                    ])
+                ])
         // Every apostrophe is read as "'".
         #expect(
             VoyageLogExtraction.sentences("Motor's motor\u{2019}s motor\u{2018}s motor\u{02BC}s")[0].tokens
@@ -396,6 +435,8 @@ import Testing
         var fields: VoyageLogFields
         /// The same reading with a unit the grammar doesn't know, for fields with units.
         var unknownUnit: String? = nil
+        /// The number is said in no spoken form of its value ("twenty zero").
+        var malformed = false
     }
 
     /// Words of each field: said in another sentence, they leave it empty.
@@ -432,13 +473,24 @@ import Testing
 
     /// A random reading from the grammar, said with random spellings.
     static func randomReading(_ random: inout Generator) -> SaidReading {
-        func number(_ value: Int) -> String { random.chance(50) ? spelled(value) : String(value) }
+        var malformed = false
+        /// Digits, words, or now and then a spelling that is no spoken form of the value
+        /// ("twenty zero", "zero five"), which the parser could still read.
+        func number(_ value: Int) -> String {
+            if random.chance(12), let wrong = malformedSpelling(value) {
+                malformed = true
+                return wrong
+            }
+            return random.chance(50) ? spelled(value) : String(value)
+        }
+        var reading: SaidReading
         switch random.next(8) {
         case 0:
             let knots = random.next(40) + 1
             let unit = random.pick(["knots", "kn", "kts"])
-            return SaidReading(
-                phrase: "wind \(number(knots)) \(unit)", field: .windSpeed,
+            let said = number(knots)
+            reading = SaidReading(
+                phrase: "wind \(said) \(unit)", field: .windSpeed,
                 fields: VoyageLogFields(windSpeed: Double(knots) * knot),
                 unknownUnit: "wind \(knots) \(random.pick(["mph", "km/h", "metres per second"]))")
         case 1:
@@ -446,15 +498,15 @@ import Testing
                 ("southwest", 225.0), ("south west", 225), ("SW", 225), ("north-northeast", 22.5), ("west", 270),
                 ("N.E.", 45),
             ])
-            return SaidReading(
+            reading = SaidReading(
                 phrase: "wind from \(name)", field: .windDirection, fields: VoyageLogFields(windDirection: bearing))
         case 2:
             let hectopascals = 980 + random.next(60)
+            let said = number(hectopascals)
             let phrase = random.pick([
-                "barometer \(number(hectopascals))", "barometer \(number(hectopascals)) hPa",
-                "pressure \(number(hectopascals)) millibars",
+                "barometer \(said)", "barometer \(said) hPa", "pressure \(said) millibars",
             ])
-            return SaidReading(
+            reading = SaidReading(
                 phrase: phrase, field: .barometer, fields: VoyageLogFields(barometer: Double(hectopascals) * 100),
                 unknownUnit: "barometer \(hectopascals) \(random.pick(["pascals", "psi", "torr", "bars"]))")
         case 3:
@@ -462,30 +514,47 @@ import Testing
             let digits = String(format: "%03d", bearing)
             let said = random.chance(50) ? digits.map { ones[Int(String($0))!] }.joined(separator: " ") : digits
             let phrase = random.pick(["course \(said) true", "heading \(said) degrees true"])
-            return SaidReading(
+            reading = SaidReading(
                 phrase: phrase, field: .course, fields: VoyageLogFields(course: Double(bearing)),
                 unknownUnit: "course \(bearing) \(random.pick(["grads", "relative", "grid"]))")
         case 4:
             let knots = random.next(12) + 1
-            let phrase = random.pick(["speed \(number(knots)) knots", "boat speed \(number(knots)) kn"])
-            return SaidReading(
+            let said = number(knots)
+            let phrase = random.pick(["speed \(said) knots", "boat speed \(said) kn"])
+            reading = SaidReading(
                 phrase: phrase, field: .speed, fields: VoyageLogFields(speed: Double(knots) * knot),
                 unknownUnit: "speed \(knots) \(random.pick(["mph", "km/h"]))")
         case 5:
             let reefs = random.next(4)
-            let phrase = random.pick(["\(number(reefs)) reefs", "reef \(number(reefs))"])
-            return SaidReading(phrase: phrase, field: .reefs, fields: VoyageLogFields(reefs: reefs))
+            let said = number(reefs)
+            let phrase = random.pick(["\(said) reefs", "reef \(said)"])
+            reading = SaidReading(phrase: phrase, field: .reefs, fields: VoyageLogFields(reefs: reefs))
         case 6:
             let on = random.chance(50)
-            return SaidReading(
+            reading = SaidReading(
                 phrase: on ? "engine on" : "engine off", field: .engine, fields: VoyageLogFields(engineOn: on))
         default:
             let (phrase, state) = random.pick([
                 ("sea moderate", VoyageSeaState.moderate), ("rough sea", .rough), ("sea state slight", .slight),
                 ("very high seas", .veryHigh),
             ])
-            return SaidReading(phrase: phrase, field: .seaState, fields: VoyageLogFields(seaState: state))
+            reading = SaidReading(phrase: phrase, field: .seaState, fields: VoyageLogFields(seaState: state))
         }
+        reading.malformed = malformed
+        return reading
+    }
+
+    /// A spelling the old parser read as one number but that is none of the value's spoken
+    /// forms: "zero five" for 5 (a leading zero short of three digits), "twenty zero" for
+    /// 20 to 99, "nine hundred eighty zero" for 980, "one thousand twenty zero" for 1020.
+    static func malformedSpelling(_ value: Int) -> String? {
+        if value < 10 { return "zero \(ones[value])" }
+        if (20..<100).contains(value) { return "\(tens[value / 10]) zero" }
+        if (100..<1000).contains(value), value % 100 >= 20 {
+            return "\(ones[value / 100]) hundred \(tens[value % 100 / 10]) zero"
+        }
+        if (1000..<1100).contains(value), value % 1000 >= 20 { return "one thousand \(tens[value % 1000 / 10]) zero" }
+        return nil
     }
 
     /// Sentences made from the grammar, with markers, other numbers, trailing words, unknown
@@ -510,6 +579,23 @@ import Testing
         func hasEllipsis(_ text: String) -> Bool { text.filter { $0 == "." }.count >= 2 || text.contains("\u{2026}") }
         /// The points a text ends with ("N.E." ends with one), which join the end after it.
         func pointsAtEnd(_ text: String) -> String { String(text.reversed().prefix { $0 == "." }) }
+        /// Characters outside the allowlist: each blocks its sentence, and the one beside it
+        /// when only an end separates them.
+        let outside = [
+            "\u{2025}", "\u{2024}", "\u{22EF}", "\u{FE19}", "\u{FF0E}", "\u{3002}", "\u{2022}", "~", "\u{2014}", "*",
+            "#",
+            "(", "\"", "\u{201C}", "@", "&", "=", ":", "-", "/", "\u{00A0}", "\u{FF37}", "\u{00E9}", "\u{00BA}",
+        ]
+        func isAllowed(_ character: Character) -> Bool {
+            (character.isASCII
+                && (character.isLetter || character.isNumber || character.isWhitespace
+                    || ".,?!;'".contains(character)))
+                || "\u{00B0}\u{2019}\u{2018}\u{02BC}".contains(character)
+        }
+        /// Whether a sentence's text starts or ends with a character outside the allowlist,
+        /// so it blocks the sentence after or before it too.
+        func startsBlocked(_ text: String) -> Bool { text.first(where: { $0 != " " }).map { !isAllowed($0) } ?? false }
+        func endsBlocked(_ text: String) -> Bool { text.last(where: { $0 != " " }).map { !isAllowed($0) } ?? false }
         let tensAndUnits =
             #"\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety) (one|two|three|four|five|six|seven|eight|nine)\b"#
         let trailingWords = ["ahead", "for servicing", "today", "the boat", "now", "astern", "steady"]
@@ -526,7 +612,7 @@ import Testing
             func end() -> String { random.chance(65) ? random.pick([". ", "; ", "! ", "\n"]) : random.pick(ends) }
 
             // The phrase's own sentence: the phrase alone, or with anything else in it.
-            var extra = reading.phrase.contains("-")  // "north-northeast"
+            var extra = reading.phrase.contains("-") || reading.malformed  // "north-northeast", "twenty zero"
             let unknownUnit = reading.unknownUnit != nil && random.chance(10)
             var sentence = unknownUnit ? reading.unknownUnit! : reading.phrase
             extra = extra || unknownUnit
@@ -543,6 +629,21 @@ import Testing
             }
             if random.chance(12) {
                 sentence += " \(random.pick(trailingWords))"
+                extra = true
+            }
+            if random.chance(8) {
+                // A character outside the allowlist, anywhere in the phrase's sentence.
+                let character = random.pick(outside)
+                switch random.next(3) {
+                case 0: sentence = character + sentence
+                case 1: sentence += character
+                default:
+                    if let space = sentence.firstIndex(of: " ") {
+                        sentence.replaceSubrange(space...space, with: " \(character) ")
+                    } else {
+                        sentence += " \(character)"
+                    }
+                }
                 extra = true
             }
             if random.chance(8) {
@@ -577,6 +678,17 @@ import Testing
             }
             if random.chance(40) { place(markerClause()) }
             if random.chance(40) { place(otherNumber()) }
+            if random.chance(15) {
+                // A character outside the allowlist in another sentence: at its start or end it
+                // blocks the sentence beside it too.
+                let character = random.pick(outside)
+                let filler = random.pick(fillers)
+                switch random.next(3) {
+                case 0: place(character + filler)
+                case 1: place(filler + character)
+                default: place(filler.replacingOccurrences(of: " ", with: " \(character) "))
+                }
+            }
             let repeated = random.chance(20)
             if repeated {
                 let again = Self.randomReading(sameField: reading.field, &random).phrase
@@ -607,7 +719,9 @@ import Testing
                 !after.isEmpty ? end() : random.chance(65) ? random.pick(["", ".", "!"]) : random.pick(lastEnds)
             transcript += endAfter + after.map { $0 + random.pick(ends) }.joined()
             let question = endAfter.contains("?")
-            let ellipsisBeside = hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter)
+            let ellipsisBeside =
+                hasEllipsis(endBefore) || hasEllipsis(pointsAtEnd(sentence) + endAfter)
+                || (before.last.map(endsBlocked) ?? false) || (after.first.map(startsBlocked) ?? false)
 
             let fills = !extra && !repeated && !question && !mentioned && !ellipsisBeside
             let entry = VoyageLogExtraction.draft(transcript: transcript, time: 1_000)

@@ -50,8 +50,14 @@ public enum VoyageLogUnits {
 
     /// The whole number spelled in words starting at `start`, and how many words it took.
     /// It always takes every word of the number: "twenty five" is 25, never 20 and 5;
-    /// "one zero one two" (digit by digit) is 1012; "one hundred and twelve" is 112 ("and" only right
-    /// after "hundred" or "thousand"); "seven point five" is 7.5. "oh" alone is not a number.
+    /// "one zero one two" (digit by digit) is 1012; "one hundred and twelve" is 112 ("and"
+    /// only right after "hundred" or "thousand"); "seven point five" is 7.5. "oh" alone is
+    /// not a number.
+    ///
+    /// The words must be one of the value's own spoken forms, an allowlist: `spokenForms`
+    /// in words, or its digits one by one ("zero" or "oh" for 0), with leading zeros only
+    /// to make three digits, as in a bearing ("zero four five"). Anything else the parser
+    /// could read ("twenty zero", "zero five", "one hundred twenty zero") is no number.
     static func spelledNumber(_ words: [String], at start: Int) -> (value: Double, length: Int)? {
         // Digit by digit: "two seven zero" is 270.
         if digitWords[words[start]] != nil, start + 1 < words.count, digitWords[words[start + 1]] != nil {
@@ -61,6 +67,7 @@ public enum VoyageLogUnits {
                 digits += String(digit)
                 index += 1
             }
+            guard !digits.hasPrefix("0") || digits.count == 3 else { return nil }
             return (Double(digits)!, index - start)
         }
         guard words[start] != "oh" else { return nil }
@@ -104,7 +111,9 @@ public enum VoyageLogUnits {
             index += 1
             consumed = index - start
         }
-        guard consumed > 0 else { return nil }
+        guard consumed > 0,
+            spokenForms(of: total + group).contains(words[start..<start + consumed].joined(separator: " "))
+        else { return nil }
         var value = Double(total + group)
         // "seven point five"
         if index + 1 < words.count, words[index] == "point", let tenths = digitWords[words[index + 1]] {
@@ -112,6 +121,47 @@ public enum VoyageLogUnits {
             consumed += 2
         }
         return (value, consumed)
+    }
+
+    private static let belowTwenty = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+    ]
+    private static let tensNames = [
+        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ]
+
+    /// Every standard English spoken form of a whole number below a million, with and
+    /// without "and" after "hundred" or "thousand": 112 is "one hundred twelve" or "one
+    /// hundred and twelve"; 1012 is "one thousand twelve" or "one thousand and twelve".
+    static func spokenForms(of number: Int) -> Set<String> {
+        func belowHundred(_ number: Int) -> String {
+            guard number >= 20 else { return belowTwenty[number] }
+            return number % 10 == 0 ? tensNames[number / 10] : "\(tensNames[number / 10]) \(belowTwenty[number % 10])"
+        }
+        func belowThousand(_ number: Int) -> [String] {
+            guard number >= 100 else { return [belowHundred(number)] }
+            let hundreds = "\(belowTwenty[number / 100]) hundred"
+            let rest = number % 100
+            guard rest > 0 else { return [hundreds] }
+            return ["\(hundreds) \(belowHundred(rest))", "\(hundreds) and \(belowHundred(rest))"]
+        }
+        guard number >= 0, number < 1_000_000 else { return [] }
+        guard number >= 1000 else { return Set(belowThousand(number)) }
+        let rest = number % 1000
+        var forms = Set<String>()
+        for thousands in belowThousand(number / 1000) {
+            let head = "\(thousands) thousand"
+            guard rest > 0 else {
+                forms.insert(head)
+                continue
+            }
+            for tail in belowThousand(rest) {
+                forms.insert("\(head) \(tail)")
+                if rest < 100 { forms.insert("\(head) and \(tail)") }
+            }
+        }
+        return forms
     }
 
     // MARK: Compass points

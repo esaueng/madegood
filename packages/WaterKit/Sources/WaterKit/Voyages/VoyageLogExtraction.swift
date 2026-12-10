@@ -33,12 +33,19 @@ import Foundation
 ///   bare number from 900 to 1100 (for the barometer) appears in any other sentence.
 ///
 /// A sentence ends at a run of . ! ? ; or line breaks (a question when the run has a
-/// "?"), but not at the point in "29.92", ".5" or an abbreviation ("approx.", "N.E."). An
-/// ellipsis ("…", or two or more points, spaces between them or not: "..", ". . .",
-/// "N.E..") is a mark, not an end, so it blocks the sentence on each side of it. A dash or
-/// slash between words is a mark too ("five/six", "north/east"). A transcript with no
-/// punctuation is one sentence. A word with an apostrophe also names the word before it
-/// ("motor's" names the engine), and the phrases never take one.
+/// "?"), but not at the point in "29.92", ".5" or an abbreviation ("approx.", "N.E.").
+/// Only ASCII letters, digits and spaces, apostrophes, those ends, the comma and "°" are
+/// read. Every other character is a blocking mark: a dash, a slash, an ellipsis ("…", or
+/// two or more points, spaces between them or not: "..", ". . .", "N.E.."), a leader
+/// ("‥"), a full-width or ideographic point, a bullet, "~", any other punctuation or
+/// symbol, and every compatibility character. It blocks the sentence it is in and the
+/// sentence on each side of it when only ends and spaces separate them. A transcript with
+/// no punctuation is one sentence. A word with an apostrophe also names the word before
+/// it ("motor's" names the engine), and the phrases never take one.
+///
+/// A spoken number counts only in one of its value's own spoken forms
+/// (`VoyageLogUnits.spokenForms`): "twenty zero" or "zero five" is no number, so its
+/// sentence isn't a phrase.
 ///
 /// The entry's note is always the whole transcript, word for word, so nothing said is
 /// lost, and every filled field is marked unconfirmed for review.
@@ -136,39 +143,57 @@ public enum VoyageLogExtraction {
         "hr", "hrs", "mr", "mrs", "ms", "dr", "capt", "cpt", "lt",
     ]
 
-    /// A transcript's sentences as lowercased words, numbers and marks. A dash or slash is
-    /// a mark between its words ("wind-speed" is "wind", "-", "speed"). An ellipsis is a
-    /// mark, never an end, and it marks every sentence it touches: the one it is in, the
-    /// one before when it follows an end, and the one after when an end follows it.
-    /// Ellipses are found before anything else (`markingEllipses`), so no abbreviation or
-    /// end takes one of their points.
+    /// A transcript's sentences as lowercased words, numbers and marks.
+    ///
+    /// Only the characters in `isAllowed` are read: ASCII letters, digits and spaces,
+    /// apostrophes, the ends . ? ! ;, the comma and "°". Every other character (a dash, a
+    /// slash, an ellipsis, a leader "‥", a full-width or ideographic point, a bullet, "~",
+    /// any other punctuation or symbol, and every compatibility character) is a blocking
+    /// mark: it blocks the sentence it is in, the one before when it follows an end, and
+    /// the one after when an end follows it. Ellipses made of points are found before
+    /// anything else (`markingEllipses`), so no abbreviation or end takes one of their
+    /// points. A dash or slash between words still separates them ("wind-speed" is
+    /// "wind", "-", "speed").
     static func sentences(_ text: String) -> [Sentence] {
         let characters = markingEllipses(text.lowercased().map { apostrophes.contains($0) ? "'" : $0 })
         var sentences: [Sentence] = []
         var raw: [Token] = []
-        let ellipsisMark = Token.mark("\u{2026}")
         func end(question: Bool) {
             sentences.append(Sentence(tokens: readNumbers(raw), isQuestion: question))
-            // An ellipsis right before an end ("...?") marks the next sentence too.
-            raw = raw.last == ellipsisMark ? [ellipsisMark] : []
+            // A blocking mark right before an end ("...?", "~.") marks the next sentence too.
+            if let last = raw.last, isBlocking(last) { raw = [last] } else { raw = [] }
         }
         func isDigit(_ index: Int) -> Bool {
             characters.indices.contains(index) && characters[index].isASCII && characters[index].isNumber
         }
-        func isLetter(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index].isLetter }
+        func isLetter(_ index: Int) -> Bool {
+            characters.indices.contains(index) && characters[index].isASCII && characters[index].isLetter
+        }
+        func isSpace(_ index: Int) -> Bool {
+            characters.indices.contains(index) && characters[index].isASCII && characters[index].isWhitespace
+        }
         func isPoint(_ index: Int) -> Bool { characters.indices.contains(index) && characters[index] == "." }
         /// A character that ends a sentence, unless it is a point before digits (".5").
         func isEnd(_ index: Int) -> Bool {
             guard characters.indices.contains(index) else { return false }
             let character = characters[index]
             if character == "." { return !isDigit(index + 1) }
-            return "!?;".contains(character) || character.isNewline
+            return "!?;".contains(character) || (character.isASCII && character.isNewline)
         }
 
         var index = 0
         while index < characters.count {
             let character = characters[index]
-            if character.isLetter {
+            if !isAllowed(character) {
+                // Right after an end ("Engine off. ... Sea calm"), it marks the sentence before too.
+                if raw.isEmpty, let last = sentences.indices.last,
+                    !(sentences[last].tokens.last.map(isBlocking) ?? false)
+                {
+                    sentences[last].tokens.append(.mark(character))
+                }
+                if !(raw.last.map(isBlocking) ?? false) { raw.append(.mark(character)) }
+                index += 1
+            } else if isLetter(index) {
                 if !isLetter(index + 1), isPoint(index + 1) {
                     // Single letters with points: "n.e.", "s.s.w.", "e.g."
                     var letters = ""
@@ -193,7 +218,7 @@ public enum VoyageLogExtraction {
                 var next = index
                 while next < characters.count {
                     let current = characters[next]
-                    if current.isLetter {
+                    if isLetter(next) {
                         word.append(current)
                     } else if current == "'", isLetter(next - 1), isLetter(next + 1) {
                         word.append("'")
@@ -227,11 +252,6 @@ public enum VoyageLogExtraction {
                 }
                 raw.append(.number(Double(digits)!))
                 index = next
-            } else if character == "\u{2026}" {
-                // Right after an end ("Engine off. ... Sea calm"), it marks the sentence before too.
-                if raw.isEmpty, !sentences.isEmpty { sentences[sentences.count - 1].tokens.append(ellipsisMark) }
-                if raw.last != ellipsisMark { raw.append(ellipsisMark) }
-                index += 1
             } else if character == "." && isDigit(index + 1) {
                 raw.append(.word("point"))  // ".5"
                 index += 1
@@ -243,9 +263,9 @@ public enum VoyageLogExtraction {
                     if isEnd(next) {
                         question = question || characters[next] == "?"
                         next += 1
-                    } else if characters[next].isWhitespace {
+                    } else if isSpace(next) {
                         var after = next
-                        while after < characters.count, characters[after].isWhitespace, !isEnd(after) { after += 1 }
+                        while isSpace(after), !isEnd(after) { after += 1 }
                         guard isEnd(after) else { break }
                         next = after
                     } else {
@@ -254,9 +274,9 @@ public enum VoyageLogExtraction {
                 }
                 end(question: question)
                 index = next
-            } else if character.isWhitespace {
+            } else if isSpace(index) {
                 index += 1
-            } else if character == "\u{00B0}" || character == "\u{00BA}" {
+            } else if character == "\u{00B0}" {
                 raw.append(.word("degrees"))
                 index += 1
             } else {
@@ -264,8 +284,27 @@ public enum VoyageLogExtraction {
                 index += 1
             }
         }
-        if raw.contains(where: { $0 != ellipsisMark }) || sentences.isEmpty { end(question: false) }
+        if raw.contains(where: { !isBlocking($0) }) || sentences.isEmpty { end(question: false) }
         return sentences
+    }
+
+    /// The characters a transcript may hold without blocking: ASCII letters, digits and
+    /// spaces, the apostrophe (curly ones are read as "'" first), the ends . ? ! ;, the
+    /// comma and "°". An allowlist, so a character nobody listed blocks: every ASCII
+    /// character is its own compatibility form, so every compatibility character (a
+    /// full-width point, a leader "‥") blocks too, rather than being folded into an
+    /// allowed one.
+    static func isAllowed(_ character: Character) -> Bool {
+        (character.isASCII
+            && (character.isLetter || character.isNumber || character.isWhitespace || ".,?!;'".contains(character)))
+            || character == "\u{00B0}"
+    }
+
+    /// A mark that blocks its sentence and the ones beside it: any mark but the comma and
+    /// an apostrophe outside a word, which block only the sentence they are in.
+    static func isBlocking(_ token: Token) -> Bool {
+        if case .mark(let character) = token { return character != "," && character != "'" }
+        return false
     }
 
     /// Apostrophes, all read as "'": "motor’s" is "motor's".
@@ -293,10 +332,10 @@ public enum VoyageLogExtraction {
                     points += 1
                 } else if current == "\u{2026}" {
                     points += 2
-                } else if !current.isWhitespace {
+                } else if !(current.isASCII && current.isWhitespace) {
                     break
                 }
-                if !current.isWhitespace { last = next }
+                if current == "." || current == "\u{2026}" { last = next }
                 next += 1
             }
             if points >= 2 {
