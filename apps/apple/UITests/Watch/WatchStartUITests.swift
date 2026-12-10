@@ -198,10 +198,10 @@ final class WatchStartUITests: XCTestCase {
         waitForValue(bearing, "270 degrees true", contains: true, timeout: 30)
         let label = element("launch.notForNavigation", in: app)
         XCTAssertTrue(label.exists)
+        attachScreenshot("back to launch at AX5")
         let screen = app.windows.firstMatch.frame
         XCTAssertTrue(screen.contains(label.frame), "\(label.frame) off screen \(screen)")
         XCTAssertTrue(screen.contains(bearing.frame), "bearing \(bearing.frame) off screen \(screen)")
-        attachScreenshot("back to launch at AX5")
         endWatchSession(app)
     }
 

@@ -52,16 +52,24 @@ struct BackToLaunchPage: View {
     @ViewBuilder
     private func reading(_ readings: BackToLaunchReadings, display: LiveDisplay) -> some View {
         let showsDirection = !isLuminanceReduced || readings.isAtLaunch
-        if showsDirection {
-            BackToLaunchArrow(readings: readings, size: arrowSize)
-        }
-        Text(display.distance(readings.distance).replacingOccurrences(of: " ", with: "\u{00A0}"))
+        let distance = Text(display.distance(readings.distance).replacingOccurrences(of: " ", with: "\u{00A0}"))
             .font(.title2.weight(.semibold).monospacedDigit())
             .lineLimit(1)
             .minimumScaleFactor(0.6)
             .accessibilityLabel(readings.isAtLaunch ? BackToLaunchText.atLaunch : "Distance to launch")
             .accessibilityValue(BackToLaunchText.spokenDistance(readings, display: display))
             .accessibilityIdentifier("launch.distance")
+        if dynamicTypeSize.isAccessibilitySize {
+            // Side by side at the largest sizes, so the bearing and "Not for navigation"
+            // stay on the first screen.
+            HStack(spacing: 4) {
+                if showsDirection { BackToLaunchArrow(readings: readings, size: min(arrowSize, 36)) }
+                distance
+            }
+        } else {
+            if showsDirection { BackToLaunchArrow(readings: readings, size: arrowSize) }
+            distance
+        }
         if readings.isAtLaunch {
             Text(BackToLaunchText.atLaunch)
                 .font(.footnote.weight(.semibold))
@@ -77,18 +85,19 @@ struct BackToLaunchPage: View {
                 .accessibilityLabel("Bearing")
                 .accessibilityValue(BackToLaunchText.spokenBearing(readings) ?? "")
                 .accessibilityIdentifier("launch.bearing")
-            if let mode = BackToLaunchText.arrowMode(readings, short: true) {
-                Text(mode)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
         }
         // Right under the bearing, so it is on screen with it at every text size.
         NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
             .padding(.vertical, 2)
         if let time = BackToLaunchText.timeHome(readings) {
             timeHome(time, readings: readings)
+        }
+        // Spoken with the bearing; below the time home, which matters more at a glance.
+        if showsDirection, let mode = BackToLaunchText.arrowMode(readings, short: true) {
+            Text(mode)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
         }
         if let basis = BackToLaunchText.basis(readings) {
             let rough = BackToLaunchText.isRough(readings)
@@ -127,8 +136,7 @@ struct BackToLaunchPage: View {
     /// Larger on bigger watches (the 49 mm Ultra has room to spare), never taller than a
     /// third of the screen.
     private var arrowSize: CGFloat {
-        let width = WKInterfaceDevice.current().screenBounds.width
-        let scaled = arrowBase * max(1, width / 187)
-        return min(scaled, WKInterfaceDevice.current().screenBounds.height / 3.4)
+        let screen = WKInterfaceDevice.current().screenBounds
+        return min(arrowBase * max(1, screen.width / 187), screen.height / 3.4)
     }
 }

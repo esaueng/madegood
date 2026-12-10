@@ -18,7 +18,8 @@ struct BackToLaunchArrow: View {
         }
         .font(.system(size: size))
         .foregroundStyle(Theme.Launch.direction)
-        .frame(width: size * 1.15, height: size * 1.15)
+        // Square, so turning it never moves the text around it.
+        .frame(width: size * 1.1, height: size * 1.1)
         .accessibilityHidden(true)
     }
 }
