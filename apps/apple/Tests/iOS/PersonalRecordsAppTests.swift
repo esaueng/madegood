@@ -1,0 +1,296 @@
+import Foundation
+import WaterKit
+import XCTest
+
+@testable import MadeGood
+
+/// The records store, its sync from History, and the live new-record alert
+/// (docs/metrics.md "Personal records").
+@MainActor
+final class PersonalRecordsAppTests: XCTestCase {
+    private var suites: [String] = []
+
+    override func tearDown() {
+        for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        suites = []
+        super.tearDown()
+    }
+
+    private func defaults() throws -> UserDefaults {
+        let suite = "PersonalRecordsAppTests.\(UUID().uuidString)"
+        suites.append(suite)
+        return try XCTUnwrap(UserDefaults(suiteName: suite))
+    }
+
+    private static func id(_ n: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012d", n))!
+    }
+
+    private func session(_ n: Int, _ sport: Sport, startedAt: Double, _ values: [PersonalRecordKind: Double])
+        -> PersonalRecordSession
+    {
+        PersonalRecordSession(sessionId: Self.id(n), sport: sport, startedAt: startedAt, values: values)
+    }
+
+    // MARK: Store
+
+    func testTheStoreKeepsRecordsAndLocalSessionsAcrossLaunches() throws {
+        let defaults = try defaults()
+        let now = Date(timeIntervalSince1970: 10_000)
+        let store = PersonalRecordsStore(defaults: defaults, persists: true)
+        XCTAssertTrue(store.records(for: .kayak).isEmpty, "no records before the iPhone's")
+        store.replace(
+            with: PersonalRecordsSnapshot(values: [.kayak: [.paddle500m: 150]], recentSessions: [], computedAt: 1),
+            now: now)
+        store.remember(session(1, .kayak, startedAt: 9_000, [.paddle500m: 140]), now: now)
+
+        let relaunched = PersonalRecordsStore(defaults: defaults, persists: true)
+        XCTAssertEqual(relaunched.records(for: .kayak), [.paddle500m: 140])
+        XCTAssertEqual(relaunched.snapshotForWatch?.values, [.kayak: [.paddle500m: 150]])
+
+        // The iPhone's next records include that session: it is no longer kept here.
+        relaunched.replace(
+            with: PersonalRecordsSnapshot(
+                values: [.kayak: [.paddle500m: 145]], recentSessions: [Self.id(1)], computedAt: 2),
+            now: now)
+        XCTAssertTrue(relaunched.local.isEmpty)
+        XCTAssertEqual(relaunched.records(for: .kayak), [.paddle500m: 145])
+    }
+
+    func testADemoLaunchNeitherReadsNorWritesNorSendsRecords() throws {
+        let defaults = try defaults()
+        let stored = PersonalRecordsStore(defaults: defaults, persists: true)
+        stored.replace(with: PersonalRecordsSnapshot(values: [.sup: [.longestTime: 60]], recentSessions: [], computedAt: 1))
+
+        let demo = PersonalRecordsStore(defaults: defaults, persists: false)
+        XCTAssertNil(demo.snapshot)
+        demo.replace(with: PersonalRecordsSnapshot(values: [.sup: [.longestTime: 5]], recentSessions: [], computedAt: 2))
+        XCTAssertEqual(demo.records(for: .sup), [.longestTime: 5])
+        XCTAssertNil(demo.snapshotForWatch, "a demo library's records must never reach the watch")
+        XCTAssertEqual(PersonalRecordsStore(defaults: defaults, persists: true).records(for: .sup), [.longestTime: 60])
+
+        XCTAssertFalse(PersonalRecordsStore.persists(arguments: ["-demoSession"]))
+        XCTAssertTrue(PersonalRecordsStore.persists(arguments: []))
+    }
+
+    func testTheWatchKeepsItsCopyWithoutRecordsAndDropsOneItCannotRead() throws {
+        let store = PersonalRecordsStore(defaults: try defaults(), persists: true)
+        let snapshot = PersonalRecordsSnapshot(values: [.windsurfing: [.speed2s: 12]], recentSessions: [], computedAt: 1)
+        store.receive(snapshot.propertyList)
+        XCTAssertEqual(store.records(for: .windsurfing), [.speed2s: 12])
+        // An iPhone app from before records sends none: keep the copy.
+        store.receive(nil)
+        XCTAssertEqual(store.records(for: .windsurfing), [.speed2s: 12])
+        // A newer format: no records rather than stale ones.
+        var newer = snapshot.propertyList
+        newer["version"] = 2
+        store.receive(newer)
+        XCTAssertNil(store.snapshot)
+        XCTAssertTrue(store.records(for: .windsurfing).isEmpty)
+    }
+
+    func testReplaceReportsOnlyRealChanges() throws {
+        let store = PersonalRecordsStore(defaults: try defaults(), persists: true)
+        let first = PersonalRecordsSnapshot(values: [.canoe: [.paddle1km: 300]], recentSessions: [Self.id(1)], computedAt: 1)
+        XCTAssertTrue(store.replace(with: first))
+        var later = first
+        later.computedAt = 50
+        XCTAssertFalse(store.replace(with: later), "a recomputation with the same records is not sent again")
+        later.recentSessions.insert(Self.id(2))
+        XCTAssertTrue(store.replace(with: later))
+    }
+
+    // MARK: Sync from History
+
+    func testRecordsWaitForHistoryToFinishAnalyzing() throws {
+        let store = PersonalRecordsStore(defaults: try defaults(), persists: true)
+        let now = Date(timeIntervalSince1970: 1_000)
+        let sessions = [
+            session(1, .kayak, startedAt: 100, [.paddle500m: 150]),
+            session(2, .kayak, startedAt: 200, [.paddle500m: 140]),
+        ]
+        // Half analyzed: a record would look easier to beat than it is.
+        PersonalRecordsSync.update(.init(sessions: [sessions[0]], complete: false), store: store, now: now)
+        XCTAssertNil(store.snapshot)
+        PersonalRecordsSync.update(.init(sessions: sessions, complete: true), store: store, now: now)
+        XCTAssertEqual(store.records(for: .kayak), [.paddle500m: 140])
+        XCTAssertEqual(store.snapshot?.recentSessions, [Self.id(1), Self.id(2)])
+        // The record session is deleted: the next best.
+        PersonalRecordsSync.update(.init(sessions: [sessions[0]], complete: true), store: store, now: now)
+        XCTAssertEqual(store.records(for: .kayak), [.paddle500m: 150])
+    }
+
+    // MARK: Live alert
+
+    private final class Log {
+        var haptics: [Haptics.Event] = []
+    }
+
+    private final class FakeSynthesizer: CueSynthesizer {
+        var spoken: [String] = []
+        var speaking = false
+        var onEvent: ((CueSynthesizerEvent) -> Void)?
+        var isSpeaking: Bool { speaking }
+        func speak(_ text: String) {
+            spoken.append(text)
+            speaking = true
+        }
+        func stopNow() { speaking = false }
+    }
+
+    private final class FakeSession: CueAudioSession {
+        func activate() -> Bool { true }
+        func deactivate() {}
+    }
+
+    private func metrics(elapsed: Double, movingTime: Double) -> LiveMetrics {
+        var metrics = SessionEngine(sport: .sailing).snapshot
+        metrics.elapsed = elapsed
+        metrics.movingTime = movingTime
+        return metrics
+    }
+
+    func testARecordAlertTapsShowsAndSpeaksWhenCuesAreOn() throws {
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
+        let log = Log()
+        var settings = SportSettings.standard(for: .sailing)
+        settings.spokenCues.onLap = true
+        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker, haptic: { log.haptics.append($0) })
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .sailing, settings: settings, records: [.longestTime: 3_600], speaker: speaker,
+                haptic: { log.haptics.append($0) }))
+
+        XCTAssertNil(alerts.update(metrics(elapsed: 3_500, movingTime: 3_500), cues: &cues))
+        let played = try XCTUnwrap(alerts.update(metrics(elapsed: 3_700, movingTime: 3_601), cues: &cues))
+        XCTAssertEqual(played.alert.kinds, [.longestTime])
+        XCTAssertEqual(played.cue, .spoken)
+        XCTAssertEqual(log.haptics, [.personalRecord])
+        XCTAssertEqual(synthesizer.spoken, ["New personal best. Longest session, 1 hour."])
+        // Once a session.
+        XCTAssertNil(alerts.update(metrics(elapsed: 4_000, movingTime: 3_900), cues: &cues))
+        XCTAssertEqual(log.haptics.count, 1)
+    }
+
+    func testWithCuesOffTheAlertStillTapsButSaysNothing() throws {
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
+        let log = Log()
+        let settings = SportSettings.standard(for: .sailing)
+        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker)
+        XCTAssertNil(cues)
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .sailing, settings: settings, records: [.longestTime: 60], speaker: speaker,
+                haptic: { log.haptics.append($0) }))
+        XCTAssertEqual(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues)?.cue, .notSpoken)
+        XCTAssertEqual(log.haptics, [.personalRecord])
+        XCTAssertTrue(synthesizer.spoken.isEmpty)
+    }
+
+    func testUnderWaterLockTheAlertTapsAndItsBannerSaysTheCueWasMuted() throws {
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(
+            synthesizer: synthesizer, session: FakeSession(), blockers: { _ in SpokenCueBlockers(speakerUnavailable: true) })
+        let log = Log()
+        var settings = SportSettings.standard(for: .kayak)
+        settings.spokenCues.onLap = true
+        var cues = SessionCues(sport: .kayak, settings: settings, speaker: speaker)
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .kayak, settings: settings, records: [.longestTime: 60], speaker: speaker,
+                haptic: { log.haptics.append($0) }))
+        var live = SessionEngine(sport: .kayak).snapshot
+        live.elapsed = 100
+        live.movingTime = 61
+        let played = try XCTUnwrap(alerts.update(live, cues: &cues))
+        XCTAssertEqual(played.cue, .muted(.waterLock))
+        XCTAssertEqual(log.haptics, [.personalRecord])
+        XCTAssertTrue(synthesizer.spoken.isEmpty)
+
+        let banner = LiveBanner.personalRecord(
+            .init(id: 3, alert: played.alert, cue: played.cue), display: .standard(for: .kayak))
+        XCTAssertEqual(banner.text, "New personal best · Longest session")
+        XCTAssertEqual(banner.note, "Cue muted: water lock")
+        XCTAssertEqual(banner.kind, .personalRecord)
+        XCTAssertTrue(banner.announces, "nothing was spoken, so VoiceOver reads it")
+        XCTAssertTrue(banner.kind > .distanceAlert, "a distance alert in the same second does not cover it")
+    }
+
+    func testNoAlertWhenOffOrWithoutRecords() {
+        var off = SportSettings.standard(for: .kayak)
+        off.recordAlert = false
+        XCTAssertNil(SessionRecordAlerts(sport: .kayak, settings: off, records: [.longestTime: 60]))
+        XCTAssertNil(
+            SessionRecordAlerts(sport: .kayak, settings: .standard(for: .kayak), records: [:]),
+            "the first session, or a watch the iPhone has not sent records to")
+    }
+
+    func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {
+        var blockers = SpokenCueBlockers(manOverboard: true)
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in blockers })
+        let log = Log()
+        var settings = SportSettings.standard(for: .sailing)
+        settings.spokenCues.onLap = true
+        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker)
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .sailing, settings: settings, records: [.longestTime: 60, .longestDistance: 100],
+                speaker: speaker, haptic: { log.haptics.append($0) }))
+        XCTAssertNil(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
+        // Cleared later: the dropped record does not come back late.
+        blockers = .none
+        XCTAssertNil(alerts.update(metrics(elapsed: 200, movingTime: 70), cues: &cues))
+        XCTAssertTrue(log.haptics.isEmpty)
+        XCTAssertTrue(synthesizer.spoken.isEmpty)
+    }
+
+    func testOnlySafetyOwnsAttentionNotAMutedSpeaker() {
+        var blockers = SpokenCueBlockers(speakerUnavailable: true)
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in blockers })
+        // Water lock silences speech, but the taps and banner still matter.
+        XCTAssertTrue(speaker.isBlocked)
+        XCTAssertFalse(speaker.safetyOwnsAttention)
+        blockers = SpokenCueBlockers(anchorAlarm: true)
+        XCTAssertTrue(speaker.safetyOwnsAttention)
+        blockers = .none
+        XCTAssertTrue(speaker.speak("Turn back now", priority: .safety))
+        XCTAssertTrue(speaker.safetyOwnsAttention, "a safety cue still speaking")
+        speaker.stop()
+        XCTAssertTrue(speaker.speak("Lap 2"))
+        XCTAssertFalse(speaker.safetyOwnsAttention)
+        XCTAssertTrue(speaker.holdingCues { speaker.safetyOwnsAttention }, "a man-overboard press in progress")
+    }
+
+    // MARK: Text
+
+    func testBannerAndSummaryText() {
+        let alert = PersonalRecordAlert(kinds: [.speed2s, .alpha500], values: [.speed2s: 10, .alpha500: 9])
+        XCTAssertEqual(alert.bannerText, "New personal bests · 2 s, Alpha 500")
+        XCTAssertEqual(
+            PersonalRecordAlert(kinds: [.paddle1km], values: [.paddle1km: 301.4]).accessibilityText(
+                display: .standard(for: .kayak)),
+            "New personal best. 1 km, 5:01")
+        // On by default, it reads as "Records" rather than "Off"; other alerts lead.
+        XCTAssertEqual(AlertsSummary.text(.standard(for: .sup), sport: .sup), "Records")
+        var off = SportSettings.standard(for: .sup)
+        off.recordAlert = false
+        XCTAssertEqual(AlertsSummary.text(off, sport: .sup), "Off")
+        var cues = SportSettings.standard(for: .sup)
+        cues.spokenCues.onLap = true
+        XCTAssertEqual(AlertsSummary.text(cues, sport: .sup), "Cues")
+    }
+
+    func testRecordsPageGroupsEachSportsRecords() {
+        XCTAssertEqual(RecordsView.groups(for: .kayak).flatMap(\.kinds), PersonalRecordKind.kinds(for: .kayak))
+        XCTAssertEqual(
+            RecordsView.groups(for: .windsurfing).flatMap(\.kinds), PersonalRecordKind.kinds(for: .windsurfing))
+        XCTAssertEqual(RecordsView.groups(for: .sailing).flatMap(\.kinds), PersonalRecordKind.kinds(for: .sailing))
+        XCTAssertEqual(RecordsView.groups(for: .motorboating).map(\.title), ["Sessions"])
+        XCTAssertEqual(
+            RecordsView.caption(sessions: 1), "Personal bests from 1 session in History on this iPhone. Not certified records.")
+    }
+}

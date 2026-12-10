@@ -85,6 +85,8 @@ public struct LiveMetrics: Sendable, Hashable {
     public var speedCategories: SpeedCategories? = nil
     /// Wind estimate, VMG and maneuvers, for sports whose profile tracks them (sailing).
     public var sailing: LiveSailing? = nil
+    /// Fastest 500 m, 1 km and 5 km, for sports whose profile tracks them (paddling).
+    public var paddlingBests: PaddlingDistanceBests? = nil
 }
 
 extension Optional where Wrapped == SessionEngine {
@@ -150,7 +152,7 @@ public struct SessionEngine: LiveAnalyzer {
         var autoLapOrigin: Double
     }
 
-    struct MovementInterval: Sendable {
+    struct MovementInterval: Sendable, Equatable {
         let elapsedRange: ClosedRange<Double>
         let distance: Double
         /// At or above `underWaySpeed`; nil when neither fix had a Doppler speed.
@@ -195,8 +197,14 @@ public struct SessionEngine: LiveAnalyzer {
         var observed: Bool
     }
 
-    /// Opt-in for post-session analysis. Live sessions only need the aggregate totals.
+    /// Opt-in for post-session analysis, and for the distance bests live and in replay.
     private(set) var movementIntervals: [MovementInterval]?
+    /// The distance bests over `movementIntervals` (`SportProfile.tracksDistanceBests`), with
+    /// how many intervals it has read and the last one, so a rollback that changed them
+    /// (a vehicle leg, a pause dated back) is seen and the bests are found again.
+    private var distanceBests: PaddlingDistanceBestTracker?
+    private var distanceBestsRead = 0
+    private var distanceBestsLast: MovementInterval?
     private var pendingResumeIntervals: [MovementInterval] = []
 
     private var mode = Mode.moving
@@ -319,6 +327,10 @@ public struct SessionEngine: LiveAnalyzer {
         self.filter = GPSFilter(config: filter)
         if profile.tracksSpeedCategories { categoryTracker = SpeedCategoryTracker() }
         if profile.tracksSailing { sailingTracker = SailingTracker() }
+        if profile.tracksDistanceBests {
+            distanceBests = PaddlingDistanceBestTracker()
+            movementIntervals = []
+        }
         if let rules = profile.activity {
             rhythm = StrokeRhythm(rules: rules)
             walking = WalkingRhythm(rules: rules)
@@ -390,6 +402,26 @@ public struct SessionEngine: LiveAnalyzer {
         case .motion, .heading: break
         }
         settleHeartRates()
+        updateDistanceBests()
+    }
+
+    /// Reads the moving steps added since the last sample into the distance bests. Steps are
+    /// only ever removed from the end (a rollback); when the ones already read changed, the
+    /// bests are found again from the start, so they never keep a step the totals dropped.
+    private mutating func updateDistanceBests() {
+        guard var tracker = distanceBests, let intervals = movementIntervals else { return }
+        if distanceBestsRead > intervals.count
+            || (distanceBestsRead > 0 && intervals[distanceBestsRead - 1] != distanceBestsLast)
+        {
+            tracker = PaddlingDistanceBestTracker()
+            distanceBestsRead = 0
+        }
+        guard distanceBestsRead < intervals.count || distanceBestsRead == 0 else { return }
+        distanceBests = nil
+        for interval in intervals[distanceBestsRead...] { tracker.add(interval) }
+        distanceBestsRead = intervals.count
+        distanceBestsLast = intervals.last
+        distanceBests = tracker
     }
 
     /// Motion evidence for moving time (docs/metrics.md "Moving time and auto-pause"), in
@@ -455,7 +487,7 @@ public struct SessionEngine: LiveAnalyzer {
             heartRateAverage: heartRates.average, heartRateMax: heartRates.max,
             pauseState: pauseState, laps: laps, currentLap: lap(endingAt: latestTime, isAuto: false),
             acceptedFixes: acceptedFixes, rejectedFixes: rejectedFixes, isFinished: finished,
-            speedCategories: speedCategories, sailing: sailing)
+            speedCategories: speedCategories, sailing: sailing, paddlingBests: distanceBests?.bests)
     }
 
     /// For tests: see `SailingTracker.storageCopies`.

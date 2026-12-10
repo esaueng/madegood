@@ -137,6 +137,18 @@ final class SessionRecorder {
     /// How many of the engine's generated events are already in events.ndjson.
     private var writtenGeneratedEvents = 0
 
+    /// The latest new personal record, for a banner (the tap and speech play when it is set).
+    /// Not recorded: a display feature.
+    private(set) var personalRecordAlert: PersonalRecordAlertEvent?
+
+    struct PersonalRecordAlertEvent: Equatable, Identifiable {
+        /// Numbered with the cue events below.
+        var id: Int
+        var alert: PersonalRecordAlert
+        /// What became of its sentence.
+        var cue: CueOutcome
+    }
+
     struct DistanceAlertEvent: Equatable, Identifiable {
         /// Counts alerts in the session, so the same distance twice is still a change.
         var id: Int
@@ -197,6 +209,9 @@ final class SessionRecorder {
     private var liveTargets: LiveTargets?
     private var returnToLaunch: ReturnToLaunch?
     private var turnaround: TurnaroundAlert?
+    /// The session's running bests against the personal records (docs/metrics.md "Personal
+    /// records"); nil when the sport's record alert is off or there are no records yet.
+    private var recordAlerts: SessionRecordAlerts?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -376,6 +391,9 @@ final class SessionRecorder {
         let settings = UserSettings.settings(for: sport)
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
         cues = SessionCues(sport: sport, settings: settings)
+        recordAlerts = SessionRecordAlerts(
+            sport: sport, settings: settings, records: PersonalRecordsStore.shared.records(for: sport))
+        personalRecordAlert = nil
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets
         hasSpokenCues = cues != nil
@@ -764,8 +782,11 @@ final class SessionRecorder {
         }
         checkDistanceAlert()
         liveTargets?.observe(snapshot.pauseState)
-        if isRecording, let runs = cues?.update(metrics: snapshot) {
-            runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+        if isRecording {
+            if let runs = cues?.update(metrics: snapshot) {
+                runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+            }
+            checkPersonalRecords(snapshot)
         }
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -827,6 +848,16 @@ final class SessionRecorder {
         turnaroundHeadedBack = true
         refreshBackToLaunch()
         if confirm { Haptics.play(.headingBack) }
+    }
+
+    /// A new personal record: the taps and speech play in `SessionRecordAlerts`; the banner
+    /// shows `personalRecordAlert`.
+    private func checkPersonalRecords(_ snapshot: LiveMetrics) {
+        guard var alerts = recordAlerts else { return }
+        let alert = alerts.update(snapshot, cues: &cues)
+        recordAlerts = alerts
+        guard let alert else { return }
+        personalRecordAlert = PersonalRecordAlertEvent(id: nextCueEvent(), alert: alert.alert, cue: alert.cue)
     }
 
     private func checkDistanceAlert() {
@@ -1064,6 +1095,12 @@ final class SessionRecorder {
         }
 
         let folder = folder
+        // This session counts toward the records here until the iPhone's include it.
+        if let meta, let final = metrics {
+            PersonalRecordsStore.shared.remember(
+                PersonalRecordSession(
+                    sessionId: meta.sessionId, sport: meta.sport, startedAt: meta.startedAt, metrics: final))
+        }
         #if os(watchOS)
             if stoppingSport == .windsurfing, let folder, let profile = engine?.profile {
                 // The transfer may remove the recording once it is inactive.
@@ -1090,6 +1127,7 @@ final class SessionRecorder {
         distanceAlert = nil
         clearCueEvents()
         cues = nil
+        recordAlerts = nil
         liveTargets = nil
         targetZones = LiveTargets.Zones()
         returnToLaunch = nil
@@ -1105,6 +1143,7 @@ final class SessionRecorder {
 
     private func clearCueEvents() {
         runCallout = nil
+        personalRecordAlert = nil
         targetCue = nil
         mutedCue = nil
         hasSpokenCues = false

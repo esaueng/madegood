@@ -13,6 +13,8 @@ struct LiveBanner: Equatable, Identifiable {
         case target
         case run
         case distanceAlert
+        /// A new personal record: rare, and announced once a session.
+        case personalRecord
 
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
@@ -84,6 +86,17 @@ extension LiveBanner {
             accessibilityLabel: [name, zone.spokenTitle, zone == .inRange ? nil : spokenValue].compactMap { $0 }
                 .joined(separator: ", "),
             accessibilityIdentifier: "cue.targetBanner", announces: true)
+    }
+
+    /// "New personal best · 500 m", with the record's value for VoiceOver.
+    static func personalRecord(_ event: SessionRecorder.PersonalRecordAlertEvent, display: LiveDisplay) -> LiveBanner {
+        let note = event.cue.mutedNote
+        return LiveBanner(
+            id: "record.\(event.id)", kind: .personalRecord, text: event.alert.bannerText, systemImage: "trophy.fill",
+            note: note,
+            accessibilityLabel: [event.alert.accessibilityText(display: display), note].compactMap { $0 }
+                .joined(separator: ". "),
+            accessibilityIdentifier: "personalRecord.banner", announces: event.cue != .spoken)
     }
 
     /// A lap or timed cue held back: "Cue muted: water lock".
@@ -187,6 +200,9 @@ struct LiveCueBanners: ViewModifier {
             }
             .onChange(of: recorder?.targetCue) { _, event in
                 if let event, !showsTargetBadge(event.metric) { offer(.target(event, display: display)) }
+            }
+            .onChange(of: recorder?.personalRecordAlert) { _, event in
+                if let event { offer(.personalRecord(event, display: display)) }
             }
             .onChange(of: recorder?.mutedCue) { _, event in
                 if let event { offer(.mutedCue(event)) }

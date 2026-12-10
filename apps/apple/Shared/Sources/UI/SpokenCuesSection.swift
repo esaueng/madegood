@@ -120,3 +120,29 @@ struct RunCalloutsSection: View {
         }
     }
 }
+
+/// The new personal record alert (docs/metrics.md "Personal records"), in `AlertsAndCuesForm`.
+struct PersonalRecordAlertSection: View {
+    let sport: Sport
+    @State private var store = SettingsStore.shared
+
+    var body: some View {
+        Section {
+            Toggle("New personal best", isOn: store.binding(sport, \.recordAlert))
+                .accessibilityIdentifier("sportSettings.recordAlert")
+        } footer: {
+            Text(Self.footer(sport: sport))
+        }
+    }
+
+    /// What can be beaten live, and what makes it speak.
+    static func footer(sport: Sport) -> String {
+        let records =
+            switch sport {
+            case .kayak, .canoe, .sup: "your fastest 500 m, 1 km or 5 km, or your longest or farthest session"
+            case .windsurfing: "a speed record or your longest or farthest session"
+            case .sailing, .motorboating: "your longest or farthest session"
+            }
+        return "Two taps and a banner when you beat \(records). Spoken too when a cue is on. Personal bests from your iPhone's History, not certified."
+    }
+}

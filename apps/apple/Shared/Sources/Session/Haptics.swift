@@ -37,6 +37,9 @@ enum Haptics {
         case runEnd
         /// A windsurfing run ended with a new best: distinct from `runEnd`.
         case runBest
+        /// A live best beat a personal record (all-time): two success taps, distinct from
+        /// `runBest`'s one (a best of this session only).
+        case personalRecord
         /// The press did nothing it could confirm.
         case failure
         /// A paddling target: the live value fell below its range, rose above it, or came
@@ -53,8 +56,8 @@ enum Haptics {
             case .manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack:
                 .safety
             case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
-                .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow,
-                .targetHigh, .targetBack:
+                .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure,
+                .targetLow, .targetHigh, .targetBack:
                 .routine
             }
         }
@@ -68,6 +71,7 @@ enum Haptics {
     }
 
     /// Plays `event` on the Taptic Engine at once, with no gate: only `HapticGate` calls it.
+    /// `personalRecord` is one tap here; the gate plays its second.
     @MainActor
     static func perform(_ event: Event) {
         #if os(watchOS)
@@ -77,7 +81,7 @@ enum Haptics {
                 case .paused: .stop
                 case .countdownMinute, .distanceAlert, .manOverboard, .runEnd, .anchorAlarm: .notification
                 case .countdownSecond, .lap, .mark: .click
-                case .runBest, .headingBack: .success
+                case .runBest, .headingBack, .personalRecord: .success
                 case .sync: .directionUp
                 case .failure, .overTheLine, .manOverboardRefused: .failure
                 case .targetLow: .directionDown
@@ -88,7 +92,7 @@ enum Haptics {
             WKInterfaceDevice.current().play(type)
         #else
             switch event {
-            case .countdownStarted, .recordingStarted, .distanceAlert, .runBest, .headingBack:
+            case .countdownStarted, .recordingStarted, .distanceAlert, .runBest, .headingBack, .personalRecord:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             case .runEnd, .paused, .resumed:
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -182,6 +186,7 @@ final class HapticGate {
             if isHoldingRoutine { return false }
         }
         player(event)
+        if event == .personalRecord { playSecondTap(of: event) }
         #if MADEGOOD_VOYAGES
             // Only the voyage log listens (Debug builds, where voyages are on).
             if event.priority == .safety {
@@ -189,6 +194,20 @@ final class HapticGate {
             }
         #endif
         return true
+    }
+
+    /// The gap between the two taps of `personalRecord`.
+    nonisolated static let personalRecordGap: Duration = .milliseconds(350)
+
+    /// The second tap of a two-tap haptic, `personalRecordGap` later, unless a routine
+    /// haptic would be dropped by then: a man-overboard press or a safety haptic in the gap
+    /// keeps its own clear.
+    private func playSecondTap(of event: Haptics.Event) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.personalRecordGap)
+            guard let self, !self.isHoldingRoutine else { return }
+            self.player(event)
+        }
     }
 
     /// Runs `body` with routine haptics dropped, for a man-overboard press: it can release

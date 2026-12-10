@@ -172,6 +172,8 @@ struct AlertsAndCuesForm: View {
 
             SpokenCuesSection(sport: sport)
 
+            PersonalRecordAlertSection(sport: sport)
+
             if sport == .windsurfing {
                 RunCalloutsSection(sport: sport)
             }
@@ -206,6 +208,8 @@ enum AlertsSummary {
         if sport.isPaddling, settings.targetStrokeRate != nil || settings.targetSpeed != nil {
             parts.append("Targets")
         }
+        // On by default, so it is named only when nothing else is on, instead of "Off".
+        if parts.isEmpty, settings.recordAlert { return "Records" }
         return parts.isEmpty ? "Off" : parts.joined(separator: " · ")
     }
 }

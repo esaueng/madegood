@@ -345,6 +345,60 @@ struct SessionDetailView: View {
         .id("session.speedBests")
     }
 
+    /// Paddling: the fastest 500 m, 1 km and 5 km (docs/metrics.md "Paddling distance bests"),
+    /// the values the records page compares. Each one with a span opens it in replay.
+    private func distanceBests(
+        _ bests: PaddlingDistanceBests, analysis: Analysis, scroll: ScrollViewProxy
+    ) -> some View {
+        Section {
+            Grid(horizontalSpacing: 16, verticalSpacing: 14) {
+                GridRow {
+                    ForEach(bests.all, id: \.distance) { entry in
+                        distanceTile(entry.distance, best: entry.best, analysis: analysis, scroll: scroll)
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+        } header: {
+            Text("Fastest distances")
+        } footer: {
+            Text("The shortest time to cover each distance without a pause, a stop or a GPS gap. Personal bests, not certified.")
+        }
+        .id("session.distanceBests")
+    }
+
+    private func distanceTile(
+        _ distance: Double, best: PaddlingDistanceBest?, analysis: Analysis, scroll: ScrollViewProxy
+    ) -> some View {
+        let title = distance >= 1000 ? "\(Int(distance / 1000)) km" : "\(Int(distance)) m"
+        let value = best.map { Formatting.elapsed($0.time.rounded()) } ?? "–"
+        let tile = StatTile(
+            title: title, value: value, identifier: "stat.distanceBest.\(Int(distance))", titleColor: Theme.Metric.speed)
+        return Group {
+            if let best, !analysis.current.replayData.timeline.points.isEmpty {
+                Button {
+                    selectRange(
+                        best.range, ranges: nil, title: "Fastest \(title)", data: analysis.current.replayData,
+                        scroll: scroll, showsSpeedWindow: false)
+                } label: {
+                    tile.overlay(alignment: .topTrailing) {
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption)
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fastest \(title), \(value)")
+                .accessibilityHint("Show this stretch in replay")
+                .accessibilityAddTraits(replayHighlight?.title == "Fastest \(title)" ? .isSelected : [])
+            } else {
+                tile
+            }
+        }
+    }
+
     /// The map fills the screen; the panel over it holds the replay controls and the rest.
     private func layout(_ analysis: Analysis, scroll: ScrollViewProxy) -> some View {
         let data = analysis.current.replayData
@@ -619,6 +673,10 @@ struct SessionDetailView: View {
 
             if let categories = metrics.speedCategories {
                 speedBests(categories, analysis: analysis, scroll: scroll)
+            }
+
+            if sport.isPaddling, let bests = metrics.paddlingBests {
+                distanceBests(bests, analysis: analysis, scroll: scroll)
             }
 
             let heartRate = ChartSeries.heartRate(selectedTrack.hr, cuts: replayData.timeline.removedIntervals)

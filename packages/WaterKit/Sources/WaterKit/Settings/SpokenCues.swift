@@ -87,6 +87,9 @@ public enum SpokenCueTrigger: Sendable, Hashable {
     /// Windsurfing runs ended (`RunCallouts`), oldest first: normally one; a stop that
     /// confirms a turn ends two on one fix, and they are said together.
     case runs([RunCallout])
+    /// Live running bests beat stored personal records (`PersonalRecordWatch`). Spoken when
+    /// any of the sport's cues is on; the alert's haptic does not depend on it.
+    case personalRecord(PersonalRecordAlert)
 }
 
 /// The live values a cue may say, SI.
@@ -132,6 +135,8 @@ public enum SpokenCue {
         case .interval(let elapsed): parts.append(duration(elapsed))
         case .distanceAlert(let milestone): distance = milestone
         case .runs(let callouts): return runs(callouts, speedUnit: speedUnit)
+        case .personalRecord(let alert):
+            return personalRecord(alert, sport: sport, speedUnit: speedUnit, distanceUnit: distanceUnit)
         }
         let distanceText = Self.distance(distance, unit: distanceUnit)
         parts.append(sport == .motorboating ? "trip \(distanceText)" : distanceText)
@@ -215,6 +220,64 @@ public enum SpokenCue {
             text += tail
         }
         return text
+    }
+
+    /// A new personal record (all-time, not this session's). It leads with "New personal
+    /// best", which no other cue says, so it is never mistaken for a run callout's "New top
+    /// speed" or "New ten second best" (session bests). Each record is named with its value:
+    /// "New personal best. 500 meters in 2 minutes 5 seconds.", "New personal bests. Two
+    /// second speed, 27.2 knots. Ten second speed, 24.4 knots." At most three are named; the
+    /// rest are counted ("And 2 more.").
+    public static func personalRecord(
+        _ alert: PersonalRecordAlert, sport: Sport, speedUnit: SpeedUnit, distanceUnit: DistanceUnit
+    ) -> String {
+        let named = alert.kinds.prefix(Self.maxNamedRecords).compactMap { kind -> String? in
+            guard let value = alert.values[kind], value.isFinite else { return nil }
+            return recordPhrase(kind, value: value, speedUnit: speedUnit, distanceUnit: distanceUnit)
+        }
+        guard !named.isEmpty else { return "" }
+        var text = alert.kinds.count == 1 ? "New personal best." : "New personal bests."
+        for phrase in named { text += " \(phrase.prefix(1).uppercased())\(phrase.dropFirst())." }
+        let more = alert.kinds.count - named.count
+        if more > 0 { text += " And \(more) more." }
+        return text
+    }
+
+    /// Records named in one sentence; more are counted.
+    static let maxNamedRecords = 3
+
+    private static func recordPhrase(
+        _ kind: PersonalRecordKind, value: Double, speedUnit: SpeedUnit, distanceUnit: DistanceUnit
+    ) -> String {
+        func at(_ name: String) -> String { "\(name), \(speed(value, unit: speedUnit))" }
+        switch kind {
+        case .longestTime: return "longest session, \(duration(value))"
+        case .longestDistance: return "farthest session, \(distance(value, unit: distanceUnit))"
+        case .paddle500m: return "500 meters in \(clock(value))"
+        case .paddle1km: return "1 kilometer in \(clock(value))"
+        case .paddle5km: return "5 kilometers in \(clock(value))"
+        case .speed2s: return at("two second speed")
+        case .speed10s: return at("ten second speed")
+        case .speed5x10s: return at("five by ten seconds")
+        case .speed100m: return at("100 meters")
+        case .speed500m: return at("500 meters")
+        case .speedNauticalMile: return at("nautical mile")
+        case .speed1h: return at("one hour")
+        case .alpha500: return at("alpha 500")
+        case .upwindVMG: return at("upwind VMG")
+        }
+    }
+
+    /// A time to the second in words: "58 seconds", "2 minutes 5 seconds", "1 hour 2 minutes".
+    public static func clock(_ seconds: Double) -> String {
+        let total = seconds.isFinite ? max(0, Int(seconds.rounded())) : 0
+        let (hours, minutes, rest) = (total / 3600, total % 3600 / 60, total % 60)
+        func count(_ n: Int, _ unit: String) -> String { "\(n) \(unit)\(n == 1 ? "" : "s")" }
+        var parts: [String] = []
+        if hours > 0 { parts.append(count(hours, "hour")) }
+        if minutes > 0 { parts.append(count(minutes, "minute")) }
+        if rest > 0 || parts.isEmpty { parts.append(count(rest, "second")) }
+        return parts.joined(separator: " ")
     }
 
     /// A representative cue for the settings' "Play a sample cue" button, in the sport's
@@ -368,12 +431,13 @@ public struct SpokenCueGate: Sendable, Hashable {
         case .distanceAlert: settings.onDistanceAlert
         case .interval: settings.intervalSeconds != nil
         case .runs: settings.runCallouts
+        case .personalRecord: settings.isEnabled
         }
     }
 
     /// Whether to speak `trigger` at session time `now`, s; records it as spoken when so.
-    /// Laps, distance alerts and run callouts are what the user is waiting for, so they speak
-    /// even while paused; a timed cue is skipped while paused, since nothing changed.
+    /// Laps, distance alerts, run callouts and records are what the user is waiting for, so
+    /// they speak even while paused; a timed cue is skipped while paused, since nothing changed.
     public mutating func shouldSpeak(
         _ trigger: SpokenCueTrigger, at now: Double, paused: Bool = false, blockers: SpokenCueBlockers = .none
     ) -> Bool {

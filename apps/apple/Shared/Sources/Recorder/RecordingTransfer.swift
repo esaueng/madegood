@@ -71,6 +71,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         static let settings = "settings"
         static let rawVersions = "rawVersions"
         static let messageTransfer = "messageTransfer"
+        /// The iPhone's personal records, for the watch's new-record alert
+        /// (`PersonalRecordsSnapshot`). Optional: older watch apps ignore it, and an older
+        /// iPhone app never sends it, so that watch has no records and announces none.
+        static let personalRecords = "personalRecords"
         static let queuedAt = "queuedAt"
         static let files = "files"
         static let expectedFiles = "expectedFiles"
@@ -1991,6 +1995,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             context[Key.rawVersions] = Self.readableRawVersions
             // And that it takes them by message too.
             context[Key.messageTransfer] = MessageTransfer.version
+            // The records the watch's live sessions compare with.
+            if syncsSettings, let records = PersonalRecordsStore.shared.snapshotForWatch {
+                context[Key.personalRecords] = records.propertyList
+            }
         #endif
         guard !context.isEmpty else { return }
         do {
@@ -2022,8 +2030,14 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     /// then pushes this device's settings if the other side is behind, or if `alwaysPush`.
     nonisolated private func receiveSettings(_ context: [String: Any], alwaysPush: Bool = false) {
         let snapshot = SendableSnapshot(value: context[Key.settings] as? [String: Any])
+        #if os(watchOS)
+            let records = SendableSnapshot(value: context[Key.personalRecords] as? [String: Any])
+        #endif
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
+                #if os(watchOS)
+                    if self.syncsSettings { PersonalRecordsStore.shared.receive(records.value) }
+                #endif
                 if self.applyReceivedSettings(snapshot.value, alwaysPush: alwaysPush) { self.pushSettings() }
             }
         }
