@@ -29,7 +29,7 @@ public struct DebriefInput: Sendable, Hashable, Codable {
     }
 
     public struct Fact: Sendable, Hashable, Codable {
-        /// Lowercase letters, digits and underscores; the model writes `{id}` where the value goes.
+        /// Lowercase letters, digits and underscores; the model names a fact by its ID.
         public var id: String
         /// What the number is, in words, for the model.
         public var label: String
@@ -46,9 +46,15 @@ public struct DebriefInput: Sendable, Hashable, Codable {
     }
 
     /// Bumped when the facts or prompt change, so cached debriefs are not reused.
-    public static let version = 1
-    /// At most this many laps are described, to stay well inside the model's context.
+    public static let version = 2
+    /// At most this many laps get their own figures, to stay well inside the model's
+    /// context. The lap count and the fastest and slowest lap always cover every lap.
     public static let maximumLaps = 12
+
+    /// How much faster, m/s, the fastest lap must be than the slowest for either to be
+    /// named. Speeds show one decimal in every unit, and the coarsest step is 0.1 m/s, so
+    /// laps this far apart never read the same.
+    public static let lapRankingMargin = 0.1
 
     public var sport: Sport
     public var facts: [Fact]
@@ -102,9 +108,9 @@ extension DebriefInput {
         }
 
         if !metrics.laps.isEmpty {
-            let laps = Array((metrics.laps + [metrics.currentLap]).prefix(Self.maximumLaps))
+            let laps = metrics.laps + [metrics.currentLap]
             builder.add("lap_count", "Number of laps", .count, Double(laps.count))
-            for lap in laps {
+            for lap in laps.prefix(Self.maximumLaps) {
                 let id = "lap_\(lap.index)"
                 builder.add("\(id)_distance", "Lap \(lap.index) distance", .distance, lap.distance)
                 builder.add("\(id)_moving_time", "Lap \(lap.index) moving time", .duration, lap.movingTime)
@@ -112,12 +118,19 @@ extension DebriefInput {
             }
             // Laps long enough to compare: a few seconds of a just-started lap says nothing.
             let compared = laps.filter { $0.movingTime >= 60 && $0.averageSpeed != nil }
+            // Named only when they can't read the same: tied laps have no fastest.
             if compared.count >= 2,
                 let fastest = compared.max(by: { $0.averageSpeed! < $1.averageSpeed! }),
-                let slowest = compared.min(by: { $0.averageSpeed! < $1.averageSpeed! }), fastest.index != slowest.index
+                let slowest = compared.min(by: { $0.averageSpeed! < $1.averageSpeed! }),
+                fastest.averageSpeed! - slowest.averageSpeed! >= Self.lapRankingMargin
             {
                 builder.add("fastest_lap", "Lap with the highest average speed", .lapNumber, Double(fastest.index))
                 builder.add("slowest_lap", "Lap with the lowest average speed", .lapNumber, Double(slowest.index))
+            }
+            if laps.count > Self.maximumLaps {
+                notes.append(
+                    "Figures are listed for the first laps only; the lap count and the fastest and slowest lap cover every lap."
+                )
             }
             let auto = laps.contains(where: \.isAuto)
             notes.append(auto ? "Some laps were closed automatically by distance." : "Laps were marked by hand.")
@@ -141,7 +154,7 @@ extension DebriefInput {
         }
 
         if let sailing { Self.addSailing(sailing, to: &builder, notes: &notes) }
-        if let strokes { Self.addStrokes(strokes, totalTime: totalTime, to: &builder) }
+        if let strokes { Self.addStrokes(strokes, to: &builder) }
 
         self.init(sport: sport, facts: builder.facts, notes: notes)
     }
@@ -184,7 +197,7 @@ extension DebriefInput {
         }
     }
 
-    private static func addStrokes(_ strokes: StrokeAnalysis, totalTime: Double, to builder: inout Builder) {
+    private static func addStrokes(_ strokes: StrokeAnalysis, to builder: inout Builder) {
         guard strokes.strokeCount > 0 else { return }
         builder.add("stroke_count", "Strokes", .count, Double(strokes.strokeCount))
         builder.add("average_stroke_rate", "Average stroke rate", .strokeRate, strokes.averageStrokeRate)
@@ -192,13 +205,10 @@ extension DebriefInput {
         if let balance = strokes.sideBalance {
             builder.add("first_side_share", "Share of strokes on the side paddled first", .percent, balance * 100)
         }
-        // Halves of the session clock: enough to say whether the rate rose or fell.
-        let half = totalTime / 2
-        let first = strokes.rateSeries.filter { $0.t < half }.map(\.strokeRate)
-        let second = strokes.rateSeries.filter { $0.t >= half }.map(\.strokeRate)
-        if !first.isEmpty, !second.isEmpty {
-            builder.add("stroke_rate_first_half", "Average stroke rate in the first half", .strokeRate, mean(first))
-            builder.add("stroke_rate_second_half", "Average stroke rate in the second half", .strokeRate, mean(second))
+        // Halves of the paddling time, not of the clock: a trim or a pause doesn't move them.
+        if let halves = strokes.rateHalves {
+            builder.add("stroke_rate_first_half", "Average stroke rate in the first half", .strokeRate, halves.first)
+            builder.add("stroke_rate_second_half", "Average stroke rate in the second half", .strokeRate, halves.second)
         }
     }
 

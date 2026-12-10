@@ -1,8 +1,9 @@
 # Session debrief (on-device)
 
 A prototype (#290): the iPhone's session screen can show two to four short sentences about
-a session, written by Apple's on-device language model (the Foundation Models framework,
-iOS 26) from numbers MadeGood has already computed. It is off by default, behind
+a session. Apple's on-device language model (the Foundation Models framework, iOS 26)
+chooses what to point out among numbers MadeGood has already computed; MadeGood writes
+every sentence. It is off by default, behind
 **Settings → Debrief → Session Debrief (On-Device)**.
 
 ## On-device only
@@ -13,7 +14,7 @@ the debrief is never uploaded, synced, exported or saved to disk. Drafts are cac
 memory for the app's run (`SessionDebriefStore`, at most 64), keyed by the session ID and
 a hash of the input, so reopening a session doesn't ask the model again. A trim, a wind
 edit or a change to the analysis changes the hash and writes a new debrief. Changing units
-does not; the cached draft holds placeholders, not values.
+does not; the cached draft holds the model's choices, not values.
 
 The setting is device-local, like Local Conditions: it is not one of the settings synced
 with the watch (`SettingsSync`), because the watch has no on-device model and whether the
@@ -28,8 +29,12 @@ shows, for the displayed selection (after any trim):
 - total time (or the note "There were no pauses." when it equals moving time), moving
   time, distance, average speed, best 10 s and 2 s speeds, and time
   under way (motorboating);
-- laps: count, and each lap's distance, moving time and average speed (at most 12), plus
-  the fastest and slowest lap when at least two last a minute or more;
+- laps: the lap count and the fastest and slowest lap over every lap, and each lap's
+  distance, moving time and average speed for the first 12 laps, with a note that the
+  figures cover only the first laps when there are more. Laps are ranked only among laps
+  of a minute or more, and only when the fastest is at least 0.1 m/s faster than the
+  slowest, so tied laps never are: speeds show one decimal, and 0.1 m/s is the coarsest
+  step of any unit;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
   500), planing time and share, and the estimated gybe count;
 - sailing: where the wind direction came from (entered or estimated); with a known side,
@@ -38,12 +43,14 @@ shows, for the displayed selection (after any trim):
   known, the same figures for tacks and gybes together, and VMG and angle along the axis.
   The sailor's entered wind is used; the Apple Weather comparison is not;
 - paddling: stroke count, average stroke rate, distance per stroke, the share of strokes
-  on the side paddled first, and the average stroke rate in each half of the session.
+  on the side paddled first, and the average stroke rate in each half of the paddling
+  time (`StrokeAnalysis.rateHalves`: the counted cycles' periods summed in order, so a trim,
+  a pause or a sensor gap never moves the halfway point).
 
 Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `tack_count`), a
 label, a kind (distance, duration, speed, count, percent, angle, stroke rate, short length,
-lap number) and an SI value. The prompt lists each fact as `{id}: label = value`, with the
-value in the sport's standard units, so the model can compare values.
+lap number) and an SI value. The prompt lists each fact as `id, kind: label = value`, with
+the value in the sport's standard units, so the model can compare values.
 
 **Never sent:** positions, fixes, the route, place names, dates, times of day, the session
 ID, device names or models, the session's name or notes, heart rate (so the debrief makes
@@ -51,37 +58,49 @@ no health statements), and the Apple Weather comparison. `DebriefTests` checks t
 repository fixture: no fact value equals any fix coordinate, and the encoded input and the
 prompt contain no session ID, device model, start time or year.
 
-## The number check
+## Structured output: the model chooses, the app writes
 
-The model never writes a number. Guided generation (`@Generable`) returns sentences with
-`{fact_id}` placeholders and an optional title, and `DebriefCheck` decides whether any of
-it is shown:
+The model writes no text. Guided generation (`@Generable`) returns two to four
+observations, each either a **highlight** of one fact or a **comparison** of two facts with a
+relation from a closed set (`higher`, `lower`, `same`), and a title style from a fixed list
+(`steady`, `brisk`, `easy`, `laps`, or none). Fact IDs are the only strings it returns, and
+they are matched exactly against the input.
 
-- two to four sentences, each at most 240 characters;
-- every placeholder is well formed and names a fact in the input;
-- outside placeholders: no digits, number words (`two`, `third`, `twice`, `dozen`), units
-  (`km`, `knots`, `seconds`, `%`, `°`), or ordinals that pick out a lap, tack or split
-  (`second lap`). "First half" and "second half" are allowed: the halves are facts;
-- comparisons agree with the numbers: a comparative or change word (`faster`, `higher`,
-  `dropped`, `rose`, `evenly`, `matched`, …) needs two placeholders of the same kind in
-  the sentence, written in the order the word claims (`{lap_1_average_speed} was faster
-  than {lap_2_average_speed}`), and "equal" words need values that read the same. A
-  shorter duration counts as faster. Mixed directions in one sentence fail;
-- no coaching, safety, medical or navigation wording (`should`, `try`, `safe`, `heart`,
-  `navigate`, `next time`, …).
+The first prototype had the model write sentences with `{fact_id}` placeholders and screened
+the text for numbers, units, comparisons and out-of-scope wording. Review showed that a text
+screen can't be complete: adjacent placeholders made numbers the app never measured
+("{tack_count}{gybe_count}" read "62"), a negation or a third value slipped past the
+comparison check, and navigation advice passed the word list. Structured output removes
+those cases by construction.
 
-Any failure drops the whole debrief, and the card shows a quiet "Debrief unavailable":
-never a wrong or invented number. The app then fills each placeholder with the fact's
-value, formatted as elsewhere in the app, in the user's units. A suggested title must
-pass the same word checks and have no placeholders; a title that fails is dropped on its
-own. Model errors (guardrails, refusals, an exceeded context, an unsupported language)
-show the same "Debrief unavailable".
+## The check
 
-What the check cannot catch: a placeholder used for the wrong thing ("{distance} of
-moving time"), or a claim that isn't a comparison but still misreads a value. The prompt
-asks for neither, and the card's footer says the wording can be imperfect. The comparison
-check was added after trying the real model, which wrote checked-but-false sentences such
-as one value being higher than an identical one.
+`DebriefCheck` keeps an observation only when:
+
+- every fact ID it names is in the input;
+- a comparison names two different facts of the same kind, and not lap numbers;
+- the relation holds for the values as the user reads them: `same` only when both read
+  the same, `higher` or `lower` only when they read differently and the first value is
+  larger or smaller.
+
+An observation that fails, or repeats one already kept (the same pair in either order counts
+as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison
+already shows; at most four are kept. With fewer than two left, the
+card shows a quiet "Debrief unavailable". The `laps` title needs at least two laps. The check
+runs when the draft arrives (in the sport's standard units) and again when the card is
+drawn, in the user's units, so "the same" always reads the same on screen. Model errors
+(guardrails, refusals, an exceeded context, an unsupported language) show the same
+"Debrief unavailable".
+
+The app then writes each observation from a fixed sentence around the fact's label and its
+own formatted value: "Distance: 4.17 km.", "Lap 2 average speed, 7.6 km/h, was faster than
+lap 1 average speed, 7.5 km/h.", "Lap 1 distance and lap 2 distance were the same, 2.36 nm."
+Speeds are faster or slower; distances and durations longer or shorter; counts, percentages,
+angles and stroke rates higher or lower. Titles are "Steady session", "Brisk session",
+"Easy session" and "Lap session". So every word and number on the card comes from MadeGood:
+no number the app didn't measure, no false comparison, and no advice, safety, health or
+navigation wording. What the model still decides is which facts are worth pointing out, and
+the title style, which is a matter of taste and is only offered as a suggestion.
 
 ## Availability
 

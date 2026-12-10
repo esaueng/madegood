@@ -1,8 +1,9 @@
 import SwiftUI
 import WaterKit
 
-/// The session debrief card (docs/session-debrief.md): a few sentences from the on-device
-/// model about this session's numbers, with every value filled in by the app. Shown only
+/// The session debrief card (docs/session-debrief.md): a few sentences about this session's
+/// numbers. The on-device model chooses what to point out; the app writes every word and
+/// every value. Shown only
 /// with the setting on and the model available. The session screen writes the debrief
 /// (`load`) when it opens, not when this row scrolls into view, so scrolling never cancels
 /// it; closing the screen does.
@@ -30,10 +31,10 @@ struct SessionDebriefSection: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("debrief.writing")
             case .ready(let input, let draft):
-                // Checked again with the current units; a draft that passed once passes again.
+                // Checked again in the current units: "the same" must read the same here.
                 if case .success(let debrief) = DebriefCheck.check(draft, input: input, format: format) {
-                    observations(debrief.observations)
-                    if offersTitle, let title = debrief.suggestedTitle {
+                    observations(debrief.observations.map { SessionDebriefFormat.sentence($0, display: display) })
+                    if offersTitle, let title = debrief.suggestedTitle.map(SessionDebriefFormat.title) {
                         Button {
                             useTitle(title)
                         } label: {
@@ -63,7 +64,7 @@ struct SessionDebriefSection: View {
             Text("Debrief")
         } footer: {
             Text(
-                "Written on this iPhone by Apple’s on-device model from this session’s numbers. Every figure comes from MadeGood; the wording can be imperfect."
+                "Chosen on this iPhone by Apple’s on-device model from this session’s numbers. MadeGood writes every sentence and figure and checks each comparison."
             )
         }
     }

@@ -34,12 +34,21 @@ final class SessionDebriefTests: XCTestCase {
             .init(id: "distance", label: "Distance", kind: .distance, value: 5_000),
             .init(id: "moving_time", label: "Moving time", kind: .duration, value: 2_700),
             .init(id: "average_speed", label: "Average speed", kind: .speed, value: 2),
+            .init(id: "max_speed_10s", label: "Best 10-second speed", kind: .speed, value: 2.5),
+            .init(id: "lap_1_moving_time", label: "Lap 1 moving time", kind: .duration, value: 1_500),
+            .init(id: "lap_2_moving_time", label: "Lap 2 moving time", kind: .duration, value: 1_200),
+            .init(id: "tack_count", label: "Tacks", kind: .count, value: 6),
+            .init(id: "gybe_count", label: "Gybes", kind: .count, value: 2),
+            .init(id: "upwind_vmg", label: "VMG upwind", kind: .speed, value: 2),
         ],
         notes: ["Sport: kayaking."])
 
+    /// A value as the card writes it: no break between number and unit.
+    private func u(_ value: String) -> String { SessionDebriefFormat.unbroken(value) }
+
     private static let goodDraft = DebriefDraft(
-        observations: ["You covered {distance} in {moving_time}.", "Average speed held at {average_speed}."],
-        title: "Even paddle")
+        observations: [.highlight("distance"), .compare("max_speed_10s", "average_speed", .higher)],
+        title: .steady)
 
     // MARK: Availability hides the setting and the card
 
@@ -122,8 +131,9 @@ final class SessionDebriefTests: XCTestCase {
     }
 
     func testRejectedOrFailedDraftsShowNothingAndAreNotRetried() async {
+        // The comparison is the wrong way round, so only one observation holds.
         let invented = DebriefDraft(
-            observations: ["You covered 5.2 km in {moving_time}.", "Average speed held at {average_speed}."],
+            observations: [.highlight("distance"), .compare("average_speed", "max_speed_10s", .higher)],
             title: nil)
         for result in [Result<DebriefDraft, DebriefModelError>.success(invented), .failure(DebriefModelError())] {
             let model = CountingModel(result: result)
@@ -162,7 +172,75 @@ final class SessionDebriefTests: XCTestCase {
         let debrief = try? DebriefCheck.check(Self.goodDraft, input: Self.input) {
             SessionDebriefFormat.text($0, display: kilometers)
         }.get()
-        XCTAssertEqual(debrief?.observations.first, "You covered \(kilometers.distance(5_000)) in 45 min.")
-        XCTAssertEqual(debrief?.suggestedTitle, "Even paddle")
+        XCTAssertEqual(
+            debrief?.observations.map { SessionDebriefFormat.sentence($0, display: kilometers) },
+            [
+                "Distance: \(u(kilometers.distance(5_000))).",
+                "Best 10-second speed, \(u(kilometers.speed(2.5))), was faster than average speed, \(u(kilometers.speed(2))).",
+            ])
+        XCTAssertEqual(debrief?.suggestedTitle.map(SessionDebriefFormat.title), "Steady session")
+    }
+
+    // MARK: The app writes every word
+
+    /// Review of #309: with free text, "{tack_count}{gybe_count}" showed "62", "−{tack_count}"
+    /// showed "−6", and navigation advice passed the word list. The model now only picks
+    /// facts and a relation; each sentence is one of these, with the app's values set apart
+    /// by commas.
+    func testEverySentenceIsAFixedTemplateAroundTheAppsValues() {
+        let display = LiveDisplay(speed: .kilometresPerHour, distance: .metric)
+        func fact(_ id: String) -> DebriefInput.Fact { Self.input.fact(id)! }
+        let sentences: [(Debrief.Observation, String)] = [
+            (.highlight(fact("tack_count")), "Tacks: 6."),
+            (.compare(fact("tack_count"), fact("gybe_count"), .higher), "Tacks, 6, was higher than gybes, 2."),
+            (.compare(fact("gybe_count"), fact("tack_count"), .lower), "Gybes, 2, was lower than tacks, 6."),
+            (
+                .compare(fact("lap_1_moving_time"), fact("lap_2_moving_time"), .higher),
+                "Lap 1 moving time, 25\u{00A0}min, was longer than lap 2 moving time, 20\u{00A0}min."
+            ),
+            (
+                .compare(fact("lap_2_moving_time"), fact("lap_1_moving_time"), .lower),
+                "Lap 2 moving time, 20\u{00A0}min, was shorter than lap 1 moving time, 25\u{00A0}min."
+            ),
+            (
+                .compare(fact("average_speed"), fact("max_speed_10s"), .lower),
+                "Average speed, \(u(display.speed(2))), was slower than best 10-second speed, \(u(display.speed(2.5)))."
+            ),
+            (
+                .compare(fact("average_speed"), fact("upwind_vmg"), .same),
+                "Average speed and VMG upwind were the same, \(u(display.speed(2)))."
+            ),
+        ]
+        for (observation, sentence) in sentences {
+            XCTAssertEqual(SessionDebriefFormat.sentence(observation, display: display), sentence)
+        }
+        XCTAssertEqual(
+            DebriefDraft.Title.allCases.map(SessionDebriefFormat.title),
+            ["Steady session", "Brisk session", "Easy session", "Lap session"])
+    }
+
+    /// "The same" is checked in the user's units when the card is drawn, not only in the
+    /// units the model was shown.
+    func testSameIsCheckedAgainInTheUsersUnits() {
+        let input = DebriefInput(
+            sport: .kayak,
+            facts: [
+                .init(id: "distance", label: "Distance", kind: .distance, value: 5_000),
+                .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.0),
+                .init(id: "lap_2_average_speed", label: "Lap 2 average speed", kind: .speed, value: 2.02),
+            ],
+            notes: [])
+        let draft = DebriefDraft(
+            observations: [.highlight("distance"), .compare("lap_1_average_speed", "lap_2_average_speed", .same)],
+            title: nil)
+        for display in [
+            LiveDisplay(speed: .kilometresPerHour, distance: .metric), LiveDisplay(speed: .knots, distance: .nauticalMiles),
+        ] {
+            // 3.9 kn both; 7.2 and 7.3 km/h.
+            let readSame = display.speed(2.0) == display.speed(2.02)
+            XCTAssertEqual(readSame, display.speed == .knots)
+            let result = DebriefCheck.check(draft, input: input) { SessionDebriefFormat.text($0, display: display) }
+            XCTAssertEqual((try? result.get()) != nil, readSame, "\(display.speed(2.0)) vs \(display.speed(2.02))")
+        }
     }
 }

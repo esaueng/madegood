@@ -16,6 +16,11 @@ public struct StrokeAnalysis: Sendable, Hashable {
         public var side: Int?
     }
 
+    public struct RateHalves: Sendable, Hashable {
+        public var first: Double
+        public var second: Double
+    }
+
     public struct RatePoint: Sendable, Hashable {
         public var t: Double
         /// Strokes per minute over this cycle and up to three before it (see
@@ -29,6 +34,10 @@ public struct StrokeAnalysis: Sendable, Hashable {
     /// cycles in a row.
     public let averageStrokeRate: Double?
     public let rateSeries: [RatePoint]
+    /// The average stroke rate in the first and second half of the counted paddling time
+    /// (the cycles' periods summed in order), so a trim, a pause or a sensor gap never moves
+    /// the halfway point; nil unless both halves have a rate.
+    public let rateHalves: RateHalves?
     /// Distance over stroke count, m; nil without strokes or distance.
     public let distancePerStroke: Double?
     /// Changes of paddling side between consecutive strokes (canoe, SUP).
@@ -206,6 +215,8 @@ public struct StrokeAnalysis: Sendable, Hashable {
         let strokes = detection.strokes.filter { isRetained($0.t) }.map { Stroke(t: clock($0.t), side: $0.side) }
 
         var rates: [RatePoint] = []
+        // Each rate with the counted paddling time at its cycle's start, for `rateHalves`.
+        var countedRates: [(counted: Double, rate: Double)] = []
         var recent: [Double] = []
         var countedTime = 0.0
         var countedStrokes = 0
@@ -215,12 +226,14 @@ public struct StrokeAnalysis: Sendable, Hashable {
                 if let period = cycle.period, !owner.contains(cycle.t - period) { cycle.period = nil }
             }
             if let period = cycle.period {
+                let start = countedTime
                 countedTime += period
                 countedStrokes += strokesPerCycle
                 recent.append(period)
                 if recent.count > 4 { recent.removeFirst() }
                 if let rate = StrokeDetector.rate(periods: recent, strokesPerCycle: strokesPerCycle) {
                     rates.append(RatePoint(t: clock(cycle.t), strokeRate: rate))
+                    countedRates.append((start, rate))
                 }
             } else {
                 recent.removeAll()
@@ -230,6 +243,15 @@ public struct StrokeAnalysis: Sendable, Hashable {
         self.strokes = strokes
         averageStrokeRate = countedStrokes >= 2 * strokesPerCycle ? 60 * Double(countedStrokes) / countedTime : nil
         rateSeries = rates
+        let half = countedTime / 2
+        let firstHalf = countedRates.filter { $0.counted < half }.map(\.rate)
+        let secondHalf = countedRates.filter { $0.counted >= half }.map(\.rate)
+        rateHalves =
+            firstHalf.isEmpty || secondHalf.isEmpty
+            ? nil
+            : RateHalves(
+                first: firstHalf.reduce(0, +) / Double(firstHalf.count),
+                second: secondHalf.reduce(0, +) / Double(secondHalf.count))
         if let distance, distance > 0, !strokes.isEmpty {
             distancePerStroke = distance / Double(strokes.count)
         } else {

@@ -18,9 +18,12 @@ final class PhoneSessionDebriefUITests: XCTestCase {
         let first = app.staticTexts["debrief.observation.0"]
         XCTAssertTrue(app.staticTexts["stat.Moving time"].waitForExistence(timeout: 20))
         scrollTo(first, in: app, column: 0.025)
-        XCTAssertTrue(first.label.hasPrefix("You covered "), first.label)
-        XCTAssertFalse(first.label.contains("{"), "a placeholder was left in: \(first.label)")
-        XCTAssertTrue(app.staticTexts["debrief.observation.1"].exists)
+        XCTAssertTrue(first.label.hasPrefix("Distance: "), first.label)
+        // The app writes the sentence around the comparison the fake model chose.
+        let second = app.staticTexts["debrief.observation.1"]
+        XCTAssertTrue(second.exists)
+        XCTAssertTrue(second.label.hasPrefix("Best 10-second average speed, "), second.label)
+        XCTAssertTrue(second.label.contains(", was faster than average speed while moving, "), second.label)
         XCTAssertFalse(app.staticTexts["debrief.unavailable"].exists)
         attachScreenshot("session debrief")
 

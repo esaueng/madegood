@@ -138,8 +138,9 @@ disclosing data Apple collects.
 
 **Session debrief on the iPhone (#290).** Off by default (Settings → Debrief). When the
 user turns it on, Apple's on-device model (`SystemLanguageModel`, Foundation Models)
-writes a few sentences from the session's computed numbers on the iPhone itself: no
-Private Cloud Compute, server or network request, and the text is kept only in memory
+picks what to point out among the session's computed numbers, on the iPhone itself, and
+the app writes the sentences: no Private Cloud Compute, server or network request, and the
+result is kept only in memory
 ([session-debrief.md](session-debrief.md)). Proposed: **not declared.** Nothing leaves the
 device.
 

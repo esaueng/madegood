@@ -90,19 +90,86 @@ struct DebriefTests {
         #expect(estimated.fact("turn_count") != nil)
     }
 
-    @Test func lapsAreCappedAndRankedOnlyWhenComparable() throws {
+    /// Review of #309: with 20 laps the model was told 12, and lap 12 could be called the
+    /// fastest when lap 13 was. Only the per-lap figures are capped.
+    @Test func lapCountAndFastestCoverEveryLapWhenFiguresAreCapped() throws {
         func lap(_ index: Int, distance: Double, time: Double) -> Lap {
             Lap(index: index, start: 0, end: time, movingTime: time, distance: distance, isAuto: false)
         }
         var metrics = try Self.metrics()
-        metrics.laps = (1...20).map { lap($0, distance: 500 + Double($0), time: 200) }
+        // Lap 13 is the fastest, lap 20 the slowest.
+        metrics.laps = (1...20).map { index in
+            lap(index, distance: index == 13 ? 900 : 600 - Double(index), time: 200)
+        }
         metrics.currentLap = lap(21, distance: 10, time: 5)
         let input = DebriefInput(
             sport: .kayak, metrics: metrics, totalTime: 4_000, sailing: nil, strokes: nil, windsurf: nil)
-        #expect(input.fact("lap_count")?.value == Double(DebriefInput.maximumLaps))
+        #expect(input.fact("lap_count")?.value == 21)
+        #expect(input.fact("lap_12_distance") != nil)
         #expect(input.fact("lap_13_distance") == nil)
-        #expect(input.fact("fastest_lap")?.value == 12)
-        #expect(input.fact("slowest_lap")?.value == 1)
+        #expect(input.fact("fastest_lap")?.value == 13)
+        #expect(input.fact("slowest_lap")?.value == 20)
+        #expect(input.notes.contains { $0.hasPrefix("Figures are listed for the first laps only") })
+        // A just-started lap is too short to rank.
+        let few = DebriefInput(
+            sport: .kayak,
+            metrics: {
+                var m = metrics
+                m.laps = [lap(1, distance: 600, time: 200)]
+                return m
+            }(), totalTime: 400, sailing: nil, strokes: nil, windsurf: nil)
+        #expect(few.fact("lap_count")?.value == 2)
+        #expect(few.fact("fastest_lap") == nil)
+        #expect(!few.notes.contains { $0.hasPrefix("Figures are listed") })
+    }
+
+    /// Found trying the real model on #309: with two identical laps, `max` and `min` picked
+    /// different laps, so the debrief said the laps were the same and that lap 1 was the
+    /// fastest. Laps that could read the same are not ranked.
+    @Test func lapsThatCouldReadTheSameAreNotRanked() throws {
+        func lap(_ index: Int, distance: Double) -> Lap {
+            Lap(index: index, start: 0, end: 1_000, movingTime: 1_000, distance: distance, isAuto: false)
+        }
+        var metrics = try Self.metrics()
+        for (second, ranked) in [(3_000.0, false), (3_040, false), (3_100, true)] {
+            // 3.00 m/s against 3.00, 3.04 and 3.10 m/s.
+            metrics.laps = [lap(1, distance: 3_000)]
+            metrics.currentLap = lap(2, distance: second)
+            let input = DebriefInput(
+                sport: .sailing, metrics: metrics, totalTime: 2_000, sailing: nil, strokes: nil, windsurf: nil)
+            #expect((input.fact("fastest_lap") != nil) == ranked, "\(second)")
+            #expect((input.fact("slowest_lap") != nil) == ranked, "\(second)")
+            if ranked { #expect(input.fact("fastest_lap")?.value == 2) }
+        }
+    }
+
+    /// Review of #309: with 0–2 min and 4–10 min kept, the halves were split at 4:00 on the
+    /// replay clock, so paddling at 4:30 (2:30 into the kept time) counted as the second
+    /// half. Halves are now of the paddling time itself.
+    @Test func strokeRateHalvesSplitTheKeptPaddlingTimeNotTheClock() throws {
+        // Kayak (two strokes a cycle): one-second cycles (120 spm) until 6:00, then 1.5 s
+        // cycles (80 spm). Kept: 0–2:00 and 4:00–10:00, 8 minutes, so the paddling time's
+        // halfway point is at 6:00 on the clock.
+        var cycles: [StrokeDetector.Cycle] = []
+        var t = 0.0
+        while t <= 600 {
+            let period = t <= 360 ? 1.0 : 1.5
+            cycles.append(StrokeDetector.Cycle(t: t, period: t == 0 ? nil : period, side: nil))
+            t += t < 360 ? 1 : 1.5
+        }
+        let detection = StrokeAnalysis.Detection(
+            cycles: cycles, strokes: cycles.map { StrokeAnalysis.Stroke(t: $0.t, side: nil) })
+        let strokes = StrokeAnalysis(
+            detection: detection, sport: .kayak, distance: 2_000, retained: [0...120, 240...600])
+        let halves = try #require(strokes.rateHalves)
+        #expect(abs(halves.first - 120) < 0.5, "\(halves.first)")
+        #expect(abs(halves.second - 80) < 1.5, "\(halves.second)")
+
+        let input = DebriefInput(
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 480, sailing: nil, strokes: strokes,
+            windsurf: nil)
+        #expect(input.fact("stroke_rate_first_half")?.value == halves.first)
+        #expect(input.fact("stroke_rate_second_half")?.value == halves.second)
     }
 
     @Test func heartRateAndPositionNeverReachTheInput() throws {
@@ -136,151 +203,153 @@ struct DebriefTests {
         // A known value pins the hash, so it never silently changes between launches.
         let fixed = DebriefInput(
             sport: .kayak, facts: [.init(id: "distance", label: "Distance", kind: .distance, value: 1000)], notes: [])
-        #expect(fixed.cacheKey == "3721e4a5bf5a2b7f")
+        #expect(fixed.cacheKey == "2611ef75502dba8a")
         #expect(fixed.cacheKey == DebriefInput(sport: .kayak, facts: fixed.facts, notes: []).cacheKey)
         #expect(fixed.cacheKey != DebriefInput(sport: .canoe, facts: fixed.facts, notes: []).cacheKey)
     }
 
-    // MARK: Number check
+    // MARK: Check: the model chooses, the app writes
 
     private static let input = DebriefInput(
         sport: .sailing,
         facts: [
             .init(id: "distance", label: "Distance", kind: .distance, value: 8_200),
             .init(id: "tack_count", label: "Tacks", kind: .count, value: 6),
+            .init(id: "gybe_count", label: "Gybes", kind: .count, value: 2),
             .init(id: "tack_average_speed_loss", label: "Speed lost in a tack", kind: .percent, value: 38.4),
             .init(id: "fastest_lap", label: "Fastest lap", kind: .lapNumber, value: 2),
+            .init(id: "slowest_lap", label: "Slowest lap", kind: .lapNumber, value: 1),
             .init(id: "lap_1_average_speed", label: "Lap 1 average speed", kind: .speed, value: 2.5),
             .init(id: "lap_2_average_speed", label: "Lap 2 average speed", kind: .speed, value: 2.3),
             .init(id: "lap_3_average_speed", label: "Lap 3 average speed", kind: .speed, value: 2.52),
+            .init(id: "lap_4_average_speed", label: "Lap 4 average speed", kind: .speed, value: 2.9),
             .init(id: "lap_1_moving_time", label: "Lap 1 moving time", kind: .duration, value: 300),
             .init(id: "lap_2_moving_time", label: "Lap 2 moving time", kind: .duration, value: 320),
-            .init(id: "stroke_rate_first_half", label: "First half", kind: .strokeRate, value: 62),
-            .init(id: "stroke_rate_second_half", label: "Second half", kind: .strokeRate, value: 58),
         ],
         notes: ["Sport: sailing."])
 
-    private static func check(_ observations: [String], title: String? = nil) -> Result<Debrief, DebriefCheck.Failure> {
+    private static func check(
+        _ observations: [DebriefDraft.Observation], title: DebriefDraft.Title? = nil
+    ) -> Result<Debrief, DebriefCheck.Failure> {
         DebriefCheck.check(DebriefDraft(observations: observations, title: title), input: input, format: format)
     }
 
-    @Test func placeholdersAreFilledWithTheAppsValues() throws {
-        let result = Self.check(
-            [
-                "You covered {distance} with {tack_count} tacks.",
-                "Each tack cost about {tack_average_speed_loss} of your speed; {fastest_lap} was quickest.",
-                "Speed held steady through the { Distance }.",
-            ], title: "\u{201C}Steady upwind beats.\u{201D}")
-        let debrief = try result.get()
+    private static func fact(_ id: String) -> DebriefInput.Fact { input.fact(id)! }
+
+    @Test func highlightsAndTrueComparisonsAreKeptWithTheirFacts() throws {
+        let debrief = try Self.check([
+            .highlight("distance"),
+            .compare("lap_1_average_speed", "lap_2_average_speed", .higher),
+            .compare("lap_1_moving_time", "lap_2_moving_time", .lower),
+            // 2.5 and 2.52 m/s both read "2.5 m/s".
+            .compare("lap_1_average_speed", "lap_3_average_speed", .same),
+        ]).get()
         #expect(
             debrief.observations == [
-                "You covered 8200 m with 6 tacks.", "Each tack cost about 38 % of your speed; lap 2 was quickest.",
-                "Speed held steady through the 8200 m.",
+                .highlight(Self.fact("distance")),
+                .compare(Self.fact("lap_1_average_speed"), Self.fact("lap_2_average_speed"), .higher),
+                .compare(Self.fact("lap_1_moving_time"), Self.fact("lap_2_moving_time"), .lower),
+                .compare(Self.fact("lap_1_average_speed"), Self.fact("lap_3_average_speed"), .same),
             ])
-        #expect(debrief.suggestedTitle == "Steady upwind beats")
-        let capitalized = try Self.check(["{fastest_lap} was quickest.", "You covered {distance}."]).get()
-        #expect(capitalized.observations.first == "Lap 2 was quickest.")
     }
 
     @Test(arguments: [
-        ("You sailed 8.2 km today.", DebriefCheck.Failure.number("8")),
-        ("You made {tack_count} tacks, losing 40 {tack_average_speed_loss}.", .number("4")),
-        ("You made six tacks over {distance}.", .number("six")),
-        ("The third lap was quickest at {distance}.", .number("third")),
-        ("The second lap was quickest.", .number("second lap")),
-        ("Each tack lost {tack_average_speed_loss} percent of speed.", .number("percent")),
-        ("You covered {distance} km in all.", .unit("km")),
-        ("Tacks took about {tack_count} seconds.", .unit("seconds")),
-        ("Speed loss was {tack_average_speed_loss}%.", .unit("%")),
-        ("You covered {distance} at {average_speed}.", .unknownFact("average_speed")),
-        ("You covered {distance at speed.", .malformedPlaceholder),
-        ("You covered distance} quickly.", .malformedPlaceholder),
-        ("You covered {Distance-Total} quickly.", .malformedPlaceholder),
-    ])
-    func inventedOrChangedNumbersDropTheDebrief(sentence: String, failure: DebriefCheck.Failure) {
-        let result = Self.check(["Your tacks were consistent across {distance}.", sentence])
-        #expect(result == .failure(failure))
+        // The relation is the wrong way round.
+        (DebriefDraft.Observation.compare("lap_2_average_speed", "lap_1_average_speed", .higher), .relationDoesNotHold),
+        (.compare("lap_1_moving_time", "lap_2_moving_time", .higher), .relationDoesNotHold),
+        // "Higher" for values that read the same; "same" for values that don't.
+        (.compare("lap_1_average_speed", "lap_3_average_speed", .higher), .relationDoesNotHold),
+        (.compare("lap_1_average_speed", "lap_2_average_speed", .same), .relationDoesNotHold),
+        (.compare("lap_1_average_speed", "lap_1_moving_time", .higher), .differentKinds),
+        (.compare("distance", "tack_count", .higher), .differentKinds),
+        (.compare("fastest_lap", "slowest_lap", .higher), .notComparable),
+        (.compare("lap_1_average_speed", "lap_1_average_speed", .same), .sameFact),
+        (.compare("lap_1_average_speed", "lap_9_average_speed", .higher), .unknownFact("lap_9_average_speed")),
+        (.highlight("{distance}"), .unknownFact("{distance}")),
+        (.highlight("Distance"), .unknownFact("Distance")),
+        (.highlight("heart_rate"), .unknownFact("heart_rate")),
+        (.highlight(""), .unknownFact("")),
+    ] as [(DebriefDraft.Observation, DebriefCheck.Rejection)])
+    func observationsThatDoNotHoldAreDropped(observation: DebriefDraft.Observation, rejection: DebriefCheck.Rejection) {
+        #expect(DebriefCheck.verify(observation, input: Self.input, format: Self.format) == .failure(rejection))
+        // Dropped on its own: the others still make a debrief.
+        let debrief = try? Self.check([.highlight("distance"), observation, .highlight("tack_count")]).get()
+        #expect(debrief?.observations == [.highlight(Self.fact("distance")), .highlight(Self.fact("tack_count"))])
     }
 
-    @Test(arguments: [
-        "You should tack less often next time.",
-        "Wear a life jacket when the wind is up.",
-        "Your heart worked hard on the beats.",
-        "Navigate closer to the shore for flatter water.",
-        "Make sure to stay safe in gusts.",
-        "Signs of fatigue showed after {distance}.",
-    ])
-    func adviceSafetyHealthAndNavigationDropTheDebrief(sentence: String) {
-        guard case .failure(.outOfScope) = Self.check(["You covered {distance}.", sentence]) else {
-            Issue.record("accepted: \(sentence)")
-            return
-        }
+    /// Review of #309: "{a} was not faster than {b}" and "{a} was faster than {b} and {c}"
+    /// passed the text check. A relation is now one of three values about exactly two
+    /// facts, each checked; there is no "not" and no third value to slip past it.
+    @Test func everyComparisonIsOnePairChecked() throws {
+        // 2.9 > 2.5 > 2.3: lap 4 is faster than lap 1, and lap 1 is not faster than lap 4.
+        let debrief = try Self.check([
+            .compare("lap_4_average_speed", "lap_1_average_speed", .higher),
+            .compare("lap_1_average_speed", "lap_4_average_speed", .higher),
+            .compare("lap_4_average_speed", "lap_2_average_speed", .higher),
+            .compare("lap_2_average_speed", "lap_4_average_speed", .lower),
+        ]).get()
+        #expect(
+            debrief.observations == [
+                .compare(Self.fact("lap_4_average_speed"), Self.fact("lap_1_average_speed"), .higher),
+                .compare(Self.fact("lap_4_average_speed"), Self.fact("lap_2_average_speed"), .higher),
+            ])
     }
 
-    @Test(arguments: [
-        "{lap_1_average_speed} was faster than {lap_2_average_speed}.",
-        "{lap_2_average_speed} was slower than {lap_1_average_speed}.",
-        "Stroke rate dropped from {stroke_rate_first_half} to {stroke_rate_second_half}.",
-        "Stroke rate eased between halves, {stroke_rate_first_half} then {stroke_rate_second_half}.",
-        "{lap_1_average_speed} and {lap_3_average_speed} were the same.",
-        "{lap_1_moving_time} was quicker than {lap_2_moving_time}.",
-        "Speed held at {lap_1_average_speed} early on.",
-    ])
-    func comparisonsTheNumbersShowPass(sentence: String) throws {
-        _ = try Self.check(["You covered {distance}.", sentence]).get()
+    @Test func repeatsAreDroppedAndAtMostFourKept() throws {
+        let debrief = try Self.check([
+            .highlight("distance"), .highlight("distance"),
+            .compare("lap_1_average_speed", "lap_2_average_speed", .higher),
+            .compare("lap_2_average_speed", "lap_1_average_speed", .lower),
+            .highlight("tack_count"), .highlight("gybe_count"), .highlight("fastest_lap"),
+        ]).get()
+        #expect(debrief.observations.count == DebriefCheck.maximumObservations)
+        #expect(debrief.observations.last == .highlight(Self.fact("gybe_count")))
     }
 
-    @Test(arguments: [
-        "{lap_2_average_speed} was faster than {lap_1_average_speed}.",
-        "{lap_1_average_speed} was higher than {lap_3_average_speed}.",
-        "Stroke rate rose from {stroke_rate_first_half} to {stroke_rate_second_half}.",
-        "Speed was higher at {lap_1_average_speed}.",
-        "{lap_1_average_speed} matched {lap_2_average_speed}.",
-        "{lap_1_average_speed} was faster, ahead of {lap_2_average_speed}.",
-        "{lap_1_moving_time} was slower than {lap_2_moving_time}.",
-        "{distance} included more than {lap_1_moving_time}.",
-        "{lap_1_average_speed} was higher than {lap_2_average_speed} but slower overall.",
-    ])
-    func comparisonsTheNumbersContradictDropTheDebrief(sentence: String) {
-        guard case .failure(.comparison) = Self.check(["You covered {distance}.", sentence]) else {
-            Issue.record("accepted: \(sentence)")
-            return
-        }
+    /// Tried with the real model on #309: "First-half rate: 66 spm" followed by "the
+    /// second-half rate, 71 spm, was higher than the first-half rate, 66 spm".
+    @Test func aHighlightOfAComparedFactIsDropped() throws {
+        let debrief = try Self.check([
+            .highlight("lap_1_average_speed"), .highlight("distance"),
+            .compare("lap_4_average_speed", "lap_1_average_speed", .higher),
+        ]).get()
+        #expect(
+            debrief.observations == [
+                .highlight(Self.fact("distance")),
+                .compare(Self.fact("lap_4_average_speed"), Self.fact("lap_1_average_speed"), .higher),
+            ])
     }
 
-    @Test func observationCountIsTwoToFour() {
-        #expect(Self.check(["You covered {distance}."]) == .failure(.observationCount(1)))
-        #expect(Self.check(["You covered {distance}.", "  "]) == .failure(.observationCount(1)))
-        let five = Array(repeating: "You covered {distance}.", count: 5)
-        #expect(Self.check(five) == .failure(.observationCount(5)))
-        let long = String(repeating: "steady ", count: 40) + "{distance}."
-        #expect(Self.check(["You covered {distance}.", long]) == .failure(.tooLong))
+    @Test func fewerThanTwoThatHoldShowNothing() {
+        #expect(
+            Self.check([.highlight("distance")])
+                == .failure(.tooFewObservations(kept: 1, rejected: [])))
+        #expect(
+            Self.check([.highlight("distance"), .compare("lap_2_average_speed", "lap_1_average_speed", .higher)])
+                == .failure(.tooFewObservations(kept: 1, rejected: [.relationDoesNotHold])))
+        #expect(Self.check([]) == .failure(.tooFewObservations(kept: 0, rejected: [])))
     }
 
-    @Test func aTitleThatFailsIsDroppedAlone() throws {
-        let observations = ["You covered {distance}.", "There were {tack_count} tacks."]
-        for title in ["Six tacks upwind", "Beat {distance}", "A safe afternoon", "", "   ",
-            "A very long title with far too many words in it"]
-        {
-            let debrief = try Self.check(observations, title: title).get()
-            #expect(debrief.suggestedTitle == nil, "kept \(title)")
-            #expect(debrief.observations.count == 2)
-        }
+    /// Review of #309: a free-text title such as "Half the session" carried a number past
+    /// the check. Titles are now one of a fixed list; "laps" needs laps.
+    @Test func titlesComeFromAFixedListAndLapsNeedsLaps() throws {
+        let observations: [DebriefDraft.Observation] = [.highlight("distance"), .highlight("tack_count")]
+        #expect(try Self.check(observations, title: .steady).get().suggestedTitle == .steady)
         #expect(try Self.check(observations, title: nil).get().suggestedTitle == nil)
-        #expect(try Self.check(observations, title: "Upwind work").get().suggestedTitle == "Upwind work")
+        #expect(try Self.check(observations, title: .laps).get().suggestedTitle == nil)
+        let withLaps = DebriefInput(
+            sport: .kayak, facts: Self.input.facts + [.init(id: "lap_count", label: "Laps", kind: .count, value: 3)],
+            notes: [])
+        #expect(DebriefCheck.checkedTitle(.laps, input: withLaps) == .laps)
+        #expect(DebriefDraft.Title.allCases.map(\.rawValue) == ["steady", "brisk", "easy", "laps"])
     }
 
-    @Test func wordsKeepApostrophesAndSplitUnits() {
-        #expect(DebriefCheck.words("The boat's speed: km/h, tacks'.") == ["the", "boat's", "speed", "km", "h", "tacks"])
-        #expect(DebriefCheck.screen("The boat’s speed held through the first half.") == nil)
-        #expect(DebriefCheck.screen("Pace eased in the second half.") == nil)
-    }
-
-    @Test func promptListsEveryPlaceholderWithItsFormattedValue() {
+    @Test func promptListsEveryFactWithItsKindAndFormattedValue() {
         let prompt = DebriefCheck.prompt(for: Self.input, format: Self.format)
         #expect(prompt.contains("- Sport: sailing."))
-        #expect(prompt.contains("- {distance}: Distance = 8200 m"))
-        #expect(prompt.contains("- {fastest_lap}: Fastest lap = lap 2"))
+        #expect(prompt.contains("- distance, distance: Distance = 8200 m"))
+        #expect(prompt.contains("- fastest_lap, lapNumber: Fastest lap = lap 2"))
+        #expect(prompt.contains("- lap_1_average_speed, speed: Lap 1 average speed = 2.5 m/s"))
     }
 
     /// Real metrics from the fixture, to edit: the memberwise initializer is not public.

@@ -55,16 +55,13 @@ struct FakeDebriefModel: DebriefModel {
         try result.get()
     }
 
-    /// The demo debrief: placeholders every demo session has, so it passes the check.
+    /// The demo debrief: facts every demo session has, so it passes the check.
     static let demo = FakeDebriefModel(
         fixedAvailability: .available,
         result: .success(
             DebriefDraft(
-                observations: [
-                    "You covered {distance} in {moving_time} of moving time.",
-                    "Your average speed while moving was {average_speed}.",
-                ],
-                title: "Steady session")))
+                observations: [.highlight("distance"), .compare("max_speed_10s", "average_speed", .higher)],
+                title: .steady)))
 }
 
 struct DebriefModelError: Error, Equatable {}
