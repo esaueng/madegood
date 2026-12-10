@@ -68,7 +68,7 @@ struct BackToLaunchCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(BackToLaunchText.atLaunch)
-        .accessibilityValue(BackToLaunchText.spokenDistance(launch, display: display))
+        .accessibilityValue(BackToLaunchText.spokenDistance(launch, display: display, showsDirection: true))
         .accessibilityIdentifier("launch.distance")
     }
 
@@ -79,7 +79,7 @@ struct BackToLaunchCard: View {
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Distance to launch")
-        .accessibilityValue(BackToLaunchText.spokenDistance(launch, display: display))
+        .accessibilityValue(BackToLaunchText.spokenDistance(launch, display: display, showsDirection: true))
         .accessibilityIdentifier("launch.distance")
         .accessibilitySortPriority(3)
         let time = MetricValue(

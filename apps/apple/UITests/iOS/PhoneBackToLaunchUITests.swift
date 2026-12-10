@@ -49,30 +49,40 @@ final class PhoneBackToLaunchUITests: XCTestCase {
     /// default), the card changes layout instead, and scrolling brings each value clear of
     /// the navigation bar and the pinned controls.
     func testBackToLaunchValuesScaleFullyAtLargestTextSize() {
-        let normal = launchDistanceHeight(extraArguments: [])
-        let largest = launchDistanceHeight(
+        let normal = launchValueHeights(extraArguments: [])
+        let largest = launchValueHeights(
             extraArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
             checkClearOfControls: true)
         // Caption plus value. Both at full AX5 size are about 2.3 times the default; capped at
-        // AX2 they were about 1.7 times.
-        XCTAssertGreaterThanOrEqual(largest / normal, 2, "distance \(normal) pt at default, \(largest) pt at AX5")
+        // AX2 they were about 1.7 times. Each row is checked, so a cap on either one fails.
+        for id in Self.valueIDs {
+            let ratio = (largest[id] ?? 0) / max(normal[id] ?? 0, 1)
+            XCTAssertGreaterThanOrEqual(
+                ratio, 2, "\(id): \(normal[id] ?? 0) pt at default, \(largest[id] ?? 0) pt at AX5")
+        }
     }
 
-    /// The height of the distance element (caption and value) once the card has a reading.
-    private func launchDistanceHeight(extraArguments: [String], checkClearOfControls: Bool = false) -> CGFloat {
+    private static let valueIDs = ["launch.distance", "launch.timeHome"]
+
+    /// The heights of the distance and time home elements (caption and value) once the card
+    /// has a reading.
+    private func launchValueHeights(
+        extraArguments: [String], checkClearOfControls: Bool = false
+    ) -> [String: CGFloat] {
         let app = launchDemoApp(extraArguments: extraArguments)
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         scrollFullyIntoView(start, in: app, column: 0.5)
         start.tap()
-        let distance = element("launch.distance", in: app)
-        XCTAssertTrue(distance.waitForExistence(timeout: 20))
+        XCTAssertTrue(element("launch.distance", in: app).waitForExistence(timeout: 20))
         waitForValue(element("launch.bearing", in: app), "270 degrees true", contains: true)
-        let height = distance.frame.height
+        waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
+        var heights: [String: CGFloat] = [:]
+        for id in Self.valueIDs { heights[id] = element(id, in: app).frame.height }
         if checkClearOfControls {
             let controls = app.buttons["control.lap"]
             XCTAssertTrue(controls.waitForExistence(timeout: 5))
-            for id in ["launch.distance", "launch.timeHome"] {
+            for id in Self.valueIDs {
                 let value = element(id, in: app)
                 scrollClear(value, below: app.navigationBars.firstMatch.frame.maxY, above: controls.frame.minY, in: app)
                 attachScreenshot("\(id) at AX5")
@@ -80,7 +90,7 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         }
         endSession(app)
         leaveSavedSession(app)
-        return height
+        return heights
     }
 
     /// Drags the live screen in short steps until `element` sits wholly between `top` and

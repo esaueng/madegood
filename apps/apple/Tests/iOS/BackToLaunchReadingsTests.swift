@@ -71,7 +71,8 @@ final class BackToLaunchReadingsTests: XCTestCase {
         XCTAssertNil(BackToLaunchText.basis(home))
         XCTAssertNil(BackToLaunchText.spokenTimeHome(home))
         let metric = LiveDisplay(speed: .kilometresPerHour, distance: .metric)
-        XCTAssertEqual(BackToLaunchText.spokenDistance(home, display: metric), "32 meters from launch")
+        XCTAssertEqual(
+            BackToLaunchText.spokenDistance(home, display: metric, showsDirection: true), "32 meters from launch")
     }
 
     /// Design review BTL-13: a rough time is rounded up, never down: to 5 min under an
@@ -105,7 +106,7 @@ final class BackToLaunchReadingsTests: XCTestCase {
                 speedTowardLaunch: nil, returnSpeed: 0.2, basis: .conservative, timeHome: 870, isObserved: true),
             elapsed: 1200)
         XCTAssertEqual(
-            BackToLaunchText.spokenDistance(port, display: nautical),
+            BackToLaunchText.spokenDistance(port, display: nautical, showsDirection: true),
             "1.27 nautical miles, launch 40 degrees left of your course")
         XCTAssertEqual(
             BackToLaunchText.spokenTimeHome(port), "about 15 minutes, rough guess, assumes a slow pace")
@@ -113,7 +114,8 @@ final class BackToLaunchReadingsTests: XCTestCase {
 
         let northUp = BackToLaunchReadings(estimate(), elapsed: 1200)
         let metric = LiveDisplay(speed: .kilometresPerHour, distance: .metric)
-        XCTAssertEqual(BackToLaunchText.spokenDistance(northUp, display: metric), "2.40 kilometers")
+        XCTAssertEqual(
+            BackToLaunchText.spokenDistance(northUp, display: metric, showsDirection: true), "2.40 kilometers")
         XCTAssertEqual(BackToLaunchText.spokenBearing(northUp), "270 degrees true, arrow points from north")
         XCTAssertEqual(
             BackToLaunchText.spokenTimeHome(northUp), "25 minutes, estimate: 80% of your speed out")
@@ -150,7 +152,7 @@ final class BackToLaunchReadingsTests: XCTestCase {
                     speedTowardLaunch: nil, returnSpeed: 1, basis: .outbound, timeHome: 1500, isObserved: true),
                 elapsed: 1200)
             let spoken = [
-                BackToLaunchText.spokenDistance(launch, display: display),
+                BackToLaunchText.spokenDistance(launch, display: display, showsDirection: true),
                 ManOverboardNotes.arrowLabel(bearing: 270, arrow: arrow, isCourseRelative: true),
             ]
             for words in spoken {

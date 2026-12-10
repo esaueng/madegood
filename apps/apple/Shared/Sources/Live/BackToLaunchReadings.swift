@@ -157,9 +157,9 @@ enum BackToLaunchText {
     }
 
     /// `showsDirection` false (Always On, `showsDirection(_:isLuminanceReduced:)`) speaks no
-    /// direction, as the screen shows none.
+    /// direction, as the screen shows none. It has no default, so every view must decide.
     static func spokenDistance(
-        _ readings: BackToLaunchReadings, display: LiveDisplay, showsDirection: Bool = true
+        _ readings: BackToLaunchReadings, display: LiveDisplay, showsDirection: Bool
     ) -> String {
         let distance = spokenQuantity(display.distance(readings.distance))
         if readings.isAtLaunch { return "\(distance) from launch" }
