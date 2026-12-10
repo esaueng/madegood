@@ -27,20 +27,38 @@ final class CueSpeakerTests: XCTestCase {
     private final class FakeSession: CueAudioSession {
         var activations = 0
         var deactivations = 0
-        var isActive: Bool { activations > deactivations }
+        /// Every use of the session, reads included, in order.
+        var onUse: ((String) -> Void)?
+        var isActive: Bool {
+            onUse?("session.isActive")
+            return activations > deactivations
+        }
         func activate() -> Bool {
+            onUse?("session.activate")
             activations += 1
             return true
         }
-        func deactivate() { deactivations += 1 }
+        func deactivate() {
+            onUse?("session.deactivate")
+            deactivations += 1
+        }
     }
 
     private let synthesizer = FakeSynthesizer()
     private let session = FakeSession()
     private var blockers = SpokenCueBlockers()
+    /// Each read of the blockers (on the watch one reads the audio route, for water lock)
+    /// and each use of the audio session, in order.
+    private var audioLog: [String] = []
 
     private func makeSpeaker() -> CueSpeaker {
-        CueSpeaker(synthesizer: synthesizer, session: session, blockers: { [unowned self] _ in blockers })
+        session.onUse = { [unowned self] in audioLog.append($0) }
+        return CueSpeaker(
+            synthesizer: synthesizer, session: session,
+            blockers: { [unowned self] _ in
+                audioLog.append("blockers")
+                return blockers
+            })
     }
 
     private final class HapticLog {
@@ -175,9 +193,13 @@ final class CueSpeakerTests: XCTestCase {
     func testCueOutcomesTellMutedFromOtherDrops() throws {
         let speaker = makeSpeaker()
         var settings = SportSettings(sport: .kayak, reading: { _ in nil })
-        settings.spokenCues = SpokenCueSettings(onLap: true, onDistanceAlert: true)
+        settings.spokenCues = SpokenCueSettings(onLap: true, onDistanceAlert: true, everyMinutes: 1)
         var cues = try XCTUnwrap(SessionCues(sport: .kayak, settings: settings, speaker: speaker))
         var engine = SessionEngine(sport: .kayak)
+        // The first minute's timed cue, before any blocker, over 10 s before the lap below.
+        engine.advance(to: 85)
+        XCTAssertEqual(cues.tick(metrics: moving(engine.snapshot), strokes: nil), .spoken)
+        synthesizer.queue.removeAll()
         engine.advance(to: 100)
 
         blockers.speakerUnavailable = true
@@ -193,7 +215,58 @@ final class CueSpeakerTests: XCTestCase {
         engine.advance(to: 115)
         XCTAssertEqual(cues.lap(index: 4, metrics: engine.snapshot, strokes: nil), .muted(.anchorAlarm))
         // A timed cue with none due says nothing.
-        XCTAssertEqual(cues.tick(metrics: engine.snapshot, strokes: nil), .notSpoken)
+        XCTAssertEqual(cues.tick(metrics: moving(engine.snapshot), strokes: nil), .notSpoken)
+        // A timed cue due while paused is skipped, as it would be with no blocker: not muted
+        // (Sol review finding 3).
+        engine.advance(to: 185)
+        var paused = engine.snapshot
+        paused.pauseState = .manuallyPaused
+        XCTAssertEqual(cues.tick(metrics: paused, strokes: nil), .notSpoken)
+        // One due while moving is muted.
+        engine.advance(to: 245)
+        XCTAssertEqual(cues.tick(metrics: moving(engine.snapshot), strokes: nil), .muted(.anchorAlarm))
+    }
+
+    private func moving(_ metrics: LiveMetrics) -> LiveMetrics {
+        var metrics = metrics
+        metrics.pauseState = .moving
+        return metrics
+    }
+
+    /// Sol review finding 2: a man-overboard press releasing a held fix that passes a distance
+    /// alert decided the cue by reading the blockers, which on the watch reads the audio route,
+    /// before the mark and its haptic. Inside the hold the cue is now muted at once: no blocker
+    /// or route read, no audio session, nothing spoken.
+    func testAPressHoldingCuesReadsNoBlockersAndTouchesNoAudio() throws {
+        let speaker = makeSpeaker()
+        var settings = SportSettings(sport: .kayak, reading: { _ in nil })
+        settings.spokenCues = SpokenCueSettings(onLap: true, onDistanceAlert: true)
+        var cues = try XCTUnwrap(SessionCues(sport: .kayak, settings: settings, speaker: speaker))
+        var engine = SessionEngine(sport: .kayak)
+        engine.advance(to: 100)
+        let metrics = moving(engine.snapshot)
+        blockers.speakerUnavailable = true  // the watch speaker under water lock
+        audioLog = []
+
+        // As `SessionController.markManOverboard`: inside the hold the released fixes pass a
+        // distance alert (and a lap), then the press marks; the haptic follows the hold.
+        var outcomes: [CueOutcome?] = []
+        speaker.holdingCues {
+            outcomes.append(cues.distanceAlert(1_000, metrics: metrics, strokes: nil))
+            outcomes.append(cues.lap(index: 1, metrics: metrics, strokes: nil))
+            outcomes.append(speaker.refreshMuteReason().map(CueOutcome.muted))
+            audioLog.append("mark")
+        }
+        audioLog.append("haptic")
+
+        XCTAssertEqual(outcomes, [.muted(.manOverboard), .muted(.manOverboard), .muted(.manOverboard)])
+        // No blocker, route or session read before the mark and its haptic.
+        XCTAssertEqual(audioLog, ["mark", "haptic"])
+        XCTAssertEqual(session.activations, 0)
+        XCTAssertEqual(synthesizer.spoken, [])
+        // After the press the blockers decide again; the gate recorded nothing, so a lap speaks.
+        blockers.speakerUnavailable = false
+        XCTAssertEqual(cues.lap(index: 2, metrics: metrics, strokes: nil), .spoken)
     }
 
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {

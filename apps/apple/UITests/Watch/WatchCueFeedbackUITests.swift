@@ -43,8 +43,8 @@ final class WatchCueFeedbackUITests: XCTestCase {
         }
     }
 
-    /// Targets below the demo's 64 SPM and 2.5 m/s, watched from the controls page, which
-    /// has no badge: the cue shows as a banner there.
+    /// Targets below the demo's 64 SPM and 2.5 m/s, watched from the map page, which has no
+    /// badge: the cue shows as a banner there.
     func testTargetBannerOnAPageWithoutTheBadge() {
         for size in sizes {
             let app = launchDemoApp(
@@ -60,12 +60,58 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 10))
             XCTAssertEqual(status.label, "Targets on")
 
-            goToPage(1, app)
+            // Kayak pages: controls, metrics, strokes, map, back to launch.
+            goToPage(4, app)
             let banner = element("cue.targetBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no target banner")
             XCTAssertTrue(banner.label.contains("Above target"), "banner: \(banner.label)")
             sleep(1)
             attachScreenshot("target banner \(size == nil ? "default" : "largest") text")
+            endWatchSession(app)
+        }
+    }
+
+    /// Sol review finding 1: on a 40 mm watch a two-line target banner at the top of the
+    /// controls page covered the top of the MOB button for up to 5 s. No banner may overlap
+    /// any part of the MOB control: with target cues firing (targets below the demo's pace),
+    /// the controls page is watched for a minute, longer than the demo takes to show a target
+    /// banner, and every banner seen must lie clear of the MOB button.
+    func testNoBannerOverlapsTheManOverboardButton() {
+        let banners = ["cue.targetBanner", "cue.runBanner", "cue.mutedBanner", "distanceAlert.banner"]
+        for size in sizes {
+            let app = launchDemoApp(
+                extraArguments: [
+                    "-settings.targetStrokeRate.kayak", "50,58", "-settings.targetSpeed.kayak", "1.5,2",
+                ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
+            let kayak = app.buttons["sport.kayak"]
+            XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+            scrollTo(kayak, in: app)
+            kayak.tap()
+            XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+
+            goToPage(1, app)
+            let mob = app.buttons["control.mob"]
+            XCTAssertTrue(mob.waitForExistence(timeout: 10))
+            let mobFrame = mob.frame
+            let label = size == nil ? "default" : "largest"
+            let deadline = Date.now.addingTimeInterval(60)
+            var seen = 0
+            while Date.now < deadline {
+                for id in banners {
+                    let banner = element(id, in: app)
+                    guard banner.exists else { continue }
+                    seen += 1
+                    let frame = banner.frame
+                    if frame.intersects(mobFrame) {
+                        attachScreenshot("banner over MOB \(label) text")
+                        XCTFail("\(id) \(frame) overlaps the MOB button \(mobFrame) at \(label) text")
+                        return
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            XCTAssertTrue(mob.isHittable, "the MOB button is covered at \(label) text")
+            attachScreenshot("controls page after a minute of target cues, \(label) text (\(seen) banner sightings)")
             endWatchSession(app)
         }
     }

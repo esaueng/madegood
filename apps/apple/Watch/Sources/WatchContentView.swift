@@ -504,12 +504,12 @@ private struct SessionPages: View {
         .animation(.snappy, value: startLine.warning)
         .animation(.snappy, value: startLine.failedAtStart)
         // Distance alerts, run callouts, target cues and muted cues (docs/metrics.md, "On
-        // screen"), never over the man-overboard page, and on the controls page at the top,
-        // clear of the MOB button.
+        // screen"), never over the man-overboard page or the controls page: no banner may
+        // cover the MOB button at any watch or text size. Their haptics still play there.
         .modifier(
             LiveCueBanners(
-                recorder: recorder, sport: sport, edge: page == .controls ? .top : .bottom,
-                suppressed: manOverboard.isActive, showsTargetBadge: showsTargetBadge)
+                recorder: recorder, sport: sport, edge: .bottom,
+                suppressed: manOverboard.isActive || page == .controls, showsTargetBadge: showsTargetBadge)
         )
         // A new mark from anywhere (the controls or the Action button), including one that
         // replaces an earlier mark, shows the way back.

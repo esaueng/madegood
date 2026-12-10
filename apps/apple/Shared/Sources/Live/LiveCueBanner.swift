@@ -94,6 +94,9 @@ extension LiveBanner {
             accessibilityIdentifier: "cue.mutedBanner", announces: true)
     }
 
+    /// How long a banner shows before VoiceOver announces it.
+    static let announcementDelay: Duration = .seconds(1)
+
     /// Reads `text` to a VoiceOver user politely: queued behind what VoiceOver is saying,
     /// never cutting it off.
     @MainActor
@@ -200,7 +203,15 @@ struct LiveCueBanners: ViewModifier {
 
     private func offer(_ banner: LiveBanner) {
         guard !suppressed else { return }
-        if slot.offer(banner, at: .now), banner.announces { LiveBanner.announce(banner.accessibilityLabel) }
+        guard slot.offer(banner, at: .now), banner.announces else { return }
+        // Announce only once the banner has stood for a moment: a man-overboard mark or an
+        // anchor alarm in that time dismisses it (`suppressed`), as does a more important
+        // banner, and then nothing is announced. One already announced can still be read
+        // after an alarm that starts later; VoiceOver has no way to take it back.
+        Task { @MainActor in
+            try? await Task.sleep(for: LiveBanner.announcementDelay)
+            if slot.banner == banner { LiveBanner.announce(banner.accessibilityLabel) }
+        }
     }
 }
 

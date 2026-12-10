@@ -67,13 +67,16 @@ final class CueSpeaker {
     /// Whether a cue may speak now.
     var isBlocked: Bool { holds > 0 || blockers.isBlocked }
 
-    /// Reads the blockers into `muteReason` (a man-overboard press holding cues counts as
-    /// man overboard) and returns it: nil exactly when `isBlocked` is false.
+    /// A man-overboard press is holding cues (`holdingCues`).
+    var isHoldingCues: Bool { holds > 0 }
+
+    /// Reads the blockers into `muteReason` and returns it: nil exactly when `isBlocked` is
+    /// false. A man-overboard press holding cues is man overboard, decided without reading
+    /// the blockers, so the press never waits on the audio session (the watch's water lock
+    /// check reads the audio route).
     @discardableResult
     func refreshMuteReason() -> CueMuteReason? {
-        var current = blockers
-        if holds > 0 { current.manOverboard = true }
-        let reason = CueMuteReason(current)
+        let reason = holds > 0 ? .manOverboard : CueMuteReason(blockers)
         if reason != muteReason { muteReason = reason }
         return reason
     }
@@ -393,10 +396,19 @@ struct SessionCues {
     {
         guard let metrics else { return .notSpoken }
         let speaker = speaker ?? CueSpeaker.shared
+        let paused = metrics.pauseState != .moving
+        // A man-overboard press holding cues (it can release a fix that passes a distance
+        // alert or ends a run) decides the cue at once: nothing is spoken, and no blocker or
+        // audio route is read before the mark and its haptic. The gate records nothing, as
+        // when the blockers dropped it.
+        if speaker.isHoldingCues {
+            speaker.refreshMuteReason()
+            let due = gate.maySpeak(trigger, at: metrics.elapsed, paused: paused, blockers: .none)
+            return due ? .muted(.manOverboard) : .notSpoken
+        }
         var blockers = speaker.blockers
         // A man-overboard press holding cues counts as man-overboard owning the audio.
         if speaker.isBlocked { blockers.manOverboard = true }
-        let paused = metrics.pauseState != .moving
         guard gate.maySpeak(trigger, at: metrics.elapsed, paused: paused, blockers: blockers) else {
             // Muted only when the blockers alone held it back: with them clear the gate would
             // have let it speak. Asking the gate again records nothing. The reason comes from

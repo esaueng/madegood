@@ -1059,8 +1059,8 @@ These are cues, not metrics, but they follow fixed rules:
     VoiceOver ("Spoken cues muted, water lock"): water lock without headphones, a
     countdown, man overboard or the anchor alarm (`CueSpeaker.muteReason`, checked each
     second). A target sign shows when paddling targets are set.
-  - **Banners**, in the distance alert's banner for 5 s (watch: bottom, or top on the
-    controls page, clear of the MOB button; iPhone: top): a run
+  - **Banners**, in the distance alert's banner for 5 s (watch: bottom, and never on the
+    controls page, so nothing covers the MOB button; iPhone: top): a run
     callout ("Run 7 · 24.8 kn", "New best · Run 8 · 27.2 kn"), a paddling target cue
     ("Stroke rate high · 64 spm", "Speed on target") and, for a lap or timed cue held back
     by one of those blockers, "Cue muted: water lock". A distance alert or run callout
@@ -1072,7 +1072,9 @@ These are cues, not metrics, but they follow fixed rules:
   - **Safety first.** No banner shows, and none waits to show, while a man-overboard mark
     is active or the iPhone's anchor alarm is sounding; the countdown has its own screen.
     Banners take no taps or focus. VoiceOver announces a banner only when nothing was
-    spoken for it, at low priority, so it queues behind VoiceOver's own speech.
+    spoken for it, at low priority, so it queues behind VoiceOver's own speech, and only
+    once it has shown for a second: one taken down by then (a mark, the anchor alarm, a
+    more important banner) is not announced.
   - The iPhone mirroring a watch session shows none of these yet: the mirror carries no
     cue events.
 
