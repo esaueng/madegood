@@ -185,8 +185,9 @@ final class WatchStartUITests: XCTestCase {
     }
 
     /// The turnaround alert (#273) with a 1 min budget: the demo boat at 2.5 m/s is due at
-    /// about 27 s. The banner shows over the back to launch page, which says "Turn back now"
-    /// and "Not for navigation", and a tap dismisses it.
+    /// about 27 s, and no alert fires in the first minute, so it comes at about 1:00. The
+    /// banner shows over the back to launch page, which says "Turn back now" and "Not for
+    /// navigation", and a tap dismisses it.
     func testTurnBackBanner() {
         let app = launchDemoApp(extraArguments: ["-settings.turnaround.kayak", "1"])
         let kayak = app.buttons["sport.kayak"]
@@ -195,7 +196,7 @@ final class WatchStartUITests: XCTestCase {
         kayak.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
         let banner = element("turnaround.banner", in: app)
-        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
         XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
         waitForLabel(app.staticTexts["launch.turnaround"], "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)

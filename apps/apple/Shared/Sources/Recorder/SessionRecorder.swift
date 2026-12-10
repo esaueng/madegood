@@ -364,7 +364,7 @@ final class SessionRecorder {
         if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         targetZones = LiveTargets.Zones()
         returnToLaunch = ReturnToLaunch()
-        turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds)
+        turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds, config: .standard(for: sport))
         turnaroundAlerts = turnaround == nil ? nil : 0
         backToLaunch = nil
 
@@ -789,10 +789,11 @@ final class SessionRecorder {
         CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
     }
 
-    /// The user dismissed the turnaround alert's banner: no repeats until the margin recovers
-    /// or the boat is back at launch.
+    /// The user dismissed the turnaround alert's banner: no repeats until the boat is back at
+    /// launch, the margin recovers, or the estimate gets worse (`TurnaroundAlert.dismiss`).
     func dismissTurnaround() {
-        turnaround?.dismiss()
+        guard let now = metrics?.elapsed else { return }
+        turnaround?.dismiss(at: now)
     }
 
     private func checkDistanceAlert() {

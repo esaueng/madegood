@@ -45,7 +45,8 @@ final class PhoneBackToLaunchUITests: XCTestCase {
     }
 
     /// The turnaround alert (#273) with a 1 min budget: the demo boat at 2.5 m/s is due at
-    /// about 27 s. The banner shows, the card says "Turn back now", and a tap dismisses it.
+    /// about 27 s, and no alert fires in the first minute, so it comes at about 1:00. The
+    /// banner shows, the card says "Turn back now", and a tap dismisses it.
     func testTurnBackBanner() {
         let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])
         let start = app.buttons["sport.kayak"]
@@ -55,7 +56,7 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
 
         let banner = element("turnaround.banner", in: app)
-        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
         XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
         let card = element("live.launch", in: app)
         scrollFullyIntoView(card, in: app, column: 0.1)

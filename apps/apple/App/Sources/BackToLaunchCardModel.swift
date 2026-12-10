@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+/// The session on screen and its turnaround alert count, as the live view watches it.
+struct TurnaroundAlertState: Equatable {
+    var session: UUID?
+    var alerts: Int?
+
+    /// The count went up for the same session since `old`: an alert that just fired while the
+    /// view watched, not one it finds on appearing or on a new session's first snapshot.
+    func isNew(after old: Self) -> Bool {
+        guard let session, session == old.session, let alerts else { return false }
+        return alerts > (old.alerts ?? 0)
+    }
+}
+
 /// Which turnaround alerts this iPhone has already shown (docs/metrics.md "Turnaround
 /// alert"), so each is shown once: the latest for a session when the phone first sees it
 /// (a mirror reconnecting after the watch fired), and never again when a view is recreated
@@ -29,11 +42,14 @@ final class TurnaroundDelivery {
     }
 
     /// Whether to show the session's turnaround alert now: true when `alerts` (its count so
-    /// far) includes one not shown yet, nothing `held` the screen (a man-overboard mark or the
-    /// anchor alarm) and it is `stillDue`; it is then recorded as shown. Held or no longer due,
-    /// nothing is recorded, so the alert can still show once the hold clears.
-    func deliver(session: UUID?, alerts: Int?, held: Bool, stillDue: Bool = true) -> Bool {
-        guard !held, stillDue else { return false }
+    /// far) includes one not shown yet and nothing `held` the screen (a man-overboard mark or
+    /// the anchor alarm); it is then recorded as shown. Unless the count `isNew` (it just went
+    /// up while the view watched the session), the alert also has to be due by the latest
+    /// reading (`isDue` not false): one passed over while the app was closed, the view was
+    /// away or a hold had the screen is old news once the boat is no longer over budget.
+    /// Held or not due, nothing is recorded, so the alert can still show later.
+    func deliver(session: UUID?, alerts: Int?, held: Bool, isNew: Bool, isDue: Bool?) -> Bool {
+        guard !held, isNew || isDue != false else { return false }
         return claim(session: session, alerts: alerts)
     }
 
