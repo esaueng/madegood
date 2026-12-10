@@ -992,10 +992,9 @@ These are cues, not metrics, but they follow fixed rules:
   runs, a man-overboard mark is active, or one of the iPhone's anchor alarms (drift or
   GPS loss) is due or sounding. One of them starting mid-cue cuts the cue off at its next
   word; a MOB press cuts it off at once and lets no cue start until its mark is set, and
-  End stops it. A new cue cuts off one still speaking, except that a safety cue (none
-  yet; the turnaround alert planned in
-  [#273](https://github.com/esaueng/madegood/issues/273) would be one) is never cut off
-  by a routine one: the routine cue is dropped, and a dropped cue does not count as spoken
+  End stops it. A new cue cuts off one still speaking, except that a safety cue (the
+  turnaround alert's "Turn back", see "Turnaround alert") is never cut off by a routine
+  one: the routine cue is dropped, and a dropped cue does not count as spoken
   for the 10 s gap. Only the device that records speaks: the
   iPhone stays quiet while mirroring a watch session.
 
@@ -1125,9 +1124,8 @@ not session data: nothing is recorded. While recording, each target's live value
 
 A safety aid for every sport, most of all kayak and SUP. **Not for navigation:** the
 distance and bearing are a straight line from where the session started, which can cross
-land, shallows or traffic. `ReturnToLaunch` in WaterKit is the reference. A turnaround
-alert built on the time home is tracked in
-[#273](https://github.com/esaueng/madegood/issues/273).
+land, shallows or traffic. `ReturnToLaunch` in WaterKit is the reference. The turnaround
+alert has its own, more cautious estimate (see "Turnaround alert").
 
 **Design principle: doubt about the time home makes it longer, never shorter.** No
 Doppler threshold can tell stop-and-go slow paddling from a stationary receiver's noise or
@@ -1245,6 +1243,138 @@ mark it as rough.
   40 degrees left of your course", "behind you, relative to your course"), never in bow
   terms such as port or astern: the app knows the course over ground, not the heading, and
   a boat can point one way while drifting another. Man overboard uses the same words.
+
+## Turnaround alert
+
+An optional alarm built on back to launch: **"Turn back"** when the time out plus an
+estimated time home reaches a time budget. It is set per sport (Settings → the sport →
+Turnaround alert: Off, 30 min to 4 h) and is **off by default**. The budget counts from the
+start of the session in elapsed time, pauses included: daylight and tide do not pause.
+**Not for navigation:** the time home is a straight line at an assumed speed, and the screens
+say so. `TurnaroundAlert` in WaterKit is the reference
+([#273](https://github.com/esaueng/madegood/issues/273)).
+
+**Design principle: it fails early, never late.** Any doubt must make the alert earlier,
+never later or absent. No Doppler threshold can tell stop-and-go slow paddling from a
+stationary receiver's noise or bias, so the estimate has no thresholds at all. It uses a
+plain average in which rests count, so a stop, a gap or a doubtful reading can only lower the
+assumed speed.
+
+**The return speed** is 0.8 × the time-weighted mean Doppler speed over the trailing 10 min
+spent away from launch, **rests included**:
+
+`return speed = 0.8 × Σ (reading × credited time) ÷ (time away from launch)`
+
+- Each step between accepted fixes is read at the **lower** of the trusted Doppler readings
+  at its two ends: a speed that rose during the step counts at the old reading, one that fell
+  at the new one. A step with an untrusted reading at either end reads 0.
+- That reading is **credited** for at most 5 s of the step, and never for time the engine
+  counted as paused (a manual pause, an auto-pause or a vehicle leg). Within the engine's 5 s
+  gap limit the engine's moving time says how much of the step was not paused. Beyond it, the
+  pause state after the step does.
+- Every other second away from launch still counts in the time, as stopped. That includes
+  rests, pauses, GPS gaps, the uncredited part of a slow fix cadence, and the time since the
+  last fix.
+- Speeds are Doppler readings only, never position differences.
+
+**The time home** is the distance to launch ÷ the return speed. It is infinite when the
+return speed is 0. Between fixes, the distance carries on at the last reading. **The
+margin** is the budget − the elapsed time − the time home. The alert is due when the margin
+is 0 or less, away from launch (more than 50 m). It is checked after every accepted fix and
+once a second, so it still fires when fixes stop. Without any fix, the elapsed time alone is
+held against the budget.
+
+### Why it fails early
+
+1. **Losing information only makes it earlier.** The return speed is a weighted mean. Each
+   reading is weighted by its credited time over a denominator that every second away from
+   launch adds to. It rises only with a higher reading or more credited time. Each of these
+   only lowers a reading or removes credited time:
+   - a stop, which reads near 0;
+   - a manual pause or auto-pause, which is not credited;
+   - a GPS gap or a slow fix cadence, credited for 5 s at most;
+   - an untrusted reading, which counts as 0;
+   - the lower-of-two rule.
+
+   A lower return speed gives a longer time home and an earlier alert. A property test checks
+   this on random outings with jitter, bias, pauses, gaps and fix cadences of 1–6 s. For the
+   same fixes, an outing with readings lowered, made untrusted or paused, and with each
+   reading credited for at most 5 s, is due at every fix where the same outing with full
+   information is due (`losingInformationOnlyMakesItEarlier`).
+2. **Rests, jitter and bias only make it earlier than the moving pace.** The **moving
+   pace** is 0.8 × the mean speed under way, rests left out. The expected times in #273 come
+   from it. Suppose no reading at rest is faster than the mean pace under way in the window.
+   The jitter of a still receiver (0.1–0.3 m/s) and a steady bias such as 0.26 m/s meet
+   that for travel at 0.3 m/s or faster. Then the mean with rests included is at most the
+   moving pace, because each rest second adds time and at most that pace. A second property
+   test checks this, at 1 Hz with pauses, untrusted readings and gaps: at every fix where the
+   moving pace is due, this is due
+   (`restsNoiseAndBiasOnlyMakeItEarlierThanTheMovingPace`).
+3. **A late or missing fix cannot hold it off.** The time since the last fix counts as
+   stopped, and the distance carries on at the last reading.
+
+Rests counting is what makes the alert early. A paddler who stops 190 m out on a 30 min
+budget is told to turn back after about 8 minutes of rest (at 11:05). The moving pace would
+wait until 26:00. A repeat makes that cheap: it can be dismissed, and it stops by itself
+when the boat heads home.
+
+### What is left out
+
+Only these break the rule above, each for a stated reason:
+- **Time at launch** (within 50 m) is not part of the mean. It is rigging, launching or a
+  break on the beach, not the outing's pace. Ten minutes rigging, then paddling at 0.4 m/s
+  on a 30 min budget, alerts at 18:54, not on leaving the beach.
+- **The session's first seconds before its first trusted reading** are left out, for at
+  most 60 s after the first fix. A receiver whose Doppler is not usable yet would otherwise
+  read as a boat that has not moved, and alert at once. A motorboat at 10 m/s with no usable
+  Doppler for 40 s alerts at 13:20 on a 30 min budget, not at 0:41.
+- **A pause and resume that both fall inside a GPS gap longer than 5 s** are not seen: the
+  reading after them is credited for up to 5 s.
+- **A speed that changed more than once inside one step** is read at the lower of the two
+  ends: a rest shorter than a gap, hidden inside it, can be credited for up to 5 s.
+- **Doppler bias under way** is not modeled. The 0.8 factor covers a bias of up to 20%
+  under way.
+- **The distance is a straight line**, which can cross land, and **the pace out may not be
+  the pace back** (wind, current, tiredness). These are limits of any estimate that only
+  sees the way out.
+
+### Repeats
+
+- The alert says "Turn back" (spoken as a safety cue), plays a haptic and shows a banner.
+- While it stays due, it repeats every 5 min, unless one of these holds:
+  - **Heading home.** The boat is at least 50 m closer to launch than at the last alert.
+    That repeat is skipped, and the next one needs as much progress again. Stalling or
+    heading out brings the repeats back.
+  - **Dismissed.** A tap on the banner (on the recording device) stops the repeats until
+    the margin is back to at least 5 min or the boat is back at launch.
+- Back at launch the outing ends: there is no alert there, and the next outing alerts
+  afresh.
+- While a man-overboard mark is active, or a man-overboard press is under way, the alert
+  waits without using up a repeat. It fires at the first check after.
+- The spoken cue respects the countdown and the anchor alarm. A routine cue never cuts it
+  off (see "Spoken cues").
+
+On a mirroring iPhone, each alert the watch fires is shown once (banner and haptic). It is
+not shown again after the phone reconnects or relaunches.
+
+### Calibration (provisional)
+
+The constants are set toward earlier from the synthetic scenarios in `TurnaroundAlertTests`,
+not yet from measured trips:
+
+| Constant | Value |
+|---|---|
+| Window | 10 min |
+| Factor | 0.8 |
+| Credit per reading | 5 s |
+| Wait for the first trusted reading | 60 s |
+| Repeat | 5 min |
+| Heading home | 50 m |
+| Re-arm after dismissal | 5 min |
+
+**Calibrate on real recordings** (#106, #107) in
+[#289](https://github.com/esaueng/madegood/issues/289). Never move a constant toward later
+without a measured reason, and keep the property tests and the twelve scenarios passing.
 
 ## Heart rate
 

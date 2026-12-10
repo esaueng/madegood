@@ -39,6 +39,9 @@ public struct SportSettings: Sendable, Hashable {
     public var targetStrokeRate: TargetRange? = nil
     /// Paddling: target Doppler speed, m/s; nil for off.
     public var targetSpeed: TargetRange? = nil
+    /// Turnaround alert budget, minutes from the session start; nil for off, the default
+    /// (docs/metrics.md "Turnaround alert").
+    public var turnaroundMinutes: Int? = nil
 
     public init(
         speedUnit: SpeedUnit? = nil, distanceUnit: DistanceUnit? = nil, firstScreen: LiveScreen = .speed,
@@ -76,6 +79,10 @@ public struct SportSettings: Sendable, Hashable {
     public static let defaultPlaningSpeedThreshold = 5.0
     /// Windsurfing thresholds offered in 0.5 m/s steps, displayed in the chosen unit.
     public static let planingSpeedChoices = (4...30).map { Double($0) / 2 }
+    /// Turnaround budgets offered, in minutes.
+    public static let turnaroundChoices = [30, 45, 60, 90, 120, 180, 240]
+    /// Stored budgets outside this are ignored, minutes.
+    public static let turnaroundRange = 1...(24 * 60)
 
     public func resolvedSpeedUnit(for sport: Sport) -> SpeedUnit {
         speedUnit ?? .automatic(for: sport)
@@ -100,6 +107,11 @@ public struct SportSettings: Sendable, Hashable {
 
     /// Burn rates above this are treated as typing mistakes, liters per hour.
     public static let maxFuelBurnRate = 2_000.0
+
+    /// The turnaround alert budget in seconds, or nil when off.
+    public var turnaroundSeconds: Double? {
+        turnaroundMinutes.flatMap { Self.turnaroundRange.contains($0) ? Double($0) * 60 : nil }
+    }
 
     /// The countdown in seconds, or nil when off.
     public var countdownSeconds: Double? {
@@ -182,6 +194,7 @@ extension SportSettings {
         public static func fuelIdleBurn(_ sport: Sport) -> String { "settings.fuelIdleBurn.\(sport.rawValue)" }
         public static func fuelUnit(_ sport: Sport) -> String { "settings.fuelUnit.\(sport.rawValue)" }
         public static func actionButton(_ sport: Sport) -> String { "settings.actionButton.\(sport.rawValue)" }
+        public static func turnaround(_ sport: Sport) -> String { "settings.turnaround.\(sport.rawValue)" }
         public static let planingSpeedThreshold = "settings.planingSpeedThreshold.windsurfing"
 
         /// Units for every sport, before units became per sport.
@@ -193,7 +206,7 @@ extension SportSettings {
             let shared = [
                 speedUnit(sport), distanceUnit(sport), firstScreen(sport), autoPause(sport), saveWorkout(sport),
                 distanceAlert(sport), countdown(sport), hidden(sport), fuelBurn(sport), fuelIdleBurn(sport),
-                fuelUnit(sport), actionButton(sport),
+                fuelUnit(sport), actionButton(sport), turnaround(sport),
             ]
             let keys = sport == .windsurfing ? shared + [planingSpeedThreshold] : shared
             return keys + SpokenCueSettings.Key.all(sport) + targets(sport)
@@ -235,6 +248,12 @@ extension SportSettings {
         {
             planingSpeedThreshold = threshold
         }
+        // Whole minutes in range only (checked before `Int(_:)`, which traps on huge values).
+        if let minutes = Self.number(value(Key.turnaround(sport))), minutes == minutes.rounded(),
+            minutes >= Double(Self.turnaroundRange.lowerBound), minutes <= Double(Self.turnaroundRange.upperBound)
+        {
+            turnaroundMinutes = Int(minutes)
+        }
         spokenCues = SpokenCueSettings(sport: sport, reading: value)
         readTargets(sport: sport, reading: value)
     }
@@ -267,6 +286,7 @@ extension SportSettings {
                 && Self.planingSpeedChoices.contains(planingSpeedThreshold)
             set(Key.planingSpeedThreshold, custom ? planingSpeedThreshold : nil)
         }
+        set(Key.turnaround(sport), turnaroundMinutes.flatMap { Self.turnaroundRange.contains($0) ? $0 : nil })
         spokenCues.write(sport: sport, to: set)
         writeTargets(sport: sport, to: set)
     }
