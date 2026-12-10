@@ -1,42 +1,45 @@
 import SwiftUI
+import WatchKit
 import WaterKit
 
 /// Bearing, distance and time back to where the session started (docs/metrics.md "Back to
 /// launch"). Not for navigation: a straight line, which can cross land.
+///
+/// Titled, so it is never taken for the man-overboard page, with "Not for navigation"
+/// right under the bearing so it stays on screen at large text. VoiceOver reads the
+/// distance (with where launch is relative to the boat), the bearing and the time home as
+/// whole elements. In Always On the screen can be a minute old, so the arrow and bearing
+/// give way to "Raise wrist for direction".
 struct BackToLaunchPage: View {
     let recorder: SessionRecorder
     let sport: Sport
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The arrow grows with the text, as man overboard's 44 pt arrow does at the default size.
+    @ScaledMetric(relativeTo: .title2) private var arrowBase = 44.0
 
     var body: some View {
         let display = UserSettings.display(for: sport)
         ScrollView {
             VStack(spacing: 3) {
+                Label(dynamicTypeSize.isAccessibilitySize ? "Launch" : "Back to launch", systemImage: "house.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.Launch.direction)
+                    .lineLimit(1)
+                    .accessibilityLabel("Back to launch")
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("launch.title")
                 if let readings = recorder.backToLaunch {
-                    BackToLaunchArrow(readings: readings, size: 36)
-                    Text(display.distance(readings.distance))
-                        .font(.title2.weight(.semibold).monospacedDigit())
-                        .accessibilityIdentifier("launch.distance")
-                    Text(BackToLaunchText.bearing(readings))
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Theme.brightPetrol)
-                        .accessibilityIdentifier("launch.bearing")
-                    Text(BackToLaunchText.timeHome(readings))
-                        .font(.footnote.monospacedDigit())
-                        .accessibilityIdentifier("launch.timeHome")
-                    if !readings.isAtLaunch, let basis = BackToLaunchText.basis(readings) {
-                        Text(basis).font(.caption2).foregroundStyle(.secondary)
-                    }
+                    reading(readings, display: display)
                 } else {
                     Image(systemName: "location.slash").font(.title2).foregroundStyle(.secondary)
-                    Text("Back to launch").font(.headline)
-                    Text("Waiting for a current position")
+                        .accessibilityHidden(true)
+                    Text(BackToLaunchText.waiting)
                         .font(.footnote).foregroundStyle(.secondary)
                         .accessibilityIdentifier("launch.waiting")
+                    NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
+                        .padding(.top, 2)
                 }
-                Text(BackToLaunchText.notForNavigation)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("launch.notForNavigation")
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -44,5 +47,88 @@ struct BackToLaunchPage: View {
             .padding(.horizontal, 10)
         }
         .accessibilityIdentifier("page.launch")
+    }
+
+    @ViewBuilder
+    private func reading(_ readings: BackToLaunchReadings, display: LiveDisplay) -> some View {
+        let showsDirection = !isLuminanceReduced || readings.isAtLaunch
+        if showsDirection {
+            BackToLaunchArrow(readings: readings, size: arrowSize)
+        }
+        Text(display.distance(readings.distance).replacingOccurrences(of: " ", with: "\u{00A0}"))
+            .font(.title2.weight(.semibold).monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .accessibilityLabel(readings.isAtLaunch ? BackToLaunchText.atLaunch : "Distance to launch")
+            .accessibilityValue(BackToLaunchText.spokenDistance(readings, display: display))
+            .accessibilityIdentifier("launch.distance")
+        if readings.isAtLaunch {
+            Text(BackToLaunchText.atLaunch)
+                .font(.footnote.weight(.semibold))
+                .accessibilityHidden(true)
+        } else if !showsDirection {
+            Text(BackToLaunchText.raiseWrist)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("launch.raiseWrist")
+        } else {
+            Text(BackToLaunchText.bearing(readings))
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .accessibilityLabel("Bearing")
+                .accessibilityValue(BackToLaunchText.spokenBearing(readings) ?? "")
+                .accessibilityIdentifier("launch.bearing")
+            if let mode = BackToLaunchText.arrowMode(readings, short: true) {
+                Text(mode)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        // Right under the bearing, so it is on screen with it at every text size.
+        NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
+            .padding(.vertical, 2)
+        if let time = BackToLaunchText.timeHome(readings) {
+            timeHome(time, readings: readings)
+        }
+        if let basis = BackToLaunchText.basis(readings) {
+            let rough = BackToLaunchText.isRough(readings)
+            Text(basis)
+                .font(.caption2.weight(rough ? .semibold : .regular))
+                .foregroundStyle(rough ? .primary : .secondary)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// "Home in ~15 min" with the "Rough" tag beside it, or under it when it doesn't fit.
+    private func timeHome(_ time: String, readings: BackToLaunchReadings) -> some View {
+        let text = Text(time).font(.footnote.weight(.semibold).monospacedDigit())
+        return Group {
+            if BackToLaunchText.isRough(readings) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        text.fixedSize()
+                        RoughTag()
+                    }
+                    VStack(spacing: 2) {
+                        text
+                        RoughTag()
+                    }
+                }
+            } else {
+                text
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Time home")
+        .accessibilityValue(BackToLaunchText.spokenTimeHome(readings) ?? "")
+        .accessibilityIdentifier("launch.timeHome")
+    }
+
+    /// Larger on bigger watches (the 49 mm Ultra has room to spare), never taller than a
+    /// third of the screen.
+    private var arrowSize: CGFloat {
+        let width = WKInterfaceDevice.current().screenBounds.width
+        let scaled = arrowBase * max(1, width / 187)
+        return min(scaled, WKInterfaceDevice.current().screenBounds.height / 3.4)
     }
 }

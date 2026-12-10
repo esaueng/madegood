@@ -1,5 +1,15 @@
 import SwiftUI
 
+// Back to launch's colour roles, kept apart from the metric and target roles.
+extension Theme {
+    /// Back to launch, as on the iPhone (App/Sources/Theme.swift): its dark-mode values.
+    enum Launch {
+        static let direction = hex(0x4AAED4)
+        static let caution = hex(0xFF9F0A)
+        static let onCaution = Color.black
+    }
+}
+
 extension Theme {
     /// One color per kind of metric, as on the iPhone (App/Sources/Theme.swift): its
     /// dark-mode values, since the watch is always dark.

@@ -1166,7 +1166,7 @@ The return speed is, in order:
    launch always has a time home, and a few seconds of travel can only make it longer. A
    12 s push-off at 0.30 m/s followed by stop-and-go paddling that the travel test rejects
    gets 0.2 m/s, not 0.24 m/s from the push-off alone. The screens mark it as rough ("Home
-   in ~4 min", "Rough guess at a slow pace").
+   in ~5 min" with a "Rough" tag, "Assumes a slow pace"; see "Display" below).
 
 A measured speed below 0.2 m/s is kept as it is. Raising it to 0.2 would shorten the time
 home. A boat that has stopped keeps its time home from earlier travel, or the conservative
@@ -1178,6 +1178,24 @@ conservative speed and the windows are not yet calibrated against measured trips
 moving steadily slower than 0.2 m/s has every reading below the per-fix floor, so it gets
 the conservative 0.2 m/s and a time home shorter than its own pace would give; the screens
 mark it as rough.
+
+**Display** (watch page and iPhone card; display only, the estimate is unchanged):
+- **Bearing:** always "Launch · 270° true" (iPhone: "Bearing 270° true"). The number is
+  always degrees true; only the arrow turns with the course, and a line says which way it
+  is drawn: "Arrow relative to your course" or "Arrow points from north" (watch: "Arrow:
+  your course" / "Arrow: north up").
+- **At launch:** the house, the distance and "At launch" once, with no time home or basis.
+- **Basis line:** "From your speed toward launch" (return travel), "Estimate: 80% of your
+  speed out" (outbound), "Assumes a slow pace" (conservative).
+- **Rough time home** (the conservative estimate only): "~" before the value, a "Rough"
+  tag beside it, and "about … rough guess" in VoiceOver. It is **rounded up, never
+  down**, so a guess does not look computed and doubt still only makes it longer: to the
+  next 5 min under 1 h, the next 15 min under 10 h, and the next whole hour from there
+  (33 h 3 min shows as "~34 h"). Other times home show as computed.
+- **Stale or no fix:** "Position not current" (a mirrored reading too old to trust, with a
+  warning icon and the reason) is distinct from "Waiting for a current position".
+- **Always On (watch):** the arrow and bearing give way to "Raise wrist for direction",
+  since a dimmed screen can be a minute old; distance and time home stay.
 
 ## Heart rate
 

@@ -58,7 +58,7 @@ final class WatchSessionUITests: XCTestCase {
 
         // The map is below the sport page, and swiping must still leave it (a review found
         // an interactive map trapped the user there).
-        goToPage(4, app)
+        goToPage(5, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
         attachScreenshot("5b map")
         goToPage(2, app)

@@ -373,19 +373,6 @@ struct ManOverboardMap: View {
     }
 }
 
-/// Required on every map that shows a mark or a route (AGENTS.md, "Labels").
-struct NotForNavigationLabel: View {
-    var body: some View {
-        Text("Not for navigation")
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(.regularMaterial, in: .capsule)
-            .padding(8)
-            .accessibilityIdentifier("label.notForNavigation")
-    }
-}
-
 /// The MOB control wired to the session controller, for every screen that shows a
 /// session, a countdown or the start of one. Marking works with or without a local
 /// recording (`SessionController.markManOverboard`).

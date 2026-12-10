@@ -1,5 +1,20 @@
 import SwiftUI
 
+// Back to launch's colour roles, kept apart from the metric and target roles.
+extension Theme {
+    /// Back to launch: the arrow, the house and the watch page's title share one role, the
+    /// brand petrol (8.4:1 on the white card in light mode, 6.7:1 on the dark card), so
+    /// the way to launch never reads as man overboard's red. The bearing text itself is
+    /// primary, not coloured as a distance.
+    enum Launch {
+        static let direction = dynamic(light: 0x0B5470, dark: 0x4AAED4)
+        /// The "Rough" tag's fill and the stale warning icon: an amber that holds 4.5:1 for
+        /// its text in both modes (white on 0x9A4A00, black on 0xFF9F0A).
+        static let caution = dynamic(light: 0x9A4A00, dark: 0xFF9F0A)
+        static let onCaution = dynamic(light: 0xFFFFFF, dark: 0x000000)
+    }
+}
+
 extension Theme {
     /// Track colors from slow to fast.
     static let speedScale: [Color] = [
@@ -70,15 +85,20 @@ struct MetricValue: View {
     var color: Color = .secondary
     var size: Size = .large
     var identifier: String?
+    /// Shown after the title, such as back to launch's "Rough" tag.
+    var accessory: AnyView?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            // Two lines at the accessibility sizes, so a long title doesn't truncate.
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(color)
-                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            HStack(spacing: 6) {
+                // Two lines at the accessibility sizes, so a long title doesn't truncate.
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(color)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                accessory
+            }
             styled
                 .monospacedDigit()
                 .fontDesign(.rounded)
@@ -107,7 +127,8 @@ struct MetricValue: View {
     static func parts(_ value: String) -> [(text: String, isNumber: Bool)] {
         value.split(whereSeparator: { $0 == " " || $0 == "\u{00A0}" }).map { word in
             let first = word.first
-            return (String(word), first?.isNumber == true || first == "–" || first == "-")
+            // "~" marks an estimate ("~21 min"): it stays with the number.
+            return (String(word), first?.isNumber == true || first == "–" || first == "-" || first == "~")
         }
     }
 }

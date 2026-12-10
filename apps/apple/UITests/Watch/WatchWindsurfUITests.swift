@@ -19,7 +19,7 @@ final class WatchWindsurfUITests: XCTestCase {
         XCTAssertTrue(speed.waitForExistence(timeout: 15))
         waitForLabel(speed, "15.6 kn")
 
-        // Pages: controls, metrics, speed bests, map.
+        // Pages: controls, metrics, speed bests, back to launch, map.
         goToPage(3, app)
         XCTAssertTrue(element("page.speed", in: app).waitForExistence(timeout: 10))
         let hundred = element("speed.100m", in: app)
@@ -31,7 +31,7 @@ final class WatchWindsurfUITests: XCTestCase {
         XCTAssertEqual(element("speed.alpha500", in: app).value as? String, "–")
         attachScreenshot("1 speed bests")
 
-        goToPage(4, app)
+        goToPage(5, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
         goToPage(1, app)
         app.buttons["control.end"].tap()

@@ -158,8 +158,9 @@ final class WatchStartUITests: XCTestCase {
         endWatchSession(app)
     }
 
-    /// Back to launch is the last session page (kayak: controls, metrics, strokes, map, then
-    /// it): distance, bearing and time home. The demo heads east, so launch is due west.
+    /// Back to launch comes before the map (kayak: controls, metrics, strokes, then it):
+    /// titled, distance, bearing always in degrees true, and time home. The demo heads east,
+    /// so launch is due west, and the arrow is relative to the course while moving.
     func testBackToLaunchPage() {
         let app = launchDemoApp()
         let kayak = app.buttons["sport.kayak"]
@@ -167,18 +168,53 @@ final class WatchStartUITests: XCTestCase {
         scrollTo(kayak, in: app)
         kayak.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
-        goToPage(5, app)
+        goToPage(4, app)
+        XCTAssertTrue(element("launch.title", in: app).waitForExistence(timeout: 15))
         let distance = app.staticTexts["launch.distance"]
         XCTAssertTrue(distance.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["launch.notForNavigation"].exists)
-        let bearing = app.staticTexts["launch.bearing"]
-        let west = NSPredicate(format: "label == 'Launch · 270°'")
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: west, object: bearing)], timeout: 30),
-            .completed, "bearing: \(bearing.label)")
-        waitForLabelPrefix(app.staticTexts["launch.timeHome"], "Home in")
+        XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
+        // Spoken with "true" and what the arrow is drawn against (BTL-1, BTL-4).
+        waitForValue(
+            app.staticTexts["launch.bearing"], "270 degrees true, arrow relative to your course", timeout: 30)
+        waitForValue(distance, ".*, launch (astern|1[5-9][0-9] degrees to (port|starboard))", matches: true)
+        waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
         attachScreenshot("back to launch")
         endWatchSession(app)
+    }
+
+    /// At the largest text size, "Not for navigation" stays on screen with the bearing,
+    /// without scrolling (design review X-12).
+    func testBackToLaunchPageAtLargestTextSize() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(4, app)
+        let bearing = app.staticTexts["launch.bearing"]
+        waitForValue(bearing, "270 degrees true", contains: true, timeout: 30)
+        let label = element("launch.notForNavigation", in: app)
+        XCTAssertTrue(label.exists)
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(screen.contains(label.frame), "\(label.frame) off screen \(screen)")
+        XCTAssertTrue(screen.contains(bearing.frame), "bearing \(bearing.frame) off screen \(screen)")
+        attachScreenshot("back to launch at AX5")
+        endWatchSession(app)
+    }
+
+    private func waitForValue(
+        _ element: XCUIElement, _ value: String, contains: Bool = false, matches: Bool = false,
+        timeout: TimeInterval = 15
+    ) {
+        let format = matches ? "value MATCHES %@" : contains ? "value CONTAINS %@" : "value == %@"
+        let predicate = NSPredicate(format: format, value)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [expectation], timeout: timeout), .completed,
+            "\(element) never had value \(value); last: \(String(describing: element.value))")
     }
 
     /// The Action button (a stand-in, since UI tests can't press it): during a countdown a

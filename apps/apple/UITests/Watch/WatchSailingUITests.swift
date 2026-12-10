@@ -14,7 +14,7 @@ final class WatchSailingUITests: XCTestCase {
         sailing.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
 
-        // Pages: controls, metrics, sailing, map.
+        // Pages: controls, metrics, sailing, back to launch, map.
         goToPage(3, app)
         XCTAssertTrue(element("page.sailing", in: app).waitForExistence(timeout: 10))
         attachScreenshot("1 sailing before an estimate")
@@ -34,7 +34,7 @@ final class WatchSailingUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["field.Tacks"].exists)
         attachScreenshot("2 sailing with wind")
 
-        goToPage(4, app)
+        goToPage(5, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
         goToPage(1, app)
         app.buttons["control.end"].tap()

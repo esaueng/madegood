@@ -21,7 +21,7 @@ final class WatchLargeTextUITests: XCTestCase {
         sleep(1)
         attachScreenshot("metrics at AX5")
 
-        // Pages: controls, metrics, strokes, map. Metrics opens first.
+        // Pages: controls, metrics, strokes, back to launch, map. Metrics opens first.
         let screen = app.windows.firstMatch.frame
         XCTAssertTrue(screen.contains(hero.frame), "hero \(hero.frame) off screen \(screen)")
         let distance = app.staticTexts["field.Distance"]
