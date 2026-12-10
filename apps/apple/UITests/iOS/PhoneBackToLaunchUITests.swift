@@ -42,6 +42,29 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         leaveSavedSession(app)
     }
 
+    /// Design review BTL-3 / X-3: at the largest text size the card was 793 pt tall and
+    /// broke words mid-way, so it could never be seen whole. It stacks and must fit between
+    /// the navigation bar and the pinned controls.
+    func testBackToLaunchCardFitsAtLargestTextSize() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let start = app.buttons["sport.kayak"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        scrollFullyIntoView(start, in: app, column: 0.5)
+        start.tap()
+        let card = element("live.launch", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 20))
+        waitForValue(element("launch.bearing", in: app), "270 degrees true", contains: true)
+        let controls = app.buttons["control.lap"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 5))
+        let room = controls.frame.minY - app.navigationBars.firstMatch.frame.maxY
+        XCTAssertLessThanOrEqual(
+            card.frame.height, room, "card \(card.frame) taller than the \(room) pt above the controls")
+        endSession(app)
+        leaveSavedSession(app)
+    }
+
     private func waitForValue(
         _ element: XCUIElement, _ value: String, contains: Bool = false, matches: Bool = false,
         timeout: TimeInterval = 30
