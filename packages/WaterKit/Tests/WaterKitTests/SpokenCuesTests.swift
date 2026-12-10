@@ -146,13 +146,50 @@ import Testing
                 distanceUnit: .nauticalMiles) == "10 minutes, 1.25 nautical miles, 6.3 knots, VMG 1 knot")
     }
 
+    /// Design review CUE-13: a negative VMG (sailing away from the wind) was spoken from a
+    /// hyphen, which some voices read as nothing, so it sounded positive.
+    @Test func aNegativeVMGSaysMinus() {
+        let knot = 1852.0 / 3600
+        let values = SpokenCueValues(distance: 2037.2, speed: 5 * knot, vmg: -2.3 * knot)
+        #expect(
+            SpokenCue.text(
+                for: .interval(elapsed: 600), sport: .sailing, values: values, speedUnit: .knots,
+                distanceUnit: .nauticalMiles) == "10 minutes, 1.1 nautical miles, 5 knots, VMG minus 2.3 knots")
+        #expect(SpokenCue.speed(-1 * knot, unit: .knots) == "minus 1 knot")
+        // Rounds to zero: no "minus 0".
+        #expect(SpokenCue.speed(-0.01 * knot, unit: .knots) == "0 knots")
+    }
+
+    @Test func aSampleCueIsInTheSportsUnits() {
+        #expect(
+            SpokenCue.sample(sport: .kayak, runCallouts: false, speedUnit: .kilometresPerHour, distanceUnit: .metric)
+                == "Lap 1, 850 metres, 7.2 kilometres an hour, 60 strokes a minute")
+        #expect(
+            SpokenCue.sample(sport: .windsurfing, runCallouts: true, speedUnit: .knots, distanceUnit: .metric)
+                == "Run 1, top 24.8 knots. Ten second best 23.1.")
+        #expect(
+            SpokenCue.sample(sport: .windsurfing, runCallouts: false, speedUnit: .knots, distanceUnit: .metric)
+                == "Lap 1, 5 kilometres, 20 knots, ten second best 23.1")
+        for sport in Sport.allCases {
+            #expect(
+                !SpokenCue.sample(sport: sport, runCallouts: true, speedUnit: .knots, distanceUnit: .nauticalMiles)
+                    .isEmpty)
+        }
+    }
+
     @Test func windsurfAddsTheTenSecondBestAndMotorboatSaysTrip() {
         let knot = 1852.0 / 3600
         #expect(
             SpokenCue.text(
                 for: .lap(index: 1), sport: .windsurfing,
                 values: SpokenCueValues(distance: 1852, speed: 20 * knot, best10s: 28.44 * knot), speedUnit: .knots,
-                distanceUnit: .nauticalMiles) == "Lap 1, 1 nautical mile, 20 knots, 10 second best 28.4 knots")
+                distanceUnit: .nauticalMiles) == "Lap 1, 1 nautical mile, 20 knots, ten second best 28.4")
+        // With no current speed, the 10 s best carries the unit itself.
+        #expect(
+            SpokenCue.text(
+                for: .interval(elapsed: 900), sport: .windsurfing,
+                values: SpokenCueValues(distance: 1852, best10s: 28.44 * knot), speedUnit: .kilometresPerHour,
+                distanceUnit: .nauticalMiles) == "15 minutes, 1 nautical mile, ten second best 52.7 kilometres an hour")
         #expect(
             SpokenCue.text(
                 for: .distanceAlert(distance: 9260), sport: .motorboating,

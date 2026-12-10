@@ -83,7 +83,11 @@ final class CueSpeakerTests: XCTestCase {
         }
 
         XCTAssertEqual(haptics.events, [.runBest])
-        XCTAssertEqual(synthesizer.spoken, ["New best. Runs 1 and 2, best 17.5 knots. Ten second best 17.5."])
+        XCTAssertEqual(
+            synthesizer.spoken,
+            [
+                "New top speed and ten second best. Runs 1 and 2, fastest 17.5 knots. Ten second 17.5."
+            ])
     }
 
     func testAStopBeforeTheCueStartsGivesTheAudioBack() {
@@ -257,5 +261,17 @@ final class CueSpeakerTests: XCTestCase {
         speaker.stop()
         XCTAssertEqual(session.activations, 0)
         XCTAssertEqual(session.deactivations, 0)
+    }
+
+    /// Review finding (#286): "Play a sample cue" is off while this device records or counts
+    /// down, so a made-up lap never cuts off a live cue.
+    func testSampleCueOnlyWhenNotRecording() {
+        XCTAssertTrue(SpokenCuesSection.canPlaySample(recorder: .idle, countingDown: false))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .idle, countingDown: true))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .starting, countingDown: false))
+        XCTAssertFalse(
+            SpokenCuesSection.canPlaySample(
+                recorder: .recording(sessionId: UUID(), startedAt: Date(), sport: .kayak), countingDown: false))
+        XCTAssertFalse(SpokenCuesSection.canPlaySample(recorder: .stopping, countingDown: false))
     }
 }

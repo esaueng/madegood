@@ -190,4 +190,86 @@ final class WatchTargetsUITests: XCTestCase {
             XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout),
             .completed, "\(element.identifier) never showed \(valueSuffix); last value: \(element.value ?? "missing")")
     }
+
+    /// Design review TGT-6: a bound's list opens at its current value, not at 20 spm, and
+    /// goes back once a value is picked. The bounds read "From" and "To" (TGT-9).
+    func testBoundListOpensAtTheCurrentValue() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.targetStrokeRate.kayak", "50,98", "-settings.speedUnit.kayak", "kn",
+            "-settings.targetSpeed.kayak", "1.5,2",
+        ])
+        let settings = app.buttons["sportSettings.open.kayak"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        scrollTo(settings, in: app)
+        settings.tap()
+        // Rows below the fold of a 40 mm watch's lazy list exist only once scrolled to.
+        XCTAssertTrue(app.buttons["sportSettings.firstScreen"].waitForExistence(timeout: 10))
+        let alertsAndCues = app.buttons["sportSettings.alertsAndCues"]
+        scrollTo(alertsAndCues, in: app)
+        XCTAssertTrue(alertsAndCues.label.contains("Targets"), alertsAndCues.label)
+        alertsAndCues.tap()
+
+        let to = app.buttons["sportSettings.targetStrokeRateHigh"]
+        XCTAssertTrue(app.buttons["sportSettings.distanceAlert"].waitForExistence(timeout: 10))
+        scrollTo(to, in: app)
+        XCTAssertEqual(to.label, "Stroke rate target to")
+        to.tap()
+        let current = app.buttons["98 spm"]
+        XCTAssertTrue(current.waitForExistence(timeout: 10))
+        XCTAssertTrue(current.isHittable, "the list did not open at the current value")
+        XCTAssertFalse(app.buttons["52 spm"].isHittable, "the list opened at the top")
+        attachScreenshot("to list")
+        let next = app.buttons["100 spm"]
+        scrollTo(next, in: app)
+        next.tap()
+        XCTAssertTrue(to.waitForExistence(timeout: 10))
+        XCTAssertEqual(to.value as? String, "100 spm")
+
+        // Review finding (#286): 2 m/s in knots is off the 0.5 kn steps. It shows as
+        // "≈3.9 kn", and VoiceOver reads it exactly on the row and in the list.
+        let speedTo = app.buttons["sportSettings.targetSpeedHigh"]
+        scrollTo(speedTo, in: app)
+        XCTAssertEqual(speedTo.value as? String, "3.89 kn")
+        speedTo.tap()
+        let exactOption = app.buttons["Current, 3.89 kn"]
+        XCTAssertTrue(exactOption.waitForExistence(timeout: 10), "the list's off-grid option is not read exactly")
+        XCTAssertTrue(exactOption.isHittable, "the list did not open at the current value")
+        XCTAssertFalse(app.buttons["≈3.9 kn"].exists)
+        attachScreenshot("speed to list")
+        exactOption.tap()
+        XCTAssertTrue(speedTo.waitForExistence(timeout: 10))
+        XCTAssertEqual(speedTo.value as? String, "3.89 kn")
+    }
+
+    /// Review finding (#286): 1.8 m/s is 3.49892 kn, beside the 3.5 kn step. The list offers
+    /// both, so VoiceOver must not read both as "3.5 kn": the bound reads "Current, 3.499 kn",
+    /// and picking it keeps it.
+    func testOffGridBoundBesideAStepReadsDistinctly() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.speedUnit.kayak", "kn", "-settings.targetSpeed.kayak", "1.5,1.8",
+        ])
+        let settings = app.buttons["sportSettings.open.kayak"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        scrollTo(settings, in: app)
+        settings.tap()
+        XCTAssertTrue(app.buttons["sportSettings.firstScreen"].waitForExistence(timeout: 10))
+        let alertsAndCues = app.buttons["sportSettings.alertsAndCues"]
+        scrollTo(alertsAndCues, in: app)
+        alertsAndCues.tap()
+
+        let speedTo = app.buttons["sportSettings.targetSpeedHigh"]
+        XCTAssertTrue(app.buttons["sportSettings.distanceAlert"].waitForExistence(timeout: 10))
+        scrollTo(speedTo, in: app)
+        XCTAssertEqual(speedTo.value as? String, "3.499 kn")
+        speedTo.tap()
+        let current = app.buttons["Current, 3.499 kn"]
+        XCTAssertTrue(current.waitForExistence(timeout: 10), "the off-grid bound does not read distinctly")
+        XCTAssertTrue(current.isHittable, "the list did not open at the current value")
+        let step = app.buttons.matching(NSPredicate(format: "label == %@", "3.5 kn"))
+        XCTAssertEqual(step.count, 1, "the bound and the 3.5 kn step read the same")
+        attachScreenshot("speed to list beside a step")
+        current.tap()
+        XCTAssertTrue(speedTo.waitForExistence(timeout: 10))
+        XCTAssertEqual(speedTo.value as? String, "3.499 kn", "keeping the bound changed it")
+    }
 }
