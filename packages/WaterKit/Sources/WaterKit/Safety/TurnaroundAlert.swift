@@ -75,6 +75,18 @@ public struct TurnaroundAlert: Sendable {
         /// Time to turn back: away from launch and the margin is at or below 0, or without any
         /// fix, the budget is used up.
         public var isDue: Bool
+
+        public init(
+            distance: Double?, isAtLaunch: Bool, returnSpeed: Double?, timeHome: Double?, margin: Double?,
+            isDue: Bool
+        ) {
+            self.distance = distance
+            self.isAtLaunch = isAtLaunch
+            self.returnSpeed = returnSpeed
+            self.timeHome = timeHome
+            self.margin = margin
+            self.isDue = isDue
+        }
     }
 
     public let budget: Double
