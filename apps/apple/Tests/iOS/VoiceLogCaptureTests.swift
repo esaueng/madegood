@@ -1,5 +1,6 @@
 #if MADEGOOD_VOYAGES
     import AVFAudio
+    import Observation
     import WaterKit
     import XCTest
 
@@ -13,12 +14,15 @@
 
         private final class FakeSession: VoiceLogAudioSessionControlling {
             var beginError: Error?
+            /// Runs as the session activates.
+            var onBegin: (() -> Void)?
             private(set) var begins = 0
             private(set) var ends = 0
             var isActive: Bool { begins > ends }
 
             func begin(_ configuration: VoiceLogAudioSession) throws {
                 begins += 1
+                onBegin?()
                 if let beginError { throw beginError }
             }
 
@@ -73,11 +77,13 @@
 
         private var backend = FakeBackend()
         private var session = FakeSession()
+        private var safety = FakeVoiceLogSafety()
 
         private func capture() -> VoiceLogCapture<FakeBackend> {
             backend = FakeBackend()
             session = FakeSession()
-            return VoiceLogCapture(backend: backend, session: session)
+            safety = FakeVoiceLogSafety()
+            return VoiceLogCapture(backend: backend, session: session, safety: safety)
         }
 
         private func start(_ capture: VoiceLogCapture<FakeBackend>) async throws {
@@ -135,6 +141,94 @@
             let transcript = try await capture.finish()
             XCTAssertEqual(transcript, "analyzer 2")
             XCTAssertFalse(session.isActive)
+        }
+
+        // MARK: Safety
+
+        /// The anchor alarm starts while the analyzer gets ready, and the analyzer is ready
+        /// before anything has told the composer: the capture reads the safety state itself
+        /// and never takes the audio (#310 re-check).
+        func testAnAlarmThatStartsWhileTheAnalyzerGetsReadyNeverTakesTheAudio() async {
+            let capture = capture()
+            backend.suspendPrepare = true
+            let starting = Task { try await start(capture) }
+            await waitUntil { backend.isWaiting(1) }
+            safety.isActive = true  // no alert yet
+            backend.resume(1)
+            do {
+                try await starting.value
+                XCTFail("Capture started during the anchor alarm")
+            } catch {
+                XCTAssertEqual(error as? VoiceLogCapture<FakeBackend>.CaptureError, .safety)
+            }
+            XCTAssertEqual(session.begins, 0)
+            XCTAssertTrue(backend.running.isEmpty)
+            XCTAssertEqual(backend.cancelled, [1])
+            XCTAssertFalse(capture.isCapturing)
+        }
+
+        /// An alarm that starts as the session activates stops the capture before the
+        /// microphone, and the session is given back.
+        func testAnAlarmThatStartsAsTheSessionActivatesStopsBeforeTheMicrophone() async {
+            let capture = capture()
+            session.onBegin = { [safety] in safety.isActive = true }
+            await assertThrowsAsync(try await start(capture))
+            XCTAssertEqual(session.begins, 1)
+            XCTAssertFalse(session.isActive)
+            XCTAssertTrue(backend.running.isEmpty)
+            XCTAssertEqual(backend.cancelled, [1])
+        }
+
+        @Observable
+        final class Flag {
+            var on = false
+        }
+
+        /// The live watch observes the safety state: it alerts as soon as the state changes,
+        /// well before any polling interval, and only once (#310 re-check).
+        func testTheLiveSafetyWatchAlertsAsSoonAsTheStateChanges() async {
+            let flag = Flag()
+            let safety = LiveVoiceLogSafety { flag.on }
+            var alerts = 0
+            let watch = safety.watch { alerts += 1 }
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(alerts, 0)
+            flag.on = true
+            XCTAssertTrue(safety.isActive)
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(alerts, 1)
+            flag.on = false
+            flag.on = true
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(alerts, 1)
+            watch.stop()
+        }
+
+        func testTheLiveSafetyWatchAlertsAtOnceWhenAlreadyActiveAndStopsWhenStopped() async {
+            let flag = Flag()
+            flag.on = true
+            var alerts = 0
+            let active = LiveVoiceLogSafety { flag.on }.watch { alerts += 1 }
+            XCTAssertEqual(alerts, 1)
+            active.stop()
+
+            let quiet = Flag()
+            var stopped = 0
+            let watch = LiveVoiceLogSafety { quiet.on }.watch { stopped += 1 }
+            watch.stop()
+            quiet.on = true
+            NotificationCenter.default.post(name: HapticGate.safetyHapticPlayed, object: nil)
+            for _ in 0..<20 { await Task.yield() }
+            XCTAssertEqual(stopped, 0)
+        }
+
+        func testTheLiveSafetyWatchHearsASafetyHaptic() async {
+            let flag = Flag()
+            var alerts = 0
+            let watch = LiveVoiceLogSafety { flag.on }.watch { alerts += 1 }
+            NotificationCenter.default.post(name: HapticGate.safetyHapticPlayed, object: nil)
+            await waitUntil { alerts == 1 }
+            watch.stop()
         }
 
         // MARK: Failures give the audio back

@@ -30,24 +30,32 @@
     /// cancelled or overtaken while it waited never touches the session, the engine or a
     /// newer start's handles, and cleans up only what it made. Any failure after the
     /// session is activated deactivates it.
+    ///
+    /// Man overboard and the anchor alarm are read synchronously right before the session is
+    /// activated and again right before the microphone starts, so an alarm that started
+    /// while the analyzer got ready never has its audio taken, however soon it was noticed.
     @MainActor
     final class VoiceLogCapture<Backend: VoiceLogSpeechBackend> {
         enum CaptureError: Error {
             /// A newer `start` or a `cancel` came while this one was getting ready.
             case superseded
             case notListening
+            /// Man overboard or the anchor alarm is active.
+            case safety
         }
 
         private let backend: Backend
         private let session: any VoiceLogAudioSessionControlling
+        private let safety: any VoiceLogSafetyMonitoring
         private var generation = 0
         private var analyzer: Backend.Analyzer?
         private var input: Backend.Input?
         private var sessionActive = false
 
-        init(backend: Backend, session: any VoiceLogAudioSessionControlling) {
+        init(backend: Backend, session: any VoiceLogAudioSessionControlling, safety: any VoiceLogSafetyMonitoring) {
             self.backend = backend
             self.session = session
+            self.safety = safety
         }
 
         var isCapturing: Bool { input != nil }
@@ -66,8 +74,10 @@
             }
             // No await from here until the microphone runs: no other call can interleave.
             do {
+                guard !safety.isActive else { throw CaptureError.safety }
                 sessionActive = true
                 try session.begin(.capture)
+                guard !safety.isActive else { throw CaptureError.safety }
                 input = try backend.startInput(feeding: analyzer, interrupted: interrupted)
                 self.analyzer = analyzer
             } catch {

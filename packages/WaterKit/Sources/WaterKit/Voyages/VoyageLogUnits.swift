@@ -299,6 +299,14 @@ public enum VoyageLogUnits {
         "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
     ]
 
+    /// Whether a word is, or is part of, a number as said: digits ("15", "15kn", "2nd"),
+    /// a number word ("fifteen", "twenty", "hundred"), or a reef count ("second", "double").
+    static func isNumberWord(_ word: String) -> Bool {
+        word.contains(where: \.isNumber) || (digitWords[word] != nil && word != "oh") || teenWords[word] != nil
+            || tensWords[word] != nil || word == "hundred" || word == "thousand" || ordinalReefs[word] != nil
+            || multipleReefs[word] != nil
+    }
+
     /// A number spelled in words at `index`, and how many words it took.
     private static func numberWords(_ words: [String], at start: Int) -> (Double, Int)? {
         // Digit by digit: "two seven zero" is 270. "oh" alone is not a number.

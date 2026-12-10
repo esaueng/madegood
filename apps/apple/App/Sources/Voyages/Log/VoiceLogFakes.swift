@@ -10,7 +10,10 @@
         var state: SpeechReadiness
         var transcript: String
         var microphoneGranted = true
+        /// `start` fails, after any suspension: as live capture does when man overboard or
+        /// the anchor alarm starts while it gets ready.
         var failToStart = false
+        var failToFinish = false
         private(set) var cancelCount = 0
         /// Hold `readiness()` or `start` until `resume()`, as live speech does while it
         /// gets ready, to test what happens meanwhile.
@@ -54,8 +57,8 @@
         func start(
             partial: @escaping @MainActor (String) -> Void, interrupted: @escaping @MainActor () -> Void
         ) async throws {
-            if failToStart { throw CancellationError() }
             if suspendStart { await withCheckedContinuation { gate = $0 } }
+            if failToStart { throw CancellationError() }
             isCapturing = true
             interrupt = interrupted
             partial(transcript)
@@ -64,6 +67,7 @@
         func finish() async throws -> String {
             isCapturing = false
             if suspendFinish { await withCheckedContinuation { gate = $0 } }
+            if failToFinish { throw CancellationError() }
             return transcript
         }
 

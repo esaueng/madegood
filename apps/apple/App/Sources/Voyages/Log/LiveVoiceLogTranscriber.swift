@@ -8,7 +8,8 @@
     /// downloads once per language, so no audio leaves the iPhone. The audio is not saved.
     @MainActor
     final class LiveVoiceLogTranscriber: VoiceLogTranscribing {
-        private let capture = VoiceLogCapture(backend: LiveSpeechBackend(), session: SystemVoiceLogAudioSession())
+        private let capture = VoiceLogCapture(
+            backend: LiveSpeechBackend(), session: SystemVoiceLogAudioSession(), safety: LiveVoiceLogSafety())
 
         fileprivate static func module() async -> SpeechTranscriber? {
             guard SpeechTranscriber.isAvailable,

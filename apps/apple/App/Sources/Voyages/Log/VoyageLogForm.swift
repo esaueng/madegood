@@ -3,10 +3,14 @@
     import WaterKit
 
     /// The editable text of a log entry. Values show in the units the user picks and are
-    /// stored in SI. A field counts as changed only when its text differs from what was
-    /// first shown: a changed field is confirmed and read back from its text, and an
-    /// unchanged one keeps its stored value exactly. So clearing a reading the model filled
-    /// and typing the same text again leaves it unconfirmed, with its stored value.
+    /// stored in SI. A field counts as changed when its text differs from what was first
+    /// shown, or once it has been emptied: a changed field is confirmed and read back from
+    /// its text, and an unchanged one keeps its stored value exactly.
+    ///
+    /// So editing a reading the model filled and putting the shown text back leaves it
+    /// unconfirmed, with its exact stored value. Emptying it (Clear, or deleting the text)
+    /// drops the model's value for good: whatever is typed there afterwards is the user's
+    /// own value, read from the text.
     struct VoyageLogForm: Equatable {
         enum WindUnit: String, CaseIterable, Identifiable {
             case knots, metersPerSecond, kilometersPerHour, milesPerHour, beaufort
@@ -45,20 +49,26 @@
         private var shownFirst = Shown()
         /// Fields the user tapped Confirm on.
         private var confirmed = Set<VoyageLogField>()
+        /// Fields the user emptied: their stored values are gone for good.
+        private var emptied = Set<VoyageLogField>()
 
         var time: Date
-        var text: String
-        var windSpeed: String
+        var text: String { didSet { noteEmptied(.note, text.isBlank) } }
+        var windSpeed: String { didSet { noteEmptied(.windSpeed, windSpeed.isBlank) } }
         var windUnit: WindUnit
-        var windDirection: String
-        var barometer: String
-        var sails: String
-        var reefs: Int?
-        var engineOn: Bool?
-        var course: String
-        var speed: String
+        var windDirection: String { didSet { noteEmptied(.windDirection, windDirection.isBlank) } }
+        var barometer: String { didSet { noteEmptied(.barometer, barometer.isBlank) } }
+        var sails: String { didSet { noteEmptied(.sails, sails.isBlank) } }
+        var reefs: Int? { didSet { noteEmptied(.reefs, reefs == nil) } }
+        var engineOn: Bool? { didSet { noteEmptied(.engine, engineOn == nil) } }
+        var course: String { didSet { noteEmptied(.course, course.isBlank) } }
+        var speed: String { didSet { noteEmptied(.speed, speed.isBlank) } }
         var speedUnit: SpeedUnit
-        var seaState: VoyageSeaState?
+        var seaState: VoyageSeaState? { didSet { noteEmptied(.seaState, seaState == nil) } }
+
+        private mutating func noteEmptied(_ field: VoyageLogField, _ isEmpty: Bool) {
+            if isEmpty { emptied.insert(field) }
+        }
 
         private struct Shown: Equatable {
             var time = Date(timeIntervalSince1970: 0)
@@ -90,8 +100,10 @@
             original.unconfirmed.subtracting(confirmed).filter { !isChanged($0) }
         }
 
-        /// Whether the field's text or unit differs from what the form first showed.
+        /// Whether the field was emptied, or its text or unit differs from what the form
+        /// first showed.
         func isChanged(_ field: VoyageLogField) -> Bool {
+            if emptied.contains(field) { return true }
             let now = shown
             let first = shownFirst
             return switch field {
@@ -136,12 +148,15 @@
             shownFirst = shown
         }
 
+        /// Confirms a reading that still holds the model's value.
         mutating func confirm(_ field: VoyageLogField) {
-            confirmed.insert(field)
+            if unconfirmed.contains(field) { confirmed.insert(field) }
         }
 
+        /// Confirms only the readings that hold the model's values now, not one cleared or
+        /// changed that might later be put back.
         mutating func confirmAll() {
-            confirmed.formUnion(original.unconfirmed)
+            confirmed.formUnion(unconfirmed)
         }
 
         func isUnconfirmed(_ field: VoyageLogField) -> Bool { unconfirmed.contains(field) }
@@ -276,5 +291,9 @@
             guard let value else { return "" }
             return value.formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(0...digits)))
         }
+    }
+
+    extension String {
+        fileprivate var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 #endif

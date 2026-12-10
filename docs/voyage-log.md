@@ -20,17 +20,22 @@ stored in SI.
 Hold **Hold to Speak** (a large target, for wet hands) and say the entry, for example
 "Reefed the main, wind 15 knots southwest, barometer 1012". Releasing it ends listening,
 which also stops on its own after 60 seconds. With VoiceOver, double-tap to start and again
-to finish. Leaving the voyage screen, sending the app to the background, a call, an alarm
-or another app taking the audio, or a route change (headphones plugged in or out) ends
-listening without keeping what was said.
+to finish. Leaving the voyage screen or sending the app to the background ends listening
+without keeping what was said. Anything else that ends it early keeps what was heard so
+far and opens it for review as the entry's transcript: a call, an alarm or another app
+taking the audio, a route change (headphones plugged in or out), a safety event, or a
+transcription error.
 
 Safety comes first:
 
 - Listening can't start while a man-overboard mark is active or the anchor alarm is
-  alarming. Type the entry instead.
+  alarming. Type the entry instead. The capture reads that state itself right before it
+  activates the audio session and again right before it starts the microphone, so an alarm
+  that started while speech was getting ready never has its audio taken.
 - A man-overboard mark (including one from the watch), the anchor alarm or any other
-  safety haptic ends listening at once and gives the audio back. What was heard so far
-  opens for typing.
+  safety haptic ends listening at once and gives the audio back. The app observes the
+  man-overboard and anchor alarm state, so this happens as soon as it changes. What was
+  heard so far opens for typing.
 - Haptics and system sounds stay on while listening (iOS mutes them while recording by
   default), so a safety buzz is never lost.
 
@@ -55,9 +60,11 @@ the button again when it ends. While listening, other apps' audio is lowered.
    or cleared. **Confirm All Readings**, at the top of the form and again by Save, confirms
    them in one tap. The raw transcript is always saved with the entry and is never edited.
    Editing one field changes only that field: the others keep their stored values exactly.
-   A field counts as changed only when its text differs from what was first shown, so
-   clearing a reading and typing the same text again leaves it unconfirmed, with its
-   exact stored value (a north-northeast wind stays 22.5°T, though it shows as 22).
+   Editing a reading and putting the shown text back leaves it unconfirmed, with its exact
+   stored value (a north-northeast wind stays 22.5°T, though it shows as 22). Emptying a
+   reading (Clear, or deleting its text) drops the model's value for good: whatever is
+   typed there afterwards is your own value. Confirm All confirms only the readings that
+   still hold the model's values.
 
 ### Units
 
@@ -76,10 +83,13 @@ When the words are ambiguous, the field stays empty and the words go into the no
   "minus five", "five and a half", "about 15 knots", "15ish"), or a gust or a bound
   ("gusting 20", "over 20 knots", "up to 20", "20 knots maximum").
 
-The words around the model's span count too, punctuation included: "10 knots" taken
-from "5-10 knots", "2 knots" from "1/2 knots", "20 knots" from "20 knots maximum" or
-"25 knots" from "gusting 25 knots" is not read. The field stays empty and the clause it
-was said in goes to the note.
+Every number a field reads goes through one check of the words and marks on both sides of
+the model's span and inside it, punctuation included. "10 knots" taken from "5-10 knots",
+"2 knots" from "1/2 knots", "20 knots" from "20 knots maximum", "25 knots" from "gusting 25
+knots", a whole span such as "~15 knots", "20+ knots" or "20 knots or higher", and a sail
+plan's reef count ("three reefs in the main" from "two to three reefs in the main") are not
+read. The field stays empty and the clause it was said in goes to the note. A dash that
+isn't a range ("F-5", "a 15-knot breeze") still reads.
 
 Two conventions are applied rather than guessed: a named compass point ("southwest", "SW")
 is a true direction, and a bare barometer reading from 900 to 1100 is in hPa, the only

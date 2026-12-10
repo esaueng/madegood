@@ -49,9 +49,12 @@
     /// each field, and hands back an entry for the user to check before it is saved.
     ///
     /// Safety comes first: listening can't start during man overboard or the anchor alarm,
-    /// and either one, or any safety haptic, ends listening at once and leaves what was heard
-    /// for typing. Spoken cues are held while listening, so none plays over the capture or
-    /// touches its audio session.
+    /// and either one, or any safety haptic, ends listening at once. Spoken cues are held
+    /// while listening, so none plays over the capture or touches its audio session.
+    ///
+    /// Whatever ends listening early (an interruption, a route change, a safety event or a
+    /// failure) keeps what was heard and hands it to the editor. Only leaving the screen
+    /// drops it.
     @MainActor @Observable
     final class VoiceLogComposer {
         enum Phase: Equatable {
@@ -82,7 +85,7 @@
         /// The attempt holding cues and watching for safety events, if any.
         private var captureHolder: Int?
         private var safetyWatch: VoiceLogSafetyWatch?
-        /// The transcript so far, kept if a safety event ends listening.
+        /// The transcript so far, kept if listening ends early.
         private var heard = ""
         private let now: () -> TimeInterval
         private let position: @MainActor () -> VoyagePosition?
@@ -213,8 +216,9 @@
                 }
             } catch {
                 guard isCurrent(attempt) else { return }
-                releaseCapture(for: attempt)
-                return fallBack("Couldn’t start listening. Type the entry instead.")
+                // The capture checks safety right before it takes the audio.
+                return await stopEarly(
+                    safety.isActive ? .safety : .failure(heard: Self.transcribeFailed, nothing: Self.startFailed))
             }
             guard isCurrent(attempt) else {
                 // Cancelled while capture was starting: stop it, unless a newer attempt is
@@ -265,8 +269,8 @@
                 transcript = try await transcriber.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             } catch {
                 guard isCurrent(attempt) else { return }
-                releaseCapture(for: attempt)
-                return fallBack("Couldn’t transcribe that. Type the entry instead.")
+                return await stopEarly(
+                    .failure(heard: Self.transcribeFailed, nothing: Self.transcribeFailedNothingHeard))
             }
             guard isCurrent(attempt) else { return }
             releaseCapture(for: attempt)
@@ -297,38 +301,68 @@
         /// went to the background, or the audio was interrupted. A spoken entry not yet in
         /// review is dropped.
         func cancel() async {
+            let capturing = stopAttempt()
+            // Nothing else runs on the main actor until the transcriber has stopped the
+            // microphone and given the session back, so no cue starts in between.
+            if capturing { await transcriber.cancel() }
+        }
+
+        /// Ends the current attempt and lets cues play again. True if capture may be running.
+        private func stopAttempt() -> Bool {
             attempt += 1
             pressed = false
             limitTask?.cancel()
             limitTask = nil
             let capturing = isListening || phase == .transcribing || phase == .preparing
             if phase != .idle { phase = .idle }
-            // Nothing else runs on the main actor until the transcriber has stopped the
-            // microphone and given the session back, so no cue starts in between.
             releaseCapture(for: captureHolder)
-            if capturing { await transcriber.cancel() }
+            return capturing
         }
 
         /// The system took the audio away, or the route changed, while `attempt` listened.
+        /// If man overboard or the anchor alarm took it, say so.
         private func interrupted(_ attempt: Int) async {
             guard isCurrent(attempt), isListening || phase == .preparing else { return }
-            await cancel()
-            message = "Listening stopped because another sound took over the audio. Hold the button to try again."
+            await stopEarly(safety.isActive ? .safety : .interruption)
         }
 
         /// Man overboard, the anchor alarm or another safety event during `attempt`: stop
-        /// listening and give the audio back at once, and keep what was heard for typing.
+        /// listening and give the audio back at once.
         private func stopForSafety(_ attempt: Int) async {
             guard isCurrent(attempt), isListening || phase == .preparing else { return }
+            await stopEarly(.safety)
+        }
+
+        private enum EarlyStop {
+            case interruption, safety
+            /// What to say when something was heard, and when nothing was.
+            case failure(heard: String, nothing: String)
+        }
+
+        /// Ends listening before the hold did and gives the audio back. What was heard goes to
+        /// the editor as the entry's transcript; with nothing heard, a safety event or a
+        /// failure opens an empty entry to type, and an interruption just says why.
+        private func stopEarly(_ reason: EarlyStop) async {
             let heard = heard.trimmingCharacters(in: .whitespacesAndNewlines)
             let time = startedAt
-            await cancel()
-            if heard.isEmpty {
-                typeEntry(reason: Self.safetyStopped)
-            } else {
-                message = Self.safetyStopped
+            let capturing = stopAttempt()
+            let (heardText, nothingText, typeIfNothingHeard) =
+                switch reason {
+                case .interruption: (Self.interruptedKeeping, Self.interruptedNothingHeard, false)
+                case .safety: (Self.safetyStopped, Self.safetyStoppedNothingHeard, true)
+                case .failure(let heard, let nothing): (heard, nothing, true)
+                }
+            // The editor opens before the audio is handed back, so a new hold meanwhile can't
+            // be overwritten.
+            if !heard.isEmpty {
+                message = heardText
                 review = VoyageLogExtraction.transcriptOnly(heard, time: time, position: position())
+            } else if typeIfNothingHeard {
+                typeEntry(reason: nothingText)
+            } else {
+                message = nothingText
             }
+            if capturing { await transcriber.cancel() }
         }
 
         private func compose(_ transcript: String, attempt: Int) async {
@@ -360,10 +394,21 @@
             typeEntry(reason: reason)
         }
 
+        static let interruptedNothingHeard =
+            "Listening stopped because another sound took over the audio. Hold the button to try again."
+        static let interruptedKeeping =
+            "Listening stopped because another sound took over the audio. What was heard is kept: check it and type the readings."
+        static let startFailed = "Couldn’t start listening. Type the entry instead."
+        static let transcribeFailed =
+            "Couldn’t transcribe all of that. What was heard is kept: check it and type the readings."
+        static let transcribeFailedNothingHeard = "Couldn’t transcribe that. Type the entry instead."
+
         static let safetyActive =
             "Man overboard or the anchor alarm is active, so listening is off. Type the entry, or speak it once that’s over."
         static let safetyStopped =
             "Listening stopped for man overboard or the anchor alarm. What was heard is kept: check it and type the readings."
+        static let safetyStoppedNothingHeard =
+            "Listening stopped for man overboard or the anchor alarm. Type the entry instead."
 
         static let microphoneOff =
             "Microphone access is off for MadeGood. Type the entry, or allow the microphone in Settings."

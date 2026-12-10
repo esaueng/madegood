@@ -1,5 +1,6 @@
 #if MADEGOOD_VOYAGES
     import Foundation
+    import Observation
 
     /// Man overboard and the anchor alarm, as they matter to a spoken log entry: listening
     /// can't start while either is active, and either one ends listening at once. A seam for
@@ -37,34 +38,66 @@
 
     extension CueSpeaker: VoiceLogCueHolding {}
 
+    /// The live safety state: `ManOverboard` and `AnchorWatch`, both `@Observable`. A watch
+    /// observes the state, so it acts as soon as it changes, with no polling, and also
+    /// hears every safety haptic (`HapticGate.safetyHapticPlayed`).
     @MainActor
     final class LiveVoiceLogSafety: VoiceLogSafetyMonitoring {
-        /// How often `watch` also checks `isActive`, for an alarm that starts without a haptic.
-        static let pollInterval: Duration = .milliseconds(100)
+        private let state: @MainActor () -> Bool
 
-        var isActive: Bool {
-            ManOverboard.shared.isActive || AnchorWatch.shared.ownsAudio
+        /// `state` reads the safety state; it must read `@Observable` properties so a watch
+        /// sees it change.
+        init(state: @escaping @MainActor () -> Bool = { ManOverboard.shared.isActive || AnchorWatch.shared.ownsAudio })
+        {
+            self.state = state
         }
 
+        var isActive: Bool { state() }
+
         func watch(_ alert: @escaping @MainActor () -> Void) -> VoiceLogSafetyWatch {
+            let tracker = Tracker(state: state, alert: alert)
             let observer = NotificationCenter.default.addObserver(
                 forName: HapticGate.safetyHapticPlayed, object: nil, queue: nil
-            ) { _ in
-                Task { @MainActor in alert() }
+            ) { [weak tracker] _ in
+                Task { @MainActor in tracker?.fire() }
             }
-            let poll = Task { @MainActor [weak self] in
-                while !Task.isCancelled {
-                    if self?.isActive == true {
-                        alert()
-                        return
-                    }
-                    try? await Task.sleep(for: Self.pollInterval)
-                }
-            }
+            tracker.track()
             return VoiceLogSafetyWatch {
                 NotificationCenter.default.removeObserver(observer)
-                poll.cancel()
+                tracker.stop()
             }
+        }
+
+        /// Observes the state until it turns active or the watch stops, then alerts once.
+        @MainActor
+        private final class Tracker {
+            private let state: @MainActor () -> Bool
+            private var alert: (@MainActor () -> Void)?
+
+            init(state: @escaping @MainActor () -> Bool, alert: @escaping @MainActor () -> Void) {
+                self.state = state
+                self.alert = alert
+            }
+
+            /// Reads the state and observes it for the next change. `onChange` runs before
+            /// the new value is stored, so the read happens on the next main-actor turn.
+            func track() {
+                guard alert != nil else { return }
+                let active = withObservationTracking {
+                    state()
+                } onChange: { [weak self] in
+                    Task { @MainActor in self?.track() }
+                }
+                if active { fire() }
+            }
+
+            func fire() {
+                let alert = alert
+                self.alert = nil
+                alert?()
+            }
+
+            func stop() { alert = nil }
         }
     }
 #endif

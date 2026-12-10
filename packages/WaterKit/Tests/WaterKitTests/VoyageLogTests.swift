@@ -401,6 +401,122 @@ import Testing
         #expect(VoyageLogUnits.speed(words) == nil)
     }
 
+    /// A whole span that is itself an estimate or a bound is not an exact reading either:
+    /// the words and marks inside it count too (#310 re-check).
+    @Test(arguments: [
+        "~15 knots", "\u{2248}15 knots", "about 15 knots", "around 15 knots", "approx 15 knots", "roughly 15 knots",
+        "15ish knots", "15-ish knots", "20+ knots", "20 knots plus", "15 knots or more", "20 knots or higher",
+        "10 knots or less", "at least 20 knots", "at most 20 knots", "up to 20 knots", "over 20 knots",
+        "under 10 knots", "above 20 knots", "below 10 knots", "<20 knots", ">20 knots",
+    ])
+    func ignoresWholeSpansThatAreApproximateOrBounded(words: String) {
+        let transcript = "wind \(words)"
+        let entry = VoyageLogExtraction.draft(
+            transcript: transcript, spans: VoyageLogSpans(windSpeed: words, speed: words), time: 1_000)
+        #expect(entry.fields.windSpeed == nil)
+        #expect(entry.fields.speed == nil)
+        #expect(entry.text == transcript)
+        #expect(entry.unconfirmed == [.note])
+    }
+
+    /// Every field that can produce a number, including a sail plan's reef count, goes
+    /// through the same guard, and still reads its plain number (#310 re-check).
+    enum NumericField: CaseIterable, Sendable {
+        case windSpeed, windDirection, barometer, course, speed, reefs, sails
+
+        /// Two numbers to make a range of, and the words after them.
+        var said: (low: String, high: String, unit: String) {
+            switch self {
+            case .windSpeed: ("10", "15", " knots")
+            case .windDirection: ("220", "240", " degrees true")
+            case .barometer: ("1010", "1012", " hPa")
+            case .course: ("90", "100", " degrees true")
+            case .speed: ("5", "6", " knots")
+            case .reefs: ("two", "three", " reefs")
+            case .sails: ("two", "three", " reefs in the main")
+            }
+        }
+
+        func spans(_ span: String) -> VoyageLogSpans {
+            switch self {
+            case .windSpeed: VoyageLogSpans(windSpeed: span)
+            case .windDirection: VoyageLogSpans(windDirection: span)
+            case .barometer: VoyageLogSpans(barometer: span)
+            case .course: VoyageLogSpans(course: span)
+            case .speed: VoyageLogSpans(speed: span)
+            case .reefs: VoyageLogSpans(reefs: span)
+            case .sails: VoyageLogSpans(sails: span)
+            }
+        }
+
+        /// The number the field read, if any (for a sail plan, its reef count or its text).
+        func read(_ fields: VoyageLogFields) -> Bool {
+            switch self {
+            case .windSpeed: fields.windSpeed != nil
+            case .windDirection: fields.windDirection != nil
+            case .barometer: fields.barometer != nil
+            case .course: fields.course != nil
+            case .speed: fields.speed != nil
+            case .reefs: fields.reefs != nil
+            case .sails: fields.sails != nil || fields.reefs != nil
+            }
+        }
+    }
+
+    enum Qualified: CaseIterable, Sendable {
+        case range, dashed, slashed, approximate, tilde, orHigher, plus
+
+        /// The transcript and the span the model gave.
+        func said(_ field: NumericField) -> (transcript: String, span: String) {
+            let (low, high, unit) = field.said
+            return switch self {
+            case .range: ("\(low) to \(high)\(unit)", "\(high)\(unit)")
+            case .dashed: ("\(low)-\(high)\(unit)", "\(high)\(unit)")
+            case .slashed: ("\(low)/\(high)\(unit)", "\(high)\(unit)")
+            case .approximate: ("about \(high)\(unit)", "about \(high)\(unit)")
+            case .tilde: ("~\(high)\(unit)", "~\(high)\(unit)")
+            case .orHigher: ("\(high)\(unit) or higher", "\(high)\(unit) or higher")
+            case .plus: ("\(high)+\(unit)", "\(high)+\(unit)")
+            }
+        }
+    }
+
+    @Test(arguments: NumericField.allCases, Qualified.allCases)
+    func everyNumberGoesThroughTheSameGuard(field: NumericField, qualified: Qualified) {
+        let (transcript, span) = qualified.said(field)
+        let entry = VoyageLogExtraction.draft(transcript: transcript, spans: field.spans(span), time: 1_000)
+        #expect(!field.read(entry.fields), "\(field) read \(span) from \(transcript)")
+        #expect(entry.fields == VoyageLogFields())
+        #expect(entry.text == transcript)
+
+        let (_, high, unit) = field.said
+        let plain = "\(high)\(unit)"
+        let read = VoyageLogExtraction.draft(transcript: plain, spans: field.spans(plain), time: 1_000)
+        #expect(field.read(read.fields), "\(field) did not read \(plain)")
+    }
+
+    /// The exact case from the re-check: the sail plan's words must not give a reef count
+    /// that the reef words themselves don't.
+    @Test func ignoresAReefCountClippedFromASailPlan() {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "two to three reefs in the main",
+            spans: VoyageLogSpans(sails: "three reefs in the main", reefs: "two to three reefs"), time: 1_000)
+        #expect(entry.fields.reefs == nil)
+        #expect(entry.fields.sails == nil)
+        #expect(entry.text == "two to three reefs in the main")
+    }
+
+    /// A dash or a point that isn't part of a range still reads: "F-5", "a 15-knot
+    /// breeze", "seven point five knots".
+    @Test func readsDashesAndPointsThatAreNotRanges() throws {
+        let entry = VoyageLogExtraction.draft(
+            transcript: "wind F-5, a 15-knot breeze, speed seven point five knots",
+            spans: VoyageLogSpans(windSpeed: "F-5", speed: "seven point five knots"), time: 1_000)
+        #expect(entry.fields.windBeaufort == 5)
+        #expect(try #require(entry.fields.speed).isClose(to: 7.5 * 1852 / 3600))
+        #expect(entry.text.isEmpty)
+    }
+
     @Test func takesTheReefCountFromTheSailPlan() {
         let entry = VoyageLogExtraction.draft(
             transcript: "Two reefs in the main and the staysail, force 6",
