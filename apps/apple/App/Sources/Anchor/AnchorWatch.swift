@@ -79,10 +79,7 @@ final class AnchorWatch: NSObject {
     private var saved: SavedWatch?
     private var driftRevision = 0
 
-    private(set) var watch: AnchorAlarm? {
-        // The watch's record alert follows whether one is armed (`AnchorWatchState`).
-        didSet { if (oldValue == nil) != (watch == nil) { RecordingTransfer.shared.pushSettings() } }
-    }
+    private(set) var watch: AnchorAlarm?
     private(set) var position: Position?
     private var assessed: Assessed?
 
@@ -116,8 +113,8 @@ final class AnchorWatch: NSObject {
     var hasSoundingAlarm: Bool { driftSounding || gpsLossSounding }
     /// Any anchor alarm, drift or GPS loss, is due or sounding: spoken cues stay quiet.
     var ownsAudio: Bool { isAlarming || hasSoundingAlarm }
-    /// Armed, or an alarm still due or sounding: the new record alert stays quiet on both
-    /// devices (`AnchorWatchState`).
+    /// Armed, or an alarm still due or sounding: this iPhone's new record alert stays quiet
+    /// (`SessionRecordAlerts.isAnchorWatchArmed`). The watch never reads it.
     var isArmedForRecords: Bool { watch != nil || ownsAudio }
     private var wantsDriftAlarm: Bool { saved?.alertPending == true || saved?.snooze != nil }
 

@@ -353,22 +353,24 @@ public struct PersonalRecordAlert: Sendable, Hashable {
 }
 
 /// Watches one session's running bests against the stored records (docs/metrics.md
-/// "Personal records", "New record alert"). Feed it every engine snapshot.
+/// "Personal records", "New record alert"). Feed it every engine snapshot, from the start
+/// of the session, whether or not there are records yet.
 ///
 /// - Only a kind with a record can be beaten: with no records (none sent yet, or the
-///   sport's first session) nothing is ever announced. `replaceRecords` takes newer ones
+///   sport's first session) nothing is announced. `replaceRecords` takes newer ones
 ///   mid-session (the iPhone sent a record set since), so a stale one never counts.
-/// - Each kind keeps its **crossing**: the first update at which the live value beat the
-///   record, as long as it still does. A rollback (a pause dated back, a vehicle leg, a
-///   portage) that takes the value back below the record erases the crossing, and a later
-///   one counts afresh.
+/// - Each kind keeps the fixes at which its live value improved, as long as they stand: a
+///   rollback (a pause dated back, a vehicle leg, a portage) that takes the value back
+///   drops the improvements it took. A record's **crossing** is the first of them that
+///   beats it, so it is known for any record, including one that arrives or changes
+///   mid-session, and a rollback that takes it back lets a later one count afresh.
 /// - A kind is announced once its settled value beats the record (`LiveMetrics.settled`):
 ///   a rollback can no longer take it back, so an alert can come up to about a minute
 ///   after the crossing.
 /// - **Safety first.** While something more important owns the user's attention
 ///   (`suppressed`), and for `minimumGap` after the first update at which it no longer does,
-///   nothing is announced. A kind whose crossing falls in such a window is dropped for the
-///   session, not announced later; one crossed before the window began is announced after it.
+///   nothing is announced. A kind whose crossing falls in such a window is dropped, not
+///   announced later; one crossed before the window began is announced after it.
 /// - Each kind is announced at most once a session.
 /// - Alerts are at least `minimumGap` apart; kinds settled in between wait and are announced
 ///   together at the next one.
@@ -379,75 +381,60 @@ public struct PersonalRecordWatch: Sendable {
 
     public let sport: Sport
     public private(set) var records: [PersonalRecordKind: Double]
-    /// Kinds announced, or dropped because they were crossed under a safety alert, this session.
+    /// Kinds announced this session.
     public private(set) var announced: Set<PersonalRecordKind> = []
-    /// When each kind's surviving crossing happened, session time. A range when it is not
-    /// known exactly: the record changed while the live value already beat the new one.
-    private var crossings: [PersonalRecordKind: ClosedRange<Double>] = [:]
+    /// Each kind's live value at the fixes where it improved, oldest first, each better than
+    /// the one before: those a rollback took back are gone.
+    private var improvements: [PersonalRecordKind: [Improvement]] = [:]
     /// Spans of session time in which a crossing is dropped: from the first update at which
     /// something more important owned attention to `minimumGap` after the first at which it
     /// no longer did (nil while it still does).
     private var safety: [(start: Double, cleared: Double?)] = []
     private var lastAlertAt: Double?
-    /// Kinds whose record changed since the last update: one the live value already beats
-    /// then was crossed at an unknown time.
-    private var changed: Set<PersonalRecordKind> = []
+
+    private struct Improvement: Sendable {
+        var t: Double
+        var value: Double
+    }
 
     public init(sport: Sport, records: [PersonalRecordKind: Double]) {
         self.sport = sport
         self.records = [:]
         replaceRecords(records)
-        changed = []
     }
 
     /// Whether any record can be beaten.
     public var isEmpty: Bool { records.isEmpty }
 
-    /// Takes the records as they are now (the iPhone may have sent newer ones). A kind whose
-    /// record changes while the live value beats the new one does not know when it crossed
-    /// it: any time from the start up to now, so any safety window so far drops it.
+    /// Takes the records as they are now (the iPhone may have sent newer ones). Their
+    /// crossings come from the session's history, whenever they arrive.
     public mutating func replaceRecords(_ new: [PersonalRecordKind: Double]) {
         let kinds = Set(PersonalRecordKind.kinds(for: sport))
-        let valid = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
-        for kind in kinds where valid[kind] != records[kind] {
-            changed.insert(kind)
-            if let crossing = crossings[kind] { crossings[kind] = -Double.infinity...crossing.upperBound }
-        }
-        records = valid
+        records = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
     }
 
     /// The records `metrics` settled past that have not been announced, when an alert may
     /// play now. `suppressed` is asked at every update: whether something more important
     /// owns the user's attention now.
     public mutating func update(_ metrics: LiveMetrics, suppressed: () -> Bool = { false }) -> PersonalRecordAlert? {
-        guard !records.isEmpty, !metrics.isFinished, metrics.elapsed.isFinite else { return nil }
+        guard !metrics.isFinished, metrics.elapsed.isFinite else { return nil }
         let now = metrics.elapsed
         if suppressed() {
             if safety.last.map({ $0.cleared != nil }) ?? true { safety.append((now, nil)) }
         } else if let last = safety.last, last.cleared == nil {
             safety[safety.count - 1].cleared = now
         }
-        // Crossings, from the live values: a new one now, or one a rollback took back.
-        let live = PersonalRecordSession.values(sport: sport, metrics: metrics)
-        for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
-            if beats(live[kind], kind) {
-                if crossings[kind] == nil { crossings[kind] = (changed.contains(kind) ? -.infinity : now)...now }
-            } else {
-                crossings[kind] = nil
-            }
-        }
-        changed.removeAll()
-        if isQuiet(at: now) { return nil }
-        // Settled values: a crossing in a safety window is final once settled, so it drops.
+        note(PersonalRecordSession.values(sport: sport, metrics: metrics), at: now)
+        guard !records.isEmpty, !isQuiet(at: now) else { return nil }
         let settled = Self.settledValues(sport: sport, metrics: metrics)
         var kinds: [PersonalRecordKind] = []
         var values: [PersonalRecordKind: Double] = [:]
         for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
-            guard beats(settled[kind], kind), let value = settled[kind] else { continue }
-            if isUnderSafety(crossings[kind] ?? now...now) {
-                announced.insert(kind)
-                continue
-            }
+            guard let record = records[kind], let value = settled[kind], kind.isValid(value),
+                kind.isBetter(value, than: record)
+            else { continue }
+            // Settled, so its crossing is final: one under a safety alert drops it.
+            if isUnderSafety(crossing(of: kind, record: record) ?? now) { continue }
             kinds.append(kind)
             values[kind] = value
         }
@@ -458,9 +445,33 @@ public struct PersonalRecordWatch: Sendable {
         return PersonalRecordAlert(kinds: kinds, values: values)
     }
 
-    private func beats(_ value: Double?, _ kind: PersonalRecordKind) -> Bool {
-        guard let record = records[kind], let value, kind.isValid(value) else { return false }
-        return kind.isBetter(value, than: record)
+    /// Adds the live values that improved; drops the improvements a rollback took back.
+    private mutating func note(_ live: [PersonalRecordKind: Double], at now: Double) {
+        for kind in PersonalRecordKind.kinds(for: sport) {
+            guard let value = live[kind], kind.isValid(value) else {
+                improvements[kind] = nil
+                continue
+            }
+            // In place: the totals improve at every fix, so a copy would cost the session.
+            while let last = improvements[kind]?.last, kind.isBetter(last.value, than: value) {
+                improvements[kind]?.removeLast()
+            }
+            if improvements[kind]?.last.map({ kind.isBetter(value, than: $0.value) }) ?? true {
+                improvements[kind, default: []].append(Improvement(t: now, value: value))
+            }
+        }
+    }
+
+    /// The first standing improvement of `kind` that beats `record`.
+    func crossing(of kind: PersonalRecordKind, record: Double) -> Double? {
+        guard let list = improvements[kind] else { return nil }
+        var low = 0
+        var high = list.count
+        while low < high {
+            let middle = (low + high) / 2
+            if kind.isBetter(list[middle].value, than: record) { high = middle } else { low = middle + 1 }
+        }
+        return low < list.count ? list[low].t : nil
     }
 
     /// Something more important owns attention, or cleared less than `minimumGap` ago.
@@ -470,11 +481,10 @@ public struct PersonalRecordWatch: Sendable {
         return time < cleared + Self.minimumGap
     }
 
-    /// Whether `crossing` meets a safety window.
-    private func isUnderSafety(_ crossing: ClosedRange<Double>) -> Bool {
+    /// Whether a crossing at `time` falls in a safety window.
+    private func isUnderSafety(_ time: Double) -> Bool {
         safety.contains { window in
-            window.start <= crossing.upperBound
-                && crossing.lowerBound < (window.cleared.map { $0 + Self.minimumGap } ?? .infinity)
+            window.start <= time && time < (window.cleared.map { $0 + Self.minimumGap } ?? .infinity)
         }
     }
 

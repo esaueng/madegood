@@ -374,7 +374,8 @@ import Testing
             let later = watch.update(metrics(elapsed: t, max2s: 11, max10s: 9.6), suppressed: { false })
             #expect(later == nil, "played at \(t) s")
         }
-        #expect(watch.announced == [.speed2s, .speed10s])
+        // Played only the first; the second was dropped.
+        #expect(watch.announced == [.speed2s])
     }
 
     /// Runs a kayak session at `speed` against `records`, with `suppressed` at each fix's
@@ -486,12 +487,21 @@ import Testing
     private func kayak(
         _ fixes: [GPSFix], records: [PersonalRecordKind: Double], suppressed: (Double) -> Bool = { _ in false }
     ) -> Run {
+        kayak(fixes, recordsAt: { _ in records }, suppressed: suppressed)
+    }
+
+    /// As the app does: the records as they are at each fix (`recordsAt`), then the update.
+    private func kayak(
+        _ fixes: [GPSFix], recordsAt: (Double) -> [PersonalRecordKind: Double],
+        suppressed: (Double) -> Bool = { _ in false }
+    ) -> Run {
         var run = Run(engine: SessionEngine(sport: .kayak))
-        var watch = PersonalRecordWatch(sport: .kayak, records: records)
+        var watch = PersonalRecordWatch(sport: .kayak, records: recordsAt(fixes.first?.t ?? 0))
         for fix in fixes {
             run.engine.ingest(.gps(fix))
             let snapshot = run.engine.snapshot
             run.live.append((fix.t, PersonalRecordSession.values(sport: .kayak, metrics: snapshot)))
+            watch.replaceRecords(recordsAt(fix.t))
             if let alert = watch.update(snapshot, suppressed: { suppressed(fix.t) }) { run.alerts.append((fix.t, alert)) }
         }
         return run
@@ -569,6 +579,67 @@ import Testing
         }
     }
 
+    /// Moving time equal to the session time, settled `lag` seconds behind (as a kayak's
+    /// vehicle leg window holds it).
+    private func moving(_ t: Double, lag: Double = 75) -> LiveMetrics {
+        var metrics = metrics(elapsed: t, movingTime: t)
+        metrics.settled = SettledTotals(through: max(0, t - lag), movingTime: max(0, t - lag), distance: 0)
+        return metrics
+    }
+
+    @Test func aReplacedRecordCrossedUnderASafetyAlertIsDropped() {
+        // Review of #304 at af0f783: a 135 s moving-time record, crossed at 136 s; man
+        // overboard from 150 s to 170 s; at 210 s the iPhone sends 160 s, which the session
+        // crossed at 161 s, under the mark. The unknown crossing was bounded by the old one
+        // (136 s), so it was announced at 236 s.
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.longestTime: 135])
+        for second in 0...400 {
+            let t = Double(second)
+            if t >= 210 { watch.replaceRecords([.longestTime: 160]) }
+            let alert = watch.update(moving(t)) { t >= 150 && t < 170 }
+            #expect(alert == nil, "announced at \(t) s")
+        }
+        #expect(watch.crossing(of: .longestTime, record: 160) == 161)
+        // Clear of the mark, the same replacement is announced once settled.
+        var clear = PersonalRecordWatch(sport: .kayak, records: [.longestTime: 135])
+        var announced: [Double] = []
+        for second in 0...400 {
+            let t = Double(second)
+            if t >= 210 { clear.replaceRecords([.longestTime: 160]) }
+            if clear.update(moving(t), suppressed: { t >= 100 && t < 120 }) != nil { announced.append(t) }
+        }
+        #expect(announced == [236])
+    }
+
+    @Test func safetyIsTrackedBeforeAnyRecordArrives() {
+        // Review of #304 at af0f783: no records at the start (an empty store); man overboard
+        // from 150 s to 170 s; the first record, 160 s, arrives at 210 s. The session crossed
+        // it at 161 s, under the mark, but safety was not tracked without records, so it was
+        // announced at 236 s.
+        var watch = PersonalRecordWatch(sport: .kayak, records: [:])
+        for second in 0...400 {
+            let t = Double(second)
+            if t >= 210 { watch.replaceRecords([.longestTime: 160]) }
+            let alert = watch.update(moving(t)) { t >= 150 && t < 170 }
+            #expect(alert == nil, "announced at \(t) s")
+        }
+    }
+
+    @Test func sixHoursOfHistoryStayCheap() {
+        // Every fix improves moving time and distance, so their histories grow all session:
+        // 6 h at 1 Hz must stay a small fraction of a second of work, with no copies.
+        var watch = PersonalRecordWatch(sport: .kayak, records: [.longestTime: 100_000, .longestDistance: 1e9])
+        let clock = ContinuousClock()
+        let elapsed = clock.measure {
+            for second in 0...21_600 {
+                let t = Double(second)
+                _ = watch.update(metrics(elapsed: t, movingTime: t, distance: 2 * t))
+            }
+        }
+        #expect(elapsed < .seconds(2), "\(elapsed)")
+        #expect(watch.crossing(of: .longestTime, record: 20_000) == 20_001)
+    }
+
     /// SplitMix64, so the property test's sessions are the same on every run.
     private struct Seeded: RandomNumberGenerator {
         var state: UInt64
@@ -582,25 +653,41 @@ import Testing
     }
 
     @Test func aRecordIsAnnouncedExactlyWhenItsCrossingIsClearOfEverySafetyWindow() throws {
-        // Property (review of #304 at a357bbd): with random man-overboard windows, a tow that
-        // is rolled back and an accelerating pace, a record is announced if and only if the
+        // Property (reviews of #304 at a357bbd and af0f783): with random man-overboard
+        // windows, a tow that is rolled back, an accelerating pace, and records that are there
+        // from the start, arrive mid-session into an empty store, or replace others
+        // mid-session (after safety windows, too), a record is announced if and only if the
         // session as it ends crossed it outside every safety window (from its start to 30 s
         // after it cleared). Crossings late in the session, which may not settle before it
-        // ends, are left out.
+        // ends, are left out, as are kinds announced against the record replaced since.
         var random = Seeded(state: 0x5EED_0304)
         var checked = 0
-        var outcomes = (announced: 0, dropped: 0, never: 0, tows: 0, towCrossingsUnderSafety: 0)
-        for _ in 0..<60 {
+        var outcomes = (
+            announced: 0, dropped: 0, never: 0, tows: 0, towCrossingsUnderSafety: 0, late: 0, replaced: 0,
+            windowsBeforeRecords: 0
+        )
+        for scenario in 0..<90 {
             let v0 = Double.random(in: 2.2...2.6, using: &random)
             let acceleration = Double.random(in: 0...0.0015, using: &random)
             let tow = Double(Int.random(in: 150...900, using: &random))
             let ramp = Double(Int.random(in: 0...30, using: &random))
             let fast = Double(Int.random(in: 12...20, using: &random))
-            let records: [PersonalRecordKind: Double] = [
-                .paddle500m: Double.random(in: 150...230, using: &random),
-                .longestDistance: Double.random(in: 300...6_000, using: &random),
-                .longestTime: Double.random(in: 150...2_500, using: &random),
-            ]
+            func draw() -> [PersonalRecordKind: Double] {
+                [
+                    .paddle500m: Double.random(in: 150...230, using: &random),
+                    .longestDistance: Double.random(in: 300...6_000, using: &random),
+                    .longestTime: Double.random(in: 150...2_500, using: &random),
+                ]
+            }
+            // A third start with the records; a third with none, which arrive mid-session (an
+            // empty store); a third with others, replaced mid-session.
+            let records = draw()
+            let mode = scenario % 3
+            let initial: [PersonalRecordKind: Double] = mode == 0 ? records : mode == 1 ? [:] : draw()
+            let arrival = mode == 0 ? 0 : Double(Int.random(in: 100...1_400, using: &random))
+            let recordsAt: (Double) -> [PersonalRecordKind: Double] = { t in t < arrival ? initial : records }
+            if mode == 1 { outcomes.late += 1 }
+            if mode == 2 { outcomes.replaced += 1 }
             let fixes = route(0...2_400) { t in
                 switch t - tow {
                 case ..<0: v0 + acceleration * t
@@ -613,13 +700,19 @@ import Testing
             }
             // The engine does not depend on safety: a first pass finds the crossings, and some
             // windows are placed around them, ending on either side of 30 s before them.
-            let unguarded = kayak(fixes, records: records)
+            let unguarded = kayak(fixes, recordsAt: recordsAt)
             var windows: [Range<Double>] = []
             for (kind, record) in records.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
                 guard let c = unguarded.crossing(of: kind, record: record), Bool.random(using: &random) else { continue }
                 let start = c - Double(Int.random(in: 0...90, using: &random))
                 let end = max(start + 1, c - 30 + Double(Int.random(in: -3...3, using: &random)))
                 windows.append(start..<end)
+            }
+            // One before the records arrive, now and then.
+            if arrival > 0, Bool.random(using: &random) {
+                let start = Double(Int.random(in: 50...max(50, Int(arrival) - 40), using: &random))
+                windows.append(start..<min(arrival - 1, start + Double(Int.random(in: 5...90, using: &random))))
+                outcomes.windowsBeforeRecords += 1
             }
             // Others anywhere, often over the tow, whose crossings the rollback takes back.
             for _ in 0..<Int.random(in: 0...3, using: &random) {
@@ -629,9 +722,13 @@ import Testing
                     : Double(Int.random(in: 100...1_500, using: &random))
                 windows.append(start..<(start + Double(Int.random(in: 1...120, using: &random))))
             }
-            let run = kayak(fixes, records: records) { t in windows.contains { $0.contains(t) } }
+            windows = windows.filter { !$0.isEmpty }
+            let run = kayak(fixes, recordsAt: recordsAt) { t in windows.contains { $0.contains(t) } }
             if !run.engine.transportIntervals.isEmpty { outcomes.tows += 1 }
             for (kind, record) in records {
+                // Announced against the record replaced since: once a session, so the new one
+                // cannot be.
+                if run.alerts.contains(where: { $0.t < arrival && $0.alert.kinds.contains(kind) }) { continue }
                 let crossed = run.crossing(of: kind, record: record)
                 if let crossed, crossed > 2_000 { continue }
                 let clear = crossed.map { c in
@@ -659,10 +756,10 @@ import Testing
         }
         // Every side of the property is exercised.
         #expect(checked > 120)
-        #expect(outcomes.tows == 60)
+        #expect(outcomes.tows == 90)
         #expect(
-            outcomes.announced >= 20 && outcomes.dropped >= 20 && outcomes.never >= 5
-                && outcomes.towCrossingsUnderSafety >= 5, "\(outcomes)")
+            outcomes.announced >= 30 && outcomes.dropped >= 30 && outcomes.never >= 5
+                && outcomes.towCrossingsUnderSafety >= 5 && outcomes.windowsBeforeRecords >= 10, "\(outcomes)")
     }
 
     @Test func aNewerBetterRecordReplacesTheOneTheSessionStartedWith() {

@@ -317,16 +317,11 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertEqual(log.haptics, [])
     }
 
-    func testOnTheWatchARecordCrossedWhileTheIPhonesAnchorWatchIsArmedIsDropped() throws {
-        // Review of #304 at a357bbd: only the iPhone knew its anchor alarm, so the watch
-        // announced a record crossed while it sounded. The iPhone now sends whether an anchor
-        // watch is armed in its application context; the watch's record alert treats that
-        // as owning attention, like man overboard.
-        let anchor = AnchorWatchState(readsPhone: true)
-        XCTAssertFalse(anchor.isArmed)
-        anchor.receive(context: [AnchorWatchState.contextKey: true])
-        XCTAssertTrue(anchor.isArmed)
-        // The watch's speaker never hears the iPhone's alarm.
+    func testOnTheIPhoneARecordCrossedWhileItsAnchorWatchIsArmedIsDropped() throws {
+        // The iPhone plays no record alert while its own anchor watch is armed (sounding or
+        // not), read locally at every fix; a record crossed then is dropped, and one crossed
+        // after it is disarmed (and the 30 s after) is announced.
+        var armed = true
         let speaker = CueSpeaker(
             synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in SpokenCueBlockers.none })
         let log = Log()
@@ -334,34 +329,18 @@ final class PersonalRecordsAppTests: XCTestCase {
             SessionRecordAlerts(
                 sport: .sailing, settings: .standard(for: .sailing),
                 records: { [.longestTime: 200, .longestDistance: 1_000] }, speaker: speaker,
-                haptic: { log.haptics.append($0) }, anchorArmed: { anchor.isArmed }))
+                haptic: { log.haptics.append($0) }, anchorArmed: { armed }))
         var cues: SessionCues?
         XCTAssertNil(alerts.update(metrics(elapsed: 150, movingTime: 150, distance: 500), cues: &cues))
-        // Crossed while armed: dropped, even once disarmed and the gap after it is over.
         XCTAssertNil(alerts.update(metrics(elapsed: 201, movingTime: 201, distance: 600), cues: &cues))
-        // A context without the key (an older iPhone app) reads as not armed.
-        anchor.receive(context: [:])
-        XCTAssertFalse(anchor.isArmed)
+        armed = false
         for t in stride(from: 300.0, through: 399, by: 1) {
             XCTAssertNil(
                 alerts.update(metrics(elapsed: t, movingTime: t, distance: 600), cues: &cues), "played at \(t) s")
         }
-        // A record crossed after that is announced.
         let next = try XCTUnwrap(alerts.update(metrics(elapsed: 400, movingTime: 400, distance: 1_001), cues: &cues))
         XCTAssertEqual(next.alert.kinds, [.longestDistance])
         XCTAssertEqual(log.haptics, [.personalRecord])
-    }
-
-    func testTheIPhoneReadsItsOwnAnchorWatch() {
-        let anchor = AnchorWatchState(readsPhone: false)
-        var armed = false
-        anchor.localArmed = { armed }
-        XCTAssertFalse(anchor.isArmed)
-        armed = true
-        XCTAssertTrue(anchor.isArmed)
-        // A context never changes the iPhone's own state.
-        anchor.receive(context: [AnchorWatchState.contextKey: false])
-        XCTAssertTrue(anchor.isArmed)
     }
 
     func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {

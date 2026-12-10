@@ -719,11 +719,6 @@ Readers skip sports, kinds and IDs they don't know and values that are not finit
 positive, so a newer iPhone can add kinds without a version bump. Kind names never
 change meaning; a change of definition or unit needs a new kind or a new version.
 
-The same context carries `anchorWatchArmed`, a boolean: whether an anchor watch is armed
-on the iPhone (or its alarm is still due or sounding). The watch's new record alert stays
-quiet while it is true (docs/metrics.md, "New record alert"). A context without it,
-from an iPhone build before it or a demo launch, reads as not armed.
-
 ---
 
 ## Account export

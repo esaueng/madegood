@@ -1999,8 +1999,6 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             if syncsSettings, let records = PersonalRecordsStore.shared.snapshotForWatch {
                 context[Key.personalRecords] = records.propertyList
             }
-            // Whether an anchor watch is armed: the watch's record alert stays quiet then.
-            if syncsSettings { context[AnchorWatchState.contextKey] = AnchorWatchState.shared.isArmed }
         #endif
         guard !context.isEmpty else { return }
         do {
@@ -2034,15 +2032,11 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         let snapshot = SendableSnapshot(value: context[Key.settings] as? [String: Any])
         #if os(watchOS)
             let records = SendableSnapshot(value: context[Key.personalRecords] as? [String: Any])
-            let anchor = SendableSnapshot(value: [AnchorWatchState.contextKey: context[AnchorWatchState.contextKey] as Any])
         #endif
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 #if os(watchOS)
-                    if self.syncsSettings {
-                        PersonalRecordsStore.shared.receive(records.value)
-                        AnchorWatchState.shared.receive(context: anchor.value ?? [:])
-                    }
+                    if self.syncsSettings { PersonalRecordsStore.shared.receive(records.value) }
                 #endif
                 if self.applyReceivedSettings(snapshot.value, alwaysPush: alwaysPush) { self.pushSettings() }
             }

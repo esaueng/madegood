@@ -89,7 +89,7 @@ final class PersonalRecordsStore {
 /// One recording's new-record alert (docs/metrics.md "Personal records"): feed it every
 /// engine snapshot. A record beaten plays one haptic and returns the alert for a banner, and
 /// the sentence is spoken through the session's cues when they are on. While a countdown,
-/// man overboard, an armed anchor watch (`AnchorWatchState`) or a safety cue owns the user's
+/// man overboard, this iPhone's armed anchor watch or a safety cue owns the user's
 /// attention, and for 30 s after, nothing is announced, and a record crossed then is dropped
 /// for the session (`PersonalRecordWatch`), so it can't compete with them or follow them late.
 @MainActor
@@ -100,15 +100,20 @@ struct SessionRecordAlerts {
     private let records: @MainActor () -> [PersonalRecordKind: Double]
     private let speaker: CueSpeaker?
     private let playHaptic: @MainActor (Haptics.Event) -> Void
-    /// Whether an anchor watch is armed: on the watch, the iPhone's latest word.
+    /// Whether this device's anchor watch is armed.
     private let anchorArmed: @MainActor () -> Bool
+
+    /// This device's anchor watch, armed or with an alarm due or sounding: installed at
+    /// launch on the iPhone (`AnchorWatch`), read locally and at once. The watch has none
+    /// and ignores the iPhone's (docs/metrics.md "New record alert").
+    static var isAnchorWatchArmed: @MainActor () -> Bool = { false }
 
     /// Nil when the sport's record alert is off. With no record to beat (none sent yet, or
     /// the sport's first session) it stays quiet.
     init?(
         sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
         speaker: CueSpeaker? = nil, haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) },
-        anchorArmed: @escaping @MainActor () -> Bool = { AnchorWatchState.shared.isArmed }
+        anchorArmed: @escaping @MainActor () -> Bool = { SessionRecordAlerts.isAnchorWatchArmed() }
     ) {
         guard settings.recordAlert else { return nil }
         watch = PersonalRecordWatch(sport: sport, records: records())
