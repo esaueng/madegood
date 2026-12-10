@@ -118,6 +118,8 @@ extension SportOption {
 protocol SessionSpotlightIndex: Sendable {
     func index(_ sessions: [SessionEntity]) async throws
     func remove(_ ids: [UUID]) async throws
+    /// Removes every session this app indexed.
+    func removeAll() async throws
 }
 
 struct CoreSpotlightSessionIndex: SessionSpotlightIndex {
@@ -128,116 +130,189 @@ struct CoreSpotlightSessionIndex: SessionSpotlightIndex {
     func remove(_ ids: [UUID]) async throws {
         try await CSSearchableIndex.default().deleteAppEntities(identifiedBy: ids, ofType: SessionEntity.self)
     }
+
+    func removeAll() async throws {
+        try await CSSearchableIndex.default().deleteAppEntities(ofType: SessionEntity.self)
+    }
+}
+
+/// The IDs of the sessions that may be in Spotlight (IDs only, nothing else about them).
+/// An ID is written before Spotlight is asked to index the session and dropped only after
+/// Spotlight confirms its removal, so a stop at any point leaves at most an ID to remove
+/// again, never a session Spotlight holds that the list doesn't name. Not backed up: it
+/// describes this device's index.
+///
+/// Spotlight's own batch client state can't hold it: it is limited to 250 bytes, and batches
+/// cover `CSSearchableItem`s on a named index, not App Entities in the default one.
+struct SpotlightManifest: Sendable {
+    enum Contents: Equatable {
+        case ids(Set<UUID>)
+        /// Never written, or unreadable: what Spotlight holds is unknown.
+        case unknown
+    }
+
+    let url: URL
+
+    func load() -> Contents {
+        guard let data = try? Data(contentsOf: url), let ids = try? JSONDecoder().decode([UUID].self, from: data)
+        else { return .unknown }
+        return .ids(Set(ids))
+    }
+
+    func save(_ ids: Set<UUID>) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(ids.sorted { $0.uuidString < $1.uuidString }).write(to: url, options: .atomic)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var file = url
+        try file.setResourceValues(values)
+    }
 }
 
 /// Keeps Spotlight's sessions in step with History. Spotlight holds only what
 /// `SessionEntity.attributeSet` gives it: the sport, date and distance.
 ///
-/// A session counts as indexed or removed only once Spotlight confirms it, so a removal that
-/// fails (Spotlight unavailable) is tried again on the next update. The IDs Spotlight holds
-/// are saved (IDs only), so a later launch removes the sessions deleted since, or whose
-/// removal never went through, without clearing everything else first.
+/// Each pass reads History as it is at that moment (not when the pass was asked for):
+/// it removes every listed session History no longer has (removal is safe to repeat), then
+/// indexes analyzed sessions that History has now. Passes run one at a time and coalesce. A
+/// pass that fails is tried again with backoff, and again when the app comes to the front.
+/// When the list of indexed sessions is missing or unreadable, a pass first removes all of
+/// this app's sessions from Spotlight and indexes History afresh.
 @MainActor
 final class SessionSpotlight {
     static let shared = SessionSpotlight(
         index: CoreSpotlightSessionIndex(),
-        savedIDs: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("SpotlightSessions.json"),
+        manifest: SpotlightManifest(
+            url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("SpotlightSessions.json")),
+        membership: { Set(RecordingStore.list().compactMap { $0.meta?.sessionId }) },
         isEnabled: DemoOffWater.storage == nil && RecordingStore.demoNamespace == nil
             && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil)
 
-    struct Changes: Equatable {
-        var index: [SessionDigest] = []
-        var remove: [UUID] = []
+    /// 5 s, 10 s, 20 s … up to 10 minutes between attempts.
+    nonisolated static func backoff(attempt: Int) -> Duration {
+        .seconds(min(600, 5 << min(max(attempt - 1, 0), 7)))
     }
 
     private let index: any SessionSpotlightIndex
-    private let savedIDs: URL
-    /// Demo libraries and unit tests never touch the real index.
+    private let manifest: SpotlightManifest
+    /// The session IDs in History right now.
+    private let membership: @Sendable () -> Set<UUID>
+    private let retryDelay: @Sendable (Int) -> Duration
     private let isEnabled: Bool
-    /// What Spotlight confirmed it holds: a session's digest, or nil for one an earlier launch
-    /// indexed (its contents unknown here).
-    private var confirmed: [UUID: SessionDigest?]?
-    private var work: Task<Void, Never>?
 
-    init(index: any SessionSpotlightIndex, savedIDs: URL, isEnabled: Bool = true) {
+    /// The latest analysis of each session History listed.
+    private var analyzed: [UUID: SessionDigest] = [:]
+    /// The manifest's IDs, once loaded (and, if unknown, once Spotlight was cleared).
+    private var listed: Set<UUID>?
+    /// What Spotlight confirmed indexing during this launch.
+    private var indexed: [UUID: SessionDigest] = [:]
+    private var needsPass = false
+    private var worker: Task<Void, Never>?
+    private var retry: Task<Void, Never>?
+    private var failures = 0
+
+    init(
+        index: any SessionSpotlightIndex, manifest: SpotlightManifest,
+        membership: @escaping @Sendable () -> Set<UUID>,
+        retryDelay: @escaping @Sendable (Int) -> Duration = SessionSpotlight.backoff(attempt:),
+        isEnabled: Bool = true
+    ) {
         self.index = index
-        self.savedIDs = savedIDs
+        self.manifest = manifest
+        self.membership = membership
+        self.retryDelay = retryDelay
         self.isEnabled = isEnabled
-    }
-
-    /// What to send Spotlight for History's current items: analyzed sessions that are new or
-    /// changed, and the removal of sessions no longer in History (deleted). A session still in
-    /// History but between analyses (a trim being applied) stays indexed as it was.
-    nonisolated static func changes(
-        indexed: [UUID: SessionDigest?], inHistory: Set<UUID>, analyzed: [SessionDigest]
-    ) -> Changes {
-        Changes(
-            index: analyzed.filter { session in
-                guard inHistory.contains(session.id) else { return false }
-                if case .some(.some(let known)) = indexed[session.id] { return known != session }
-                return true
-            },
-            remove: indexed.keys.filter { !inHistory.contains($0) }.sorted { $0.uuidString < $1.uuidString })
     }
 
     func update(_ items: [SessionLibrary.Item]) {
         update(
-            inHistory: Set(items.compactMap { $0.entry.meta?.sessionId }),
-            analyzed: items.compactMap { SessionDigest(entry: $0.entry, summary: $0.summary) })
+            analyzed: items.compactMap { SessionDigest(entry: $0.entry, summary: $0.summary) },
+            listed: Set(items.compactMap { $0.entry.meta?.sessionId }))
     }
 
-    /// Updates run one after another; the task ends when this one has.
-    @discardableResult
-    func update(inHistory: Set<UUID>, analyzed: [SessionDigest]) -> Task<Void, Never>? {
-        guard isEnabled else { return nil }
-        let previous = work
-        let task = Task {
-            await previous?.value
-            await sync(inHistory: inHistory, analyzed: analyzed)
-        }
-        work = task
-        return task
+    /// History's latest analyses. `listed` are the sessions History showed; a session between
+    /// analyses (a trim being applied) keeps its earlier digest.
+    func update(analyzed digests: [SessionDigest], listed ids: Set<UUID>) {
+        guard isEnabled else { return }
+        analyzed = analyzed.filter { ids.contains($0.key) }
+        for digest in digests { analyzed[digest.id] = digest }
+        requestPass()
     }
 
-    private func sync(inHistory: Set<UUID>, analyzed: [SessionDigest]) async {
-        var confirmed = self.confirmed ?? loadSavedIDs()
-        let changes = Self.changes(indexed: confirmed, inHistory: inHistory, analyzed: analyzed)
-        if !changes.remove.isEmpty {
-            do {
-                try await index.remove(changes.remove)
-                for id in changes.remove { confirmed[id] = nil }
-            } catch {
-                print("SessionSpotlight: could not remove sessions; will try again: \(error)")
+    /// Runs a pass soon: on a change, at launch, and when the app comes to the front.
+    func requestPass() {
+        guard isEnabled else { return }
+        needsPass = true
+        guard worker == nil else { return }
+        worker = Task {
+            while needsPass {
+                needsPass = false
+                await pass()
             }
+            worker = nil
         }
-        if !changes.index.isEmpty {
-            do {
-                try await index.index(changes.index.map(SessionEntity.init))
-                for session in changes.index { confirmed[session.id] = .some(session) }
-            } catch {
-                print("SessionSpotlight: could not index sessions: \(error)")
-            }
-        }
-        self.confirmed = confirmed
-        if !changes.remove.isEmpty || !changes.index.isEmpty { save(Set(confirmed.keys)) }
     }
 
-    private func loadSavedIDs() -> [UUID: SessionDigest?] {
-        guard let data = try? Data(contentsOf: savedIDs),
-            let ids = try? JSONDecoder().decode([UUID].self, from: data)
-        else { return [:] }
-        return Dictionary(ids.map { ($0, nil) }, uniquingKeysWith: { first, _ in first })
+    /// Waits until no pass is running or waiting to retry.
+    func settled() async {
+        while let task = worker ?? retry { await task.value }
     }
 
-    private func save(_ ids: Set<UUID>) {
+    private func pass() async {
         do {
-            try FileManager.default.createDirectory(
-                at: savedIDs.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let sorted = ids.sorted { $0.uuidString < $1.uuidString }
-            try JSONEncoder().encode(sorted).write(to: savedIDs, options: .atomic)
+            var listed = try await loadListed()
+            let stale = listed.subtracting(membership()).sorted { $0.uuidString < $1.uuidString }
+            if !stale.isEmpty {
+                try await index.remove(stale)
+                listed.subtract(stale)
+                for id in stale { indexed[id] = nil }
+                self.listed = listed
+                try manifest.save(listed)
+            }
+            let inHistory = membership()
+            let fresh = analyzed.values.filter { inHistory.contains($0.id) && indexed[$0.id] != $0 }
+                .sorted { $0.startedAt > $1.startedAt }
+            if !fresh.isEmpty {
+                // Listed before Spotlight can hold them, so no stop leaves one unlisted.
+                listed.formUnion(fresh.map(\.id))
+                try manifest.save(listed)
+                self.listed = listed
+                try await index.index(fresh.map(SessionEntity.init))
+                for session in fresh { indexed[session.id] = session }
+            }
+            failures = 0
         } catch {
-            print("SessionSpotlight: could not save the indexed sessions: \(error)")
+            print("SessionSpotlight: could not update the index; will try again: \(error)")
+            scheduleRetry()
+        }
+    }
+
+    /// The manifest's IDs. When they are unknown, Spotlight is cleared of this app's sessions
+    /// first, so nothing it holds goes unlisted.
+    private func loadListed() async throws -> Set<UUID> {
+        if let listed { return listed }
+        switch manifest.load() {
+        case .ids(let ids):
+            listed = ids
+            return ids
+        case .unknown:
+            try await index.removeAll()
+            try manifest.save([])
+            indexed = [:]
+            listed = []
+            return []
+        }
+    }
+
+    private func scheduleRetry() {
+        failures += 1
+        guard retry == nil else { return }
+        let delay = retryDelay(failures)
+        retry = Task {
+            try? await Task.sleep(for: delay)
+            retry = nil
+            requestPass()
         }
     }
 }

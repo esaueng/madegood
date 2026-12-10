@@ -140,22 +140,28 @@ struct SessionCatalog: Sendable {
         return digest
     }
 
+    /// The found sessions that are still in History as the answer is returned: another
+    /// recording's analysis can take long enough for an earlier one to be deleted meanwhile.
+    private func stillInHistory(_ found: [(entry: RecordingStore.Entry, digest: SessionDigest)]) -> [SessionDigest] {
+        found.filter { isInHistory($0.entry) }.map(\.digest)
+    }
+
     /// The phone's History.
     static let live = SessionCatalog(entries: { RecordingStore.list() }, digest: { DigestCache.shared.digest(for: $0) })
 
     /// The matching sessions, newest first, up to `limit`. Sessions are analyzed only when
     /// their sport and date match.
     func sessions(matching filter: SessionFilter = SessionFilter(), limit: Int? = nil) -> [SessionDigest] {
-        var found: [SessionDigest] = []
+        var found: [(entry: RecordingStore.Entry, digest: SessionDigest)] = []
         for entry in entries() {
             if let limit, found.count >= limit { break }
             guard let meta = entry.meta, let startedAt = entry.startedAt,
                 filter.includes(sport: meta.sport, startedAt: startedAt),
                 let digest = currentDigest(entry)
             else { continue }
-            found.append(digest)
+            found.append((entry, digest))
         }
-        return found
+        return stillInHistory(found)
     }
 
     /// The sessions with these IDs that are still in History, in the order asked.
@@ -166,7 +172,11 @@ struct SessionCatalog: Sendable {
                 guard let id = entry.meta?.sessionId, wanted.contains(id) else { return nil }
                 return (id, entry)
             }, uniquingKeysWith: { first, _ in first })
-        return ids.compactMap { byId[$0].flatMap(currentDigest) }
+        let found = ids.compactMap { id -> (entry: RecordingStore.Entry, digest: SessionDigest)? in
+            guard let entry = byId[id], let digest = currentDigest(entry) else { return nil }
+            return (entry, digest)
+        }
+        return stillInHistory(found)
     }
 
     /// The newest matching session.

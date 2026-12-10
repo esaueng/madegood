@@ -155,29 +155,60 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertEqual(cache.digest(for: entry), digest)
     }
 
+    /// History in the temporary folder, where analyzing `trigger` deletes `victim` (moves it to
+    /// Recently Deleted), as a delete on screen can while a question is being answered.
+    private func catalog(deleting victim: UUID, whileAnalyzing trigger: UUID) -> SessionCatalog {
+        let history = history!
+        let deleted = deleted!
+        let victimFolder = folder(victim)
+        return SessionCatalog(
+            entries: { RecordingStore.list(in: history) },
+            digest: { entry in
+                guard let meta = entry.meta else { return nil }
+                if meta.sessionId == trigger, FileManager.default.fileExists(atPath: victimFolder.path) {
+                    _ = try? deleted.moveIn(victimFolder)
+                }
+                return SessionDigest(
+                    id: meta.sessionId, sport: meta.sport, startedAt: Date(timeIntervalSince1970: meta.startedAt),
+                    distance: 1000, duration: 3600, movingTime: 3000)
+            })
+    }
+
     /// Review of #298: a question lists a session, History moves it to Recently Deleted while
     /// the question is analyzing it, and the (cached) digest still came back, so all-time
     /// totals counted a deleted session.
     func testASessionDeletedWhileAQuestionAnalyzesItIsLeftOut() throws {
         let kept = try recording(.kayak, at: date(2026, 11, 20))
         let gone = try recording(.kayak, at: date(2026, 11, 25))
-        let history = history!
-        let deleted = deleted!
-        let goneFolder = folder(gone)
-        let racing = SessionCatalog(
-            entries: { RecordingStore.list(in: history) },
-            digest: { entry in
-                guard let meta = entry.meta else { return nil }
-                if meta.sessionId == gone { _ = try? deleted.moveIn(goneFolder) }
-                return SessionDigest(
-                    id: meta.sessionId, sport: meta.sport, startedAt: Date(timeIntervalSince1970: meta.startedAt),
-                    distance: 1000, duration: 3600, movingTime: 3000)
-            })
 
-        XCTAssertEqual(racing.totals(matching: SessionFilter()).count, 1)
-        XCTAssertEqual(deleted.list().map(\.folderName), [goneFolder.lastPathComponent], "deleted mid-question")
-        XCTAssertEqual(racing.sessions().map(\.id), [kept])
-        XCTAssertEqual(racing.sessions(ids: [gone, kept]).map(\.id), [kept])
+        XCTAssertEqual(catalog(deleting: gone, whileAnalyzing: gone).totals(matching: SessionFilter()).count, 1)
+        XCTAssertEqual(deleted.list().map(\.folderName), [folder(gone).lastPathComponent], "deleted mid-question")
+    }
+
+    /// Re-check of #298: the newest session passed its check and was kept, then was deleted
+    /// while an older one was analyzed, and still counted.
+    func testASessionDeletedWhileALaterOneIsAnalyzedIsLeftOut() throws {
+        let older = try recording(.kayak, at: date(2026, 11, 20))
+        let newer = try recording(.kayak, at: date(2026, 11, 25))
+
+        let totals = catalog(deleting: newer, whileAnalyzing: older).totals(matching: SessionFilter())
+        XCTAssertEqual(deleted.list().map(\.folderName), [folder(newer).lastPathComponent], "deleted mid-question")
+        XCTAssertEqual(totals.count, 1)
+        XCTAssertEqual(totals.distance, 1000)
+    }
+
+    /// The same races for a lookup by IDs: the session asked for first is deleted while the
+    /// second is analyzed, and a session is deleted during its own analysis.
+    func testALookupByIDLeavesOutSessionsDeletedDuringIt() throws {
+        let first = try recording(.sup, at: date(2026, 11, 20))
+        let second = try recording(.sup, at: date(2026, 11, 25))
+        let third = try recording(.sup, at: date(2026, 11, 27))
+
+        let found = catalog(deleting: first, whileAnalyzing: second).sessions(ids: [first, second, third])
+        XCTAssertEqual(found.map(\.id), [second, third])
+        XCTAssertEqual(
+            catalog(deleting: third, whileAnalyzing: third).sessions(ids: [second, third]).map(\.id), [second])
+        XCTAssertEqual(Set(deleted.list().map(\.folderName)), Set([first, third].map { folder($0).lastPathComponent }))
     }
 
     /// Review of #298: a recording started at 11:55 p.m. Monday and trimmed to start at 12:05
@@ -343,34 +374,6 @@ final class SessionEntityTests: XCTestCase {
         XCTAssertFalse(text.contains(":"), text)
     }
 
-    func testSpotlightRemovesDeletedSessionsAndIndexesRecoveredOnes() {
-        let kept = digest
-        var gone = digest
-        gone.id = UUID()
-        let indexed: [UUID: SessionDigest?] = [kept.id: kept, gone.id: gone]
-
-        // Deleted: out of History.
-        let afterDelete = SessionSpotlight.changes(indexed: indexed, inHistory: [kept.id], analyzed: [kept])
-        XCTAssertEqual(afterDelete, SessionSpotlight.Changes(index: [], remove: [gone.id]))
-
-        // Recovered and analyzed again: indexed again.
-        let afterRecover = SessionSpotlight.changes(
-            indexed: [kept.id: kept], inHistory: [kept.id, gone.id], analyzed: [kept, gone])
-        XCTAssertEqual(afterRecover, SessionSpotlight.Changes(index: [gone], remove: []))
-
-        // Back in History but not analyzed yet, or between analyses: nothing to do yet.
-        XCTAssertEqual(
-            SessionSpotlight.changes(indexed: [kept.id: kept], inHistory: [kept.id, gone.id], analyzed: [kept]),
-            SessionSpotlight.Changes())
-
-        // A trim changes the numbers: indexed again.
-        var trimmed = kept
-        trimmed.distance = 100
-        XCTAssertEqual(
-            SessionSpotlight.changes(indexed: [kept.id: kept], inHistory: [kept.id], analyzed: [trimmed]),
-            SessionSpotlight.Changes(index: [trimmed], remove: []))
-    }
-
     // MARK: Spotlight updates
 
     private func session(_ id: UUID = UUID(), distance: Double = 1000) -> SessionDigest {
@@ -378,76 +381,224 @@ final class SessionEntityTests: XCTestCase {
             id: id, sport: .kayak, startedAt: date(2026, 12, 1), distance: distance, duration: 3600, movingTime: 3000)
     }
 
-    /// Review of #298: a deleted session was forgotten before Spotlight confirmed its removal,
-    /// so a removal that failed was never tried again and the session stayed searchable.
+    private var manifestURL: URL { root.appendingPathComponent("Spotlight/ids.json") }
+
+    /// A Spotlight sync over a History whose membership the test sets; retries are immediate.
     @MainActor
-    func testAFailedRemovalIsTriedAgainOnTheNextUpdate() async throws {
-        let spotlight = FakeSpotlightIndex()
-        let index = SessionSpotlight(index: spotlight, savedIDs: root.appendingPathComponent("ids.json"))
-        let kept = session()
-        let gone = session()
-
-        await index.update(inHistory: [kept.id, gone.id], analyzed: [kept, gone])?.value
-        await spotlight.setFailsRemovals(true)
-        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
-        await spotlight.setFailsRemovals(false)
-        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
-        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
-
-        let removals = await spotlight.removals
-        XCTAssertEqual(removals, [[gone.id], [gone.id]], "retried once, then done")
-        let indexed = await spotlight.indexed
-        XCTAssertEqual(indexed.map(Set.init), [[kept.id, gone.id]])
-        XCTAssertEqual(try savedIDs(), [kept.id])
+    private func spotlight(_ index: FakeSpotlightIndex, history: Membership) -> SessionSpotlight {
+        SessionSpotlight(
+            index: index, manifest: SpotlightManifest(url: manifestURL), membership: { history.ids },
+            retryDelay: { _ in .zero })
     }
 
-    /// A failed removal survives a relaunch too, and a launch removes only what is stale:
-    /// sessions still in History stay searchable until their new analysis replaces them.
-    @MainActor
-    func testALaunchRemovesOnlySessionsNoLongerInHistory() async throws {
-        let saved = root.appendingPathComponent("ids.json")
-        let kept = session()
-        let gone = session()
-        try JSONEncoder().encode([kept.id, gone.id]).write(to: saved)
-        let spotlight = FakeSpotlightIndex()
-        let index = SessionSpotlight(index: spotlight, savedIDs: saved)
-
-        // History listed, nothing analyzed yet.
-        await index.update(inHistory: [kept.id], analyzed: [])?.value
-        var removals = await spotlight.removals
-        var indexed = await spotlight.indexed
-        XCTAssertEqual(removals, [[gone.id]])
-        XCTAssertEqual(indexed, [])
-        XCTAssertEqual(try savedIDs(), [kept.id])
-
-        // Analyzed: indexed again once, with what this launch knows.
-        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
-        await index.update(inHistory: [kept.id], analyzed: [kept])?.value
-        removals = await spotlight.removals
-        indexed = await spotlight.indexed
-        XCTAssertEqual(removals, [[gone.id]])
-        XCTAssertEqual(indexed, [[kept.id]])
+    private func savedIDs() -> SpotlightManifest.Contents {
+        SpotlightManifest(url: manifestURL).load()
     }
 
-    private func savedIDs() throws -> [UUID] {
-        try JSONDecoder().decode([UUID].self, from: Data(contentsOf: root.appendingPathComponent("ids.json")))
+    @MainActor
+    func testSpotlightFollowsDeletesRecoveriesAndTrims() async throws {
+        let fake = FakeSpotlightIndex()
+        let a = session()
+        let b = session()
+        let history = Membership([a.id, b.id])
+        let sync = spotlight(fake, history: history)
+
+        sync.update(analyzed: [a, b], listed: [a.id, b.id])
+        await sync.settled()
+        history.ids = [a.id]
+        sync.update(analyzed: [a], listed: [a.id])
+        await sync.settled()
+        history.ids = [a.id, b.id]
+        sync.update(analyzed: [a, b], listed: [a.id, b.id])
+        await sync.settled()
+        var trimmed = a
+        trimmed.distance = 100
+        sync.update(analyzed: [trimmed, b], listed: [a.id, b.id])
+        await sync.settled()
+        // Between analyses: nothing to do.
+        sync.update(analyzed: [b], listed: [a.id, b.id])
+        await sync.settled()
+
+        let indexed = await fake.indexed
+        let removals = await fake.removals
+        XCTAssertEqual(indexed.map(Set.init), [[a.id, b.id], [b.id], [a.id]])
+        XCTAssertEqual(removals, [[b.id]])
+        let removedAll = await fake.removeAllCount
+        XCTAssertEqual(removedAll, 1, "first launch: no list yet")
+        XCTAssertEqual(savedIDs(), .ids([a.id, b.id]))
+    }
+
+    /// Re-check of #298: a failed removal waited for the next History change, so a deleted
+    /// session stayed searchable while the screen stayed put. It is now retried with backoff.
+    @MainActor
+    func testAFailedRemovalIsRetriedWithoutAHistoryChange() async throws {
+        let fake = FakeSpotlightIndex()
+        let kept = session()
+        let gone = session()
+        let history = Membership([kept.id, gone.id])
+        let sync = spotlight(fake, history: history)
+        sync.update(analyzed: [kept, gone], listed: [kept.id, gone.id])
+        await sync.settled()
+
+        await fake.failNextRemovals(2)
+        history.ids = [kept.id]
+        sync.update(analyzed: [kept], listed: [kept.id])
+        await sync.settled()
+
+        let removals = await fake.removals
+        XCTAssertEqual(removals, [[gone.id], [gone.id], [gone.id]], "two failures, then removed")
+        XCTAssertEqual(savedIDs(), .ids([kept.id]))
+        XCTAssertEqual(SessionSpotlight.backoff(attempt: 1), .seconds(5))
+        XCTAssertEqual(SessionSpotlight.backoff(attempt: 3), .seconds(20))
+        XCTAssertEqual(SessionSpotlight.backoff(attempt: 40), .seconds(600))
+    }
+
+    /// Re-check of #298: the app stopped after Spotlight accepted a new session but before
+    /// the session's ID was saved, and the session was deleted; after relaunch nothing named
+    /// it, so it stayed in Spotlight. The ID is now saved before Spotlight is asked.
+    @MainActor
+    func testASessionIndexedJustBeforeTheAppStopsIsRemovedAfterRelaunch() async throws {
+        let first = FakeSpotlightIndex()
+        let gone = session()
+        let history = Membership([gone.id])
+        let launch = spotlight(first, history: history)
+        await first.holdNextIndex()
+        launch.update(analyzed: [gone], listed: [gone.id])
+        await first.waitForHeldIndex()
+        // Spotlight has the session; the app stops here. Later, the session is deleted.
+        history.ids = []
+
+        let second = FakeSpotlightIndex()
+        let relaunch = spotlight(second, history: history)
+        relaunch.requestPass()
+        await relaunch.settled()
+
+        let removals = await second.removals
+        XCTAssertEqual(removals, [[gone.id]])
+        let removedAll = await second.removeAllCount
+        XCTAssertEqual(removedAll, 0)
+        XCTAssertEqual(savedIDs(), .ids([]))
+        await first.release()
+    }
+
+    /// Re-check of #298: an unreadable list (or none) meant "nothing indexed", stranding
+    /// whatever Spotlight held. Now Spotlight is cleared of the app's sessions and History is
+    /// indexed afresh.
+    @MainActor
+    func testAnUnreadableOrMissingListClearsSpotlightAndIndexesHistoryAgain() async throws {
+        let kept = session()
+        try FileManager.default.createDirectory(
+            at: manifestURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a list".utf8).write(to: manifestURL)
+
+        for _ in 0..<2 {
+            let fake = FakeSpotlightIndex()
+            let sync = spotlight(fake, history: Membership([kept.id]))
+            sync.update(analyzed: [kept], listed: [kept.id])
+            await sync.settled()
+            let removedAll = await fake.removeAllCount
+            let indexed = await fake.indexed
+            XCTAssertEqual(removedAll, 1)
+            XCTAssertEqual(indexed, [[kept.id]])
+            XCTAssertEqual(savedIDs(), .ids([kept.id]))
+            try FileManager.default.removeItem(at: manifestURL)  // missing, the second time
+        }
+    }
+
+    /// Re-check of #298: an update queued behind a slow one still indexed a session from its
+    /// older snapshot after the session was deleted. Each pass now reads History as it is.
+    @MainActor
+    func testAQueuedUpdateNeverIndexesASessionDeletedSince() async throws {
+        let fake = FakeSpotlightIndex()
+        let slow = session()
+        let gone = session()
+        let history = Membership([slow.id, gone.id])
+        let sync = spotlight(fake, history: history)
+
+        await fake.holdNextIndex()
+        sync.update(analyzed: [slow], listed: [slow.id, gone.id])
+        await fake.waitForHeldIndex()
+        sync.update(analyzed: [slow, gone], listed: [slow.id, gone.id])  // queued
+        // Deleted before the queued update runs, and before History's own update arrives.
+        history.ids = [slow.id]
+        await fake.release()
+        await sync.settled()
+
+        var indexed = await fake.indexed
+        XCTAssertEqual(indexed, [[slow.id]])
+        XCTAssertEqual(savedIDs(), .ids([slow.id]))
+
+        sync.update(analyzed: [slow], listed: [slow.id])
+        await sync.settled()
+        indexed = await fake.indexed
+        XCTAssertEqual(indexed, [[slow.id]])
+    }
+
+    func testTheListIsNotBackedUp() throws {
+        try SpotlightManifest(url: manifestURL).save([UUID()])
+        XCTAssertEqual(try manifestURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
     }
 }
 
-/// Records what the app sends Spotlight; removals can be made to fail.
+/// History's session IDs, which a test changes between Spotlight passes.
+private final class Membership: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Set<UUID>
+
+    init(_ ids: Set<UUID>) { stored = ids }
+
+    var ids: Set<UUID> {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// Records what the app sends Spotlight. Removals can be made to fail, and an index call can
+/// be held mid-flight (Spotlight has the sessions; the call hasn't returned).
 private actor FakeSpotlightIndex: SessionSpotlightIndex {
     private(set) var indexed: [[UUID]] = []
     private(set) var removals: [[UUID]] = []
-    private var failsRemovals = false
+    private(set) var removeAllCount = 0
+    private var failingRemovals = 0
+    private var holdsNextIndex = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
 
-    func setFailsRemovals(_ fails: Bool) { failsRemovals = fails }
+    func failNextRemovals(_ count: Int) { failingRemovals = count }
+
+    func holdNextIndex() { holdsNextIndex = true }
+
+    func waitForHeldIndex() async {
+        if held != nil { return }
+        await withCheckedContinuation { heldWaiters.append($0) }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
 
     func index(_ sessions: [SessionEntity]) async throws {
         indexed.append(sessions.map(\.id))
+        if holdsNextIndex {
+            holdsNextIndex = false
+            await withCheckedContinuation { continuation in
+                held = continuation
+                heldWaiters.forEach { $0.resume() }
+                heldWaiters = []
+            }
+        }
     }
 
     func remove(_ ids: [UUID]) async throws {
         removals.append(ids)
-        if failsRemovals { throw CocoaError(.fileWriteUnknown) }
+        if failingRemovals > 0 {
+            failingRemovals -= 1
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    func removeAll() async throws {
+        removeAllCount += 1
     }
 }
