@@ -3,10 +3,12 @@ import Foundation
 #if os(watchOS)
     import WatchKit
 #else
+    import AudioToolbox
     import UIKit
 #endif
 
 /// Haptics for countdowns, laps and alerts, on the watch's Taptic Engine or the iPhone's.
+/// Every haptic goes through `HapticGate`, so a routine buzz never cuts off a safety one.
 enum Haptics {
     enum Event {
         case countdownStarted
@@ -18,6 +20,10 @@ enum Haptics {
         case distanceAlert
         case mark
         case manOverboard
+        /// A man-overboard press marked nothing: every mark slot is taken.
+        case manOverboardRefused
+        /// The iPhone's anchor alarm could not arm its system alarm (`AnchorWatch`).
+        case anchorAlarm
         /// Over the start line at the gun (OCS).
         case overTheLine
         /// A windsurfing run ended (run callouts).
@@ -31,19 +37,41 @@ enum Haptics {
         case targetLow
         case targetHigh
         case targetBack
+
+        /// Man overboard and the anchor alarm are safety haptics; everything else is
+        /// routine (`HapticGate`). A new safety haptic, such as the planned turnaround
+        /// alert (#273), is added to the first case.
+        var priority: HapticPriority {
+            switch self {
+            case .manOverboard, .manOverboardRefused, .anchorAlarm:
+                .safety
+            case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .lap,
+                .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh,
+                .targetBack:
+                .routine
+            }
+        }
     }
 
+    /// Plays `event` unless `HapticGate` drops it. Returns whether it played.
     @MainActor
-    static func play(_ event: Event) {
+    @discardableResult
+    static func play(_ event: Event) -> Bool {
+        HapticGate.shared.play(event)
+    }
+
+    /// Plays `event` on the Taptic Engine at once, with no gate: only `HapticGate` calls it.
+    @MainActor
+    static func perform(_ event: Event) {
         #if os(watchOS)
             let type: WKHapticType =
                 switch event {
                 case .countdownStarted, .recordingStarted: .start
-                case .countdownMinute, .distanceAlert, .manOverboard, .runEnd: .notification
+                case .countdownMinute, .distanceAlert, .manOverboard, .runEnd, .anchorAlarm: .notification
                 case .countdownSecond, .lap, .mark: .click
                 case .runBest: .success
                 case .sync: .directionUp
-                case .failure, .overTheLine: .failure
+                case .failure, .overTheLine, .manOverboardRefused: .failure
                 case .targetLow: .directionDown
                 case .targetHigh: .directionUp
                 case .targetBack: .click
@@ -57,8 +85,10 @@ enum Haptics {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             case .manOverboard:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            case .failure, .overTheLine:
+            case .failure, .overTheLine, .manOverboardRefused:
                 UINotificationFeedbackGenerator().notificationOccurred(.error)
+            case .anchorAlarm:
+                AudioServicesPlayAlertSound(kSystemSoundID_Vibrate)
             case .countdownMinute, .sync:
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             case .countdownSecond, .lap, .mark:
@@ -71,5 +101,81 @@ enum Haptics {
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             }
         #endif
+    }
+}
+
+enum HapticPriority: Comparable {
+    case routine
+    case safety
+}
+
+/// The one place haptics are played (docs/metrics.md, "Haptic priority"). On the watch a
+/// second `WKInterfaceDevice.play` can cut off a haptic still playing, so a routine haptic
+/// (a distance alert, run callout, target, lap or countdown buzz) must never follow a
+/// safety one (man overboard, the anchor alarm) too closely:
+///
+/// - A safety haptic always plays at once, even over a routine one still playing.
+/// - A routine haptic is dropped, not queued, while man overboard is active (a mark is set
+///   or a press waits for a fix, as for spoken cues), while a man-overboard press is
+///   running (`holdingRoutine`), and for `guardWindow` after any safety haptic.
+///
+/// Deciding reads only a counter, the monotonic clock and `ManOverboard.isActive`: no
+/// audio route or session, so the man-overboard press stays fast.
+@MainActor
+final class HapticGate {
+    static let shared = HapticGate()
+
+    /// Seconds after a safety haptic in which routine ones are dropped. Longer than the
+    /// watch's notification and failure patterns (under 1 s) with room for the view
+    /// update that follows a press, where the watch plays a distance alert's haptic; short
+    /// enough that a routine haptic after a cleared mark is not lost for long.
+    nonisolated static let guardWindow: TimeInterval = 3
+
+    private let clock: () -> TimeInterval
+    private let isSafetyActive: @MainActor () -> Bool
+    private let player: @MainActor (Haptics.Event) -> Void
+    /// `holdingRoutine` calls in progress.
+    private var holds = 0
+    /// When the last safety haptic played, on `clock`.
+    private var lastSafety: TimeInterval?
+
+    init(
+        clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        isSafetyActive: @escaping @MainActor () -> Bool = { ManOverboard.shared.isActive },
+        player: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.perform($0) }
+    ) {
+        self.clock = clock
+        self.isSafetyActive = isSafetyActive
+        self.player = player
+    }
+
+    /// Whether a routine haptic would be dropped now.
+    var isHoldingRoutine: Bool {
+        if holds > 0 || isSafetyActive() { return true }
+        guard let lastSafety else { return false }
+        let since = clock() - lastSafety
+        return since >= 0 && since < Self.guardWindow
+    }
+
+    /// Plays `event` now, or drops it: see the type's rules. Returns whether it played.
+    @discardableResult
+    func play(_ event: Haptics.Event) -> Bool {
+        switch event.priority {
+        case .safety:
+            lastSafety = clock()
+        case .routine:
+            if isHoldingRoutine { return false }
+        }
+        player(event)
+        return true
+    }
+
+    /// Runs `body` with routine haptics dropped, for a man-overboard press: it can release
+    /// held fixes, which can end a run or pass a distance alert, before its mark is active
+    /// and its haptic plays.
+    func holdingRoutine<T>(_ body: () throws -> T) rethrows -> T {
+        holds += 1
+        defer { holds -= 1 }
+        return try body()
     }
 }
