@@ -59,14 +59,25 @@ final class WatchTargetsUITests: XCTestCase {
         XCTAssertEqual(withTarget.width, plain.width, accuracy: 1, "hero changed size: \(plain) → \(withTarget)")
     }
 
-    /// Pausing clears the badge; the strokes page then says why (design review TGT-11).
+    /// Pausing clears the badges; the strokes page then says why (design review TGT-11).
+    /// The Speed row stays one element named "Speed" before its target settles, with it,
+    /// and while paused (TGT-12, and the review of #285).
     func testStrokesPageShowsPaused() {
-        let app = launchDemoApp(extraArguments: ["-settings.targetStrokeRate.kayak", "50,58"])
+        let app = launchDemoApp(extraArguments: [
+            "-settings.targetStrokeRate.kayak", "50,58", "-settings.targetSpeed.kayak", "1.5,2",
+        ])
         start("kayak", app)
         goToPage(3, app)
         let rate = element("metric.strokeRate", in: app)
         XCTAssertTrue(rate.waitForExistence(timeout: 10))
+        // Straight after the start, before the targets settle (10 s), the row is still
+        // one element with its name.
+        let speed = element("field.Speed", in: app)
+        XCTAssertTrue(speed.waitForExistence(timeout: 5))
+        XCTAssertEqual(speed.label, "Speed", "before the target settles")
+        XCTAssertTrue((speed.value as? String)?.hasSuffix(" km/h") == true, "\(speed.value ?? "missing")")
         waitFor(rate, valueSuffix: ", Above target", timeout: 45)
+        waitFor(speed, value: "9.0 km/h, Above target", timeout: 20)
 
         goToPage(1, app)
         let pause = app.buttons["control.pause"]
@@ -78,7 +89,23 @@ final class WatchTargetsUITests: XCTestCase {
         XCTAssertTrue(paused.waitForExistence(timeout: 10))
         XCTAssertEqual(paused.label, "Paused")
         XCTAssertFalse((rate.value as? String ?? "").contains("target"), rate.value as? String ?? "")
+        XCTAssertEqual(speed.label, "Speed", "paused")
+        XCTAssertFalse((speed.value as? String ?? "").contains("target"), "paused: \(speed.value ?? "missing")")
+        XCTAssertTrue((speed.value as? String)?.hasSuffix(" km/h") == true, "paused: \(speed.value ?? "missing")")
         attachScreenshot("strokes paused")
+        app.terminate()
+    }
+
+    /// With no speed target the paddling Speed row is still one element named "Speed",
+    /// and still found as static text, as other tests look it up (review of #285).
+    func testSpeedRowNamedWithoutATarget() {
+        let app = launchDemoApp()
+        start("kayak", app)
+        goToPage(3, app)
+        let speed = app.staticTexts["field.Speed"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 10))
+        XCTAssertEqual(speed.label, "Speed")
+        waitFor(speed, value: "9.0 km/h", timeout: 20)
         app.terminate()
     }
 

@@ -111,6 +111,29 @@ struct TargetBadge: View {
     private var edgeWidth: CGFloat { zone == .inRange ? 1.5 : 1 }
 }
 
+/// The target states' colors as sRGB hex, shared by `Theme.Target` (iPhone, light and
+/// dark) and `WatchTheme.Target` (the dark values), so one unit test
+/// (`TargetBadgeContrastTests`) checks both. They differ in brightness, not only in hue,
+/// and use no metric hue. Contrast (WCAG 2.x):
+/// - Low: white text 11:1 (light) and 5.4:1 (dark); the fill 9.9:1 on the light page,
+///   3.1:1 on the dark card. Its always-on line is 9:1 on black.
+/// - High: black text 13:1; the fill 10.6:1 on the dark card. In light mode a dark amber
+///   edge (5.9:1 on white) holds the shape, as the fill alone is 1.6:1.
+/// - On target: text and outline only, 6:1 on the light card (5.3:1 on the page), 5.9:1 on
+///   the dark card, 9.5:1 on the watch's black.
+enum TargetPalette {
+    static let lowLight: UInt32 = 0x2B2F8F
+    static let lowDark: UInt32 = 0x5559E0
+    static let lowLineDark: UInt32 = 0x9EA1FF
+    static let high: UInt32 = 0xFFC23D
+    static let highLineLight: UInt32 = 0x8A5A00
+    /// Opaque greys: the secondary label style is translucent and only 3.4:1 on white.
+    static let onTargetLight: UInt32 = 0x636369
+    /// About what the secondary style shows on the dark card.
+    static let onTargetDark: UInt32 = 0x98989F
+    static let onTargetWatch: UInt32 = 0xAEAEB2
+}
+
 extension TargetZone {
     var title: String {
         switch self {

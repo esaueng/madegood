@@ -10,18 +10,18 @@ extension Theme {
         static let heartRate = hex(0xFF6B70)
     }
 
-    /// A paddling target's state, as on the iPhone (App/Sources/Theme.swift, which has the
-    /// contrast figures): its dark-mode values. High is bright amber with black text, Low
-    /// deep indigo with white text, On target an outline with no fill.
+    /// A paddling target's state, as on the iPhone: the dark-mode values of `TargetPalette`
+    /// (TargetBadge.swift, with the contrast figures). High is bright amber with black
+    /// text, Low deep indigo with white text, On target an outline with no fill.
     enum Target {
-        static let low = hex(0x5559E0)
+        static let low = hex(TargetPalette.lowDark)
         static let onLow = Color.white
         /// Low's outline and glyph without a fill (always on).
-        static let lowLine = hex(0x9EA1FF)
-        static let high = hex(0xFFC23D)
+        static let lowLine = hex(TargetPalette.lowLineDark)
+        static let high = hex(TargetPalette.high)
         static let onHigh = Color.black
-        static let highLine = hex(0xFFC23D)
-        static let onTarget = Color.secondary
+        static let highLine = hex(TargetPalette.high)
+        static let onTarget = hex(TargetPalette.onTargetWatch)
     }
 
     /// The fill behind white man-overboard text: deep enough for 4.5:1, where system red

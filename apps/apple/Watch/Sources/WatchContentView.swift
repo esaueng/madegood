@@ -592,7 +592,7 @@ private struct MetricsPage: View {
                     // The map's hero is the speed, which carries the target already.
                     Field(
                         label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed,
-                        target: hero == .map ? nil : recorder.targetZones.speed)
+                        target: hero == .map ? nil : recorder.targetZones.speed, namesItself: sport.isPaddling)
                 }
                 if hero != .distance {
                     Field(
@@ -779,7 +779,7 @@ private struct StrokesPage: View {
                 if !isLuminanceReduced {
                     Field(
                         label: "Speed", value: display.speed(metrics?.speed), color: Theme.Metric.speed,
-                        target: recorder.targetZones.speed)
+                        target: recorder.targetZones.speed, namesItself: true)
                     if let switches = strokes?.sideSwitches, sport != .kayak {
                         Field(label: "Switches", value: "\(switches)")
                     }
@@ -1030,6 +1030,9 @@ private struct Field: View {
     /// A paddling target's state: the glyph after the label, or the badge on a line of its
     /// own where the row has no room for it. The value never gives way to it.
     var target: TargetZone?
+    /// One VoiceOver element named by the label, as with a target, in every state: before
+    /// the target settles, while paused, and with no target set.
+    var namesItself = false
     @Environment(\.largeFieldValues) private var large
 
     var body: some View {
@@ -1059,14 +1062,14 @@ private struct Field: View {
                     valueText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
-            .font(.body)
-            // One element, so VoiceOver names the metric with its value and state, as the
-            // stroke rate and the iPhone do.
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(label)
-            .accessibilityValue("\(value), \(target.spokenTitle)")
-            .accessibilityIdentifier("field.\(label)")
+            .oneElement(label: label, value: "\(value), \(target.spokenTitle)")
+        } else if namesItself {
+            HStack(alignment: .firstTextBaseline) {
+                Text(label).foregroundStyle(color ?? .secondary)
+                Spacer()
+                valueStyle(Text(value))
+            }
+            .oneElement(label: label, value: value)
         } else {
             HStack(alignment: .firstTextBaseline) {
                 Text(label).foregroundStyle(color ?? .secondary)
@@ -1099,6 +1102,17 @@ private struct Field: View {
 }
 
 extension View {
+    /// A `Field` as one element, so VoiceOver names the metric with its value (and target
+    /// state), as the stroke rate and the iPhone do. Its identifier is `field.<label>`.
+    fileprivate func oneElement(label: String, value: String) -> some View {
+        font(.body)
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityLabel(label)
+            .accessibilityValue(value)
+            .accessibilityIdentifier("field.\(label)")
+    }
+
     /// `-uiTestAlwaysOn` (debug builds) draws the session pages as in always on, which UI
     /// tests can't enter: the environment value only, not the system's dimming.
     @ViewBuilder

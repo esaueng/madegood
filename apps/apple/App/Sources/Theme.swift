@@ -28,21 +28,16 @@ extension Theme {
     /// (amber with black text), Low the darkest (indigo with white text), and On target has
     /// no fill, so only out-of-range states stand out. The badge always adds the word and
     /// an arrow or check, never color alone.
+    /// The values and their contrast are in `TargetPalette` (TargetBadge.swift), shared
+    /// with the watch; `TargetBadgeContrastTests` checks them.
     enum Target {
-        /// Low's fill. White text: 11:1 (light), 5.4:1 (dark). Against the background:
-        /// 9.9:1 on the light grouped page, 3.1:1 on the dark card.
-        static let low = dynamic(light: 0x2B2F8F, dark: 0x5559E0)
+        static let low = dynamic(light: TargetPalette.lowLight, dark: TargetPalette.lowDark)
         static let onLow = Color.white
-        /// Low without a fill (always on): the outline and glyph, 9:1 on black in dark mode.
-        static let lowLine = dynamic(light: 0x2B2F8F, dark: 0x9EA1FF)
-        /// High's fill: black text 13:1; 10.6:1 against the dark card.
-        static let high = dynamic(light: 0xFFC23D, dark: 0xFFC23D)
+        static let lowLine = dynamic(light: TargetPalette.lowLight, dark: TargetPalette.lowLineDark)
+        static let high = dynamic(light: TargetPalette.high, dark: TargetPalette.high)
         static let onHigh = Color.black
-        /// High's outline, and its glyph without a fill: dark amber in light mode, where
-        /// the bright fill alone is only 1.6:1 against white (5.9:1 with it).
-        static let highLine = dynamic(light: 0x8A5A00, dark: 0xFFC23D)
-        /// On target: an outline and text with no fill, in the quiet secondary style.
-        static let onTarget = Color.secondary
+        static let highLine = dynamic(light: TargetPalette.highLineLight, dark: TargetPalette.high)
+        static let onTarget = dynamic(light: TargetPalette.onTargetLight, dark: TargetPalette.onTargetDark)
     }
 
     /// The man-overboard card's fill: deep enough for white text at 4.5:1 in both modes
