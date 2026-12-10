@@ -351,4 +351,167 @@ final class SessionDebriefTests: XCTestCase {
             XCTAssertGreaterThan(accepted, 100, "\(kind): too few accepted pairs to test")
         }
     }
+
+    /// Fifth re-check of #309: 60 s planing in 480 s observed is 12.5 %. The card printed
+    /// "13 %" while the session screen's Planing time shows "(12%)" (en_US rounds half to
+    /// even). The card now prints the share with the screen's own formatter.
+    func testThePlaningShareReadsAsTheSessionScreenShowsIt() {
+        let display = LiveDisplay(speed: .knots, distance: .nauticalMiles)
+        for locale in [Locale(identifier: "en_US"), Locale(identifier: "de_DE")] {
+            let share = DebriefInput.Fact(
+                id: "planing_share", label: "Share of observed time planing", kind: .percent, value: 12.5)
+            let card = SessionDebriefFormat.text(share, display: display, locale: locale)
+            XCTAssertEqual(card, 0.125.formatted(.percent.precision(.fractionLength(0)).locale(locale)))
+            XCTAssertEqual(
+                SessionDebriefFormat.sentence(.highlight(share), display: display, locale: locale),
+                "Share of observed time planing: \(SessionDebriefFormat.unbroken(card)).")
+        }
+        // The screen's own formatter: 12.5 % rounds half to even.
+        XCTAssertEqual(LiveDisplay.planingShare(0.125, locale: Locale(identifier: "en_US")), "12%")
+    }
+
+    /// A fact as the app shows it: every place's formatter, the session screen's first.
+    /// Written from the screens' own code (SessionDetailView, MotorboatStats, LiveDisplay,
+    /// HistoryView, StatisticsView), apart from the debrief's formatters.
+    private struct ShownFact {
+        typealias Format = (Double, LiveDisplay, Locale) -> String
+        let id: String
+        let kind: DebriefInput.Kind
+        let range: ClosedRange<Double>
+        var whole = false
+        let formats: [Format]
+    }
+
+    private static let shownFacts: [ShownFact] = {
+        let elapsed: ShownFact.Format = { v, _, _ in Formatting.elapsed(v) }
+        let words: ShownFact.Format = { v, _, _ in Formatting.duration(v) }
+        let distance: ShownFact.Format = { v, d, _ in d.distance(v) }
+        let speed: ShownFact.Format = { v, d, _ in d.speed(v) }
+        let whole: ShownFact.Format = { v, _, _ in "\(Int(v))" }
+        let rate: ShownFact.Format = { v, _, _ in LiveDisplay.strokeRate(v) }
+        var facts: [ShownFact] = [
+            // Moving time: the stat tile; the session's History row and Statistics in words.
+            ShownFact(id: "moving_time", kind: .duration, range: 30...20_000, formats: [elapsed, words]),
+            ShownFact(id: "total_time", kind: .duration, range: 30...30_000, formats: [elapsed]),
+            ShownFact(id: "planing_time", kind: .duration, range: 0...5_000, formats: [elapsed]),
+            ShownFact(id: "under_way_time", kind: .duration, range: 0...20_000, formats: [elapsed]),
+            ShownFact(id: "distance", kind: .distance, range: 0...60_000, formats: [distance]),
+            ShownFact(id: "average_speed", kind: .speed, range: 0...30, formats: [speed]),
+            ShownFact(id: "max_speed_10s", kind: .speed, range: 0...30, formats: [speed]),
+            ShownFact(id: "best_500m", kind: .speed, range: 0...30, formats: [speed]),
+            ShownFact(id: "lap_count", kind: .count, range: 2...40, whole: true, formats: [whole]),
+            ShownFact(id: "estimated_gybes", kind: .count, range: 0...40, whole: true, formats: [whole]),
+            ShownFact(id: "stroke_count", kind: .count, range: 0...6_000, whole: true, formats: [whole]),
+            // Planing time's "(12%)".
+            ShownFact(
+                id: "planing_share", kind: .percent, range: 0...100,
+                formats: [{ v, _, l in (v / 100).formatted(.percent.precision(.fractionLength(0)).locale(l)) }]),
+            // Side balance's first figure, "52 / 48 %".
+            ShownFact(
+                id: "first_side_share", kind: .percent, range: 0...100,
+                formats: [{ v, _, _ in "\(Int(v.rounded())) %" }]),
+            ShownFact(id: "average_stroke_rate", kind: .strokeRate, range: 10...160, formats: [rate]),
+            ShownFact(id: "stroke_rate_first_half", kind: .strokeRate, range: 10...160, formats: [rate]),
+            ShownFact(id: "stroke_rate_second_half", kind: .strokeRate, range: 10...160, formats: [rate]),
+            ShownFact(
+                id: "distance_per_stroke", kind: .shortLength, range: 0.3...15,
+                formats: [{ v, d, _ in d.distance.shortLength(v).text }]),
+        ]
+        for lap in 1...3 {
+            facts += [
+                ShownFact(id: "lap_\(lap)_moving_time", kind: .duration, range: 60...3_000, formats: [elapsed]),
+                ShownFact(id: "lap_\(lap)_distance", kind: .distance, range: 0...10_000, formats: [distance]),
+                // Not on the session screen: the card's speed format is the only one.
+                ShownFact(id: "lap_\(lap)_average_speed", kind: .speed, range: 0...30, formats: [speed]),
+            ]
+        }
+        return facts
+    }()
+
+    /// Fifth re-check of #309: one property over random sessions and random drafts, for every
+    /// fact kind, every unit setting, and a locale with a decimal point and one with a comma.
+    /// Every claim the card accepts agrees with every format the app shows its values in: a
+    /// highlight prints the session screen's own text; "same" reads the same in every format;
+    /// "higher" or "lower" reads differently in every format, in the claimed order.
+    func testEveryAcceptedClaimAgreesWithEveryFormatTheAppShows() {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func random() -> Double {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Double(state >> 11) / Double(1 << 53)
+        }
+        func pick<T>(_ items: [T]) -> T { items[min(Int(random() * Double(items.count)), items.count - 1)] }
+        let displays = SpeedUnit.allCases.flatMap { speed in
+            DistanceUnit.allCases.map { LiveDisplay(speed: speed, distance: $0) }
+        }
+        let locales = [Locale(identifier: "en_US"), Locale(identifier: "de_DE")]
+        var accepted = (highlights: 0, same: 0, directions: 0)
+        for _ in 0..<300 {
+            // A session: a random set of facts, near one another within each kind (one
+            // spread per kind, from equal to far apart), so rounding edges come up often.
+            var shown: [String: ShownFact] = [:]
+            var facts: [DebriefInput.Fact] = []
+            var base: [DebriefInput.Kind: (value: Double, spread: Double)] = [:]
+            for fact in Self.shownFacts where random() < 0.6 {
+                let kind = base[fact.kind] ?? (
+                    fact.range.lowerBound + random() * (fact.range.upperBound - fact.range.lowerBound),
+                    pick([0, 1e-6, 1e-4, 1e-3, 1e-2, 0.04, 0.06, 0.3]))
+                base[fact.kind] = kind
+                var value = min(max(kind.value * (1 + (random() * 2 - 1) * kind.spread), fact.range.lowerBound), fact.range.upperBound)
+                if fact.whole { value = value.rounded() }
+                if random() < 0.15 { value = (value * 2).rounded() / 2 }  // on a .5 boundary
+                shown[fact.id] = fact
+                facts.append(.init(id: fact.id, label: fact.id, kind: fact.kind, value: value))
+            }
+            guard facts.count >= 2 else { continue }
+            let input = DebriefInput(sport: .kayak, facts: facts, notes: [])
+            // A draft: two to four random observations, comparisons within a kind.
+            var observations: [DebriefDraft.Observation] = []
+            for _ in 0..<(2 + Int(random() * 3)) {
+                let first = pick(facts)
+                let partners = facts.filter { $0.kind == first.kind && $0.id != first.id }
+                if random() < 0.25 || partners.isEmpty {
+                    observations.append(.highlight(first.id))
+                } else {
+                    observations.append(.compare(first.id, pick(partners).id, pick([.higher, .lower, .same])))
+                }
+            }
+            let draft = DebriefDraft(observations: observations, title: nil)
+            for display in displays {
+                for locale in locales {
+                    guard
+                        let debrief = try? SessionDebriefFormat.check(
+                            draft, input: input, display: display, locale: locale
+                        ).get()
+                    else { continue }
+                    let context = "\(display.speed)/\(display.distance), \(locale.identifier)"
+                    for observation in debrief.observations {
+                        switch observation {
+                        case .highlight(let fact):
+                            accepted.highlights += 1
+                            let screen = shown[fact.id]!.formats[0](fact.value, display, locale)
+                            XCTAssertEqual(
+                                SessionDebriefFormat.text(fact, display: display, locale: locale), screen,
+                                "\(fact.id) \(fact.value), \(context)")
+                        case .compare(let a, let b, let relation):
+                            let formats = shown[a.id]!.formats + shown[b.id]!.formats
+                            let readings = formats.map { ($0(a.value, display, locale), $0(b.value, display, locale)) }
+                            let claim = "\(a.id) \(a.value) \(relation) \(b.id) \(b.value), \(context): \(readings)"
+                            switch relation {
+                            case .same:
+                                accepted.same += 1
+                                XCTAssertTrue(readings.allSatisfy { $0.0 == $0.1 }, claim)
+                            case .higher, .lower:
+                                accepted.directions += 1
+                                XCTAssertTrue(readings.allSatisfy { $0.0 != $0.1 }, claim)
+                                XCTAssertTrue(relation == .higher ? a.value > b.value : a.value < b.value, claim)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(accepted.highlights, 100)
+        XCTAssertGreaterThan(accepted.same, 100)
+        XCTAssertGreaterThan(accepted.directions, 100)
+    }
 }

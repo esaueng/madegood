@@ -70,23 +70,23 @@ public struct DebriefInput: Sendable, Hashable, Codable {
 }
 
 extension DebriefInput {
-    /// The debrief input for a selection, from the same analyses the session screen shows.
-    /// `windFromDegreesTrue` is the wind the user entered, if any; `strokes` is the
-    /// selection's stroke analysis for the paddling sports.
-    public init(selection: SessionSelection, windFromDegreesTrue: Double? = nil, strokes: StrokeAnalysis? = nil) {
+    /// The debrief input for a selection, from the same analyses the session screen shows:
+    /// its metrics, `windsurfAnalysis()` without a wind (as the screen's Planing time and
+    /// Estimated gybes), and `strokes`, the screen's stroke analysis for the paddling sports.
+    /// Nothing that depends on the wind direction: the screen's Moments re-analyze tacks,
+    /// gybes and VMG when an Apple Weather wind arrives, so a fact taken earlier could
+    /// disagree with them.
+    public init(selection: SessionSelection, strokes: StrokeAnalysis? = nil) {
         let sport = selection.track.sport
         self.init(
             sport: sport, metrics: selection.replay.metrics, totalTime: selection.retainedDuration,
-            sailing: sport == .sailing ? selection.sailingAnalysis(windFromDegreesTrue: windFromDegreesTrue) : nil,
-            strokes: sport.isPaddling ? strokes : nil,
-            windsurf: selection.windsurfAnalysis(windFromDegreesTrue: windFromDegreesTrue))
+            strokes: sport.isPaddling ? strokes : nil, windsurf: selection.windsurfAnalysis())
     }
 
     /// Builds the input from computed results. Only the fields read here reach the model:
     /// never `metrics.latitude`, `longitude`, `course` or heart rate.
     public init(
-        sport: Sport, metrics: LiveMetrics, totalTime: Double, sailing: SailingAnalysis?, strokes: StrokeAnalysis?,
-        windsurf: WindsurfAnalysis?
+        sport: Sport, metrics: LiveMetrics, totalTime: Double, strokes: StrokeAnalysis?, windsurf: WindsurfAnalysis?
     ) {
         var builder = Builder()
         var notes = ["Sport: \(Self.sportName(sport))."]
@@ -158,48 +158,9 @@ extension DebriefInput {
             builder.add("estimated_gybes", "Estimated gybes", .count, windsurf.estimatedGybeCount.map(Double.init))
         }
 
-        if let sailing { Self.addSailing(sailing, to: &builder, notes: &notes) }
         if let strokes { Self.addStrokes(strokes, to: &builder) }
 
         self.init(sport: sport, facts: builder.facts, notes: notes)
-    }
-
-    private static func addSailing(_ sailing: SailingAnalysis, to builder: inout Builder, notes: inout [String]) {
-        switch sailing.windSource {
-        case .user: notes.append("The sailor entered the wind direction.")
-        case .estimate: notes.append("The wind direction was estimated from the track.")
-        case .none:
-            notes.append("The wind direction is unknown, so tacks and gybes were not looked for.")
-            return
-        }
-        let maneuvers = sailing.maneuvers
-        func addTurns(_ turns: [SailingManeuver], id: String, name: String) {
-            builder.add("\(id)_count", "Number of \(name)s", .count, Double(turns.count))
-            guard !turns.isEmpty else { return }
-            builder.add("\(id)_average_duration", "Average \(name) duration", .duration, mean(turns.map(\.duration)))
-            builder.add(
-                "\(id)_average_speed_loss", "Average speed lost in a \(name)", .percent,
-                mean(turns.compactMap(\.speedLossPercent)))
-            builder.add("\(id)_average_turn_angle", "Average \(name) turn angle", .angle, mean(turns.compactMap(\.turnAngle)))
-        }
-        if sailing.windResolved {
-            addTurns(maneuvers.filter { $0.event.type == .tack }, id: "tack", name: "tack")
-            addTurns(maneuvers.filter { $0.event.type == .gybe }, id: "gybe", name: "gybe")
-            builder.add("upwind_vmg", "Average upwind VMG", .speed, sailing.upwindVMG)
-            builder.add("downwind_vmg", "Average downwind VMG", .speed, sailing.downwindVMG)
-            builder.add("pointing_angle", "Average angle to the true wind upwind", .angle, sailing.pointingAngle)
-            for (id, name, totals) in [
-                ("starboard", "starboard tack", sailing.starboard), ("port", "port tack", sailing.port),
-            ] where totals.time > 0 {
-                builder.add("\(id)_time", "Time on \(name)", .duration, totals.time)
-                builder.add("\(id)_distance", "Distance on \(name)", .distance, totals.distance)
-            }
-        } else {
-            notes.append("Which side the wind came from is unknown, so tacks and gybes are not told apart.")
-            addTurns(maneuvers, id: "turn", name: "tack or gybe")
-            builder.add("axis_vmg", "Average VMG along the wind axis", .speed, sailing.axisVMG)
-            builder.add("axis_angle", "Average angle to the wind axis", .angle, sailing.axisAngle)
-        }
     }
 
     private static func addStrokes(_ strokes: StrokeAnalysis, to builder: inout Builder) {
@@ -227,10 +188,6 @@ extension DebriefInput {
             if laps.contains(where: { $0.index != top.index && unit.display($0.speed).text == text }) { return nil }
         }
         return top.index
-    }
-
-    private static func mean(_ values: [Double]) -> Double? {
-        values.isEmpty ? nil : values.reduce(0, +) / Double(values.count)
     }
 
     static func sportName(_ sport: Sport) -> String {

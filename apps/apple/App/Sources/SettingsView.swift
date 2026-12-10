@@ -94,8 +94,8 @@ struct SettingsView: View {
                     } footer: {
                         Text(
                             "A few sentences about each session. Apple’s on-device model picks what to point out, on this iPhone; MadeGood writes the sentences. "
-                                + "It reads the session’s computed numbers: times, distances, speeds, laps, tacks and "
-                                + "gybes, and strokes. It never reads your route, positions, dates, notes or heart "
+                                + "It reads the session’s computed numbers: times, distances, speeds, laps, planing and "
+                                + "strokes. It never reads your route, positions, dates, notes or heart "
                                 + "rate, and nothing is sent anywhere."
                         )
                         .accessibilityIdentifier("settings.sessionDebriefFooter")

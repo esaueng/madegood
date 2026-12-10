@@ -31,7 +31,7 @@ struct DebriefTests {
     @Test func fixtureInputHasNoCoordinatesDatesOrIdentifiers() throws {
         let session = try Self.fixtureSession()
         let selection = try SessionSelection(session: session)
-        let input = DebriefInput(selection: selection, windFromDegreesTrue: 0)
+        let input = DebriefInput(selection: selection)
         #expect(input.fact("distance") != nil)
         #expect(input.fact("moving_time") != nil)
 
@@ -75,19 +75,21 @@ struct DebriefTests {
         #expect(Set(input.facts.map(\.id)).count == input.facts.count)
     }
 
-    @Test func sailingInputHasManeuverFactsWithTheWindEntered() throws {
+    /// Fifth re-check of #309: the card's turn count came from an analysis without the Apple
+    /// Weather wind, so it said one turn (a dead-run gybe 165°→195° and a tack 315°→045°)
+    /// while Moments, once a 000° forecast resolved the wind, listed two maneuvers. Nothing
+    /// that depends on the wind direction reaches the debrief now.
+    @Test func noFactDependsOnTheWindDirection() throws {
         let course = SyntheticCourse.beat(windFrom: 0, legs: [120, 80, 120], noise: 0)
         let selection = try SessionSelection(session: course.session())
-        let analysis = selection.sailingAnalysis(windFromDegreesTrue: 0)
-        let input = DebriefInput(selection: selection, windFromDegreesTrue: 0)
-        #expect(input.fact("tack_count")?.value == Double(analysis.tackCount))
-        #expect(input.fact("upwind_vmg")?.value == analysis.upwindVMG)
-        #expect(input.notes.contains("The sailor entered the wind direction."))
-        #expect(input.fact("turn_count") == nil)
-        // Estimated without a side: tacks and gybes are not told apart.
-        let estimated = DebriefInput(selection: selection)
-        #expect(estimated.fact("tack_count") == nil)
-        #expect(estimated.fact("turn_count") != nil)
+        #expect(selection.sailingAnalysis(windFromDegreesTrue: 0).tackCount > 0)
+        let input = DebriefInput(selection: selection)
+        let windWords = ["tack", "gybe", "turn", "vmg", "angle", "starboard", "port", "pointing", "axis"]
+        for fact in input.facts {
+            #expect(!windWords.contains { fact.id.contains($0) }, "\(fact.id)")
+        }
+        #expect(!input.notes.contains { $0.localizedCaseInsensitiveContains("wind") })
+        #expect(input.fact("distance") != nil && input.fact("moving_time") != nil)
     }
 
     /// Review of #309: with 20 laps the model was told 12, and lap 12 could be called the
@@ -103,7 +105,7 @@ struct DebriefTests {
         }
         metrics.currentLap = lap(21, distance: 10, time: 5)
         let input = DebriefInput(
-            sport: .kayak, metrics: metrics, totalTime: 4_000, sailing: nil, strokes: nil, windsurf: nil)
+            sport: .kayak, metrics: metrics, totalTime: 4_000, strokes: nil, windsurf: nil)
         #expect(input.fact("lap_count")?.value == 21)
         #expect(input.fact("lap_12_distance") != nil)
         #expect(input.fact("lap_13_distance") == nil)
@@ -117,7 +119,7 @@ struct DebriefTests {
                 var m = metrics
                 m.laps = [lap(1, distance: 600, time: 200)]
                 return m
-            }(), totalTime: 400, sailing: nil, strokes: nil, windsurf: nil)
+            }(), totalTime: 400, strokes: nil, windsurf: nil)
         #expect(few.fact("lap_count")?.value == 2)
         #expect(few.fact("fastest_lap") == nil)
         #expect(!few.notes.contains { $0.hasPrefix("Figures are listed") })
@@ -133,7 +135,7 @@ struct DebriefTests {
         metrics.laps = Array(all.dropLast())
         metrics.currentLap = all.last!
         return DebriefInput(
-            sport: .sailing, metrics: metrics, totalTime: 10_000, sailing: nil, strokes: nil, windsurf: nil)
+            sport: .sailing, metrics: metrics, totalTime: 10_000, strokes: nil, windsurf: nil)
     }
 
     /// Re-check of #309: lap 1 (40 s) was left out of the ranking but kept its figures, so
@@ -241,7 +243,7 @@ struct DebriefTests {
         #expect(abs(halves.second - 80) < 1e-9, "\(halves.second)")
 
         let input = DebriefInput(
-            sport: .kayak, metrics: try Self.metrics(), totalTime: 480, sailing: nil, strokes: strokes,
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 480, strokes: strokes,
             windsurf: nil)
         #expect(input.fact("stroke_rate_first_half")?.value == halves.first)
         #expect(input.fact("stroke_rate_second_half")?.value == halves.second)
@@ -255,7 +257,7 @@ struct DebriefTests {
         metrics.heartRateMax = 177
         metrics.course = 211
         let input = DebriefInput(
-            sport: .sup, metrics: metrics, totalTime: 1_800, sailing: nil, strokes: nil, windsurf: nil)
+            sport: .sup, metrics: metrics, totalTime: 1_800, strokes: nil, windsurf: nil)
         let values = Set(input.facts.map(\.value))
         for value in [12.345_678, -45.678_901, 141, 177, 211] { #expect(!values.contains(value)) }
         #expect(!input.facts.contains { $0.label.localizedCaseInsensitiveContains("heart") })
@@ -335,7 +337,7 @@ struct DebriefTests {
         #expect(halves.first == average)
         #expect(halves.second == average)
         let input = DebriefInput(
-            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil, strokes: strokes,
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, strokes: strokes,
             windsurf: nil)
         for (a, b) in Self.strokeRatePairs {
             for relation in [DebriefDraft.Relation.higher, .lower] {
@@ -345,6 +347,59 @@ struct DebriefTests {
             }
             #expect((try? DebriefCheck.verify(.compare(a, b, .same), input: input, format: Self.format).get()) != nil)
         }
+    }
+
+    /// Fifth re-check of #309: rounding each period to whole microseconds reversed a trend.
+    /// Three kayak cycles of 1.9200004, 1.9200004 and 1.9199993 s, then 1.9199996, 1.9199996
+    /// and 1.9200007 s, are 62.4999989 then 62.5000011 spm (62 then 63), but computed as 63
+    /// then 62. Rates now come from the periods as measured. And a difference that small is
+    /// no direction at all: neither "higher" nor "lower" holds, and "same" doesn't either,
+    /// since they read 62 and 63.
+    @Test func ratesComeFromThePeriodsAsMeasured() throws {
+        let strokes = Self.kayak(periods: [1.920_000_4, 1.920_000_4, 1.919_999_3, 1.919_999_6, 1.919_999_6, 1.920_000_7])
+        let halves = try #require(strokes.rateHalves)
+        #expect(halves.first < halves.second, "\(halves.first) then \(halves.second)")
+        #expect(abs(halves.first - 360 / 5.760_000_1) < 1e-6)
+        #expect(abs(halves.second - 360 / 5.759_999_9) < 1e-6)
+        let input = DebriefInput(
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, strokes: strokes, windsurf: nil)
+        for relation in [DebriefDraft.Relation.higher, .lower, .same] {
+            #expect(
+                DebriefCheck.verify(
+                    .compare("stroke_rate_second_half", "stroke_rate_first_half", relation), input: input,
+                    format: Self.format) == .failure(.relationDoesNotHold), "\(relation)")
+        }
+    }
+
+    /// Fifth re-check of #309: a 6.8 s average tack and a 7.2 s average gybe read 0:06 and
+    /// 0:07 on the card, which accepted "the tack was shorter" while both maneuver rows show
+    /// "7 s". A direction now needs the values to read differently in every format the app
+    /// uses, and to differ by at least 5 %.
+    @Test func aDirectionMustReadDifferentlyEverywhereAndClearly() {
+        func input(_ a: Double, _ b: Double) -> DebriefInput {
+            DebriefInput(
+                sport: .kayak,
+                facts: [
+                    .init(id: "a", label: "A", kind: .duration, value: a),
+                    .init(id: "b", label: "B", kind: .duration, value: b),
+                ],
+                notes: [])
+        }
+        let clock: (DebriefInput.Fact) -> String = { "0:\(String(format: "%02d", Int($0.value)))" }
+        let words: (DebriefInput.Fact) -> [String] = { ["\(Int($0.value.rounded())) s"] }
+        func verdicts(_ a: Double, _ b: Double) -> [DebriefDraft.Relation] {
+            [.higher, .lower, .same].filter {
+                (try? DebriefCheck.verify(.compare("a", "b", $0), input: input(a, b), format: clock, alsoShown: words).get())
+                    != nil
+            }
+        }
+        #expect(verdicts(6.8, 7.2) == [])  // 0:06 and 0:07, but "7 s" both
+        #expect(verdicts(7.2, 6.8) == [])
+        #expect(verdicts(20, 20.9) == [])  // 0:20 and 0:20: not the same in words (20 s, 21 s)
+        #expect(verdicts(20, 20.4) == [.same])  // the same everywhere
+        #expect(verdicts(40, 41.6) == [])  // reads differently everywhere, but only 3.8 % apart
+        #expect(verdicts(40, 42.2) == [.lower])  // 5.2 % apart, and reads differently everywhere
+        #expect(verdicts(42.2, 40) == [.higher])
     }
 
     /// Steady cadences, many of them on a .5 boundary of the displayed spm, never read as
@@ -374,7 +429,7 @@ struct DebriefTests {
             halves.first == average && halves.second == average,
             "\(rate) spm, \(count) cycles: \(halves.first), \(halves.second), average \(average)")
         let input = DebriefInput(
-            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, sailing: nil, strokes: strokes,
+            sport: .kayak, metrics: try Self.metrics(), totalTime: 600, strokes: strokes,
             windsurf: nil)
         for (a, b) in Self.strokeRatePairs {
             for relation in [DebriefDraft.Relation.higher, .lower] {

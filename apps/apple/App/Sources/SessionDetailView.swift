@@ -217,7 +217,7 @@ struct SessionDetailView: View {
         let source = analysis.source
         let phase = await SessionDebriefSection.load(
             sessionID: analysis.session.meta.sessionId, selection: analysis.current.selection,
-            wind: source.windFromDegreesTrue, strokes: analysis.strokes
+            strokes: analysis.strokes
         ) {
             debrief = (source, .writing)
         }

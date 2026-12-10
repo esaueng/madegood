@@ -89,12 +89,12 @@ struct SessionDebriefSection: View {
     /// is asked, so the card can say so.
     @MainActor
     static func load(
-        sessionID: UUID, selection: SessionSelection, wind: Double?, strokes: StrokeAnalysis?,
+        sessionID: UUID, selection: SessionSelection, strokes: StrokeAnalysis?,
         store: SessionDebriefStore = .shared, writing: () -> Void
     ) async -> Phase? {
-        // The sailing analysis behind the maneuver facts takes a moment: off the main actor.
+        // The windsurfing analysis and speed figures take a moment: off the main actor.
         let input = await Task.detached(priority: .utility) {
-            DebriefInput(selection: selection, windFromDegreesTrue: wind, strokes: strokes)
+            DebriefInput(selection: selection, strokes: strokes)
         }.value
         guard !Task.isCancelled else { return nil }
         let key = SessionDebriefStore.key(sessionID: sessionID, input: input)

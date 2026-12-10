@@ -38,8 +38,13 @@ struct LiveDisplay {
 
     static func planing(_ planing: WindsurfAnalysis.Planing?) -> String {
         guard let planing else { return "–" }
-        let percent = planing.fraction.formatted(.percent.precision(.fractionLength(0)))
-        return "\(Formatting.elapsed(planing.time)) (\(percent))"
+        return "\(Formatting.elapsed(planing.time)) (\(planingShare(planing.fraction)))"
+    }
+
+    /// A share of time planing, 0–1, as a whole percentage in `locale` ("12%"; the format
+    /// rounds half to even). The session debrief prints the share with this too.
+    static func planingShare(_ fraction: Double, locale: Locale = .autoupdatingCurrent) -> String {
+        fraction.formatted(.percent.precision(.fractionLength(0)).locale(locale))
     }
 
     /// Distance over strokes, in meters (feet with statute miles); blank before a stroke.

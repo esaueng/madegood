@@ -14,7 +14,7 @@ server model, adapter, tool calls or network request. The model runs on the iPho
 the debrief is never uploaded, synced, exported or saved to disk. The model's drafts are
 cached in memory for the app's run (`SessionDebriefStore`, at most 64), as returned and
 unchecked, keyed by the session ID and a hash of the input, so reopening a session doesn't
-ask the model again. A trim, a wind edit or a change to the analysis changes the hash and
+ask the model again. A trim or a change to the analysis changes the hash and
 asks for a new draft. Changing units does not: the card checks the cached draft again in
 the new units (see "The check").
 
@@ -44,11 +44,14 @@ shows, for the displayed selection (after any trim):
   takes two laps of a minute or more to name either;
 - windsurfing: speedsurfing bests (5 × 10 s, 100 m, 500 m, nautical mile, hour, Alpha
   500), planing time and share, and the estimated gybe count;
-- sailing: where the wind direction came from (entered or estimated); with a known side,
-  tack and gybe counts with their average duration, speed loss and turn angle, VMG upwind
-  and downwind, pointing angle, and time and distance on each tack; with only the axis
-  known, the same figures for tacks and gybes together, and VMG and angle along the axis.
-  The sailor's entered wind is used; the Apple Weather comparison is not;
+- sailing: nothing beyond the facts every sport has. Tacks, gybes, VMG, pointing and the
+  time on each tack depend on the wind direction, and the session screen's Moments
+  re-analyze them when an Apple Weather wind arrives, so a figure the debrief took earlier
+  could disagree with them (it said one turn while Moments listed a tack and a gybe). They
+  come back when the debrief reads Moments' own analysis and is redone when it changes;
+- every fact comes from the analysis the session screen shows: its metrics, its stroke
+  analysis, and `windsurfAnalysis()` without a wind, as the screen's Planing time and
+  Estimated gybes;
 - paddling: stroke count, average stroke rate, distance per stroke, the share of strokes
   on the side paddled first, and the stroke rate in each half of the paddling time
   (`StrokeAnalysis.rateHalves`). The paddling time is the counted cycles' periods laid end
@@ -57,13 +60,14 @@ shows, for the displayed selection (after any trim):
   (which bleed across the split and can reverse a trend). A cycle across the halfway point
   is split by time: its strokes go to each half in proportion to the part of its period in
   that half, so the two halves average to the average rate. The session's average rate and
-  both halves are one computation: strokes over summed cycle periods in whole microseconds
-  (`StrokeAnalysis.rate(strokes:micros:)`). With exact strokes and times, a steady cadence
-  gives the same quotient in the whole session and in each half, and one correctly rounded
-  division gives the same value for all three. Float noise (67.49999999999999 for 67.5)
-  would otherwise show a steady cadence as 68 spm in a half and 67 spm overall.
+  both halves are one computation (`StrokeAnalysis.rate(strokes:seconds:)`): strokes over
+  the measured periods as they are, never rounded first (rounding each period to a
+  microsecond reversed 62 then 63 spm), with the rate rounded to a millionth of a stroke per
+  minute. That rounding is monotonic, so it never reverses an order, and it removes float
+  noise, so a steady cadence gives the same rate in the whole session and in each half
+  (67.49999999999999 for 67.5 would read 67 overall and 68 in a half).
 
-Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `tack_count`), a
+Each number is a fact with an ID (`distance`, `lap_2_average_speed`, `stroke_count`), a
 label, a kind (distance, duration, speed, count, percent, angle, stroke rate, short length,
 lap number) and an SI value. The prompt lists each fact as `id, kind: label = value`, with
 the value in the sport's standard units, so the model can compare values.
@@ -95,18 +99,26 @@ those cases by construction.
 
 - every fact ID it names is in the input;
 - a comparison names two different facts of the same kind, and not lap numbers;
-- the relation holds for the values as the user reads them: `same` only when both read
-  the same, `higher` or `lower` only when they read differently and the first value is
-  larger or smaller. This holds for every kind: each formatter rounds monotonically, so
-  when two values read differently, the raw order is the order the user reads.
-- `same` also holds wherever else the app shows values of that kind (`alsoShown`), so it
-  never contradicts the session screen. The card writes each value the way the session
-  screen does (durations as "10:59", like the Laps rows and stat tiles, never "10 min",
-  which would merge 10:00 and 10:59), and `same` must also hold in words
-  (`Formatting.duration`, on session rows and maneuvers) and, for percentages, in the
-  planing share's locale percentage, which rounds half to even. Distances, speeds, counts,
-  angles, stroke rates and lengths per stroke appear on the screen only as the card writes
-  them.
+- the relation holds for the values as the user reads them **in every format the app
+  uses for that kind** (`alsoShown`: durations as "10:59" and in words, "10 min", in
+  History and Statistics; percentages as whole percents and as the planing share's locale
+  percentage, which rounds half to even; every other kind has one format):
+  - `same` only when both read the same in every format;
+  - `higher` or `lower` only when they read differently in every format, the first value
+    is larger or smaller, and they differ by at least 5 % (`minimumDifference`). Below that,
+    two figures may be one rounding apart somewhere (62.4999 and 62.5001 spm read 62 and
+    63), so the direction would rest on rounding. Each formatter rounds monotonically, so
+    when two values read differently the raw order is the order the user reads;
+  - anything in between holds neither way and is dropped.
+
+Every figure the card prints uses the exact formatter of the session screen's place for that
+fact (`SessionDebriefFormat.text`): durations as the stat tiles and Laps rows ("10:59"), the
+planing share as Planing time's locale percentage ("12%", where whole percents would say
+13 %), the side share as Side balance's first figure, and so on. The figures the screen
+doesn't show (lap average speeds, the stroke-rate halves) use the formatter of their kind.
+One property test (`testEveryAcceptedClaimAgreesWithEveryFormatTheAppShows`) runs random
+sessions and drafts in every unit setting, in en_US and de_DE, against the formatters
+copied from the screens' own code.
 
 An observation that fails, or repeats one already kept (the same pair in either order counts
 as a repeat), is dropped on its own, and so is a highlight of a fact that a kept comparison
