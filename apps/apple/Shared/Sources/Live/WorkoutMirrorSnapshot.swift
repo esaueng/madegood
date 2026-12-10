@@ -34,10 +34,13 @@ struct LiveReadings: Codable, Equatable, Sendable {
     /// How many times the turnaround alert has fired this session; nil when it is off, and
     /// from older watch apps. A count, not a flag, so the phone shows each alert once.
     var turnaroundAlerts: Int?
+    /// The user tapped "Heading back" on the turnaround alert: no more alerts this session.
+    /// Nil when the alert is off, and from older watch apps.
+    var turnaroundHeadedBack: Bool?
 
     init(
         _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil,
-        backToLaunch: BackToLaunchReadings? = nil, turnaroundAlerts: Int? = nil
+        backToLaunch: BackToLaunchReadings? = nil, turnaroundAlerts: Int? = nil, turnaroundHeadedBack: Bool? = nil
     ) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
@@ -59,6 +62,7 @@ struct LiveReadings: Codable, Equatable, Sendable {
         sailing = metrics?.sailing.map(SailingReadings.init)
         self.backToLaunch = backToLaunch
         self.turnaroundAlerts = turnaroundAlerts
+        self.turnaroundHeadedBack = turnaroundHeadedBack
     }
 }
 
@@ -75,8 +79,21 @@ extension LiveReadings {
         LiveReadings(
             metrics, strokes: strokes, targets: targets,
             backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime, turnaround: turnaround),
-            turnaroundAlerts: turnaroundAlerts)
+            turnaroundAlerts: turnaroundAlerts, turnaroundHeadedBack: turnaround.map { $0.headedBackAt != nil })
     }
+}
+
+/// A message from the mirroring iPhone to the watch, sent over the mirrored workout session
+/// the snapshots arrive on. The watch acts on it only for the session it is recording, and
+/// ignores a kind it does not know (it fails to decode).
+struct WorkoutMirrorCommand: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
+        /// "Heading back" on the turnaround alert.
+        case turnaroundHeadingBack
+    }
+
+    let sessionID: UUID
+    let kind: Kind
 }
 
 /// An ephemeral HealthKit message. Full snapshots make coalescing and reconnect safe.

@@ -25,6 +25,11 @@ final class TurnaroundAlertAppTests: XCTestCase {
         XCTAssertEqual(BackToLaunchText.turnaround(ahead), "Turn back in 12 min")
         let due = BackToLaunchReadings(estimate(), elapsed: 1200, turnaround: status(margin: -30, due: true))
         XCTAssertEqual(BackToLaunchText.turnaround(due), "Turn back now")
+        // After "Heading back", still due: the screens say so instead.
+        let headedBack = BackToLaunchReadings(
+            estimate(), elapsed: 1200, turnaround: status(margin: -30, due: true), headedBack: true)
+        XCTAssertEqual(BackToLaunchText.turnaround(headedBack), "Heading back")
+        XCTAssertNil(BackToLaunchReadings(estimate(), elapsed: 1200, headedBack: true).isTurnaroundHeadedBack)
         // Off, or a time home not known yet: no line.
         XCTAssertNil(BackToLaunchText.turnaround(BackToLaunchReadings(estimate(), elapsed: 1200)))
         let unknown = BackToLaunchReadings(estimate(), elapsed: 1200, turnaround: status(margin: nil, due: false))
@@ -52,9 +57,9 @@ final class TurnaroundAlertAppTests: XCTestCase {
     /// decodes with the alert unknown, and one from a newer app with fields this build does
     /// not know still decodes.
     func testMirrorFieldsAreOptionalBothWays() throws {
-        var readings = LiveReadings(nil, turnaroundAlerts: 2)
+        var readings = LiveReadings(nil, turnaroundAlerts: 2, turnaroundHeadedBack: true)
         readings.backToLaunch = BackToLaunchReadings(
-            estimate(), elapsed: 1200, turnaround: status(margin: -30, due: true))
+            estimate(), elapsed: 1200, turnaround: status(margin: -30, due: true), headedBack: true)
         let snapshot = WorkoutMirrorSnapshot(
             sessionID: UUID(), sequence: 1, sport: .kayak, sentAt: Date(timeIntervalSince1970: 0), readings: readings)
         let data = try JSONEncoder().encode(snapshot)
@@ -64,14 +69,17 @@ final class TurnaroundAlertAppTests: XCTestCase {
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         var fields = try XCTUnwrap(object["readings"] as? [String: Any])
         fields["turnaroundAlerts"] = nil
+        fields["turnaroundHeadedBack"] = nil
         var launch = try XCTUnwrap(fields["backToLaunch"] as? [String: Any])
         launch["turnaroundMargin"] = nil
         launch["isTurnaroundDue"] = nil
+        launch["isTurnaroundHeadedBack"] = nil
         fields["backToLaunch"] = launch
         object["readings"] = fields
         let older = try JSONDecoder().decode(
             WorkoutMirrorSnapshot.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertNil(older.readings.turnaroundAlerts)
+        XCTAssertNil(older.readings.turnaroundHeadedBack)
         XCTAssertNil(older.readings.backToLaunch?.turnaroundMargin)
         XCTAssertNil(older.readings.backToLaunch.flatMap(BackToLaunchText.turnaround))
 
@@ -163,6 +171,49 @@ final class TurnaroundAlertAppTests: XCTestCase {
         XCTAssertFalse(store.deliver(session: session, alerts: 0, held: false, isDue: false))
         XCTAssertFalse(store.deliver(session: session, alerts: 1, held: false, isDue: false))
         XCTAssertTrue(store.shown.isEmpty)
+    }
+
+    /// Review of #300 (round 5), 5: the view last saw count 1 while not due (so nothing was
+    /// shown), and the next snapshot says due with the same count. The change in `isDue`
+    /// alone is a change the view acts on, and the alert then shows, once.
+    func testAnIsDueOnlyChangeShowsTheAlert() {
+        let (store, _) = delivery()
+        let session = UUID()
+        let notDue = TurnaroundAlertState(session: session, alerts: 1, isDue: false)
+        let due = TurnaroundAlertState(session: session, alerts: 1, isDue: true)
+        XCTAssertNotEqual(notDue, due)
+        XCTAssertFalse(store.deliver(session: notDue.session, alerts: notDue.alerts, held: false, isDue: notDue.isDue))
+        XCTAssertTrue(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue))
+        XCTAssertFalse(store.deliver(session: due.session, alerts: due.alerts, held: false, isDue: due.isDue))
+    }
+
+    /// "Heading back" tapped on a mirroring iPhone: no more of that session's alerts show on
+    /// the phone, also after a relaunch and before the watch confirms; other sessions are
+    /// unaffected, and the list keeps only the latest sessions.
+    func testHeadingBackOnThePhoneStopsItsBanners() {
+        let (store, defaults) = delivery()
+        let session = UUID()
+        XCTAssertTrue(store.deliver(session: session, alerts: 1, held: false, isDue: true))
+        store.headBack(session: session)
+        XCTAssertFalse(store.deliver(session: session, alerts: 2, held: false, isDue: true))
+        let relaunched = TurnaroundDelivery(defaults: defaults)
+        XCTAssertTrue(relaunched.hasHeadedBack(session: session))
+        XCTAssertFalse(relaunched.deliver(session: session, alerts: 3, held: false, isDue: true))
+        XCTAssertTrue(relaunched.deliver(session: UUID(), alerts: 1, held: false, isDue: true))
+        for _ in 0..<TurnaroundDelivery.limit { relaunched.headBack(session: UUID()) }
+        XCTAssertFalse(relaunched.hasHeadedBack(session: session))
+    }
+
+    /// The command the iPhone sends the watch for "Heading back" round-trips, and a kind this
+    /// build does not know fails to decode, so the watch ignores it.
+    func testTheHeadingBackCommandRoundTrips() throws {
+        let command = WorkoutMirrorCommand(sessionID: UUID(), kind: .turnaroundHeadingBack)
+        let data = try JSONEncoder().encode(command)
+        XCTAssertEqual(try JSONDecoder().decode(WorkoutMirrorCommand.self, from: data), command)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["kind"] = "turnaroundTideWarning"
+        XCTAssertThrowsError(
+            try JSONDecoder().decode(WorkoutMirrorCommand.self, from: JSONSerialization.data(withJSONObject: object)))
     }
 
     /// The store keeps only the latest sessions.

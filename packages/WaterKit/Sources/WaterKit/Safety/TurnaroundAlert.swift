@@ -1,20 +1,28 @@
 import Foundation
 
-/// The turnaround alert (docs/metrics.md "Turnaround alert"): "Turn back" when the time out
-/// plus an estimated time home reaches a per-sport time budget. Not for navigation.
+/// The turnaround alert (docs/metrics.md "Turnaround alert"): "Turn back" toward launch on a
+/// per-sport time budget. Not for navigation.
 ///
-/// **It fails early, never late.** Every input it lacks or doubts can only make it earlier:
-/// fewer fixes, noisier positions (within their reported accuracy), Doppler readings lowered
-/// or untrusted, or high by up to what `factor` allows. The time home is an upper bound on
-/// the distance to launch over a return speed that is a lower bound on what the record
-/// supports, assuming the boat never goes faster than the top speed (`maxUnseenSpeed`,
-/// raised to `speedHeadroom` × the fastest trusted reading of the session):
+/// **The guarantee: it fires by half the budget.** From `backstop` (half the budget) on, it
+/// is due, as a pure function of session time: no position, accuracy, Doppler reading or
+/// estimate can hold it back (the rule of halves). Only a man-overboard mark holds it, and
+/// it fires at the first check after.
 ///
-/// - **Distance:** at each fix, its distance from the first fix plus both accuracy radii and
-///   the launch slack (the first fix may come after the session started, and the boat may
-///   have travelled at the top speed until then), but no more than the bound at the fix
-///   before plus the time between at the top speed, and never less than the fix's own
-///   distance; since the latest fix, plus the time since at the top speed.
+/// **The estimate can only bring it forward:** due earlier when the time out plus an
+/// estimated time home reaches the budget. It is meant to fail early: fewer fixes, noisier
+/// positions (within their reported accuracy), Doppler readings lowered or untrusted, or
+/// high by up to what `factor` allows should only make it earlier. That is best effort,
+/// tested on random outings but not guaranteed (a receiver may report an accuracy that is
+/// too optimistic, or a cadence the crediting rule misreads); the backstop is the
+/// guarantee. The time home is an upper bound on the distance to launch over a return speed
+/// that is a lower bound on what the record supports, assuming the boat never goes faster
+/// than the top speed (`maxUnseenSpeed`, raised to `speedHeadroom` × the fastest trusted
+/// reading of the session):
+///
+/// - **Distance:** at each fix, its distance from the first fix plus both accuracy radii,
+///   but no more than the bound at the fix before plus the time between at the top speed,
+///   and never less than the fix's own distance; since the latest fix, plus the time since
+///   at the top speed.
 /// - **Return speed:** `factor` × the lower of two paces over the trailing `window` (from
 ///   the session's first fix while it is shorter):
 ///   - the **Doppler pace**: Σ reading × credited time ÷ the window's wall-clock time, rests
@@ -32,19 +40,11 @@ import Foundation
 ///     once `minAwayTime` has passed since the boat was last at launch (or the window
 ///     began). Speed is never taken from positions.
 ///
-/// Fewer fixes leave no more credited time, fewer pairs, an earlier last time at launch, and
-/// a distance bound no smaller; positions moved within their accuracy radii leave no pair
-/// longer than the exact positions would, and the same for the rest. So neither can make the
-/// alert later. The property tests in `TurnaroundAlertTests` check both, and that a Doppler
-/// bias up to 1 ÷ `factor` never alerts later than true readings with no margin.
+/// The estimate does not fire in the first `firstReadingWait` after the first fix (a
+/// receiver's Doppler may not be usable yet), nor within `atLaunchRadius` of launch.
 ///
-/// No alert fires in the first `firstReadingWait` after the first fix: a receiver's Doppler
-/// may not be usable yet. From the budget on, it is due whenever the boat is not surely at
-/// launch: never later than with no position at all.
-///
-/// While due, it repeats every `repeatInterval`, except while the boat is clearly heading
-/// home (the distance bound now is below the lowest the distance can have been
-/// `homingLookback` earlier). A dismissal snoozes it for `snooze`; nothing else holds it.
+/// While due, it repeats every `repeatInterval`. A dismissal snoozes it for `snooze`.
+/// "Heading back" (`headBack(at:)`) ends it for the rest of the session.
 public struct TurnaroundAlert: Sendable {
     public struct Config: Sendable, Hashable {
         /// The trailing window both paces average over, s. Provisional (docs/metrics.md
@@ -86,10 +86,6 @@ public struct TurnaroundAlert: Sendable {
         public var repeatInterval = 120.0
         /// A dismissal holds the alert back this long, s.
         public var snooze = 120.0
-        /// Heading home: the distance bound now is below the distance's lower bound at a fix
-        /// this long ago, s, or up to `homingBand` longer.
-        public var homingLookback = 60.0
-        public var homingBand = 30.0
         /// Decides which Doppler readings are trusted.
         public var gps = GPSFilter.Config()
 
@@ -124,8 +120,8 @@ public struct TurnaroundAlert: Sendable {
         /// home is infinite; nil at launch or when the time home is unknown (then the elapsed
         /// time alone is held against the budget for `isDue`).
         public var margin: Double?
-        /// Time to turn back: away from launch and the margin is at or below 0, or the
-        /// budget is used up.
+        /// Time to turn back: half the budget has passed (the backstop), or the estimate says
+        /// so (away from launch and the margin at or below 0).
         public var isDue: Bool
 
         public init(
@@ -147,6 +143,11 @@ public struct TurnaroundAlert: Sendable {
     public private(set) var alerts = 0
     /// Until when a dismissal holds the alert back, s (`dismiss(at:)`).
     public private(set) var snoozedUntil: Double?
+    /// When the user said they are heading back, s (`headBack(at:)`): no alert after it.
+    public private(set) var headedBackAt: Double?
+
+    /// Session time from which the alert is always due, s: half the budget.
+    public var backstop: Double { budget / 2 }
 
     private typealias Point = (latitude: Double, longitude: Double)
 
@@ -155,8 +156,6 @@ public struct TurnaroundAlert: Sendable {
         var point: Point
         /// Its horizontal accuracy radius, m (0 when not reported).
         var accuracy: Double
-        /// A lower bound on its distance from launch, m.
-        var lower: Double
         /// The largest over it and every later fix of (the later one's distance from it less
         /// both accuracy radii + the later one's time × `maxUnseenSpeed`), m: less the time
         /// now × `maxUnseenSpeed`, how far the boat now surely is from where this fix was.
@@ -173,8 +172,6 @@ public struct TurnaroundAlert: Sendable {
 
     private var launch: Fix?
     private var origin: Double?
-    /// How far launch may be from the first fix: the time before it at the top speed, m.
-    private var launchSlack = 0.0
     /// Fixes in the window, oldest first; the last is the latest fix.
     private var fixes: [Fix] = []
     /// The upper bound on the distance to launch at the latest fix, m.
@@ -221,14 +218,12 @@ public struct TurnaroundAlert: Sendable {
         let vmax = config.maxUnseenSpeed
 
         guard let launch, let previous = fixes.last else {
-            // Launch is taken as the first fix; before it the boat may already have left.
-            launchSlack = max(0, fix.t) * topSpeed
-            let first = Fix(
-                t: fix.t, point: point, accuracy: accuracy, lower: 0, reach: fix.t * vmax - 2 * accuracy)
+            // Launch is taken as the first fix. When that comes late, the backstop still holds.
+            let first = Fix(t: fix.t, point: point, accuracy: accuracy, reach: fix.t * vmax - 2 * accuracy)
             launch = first
             origin = fix.t
             fixes = [first]
-            lastDistance = 2 * accuracy + launchSlack
+            lastDistance = 2 * accuracy
             lastAtLaunch = lastDistance <= config.atLaunchRadius ? fix.t : nil
             lastReading = reading
             return
@@ -247,20 +242,17 @@ public struct TurnaroundAlert: Sendable {
             let credited = max(0, min(dt, unpaused))
             if credited > 0 { steps.append(Step(end: fix.t, credited: credited, speed: speed)) }
         }
-        // The bound: within both accuracy radii and the launch slack of the fix, and no
-        // farther than the boat can have gone since the bound before; never below the fix's
-        // own distance, so a boat faster than the top speed costs at most the radii.
+        // The bound: within both accuracy radii of the fix, and no farther than the boat can
+        // have gone since the bound before; never below the fix's own distance, so a boat
+        // faster than the top speed costs at most the radii.
         let reachable = lastDistance + dt * topSpeed
-        let upper = fromLaunch + accuracy + launch.accuracy + launchSlack
+        let upper = fromLaunch + accuracy + launch.accuracy
         lastDistance = max(fromLaunch, min(upper, reachable))
         for index in fixes.indices {
             let span = Self.distance(fixes[index].point, point) - fixes[index].accuracy - accuracy
             fixes[index].reach = max(fixes[index].reach, span + fix.t * vmax)
         }
-        fixes.append(
-            Fix(
-                t: fix.t, point: point, accuracy: accuracy,
-                lower: fromLaunch - accuracy - launch.accuracy - launchSlack, reach: fix.t * vmax - 2 * accuracy))
+        fixes.append(Fix(t: fix.t, point: point, accuracy: accuracy, reach: fix.t * vmax - 2 * accuracy))
         lastReading = reading
         if !(lastDistance > config.atLaunchRadius) { lastAtLaunch = fix.t }
         prune(before: fix.t - config.window)
@@ -268,16 +260,17 @@ public struct TurnaroundAlert: Sendable {
 
     /// The estimate at session time `t`, s (at or after the latest fix).
     public func status(at t: Double) -> Status {
+        // The backstop: nothing below can hold it back.
+        let backstopped = t >= self.backstop
         guard let last = fixes.last else {
             return Status(
-                distance: nil, isAtLaunch: false, returnSpeed: nil, timeHome: nil, margin: nil,
-                isDue: t >= budget)
+                distance: nil, isAtLaunch: false, returnSpeed: nil, timeHome: nil, margin: nil, isDue: backstopped)
         }
         let unseen = max(0, t - last.t)
         let distance = lastDistance + unseen * topSpeed
         if !(distance > config.atLaunchRadius) {
             return Status(
-                distance: distance, isAtLaunch: true, returnSpeed: nil, timeHome: 0, margin: nil, isDue: false)
+                distance: distance, isAtLaunch: true, returnSpeed: nil, timeHome: 0, margin: nil, isDue: backstopped)
         }
         let speed = returnSpeed(at: t)
         let fromDistance: Double? = speed.map { $0 > 0 ? distance / $0 : .infinity }
@@ -286,28 +279,24 @@ public struct TurnaroundAlert: Sendable {
         guard let timeHome = [fromDistance, fromGap].compactMap({ $0 }).max() else {
             return Status(
                 distance: distance, isAtLaunch: false, returnSpeed: nil, timeHome: nil, margin: nil,
-                isDue: t >= budget)
+                isDue: backstopped)
         }
         let margin = budget - t - timeHome
         let settled = origin.map { t >= $0 + config.firstReadingWait } ?? true
         return Status(
             distance: distance, isAtLaunch: false, returnSpeed: speed, timeHome: timeHome, margin: margin,
-            isDue: (margin <= 0 && settled) || t >= budget)
+            isDue: (margin <= 0 && settled) || backstopped)
     }
 
     /// Checks the alert at session time `t`, s, after each fix and once a second. Returns
-    /// true when it fires (the first time, or a repeat). `suppressed` holds it back without
-    /// using up a repeat, while something more urgent owns the alerts (a man-overboard
-    /// mark): the next check after that fires if it is still due.
+    /// true when it fires (the first time, or a repeat every `repeatInterval` while due).
+    /// `suppressed` holds it back without using up a repeat, while something more urgent
+    /// owns the alerts (a man-overboard mark): the next check after that fires if it is
+    /// still due. Nothing fires during a snooze or after "Heading back".
     public mutating func check(at t: Double, suppressed: Bool = false) -> Bool {
-        guard t.isFinite else { return false }
-        let status = status(at: t)
-        guard !status.isAtLaunch, status.isDue, !suppressed else { return false }
+        guard t.isFinite, headedBackAt == nil, !suppressed, status(at: t).isDue else { return false }
         if let snoozedUntil, t < snoozedUntil { return false }
-        if let lastAlertTime {
-            guard t - lastAlertTime >= config.repeatInterval else { return false }
-            if isHeadingHome(at: t) { return false }
-        }
+        if let lastAlertTime, t - lastAlertTime < config.repeatInterval { return false }
         lastAlertTime = t
         alerts += 1
         return true
@@ -320,16 +309,11 @@ public struct TurnaroundAlert: Sendable {
         snoozedUntil = max(snoozedUntil ?? -.infinity, t + config.snooze)
     }
 
-    /// Clearly heading home at `t`: the distance bound now is below the distance's lower
-    /// bound at some fix `homingLookback` to `homingLookback` + `homingBand` earlier. Fewer
-    /// fixes or noisier positions only make it less often true.
-    func isHeadingHome(at t: Double) -> Bool {
-        guard let distance = status(at: t).distance else { return false }
-        let latest = t - config.homingLookback
-        let earliest = latest - config.homingBand
-        var farthest = -Double.infinity
-        for fix in fixes where fix.t >= earliest && fix.t <= latest { farthest = max(farthest, fix.lower) }
-        return distance < farthest
+    /// The user tapped "Heading back" on an alert at session time `t`, s: no alert for the
+    /// rest of the session. Before any alert it does nothing.
+    public mutating func headBack(at t: Double) {
+        guard alerts > 0, t.isFinite, headedBackAt == nil else { return }
+        headedBackAt = t
     }
 
     /// `factor` × the lower of the Doppler pace and the displacement pace over the window

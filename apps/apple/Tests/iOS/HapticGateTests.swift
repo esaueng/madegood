@@ -178,8 +178,8 @@ final class HapticGateTests: XCTestCase {
         XCTAssertTrue(gate.play(.distanceAlert))
     }
 
-    func testOnlyManOverboardTheAnchorAlarmAndTurnBackAreSafety() {
-        let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack]
+    func testOnlyManOverboardTheAnchorAlarmAndTheTurnaroundAlertAreSafety() {
+        let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack]
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
             .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,

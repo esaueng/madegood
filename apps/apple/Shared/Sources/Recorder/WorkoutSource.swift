@@ -42,10 +42,17 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     /// arbitrary queue) for live analysis, both or neither (`DeliveryGate`). `stop` closes it
     /// once collection has ended.
     private let heartRateSink = Mutex<(clock: RecorderClock?, gate: DeliveryGate<RawFormat.HRLine>)?>(nil)
+    /// Called (on an arbitrary queue) with data the mirroring iPhone sent to the current
+    /// session (`WorkoutMirrorCommand`).
+    private let onRemoteData: @Sendable ([Data]) -> Void
 
-    init(store: HKHealthStore, onInterruption: @escaping @Sendable (WorkoutSource, String, Int) -> Void) {
+    init(
+        store: HKHealthStore, onInterruption: @escaping @Sendable (WorkoutSource, String, Int) -> Void,
+        onRemoteData: @escaping @Sendable ([Data]) -> Void = { _ in }
+    ) {
         self.store = store
         self.onInterruption = onInterruption
+        self.onRemoteData = onRemoteData
     }
 
     static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
@@ -356,5 +363,12 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: any Error) {
         guard !isStopping.withLock({ $0 }), let generation = currentGeneration(of: workoutSession) else { return }
         onInterruption(self, "The workout session failed: \(error.localizedDescription)", generation)
+    }
+
+    nonisolated func workoutSession(
+        _ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]
+    ) {
+        guard currentGeneration(of: workoutSession) != nil else { return }
+        onRemoteData(data)
     }
 }

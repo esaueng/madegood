@@ -44,30 +44,62 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         leaveSavedSession(app)
     }
 
-    /// The turnaround alert (#273) with a 1 min budget: the demo boat at 2.5 m/s is due at
-    /// about 27 s, and no alert fires in the first minute, so it comes at about 1:00. The
-    /// banner shows, the card says "Turn back now", and a tap dismisses it.
+    /// The turnaround alert (#273) with a 1 min budget: half the budget passes at 0:30, so
+    /// the backstop fires then (the estimate cannot, in the first minute). The banner shows
+    /// with a large Heading back button, the card says "Turn back now", and Later dismisses
+    /// it.
     func testTurnBackBanner() {
-        let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])
-        let start = app.buttons["sport.kayak"]
-        XCTAssertTrue(start.waitForExistence(timeout: 15))
-        scrollFullyIntoView(start, in: app, column: 0.5)
-        start.tap()
-        XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
-
+        let app = startTurnaroundDemo()
         let banner = element("turnaround.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 90))
         XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
+        let headingBack = app.buttons["turnaround.headingBack"]
+        XCTAssertTrue(headingBack.exists)
+        XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
         let card = element("live.launch", in: app)
         scrollFullyIntoView(card, in: app, column: 0.1)
         waitForLabel(element("launch.turnaround", in: app), "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
         sleep(1)  // let the banner finish sliding in
         attachScreenshot("turn back")
-        banner.tap()
+        app.buttons["turnaround.later"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endSession(app)
         leaveSavedSession(app)
+    }
+
+    /// "Heading back" on the banner ends the alert for the session: the banner closes, the
+    /// card says "Heading back", and no repeat comes 2 min later although the alert is
+    /// still due.
+    func testHeadingBackEndsTheAlert() {
+        let app = startTurnaroundDemo()
+        let banner = element("turnaround.banner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 90))
+        let alertedAt = Date()
+        let headingBack = app.buttons["turnaround.headingBack"]
+        XCTAssertTrue(headingBack.isHittable)
+        headingBack.tap()
+        XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        let card = element("live.launch", in: app)
+        scrollFullyIntoView(card, in: app, column: 0.1)
+        waitForLabel(element("launch.turnaround", in: app), "Heading back", timeout: 15)
+        attachScreenshot("heading back")
+        // The repeat would come 2 min after the alert.
+        let quiet = 135 - Date().timeIntervalSince(alertedAt)
+        XCTAssertFalse(banner.waitForExistence(timeout: max(quiet, 0)), "a repeat after Heading back")
+        endSession(app)
+        leaveSavedSession(app)
+    }
+
+    /// The demo kayak with a 1 min turnaround budget, recording.
+    private func startTurnaroundDemo() -> XCUIApplication {
+        let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])
+        let start = app.buttons["sport.kayak"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        scrollFullyIntoView(start, in: app, column: 0.5)
+        start.tap()
+        XCTAssertTrue(element("metric.speed", in: app).waitForExistence(timeout: 15))
+        return app
     }
 
     /// Design review BTL-3 / X-3, and Sol's review of #287: at the largest text size the

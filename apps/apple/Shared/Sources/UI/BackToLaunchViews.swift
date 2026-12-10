@@ -1,30 +1,71 @@
 import SwiftUI
 
 /// The turnaround alert's banner. Solid, like the distance alert's, so it stays readable over
-/// numbers, in sunlight and in water lock. A tap dismisses it: on the recording device that
-/// also snoozes the alert for 2 min (`dismiss`).
+/// numbers, in sunlight and in water lock. **Heading back**, a large button for wet hands,
+/// ends the alert for the rest of the session (`TurnaroundAlert.headBack`), here or, from a
+/// mirroring iPhone, on the watch. **Later**, or a tap on "Turn back", dismisses it: on the
+/// recording device that also snoozes the alert for 2 min (`dismiss`), and it then repeats
+/// every 2 min.
 struct TurnBackBanner: View {
-    /// Whether a tap snoozes the alert (the recording device) or only hides the banner (a
-    /// mirroring iPhone).
+    /// Whether "Later" snoozes the alert (the recording device) or only hides the banner (a
+    /// mirroring iPhone, where the watch keeps its own repeats).
     var snoozes: Bool
+    let headingBack: () -> Void
     let dismiss: () -> Void
 
     var body: some View {
-        Button(action: dismiss) {
-            Label(BackToLaunchText.turnBack, systemImage: "arrow.uturn.backward")
-                .font(.headline)
-                .foregroundStyle(.black)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Theme.coral, in: .capsule)
-                .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        VStack(spacing: 6) {
+            Button(action: dismiss) {
+                Label(BackToLaunchText.turnBack, systemImage: "arrow.uturn.backward")
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, minHeight: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Turnaround alert. Turn back toward launch.")
+            .accessibilityHint(laterHint)
+            .accessibilityIdentifier("turnaround.banner")
+            HStack(spacing: 6) {
+                Button(action: headingBack) {
+                    Text(BackToLaunchText.headingBack)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(.black, in: .capsule)
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Stops the turnaround alert for the rest of this session.")
+                .accessibilityIdentifier("turnaround.headingBack")
+                Button(action: dismiss) {
+                    Text(BackToLaunchText.later)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 56, minHeight: 48)
+                        .overlay(Capsule().strokeBorder(.black, lineWidth: 2))
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(laterHint)
+                .accessibilityIdentifier("turnaround.later")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Turnaround alert. Turn back toward launch.")
-        .accessibilityHint(snoozes ? "Dismisses the alert for 2 minutes." : "Hides the banner.")
-        .accessibilityIdentifier("turnaround.banner")
+        .padding(8)
+        .background(Theme.coral, in: .rect(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        .padding(.horizontal, 8)
+    }
+
+    private var laterHint: String {
+        snoozes ? "Dismisses the alert for 2 minutes." : "Hides the banner."
     }
 }
 

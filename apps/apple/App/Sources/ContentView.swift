@@ -917,6 +917,8 @@ private struct LiveView: View {
             // Never over a man-overboard mark or the anchor alarm.
             if turnBackBanner, !turnaroundHeld {
                 TurnBackBanner(snoozes: recorder != nil) {
+                    headBackFromTurnaround()
+                } dismiss: {
                     recorder?.dismissTurnaround()
                     turnBackBanner = false
                 }
@@ -957,20 +959,36 @@ private struct LiveView: View {
     /// alert not shown yet and nothing holds the screen (`TurnaroundDelivery.deliver`).
     private func deliverTurnaround() {
         let alert = turnaroundAlert
-        let readings = watchWorkout.map { $0.readings.backToLaunch } ?? recorder?.backToLaunch
         guard
             TurnaroundDelivery.shared.deliver(
-                session: alert.session, alerts: alert.alerts, held: turnaroundHeld,
-                isDue: readings?.isTurnaroundDue)
+                session: alert.session, alerts: alert.alerts, held: turnaroundHeld, isDue: alert.isDue)
         else { return }
         if watchWorkout != nil { Haptics.play(.turnBack) }
         turnBackBanner = true
     }
 
+    /// "Heading back": ends the alert for the session on this phone's recording, or sends it
+    /// to the watch it mirrors (resent until the watch confirms). Either way this phone shows
+    /// no more banners for the session.
+    private func headBackFromTurnaround() {
+        turnBackBanner = false
+        if let recorder {
+            recorder.headBackFromTurnaround()
+        } else if let session = watchWorkout?.sessionID {
+            TurnaroundDelivery.shared.headBack(session: session)
+            WatchWorkoutMirror.shared.sendHeadingBack(session: session)
+            Haptics.play(.headingBack)
+        }
+    }
+
+    /// The session, its alert count and whether the readings say it is due: a change in any
+    /// of them can make an alert deliverable.
     private var turnaroundAlert: TurnaroundAlertState {
-        TurnaroundAlertState(
+        let readings = watchWorkout.map { $0.readings.backToLaunch } ?? recorder?.backToLaunch
+        return TurnaroundAlertState(
             session: activeSessionID,
-            alerts: watchWorkout.map { $0.readings.turnaroundAlerts } ?? recorder?.turnaroundAlerts)
+            alerts: watchWorkout.map { $0.readings.turnaroundAlerts } ?? recorder?.turnaroundAlerts,
+            isDue: readings?.isTurnaroundDue)
     }
 
     private var backToLaunchInput: BackToLaunchCardModel.Input {

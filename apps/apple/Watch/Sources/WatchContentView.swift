@@ -519,6 +519,9 @@ private struct SessionPages: View {
             // Like the cue banners: never over a man-overboard mark or the controls page.
             if turnBackBanner, !manOverboard.isActive, page != .controls {
                 TurnBackBanner(snoozes: true) {
+                    recorder.headBackFromTurnaround()
+                    turnBackBanner = false
+                } dismiss: {
                     recorder.dismissTurnaround()
                     turnBackBanner = false
                 }
@@ -547,6 +550,10 @@ private struct SessionPages: View {
         }
         .onChange(of: manOverboard.isActive) { _, active in
             if active { turnBackBanner = false }
+        }
+        // "Heading back" from a mirroring iPhone closes the banner here too.
+        .onChange(of: recorder.turnaroundHeadedBack) { _, headedBack in
+            if headedBack { turnBackBanner = false }
         }
         .task(id: turnBackBanner) {
             guard turnBackBanner else { return }

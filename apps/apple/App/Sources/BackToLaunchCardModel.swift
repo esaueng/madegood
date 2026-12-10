@@ -1,10 +1,13 @@
 import Foundation
 import Observation
 
-/// The session on screen and its turnaround alert count, as the live view watches it.
+/// The session on screen, its turnaround alert count and whether its readings say the
+/// alert is due, as the live view watches them: a change in any can make an alert
+/// deliverable.
 struct TurnaroundAlertState: Equatable {
     var session: UUID?
     var alerts: Int?
+    var isDue: Bool?
 }
 
 /// Which turnaround alerts this iPhone has already shown (docs/metrics.md "Turnaround
@@ -15,6 +18,8 @@ struct TurnaroundAlertState: Equatable {
 @MainActor
 final class TurnaroundDelivery {
     static let key = "turnaround.shownAlerts"
+    /// Sessions the user tapped "Heading back" for on this phone, oldest first.
+    static let headedBackKey = "turnaround.headedBack"
     static let limit = 20
     static let shared = TurnaroundDelivery(defaults: .standard)
 
@@ -42,8 +47,21 @@ final class TurnaroundDelivery {
     /// missed) is old news once the boat is no longer over budget. Held or not due, nothing
     /// is recorded, so the alert can still show later.
     func deliver(session: UUID?, alerts: Int?, held: Bool, isDue: Bool?) -> Bool {
-        guard !held, isDue != false else { return false }
+        guard !held, isDue != false, !hasHeadedBack(session: session) else { return false }
         return claim(session: session, alerts: alerts)
+    }
+
+    /// The user tapped "Heading back" for `session` here: no more of its alerts are shown,
+    /// also after a relaunch, even before the watch confirms it.
+    func headBack(session: UUID) {
+        var sessions = (defaults.stringArray(forKey: Self.headedBackKey) ?? []).filter { $0 != session.uuidString }
+        sessions.append(session.uuidString)
+        defaults.set(Array(sessions.suffix(Self.limit)), forKey: Self.headedBackKey)
+    }
+
+    func hasHeadedBack(session: UUID?) -> Bool {
+        guard let session else { return false }
+        return (defaults.stringArray(forKey: Self.headedBackKey) ?? []).contains(session.uuidString)
     }
 
     /// True when `alerts` (the session's count so far) includes one not shown yet; it is then

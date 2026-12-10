@@ -80,6 +80,9 @@ final class SessionRecorder {
     /// How many times the turnaround alert has fired this session (docs/metrics.md
     /// "Turnaround alert"); nil when the sport has it off. Not recorded.
     private(set) var turnaroundAlerts: Int?
+    /// The user tapped "Heading back" on the turnaround alert, here or on a mirroring
+    /// iPhone: no more alerts this session.
+    private(set) var turnaroundHeadedBack = false
     /// Called with the session folder after a recording stops.
     var onFinish: ((URL) -> Void)?
 
@@ -264,6 +267,22 @@ final class SessionRecorder {
                 guard source.isCurrent(generation: generation) else { return }
                 await self?.workoutInterrupted(message, source: source, generation: generation)
             }
+        } onRemoteData: { [weak self] packets in
+            Task { @MainActor in self?.receiveFromMirror(packets) }
+        }
+    }
+
+    /// Commands from the iPhone mirroring this recording (`WorkoutMirrorCommand`), for this
+    /// session only.
+    private func receiveFromMirror(_ packets: [Data]) {
+        let decoder = JSONDecoder()
+        for packet in packets {
+            guard let command = try? decoder.decode(WorkoutMirrorCommand.self, from: packet),
+                command.sessionID == liveSession
+            else { continue }
+            switch command.kind {
+            case .turnaroundHeadingBack: headBackFromTurnaround(confirm: false)
+            }
         }
     }
 
@@ -366,6 +385,7 @@ final class SessionRecorder {
         returnToLaunch = ReturnToLaunch()
         turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds, config: .standard(for: sport))
         turnaroundAlerts = turnaround == nil ? nil : 0
+        turnaroundHeadedBack = false
         backToLaunch = nil
 
         let writers = Dictionary(
@@ -796,6 +816,19 @@ final class SessionRecorder {
         turnaround?.dismiss(at: now)
     }
 
+    /// The user tapped "Heading back" on the turnaround alert: no more alerts this session
+    /// (`TurnaroundAlert.headBack`). A safety haptic confirms it on the device tapped
+    /// (`confirm`), not on the watch when a mirroring iPhone sent it.
+    func headBackFromTurnaround(confirm: Bool = true) {
+        guard isRecording, let now = metrics?.elapsed, var alert = turnaround, alert.headedBackAt == nil else { return }
+        alert.headBack(at: now)
+        turnaround = alert
+        guard alert.headedBackAt != nil else { return }
+        turnaroundHeadedBack = true
+        refreshBackToLaunch()
+        if confirm { Haptics.play(.headingBack) }
+    }
+
     private func checkDistanceAlert() {
         guard isRecording, let distance = metrics?.distance,
             let reached = distanceAlertTracker?.update(distance: distance)
@@ -1062,6 +1095,7 @@ final class SessionRecorder {
         returnToLaunch = nil
         turnaround = nil
         turnaroundAlerts = nil
+        turnaroundHeadedBack = false
         backToLaunch = nil
         meta = nil
         self.folder = nil
