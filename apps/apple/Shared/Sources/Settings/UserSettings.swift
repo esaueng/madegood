@@ -34,6 +34,10 @@ enum UserSettings {
         /// read by Apple's on-device model (docs/on-device-ai.md). Off unless the user turns
         /// it on; not synced, since whether the model can run depends on the device.
         static let logbookQuestions = "logbookQuestions.enabled"
+        /// iPhone only, device-local: whether session detail shows the on-device debrief
+        /// (docs/session-debrief.md). Off unless the user turns it on; not synced, since
+        /// whether the model can run depends on the device.
+        static let sessionDebrief = "debrief.enabled"
     }
 
     /// Posted on the main queue when settings arrive from the other device.
@@ -205,7 +209,7 @@ enum UserSettings {
             var keys =
                 SettingsSync.storedKeys + [
                     SettingsSync.Key.highestSeen, Key.appearance, Key.showManOverboardButton, Key.startOrder,
-                    Key.localWeather, Key.lastWeather, Key.logbookQuestions,
+                    Key.localWeather, Key.lastWeather, Key.logbookQuestions, Key.sessionDebrief,
                 ]
             for sport in Sport.allCases {
                 keys += [Key.lastUsed(sport), Key.lastDistance(sport), Key.lastDate(sport)]

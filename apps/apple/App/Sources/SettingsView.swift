@@ -13,6 +13,7 @@ struct SettingsView: View {
     /// Absent until the user changes it: then the button shows for the boat sports only.
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
+    @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -78,6 +79,23 @@ struct SettingsView: View {
                             "Ask History questions in your own words, such as “How far did I paddle this month?” "
                                 + "Apple’s on-device model reads only the question, and this iPhone works out the "
                                 + "answer from your sessions. Nothing is sent anywhere.")
+                    }
+                }
+
+                if SessionDebriefGate.showsSetting(DebriefModels.shared.availability) {
+                    Section {
+                        Toggle("Session Debrief (On-Device)", isOn: $debriefEnabled)
+                            .accessibilityIdentifier("settings.sessionDebrief")
+                    } header: {
+                        Text("Debrief")
+                    } footer: {
+                        Text(
+                            "A few sentences about each session, written on this iPhone by Apple’s on-device model. "
+                                + "It reads the session’s computed numbers: times, distances, speeds, laps, tacks and "
+                                + "gybes, and strokes. It never reads your route, positions, dates, notes or heart "
+                                + "rate, and nothing is sent anywhere."
+                        )
+                        .accessibilityIdentifier("settings.sessionDebriefFooter")
                     }
                 }
 
