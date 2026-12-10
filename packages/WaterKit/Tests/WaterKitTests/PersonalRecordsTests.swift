@@ -232,6 +232,7 @@ import Testing
             metrics.paddlingBests = PaddlingDistanceBests(
                 best500m: PaddlingDistanceBest(distance: 500, time: best500, range: 0...best500))
         }
+        metrics.settled?.paddlingBests = metrics.paddlingBests
         return metrics
     }
 
@@ -374,6 +375,92 @@ import Testing
             #expect(later == nil, "played at \(t) s")
         }
         #expect(watch.announced == [.speed2s, .speed10s])
+    }
+
+    /// Runs a kayak session at `speed` against `records`, with `suppressed` at each fix's
+    /// time, and returns the alerts by time.
+    private func kayakSession(
+        _ seconds: ClosedRange<Int>, records: [PersonalRecordKind: Double], speed: (Double) -> Double,
+        suppressed: (Double) -> Bool = { _ in false }
+    ) -> (alerts: [(t: Double, alert: PersonalRecordAlert)], firstProvisional: Double?, engine: SessionEngine) {
+        var engine = SessionEngine(sport: .kayak)
+        var watch = PersonalRecordWatch(sport: .kayak, records: records)
+        var alerts: [(Double, PersonalRecordAlert)] = []
+        var firstProvisional: Double?
+        for fix in route(seconds, speed: speed) {
+            engine.ingest(.gps(fix))
+            let snapshot = engine.snapshot
+            if firstProvisional == nil, let record = records[.paddle500m],
+                let best = snapshot.paddlingBests?.best500m, best.time < record
+            {
+                firstProvisional = fix.t
+            }
+            if let alert = watch.update(snapshot, suppressed: { suppressed(fix.t) }) { alerts.append((fix.t, alert)) }
+        }
+        return (alerts, firstProvisional, engine)
+    }
+
+    @Test func aRecordCrossedUnderASafetyAlertIsDroppedEvenOnceItSettles() throws {
+        // Review of #304 at 383dc7f: a 200 s record, man overboard from 195 s to 215 s. The
+        // 500 m crosses the record under the mark, but the safety check only saw settled
+        // values, so the record was announced at 276 s once the crossing settled.
+        let speed: (Double) -> Double = { _ in 2.505 }
+        let run = kayakSession(0...400, records: [.paddle500m: 200], speed: speed) { t in t >= 195 && t < 215 }
+        let crossed = try #require(run.firstProvisional)
+        #expect(crossed >= 195 && crossed < 215, "crossed at \(crossed) s")
+        #expect(run.alerts.isEmpty, "announced at \(run.alerts.map(\.t)) s")
+        // Without the mark, the same session announces it once settled.
+        let clear = kayakSession(0...400, records: [.paddle500m: 200], speed: speed)
+        #expect(clear.alerts.map(\.alert.kinds) == [[.paddle500m]])
+    }
+
+    @Test func aRecordCrossedJustAfterASafetyAlertIsDroppedToo() throws {
+        // The mark clears at 190 s; the record falls within the gap after it.
+        let run = kayakSession(0...400, records: [.paddle500m: 200], speed: { _ in 2.505 }) { t in
+            t >= 170 && t < 190
+        }
+        let crossed = try #require(run.firstProvisional)
+        #expect(crossed >= 190 && crossed < 190 + PersonalRecordWatch.minimumGap)
+        #expect(run.alerts.isEmpty, "announced at \(run.alerts.map(\.t)) s")
+    }
+
+    @Test func aSettledRecordIsAnnouncedWhileAFasterSpanIsStillSettling() throws {
+        // Review of #304 at 383dc7f: a 200 s record, the pace rising from 2.5 m/s by 0.002 m/s
+        // a second. A sub-200 s 500 m settles by about 275 s, but each new fix brings a faster
+        // span that has not, and the alert only saw that one, so it never played before the
+        // stop at 401 s.
+        let run = kayakSession(0...401, records: [.paddle500m: 200], speed: { t in 2.5 + 0.002 * t })
+        let (t, alert) = try #require(run.alerts.first)
+        #expect(run.alerts.count == 1)
+        #expect(alert.kinds == [.paddle500m])
+        #expect(t <= 300, "announced at \(t) s")
+        let value = try #require(alert.values[.paddle500m])
+        #expect(value < 200)
+        // The value announced is one the session keeps: never faster than its final best.
+        let final = try #require(run.engine.snapshot.paddlingBests?.best500m?.time)
+        #expect(value >= final)
+    }
+
+    @Test(arguments: [0.0005, 0.001, 0.002, 0.004])
+    func underAnAcceleratingPaceASettledRecordIsAlwaysAnnounced(acceleration: Double) throws {
+        // Property: whatever the provisional best shows, the first fix at which a settled
+        // 500 m beats the record announces it (only one kind, so no gap to wait for).
+        for record in [150.0, 170, 185, 200, 215] {
+            var engine = SessionEngine(sport: .kayak)
+            var watch = PersonalRecordWatch(sport: .kayak, records: [.paddle500m: record])
+            var announcedAt: Double?
+            var settledAt: Double?
+            for fix in route(0...600, speed: { t in 2.4 + acceleration * t }) {
+                engine.ingest(.gps(fix))
+                let snapshot = engine.snapshot
+                if settledAt == nil, let best = snapshot.settled?.paddlingBests?.best500m, best.time < record {
+                    settledAt = fix.t
+                }
+                if watch.update(snapshot) != nil, announcedAt == nil { announcedAt = fix.t }
+            }
+            #expect(announcedAt == settledAt, "record \(record) s at \(acceleration) m/s²")
+            if record >= 200 { #expect(settledAt != nil, "record \(record) s at \(acceleration) m/s²") }
+        }
     }
 
     @Test func aNewerBetterRecordReplacesTheOneTheSessionStartedWith() {

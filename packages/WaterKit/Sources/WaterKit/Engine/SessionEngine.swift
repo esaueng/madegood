@@ -103,11 +103,16 @@ public struct SettledTotals: Sendable, Hashable {
     /// session will keep, s and m.
     public var movingTime: Double
     public var distance: Double
+    /// The fastest 500 m, 1 km and 5 km over the steps that ended by `through`, for sports
+    /// whose profile tracks them: never faster than the session will keep, whatever the
+    /// steps since show (`PaddlingDistanceBests`).
+    public var paddlingBests: PaddlingDistanceBests?
 
-    public init(through: Double, movingTime: Double, distance: Double) {
+    public init(through: Double, movingTime: Double, distance: Double, paddlingBests: PaddlingDistanceBests? = nil) {
         self.through = through
         self.movingTime = movingTime
         self.distance = distance
+        self.paddlingBests = paddlingBests
     }
 }
 
@@ -236,6 +241,10 @@ public struct SessionEngine: LiveAnalyzer {
     static let distanceBestsSaveSpan = 300.0
     /// For tests: intervals the distance bests have read, re-reads after a rollback included.
     private(set) var distanceBestsWork = 0
+    /// The distance bests over the intervals that ended by `settledFloor`, which no rollback
+    /// can reach, so it only ever reads on (`SettledTotals.paddlingBests`).
+    private var settledDistanceBests: PaddlingDistanceBestTracker?
+    private var settledDistanceBestsRead = 0
     /// Totals at recent fixes, oldest first, back to the newest one at or before
     /// `settledFloor` (`SettledTotals`). A rollback drops those after the time it reaches.
     private var settledLog: [SettledTotals] = []
@@ -363,6 +372,7 @@ public struct SessionEngine: LiveAnalyzer {
         if profile.tracksSailing { sailingTracker = SailingTracker() }
         if profile.tracksDistanceBests {
             distanceBests = PaddlingDistanceBestTracker()
+            settledDistanceBests = PaddlingDistanceBestTracker()
             movementIntervals = []
         }
         if let rules = profile.activity {
@@ -466,12 +476,32 @@ public struct SessionEngine: LiveAnalyzer {
         if let keep = settledLog.lastIndex(where: { $0.through <= floor }), keep > 0 {
             settledLog.removeFirst(keep)
         }
+        updateSettledDistanceBests(through: floor)
+    }
+
+    /// Reads the intervals that ended by `floor` into the settled distance bests.
+    private mutating func updateSettledDistanceBests(through floor: Double) {
+        guard var tracker = settledDistanceBests, let intervals = movementIntervals else { return }
+        var read = settledDistanceBestsRead
+        guard read < intervals.count, intervals[read].elapsedRange.upperBound <= floor else { return }
+        settledDistanceBests = nil
+        while read < intervals.count, intervals[read].elapsedRange.upperBound <= floor {
+            tracker.add(intervals[read])
+            read += 1
+        }
+        settledDistanceBestsRead = read
+        settledDistanceBests = tracker
     }
 
     private var settledTotals: SettledTotals? {
-        if finished { return SettledTotals(through: latestTime, movingTime: movingTime, distance: distance) }
+        if finished {
+            return SettledTotals(
+                through: latestTime, movingTime: movingTime, distance: distance, paddlingBests: distanceBests?.bests)
+        }
         guard let floor = settledFloor, let entry = settledLog.last(where: { $0.through <= floor }) else { return nil }
-        return SettledTotals(through: floor, movingTime: entry.movingTime, distance: entry.distance)
+        return SettledTotals(
+            through: floor, movingTime: entry.movingTime, distance: entry.distance,
+            paddlingBests: settledDistanceBests?.bests)
     }
 
     /// Reads the moving steps added since the last sample into the distance bests. Steps are
@@ -1385,6 +1415,12 @@ public struct SessionEngine: LiveAnalyzer {
         var kept = movementIntervals?.count ?? 0
         defer {
             if kept < distanceBestsRead { distanceBestsChangedFrom = min(distanceBestsChangedFrom ?? kept, kept) }
+            // Never expected (the settled bests stop at the floor, which no rollback passes);
+            // if it happens, they start over rather than keep a step the totals dropped.
+            if kept < settledDistanceBestsRead, settledDistanceBests != nil {
+                settledDistanceBests = PaddlingDistanceBestTracker()
+                settledDistanceBestsRead = 0
+            }
         }
         while let last = movementIntervals?.last, last.elapsedRange.upperBound > time {
             movementIntervals?.removeLast()

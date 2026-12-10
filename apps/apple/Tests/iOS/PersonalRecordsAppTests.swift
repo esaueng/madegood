@@ -147,10 +147,12 @@ final class PersonalRecordsAppTests: XCTestCase {
         func deactivate() {}
     }
 
-    /// A snapshot whose totals are settled (nothing left for a rollback to take back).
-    private func metrics(elapsed: Double, movingTime: Double, distance: Double = 0, best500: Double? = nil)
-        -> LiveMetrics
-    {
+    /// A snapshot whose totals are settled (nothing left for a rollback to take back). With
+    /// `settlingBest500`, the settled 500 m is `settledBest500` instead of the live one.
+    private func metrics(
+        elapsed: Double, movingTime: Double, distance: Double = 0, best500: Double? = nil,
+        settlingBest500: Bool = false, settledBest500: Double? = nil
+    ) -> LiveMetrics {
         var metrics = SessionEngine(sport: .sailing).snapshot
         metrics.elapsed = elapsed
         metrics.movingTime = movingTime
@@ -160,6 +162,11 @@ final class PersonalRecordsAppTests: XCTestCase {
             metrics.paddlingBests = PaddlingDistanceBests(
                 best500m: PaddlingDistanceBest(distance: 500, time: best500, range: 0...best500))
         }
+        metrics.settled?.paddlingBests =
+            settlingBest500
+            ? settledBest500.map {
+                PaddlingDistanceBests(best500m: PaddlingDistanceBest(distance: 500, time: $0, range: 0...$0))
+            } : metrics.paddlingBests
         return metrics
     }
 
@@ -282,6 +289,32 @@ final class PersonalRecordsAppTests: XCTestCase {
                 alerts.update(metrics(elapsed: t, movingTime: t - 40, distance: 1_002 + t), cues: &cues), "played at \(t) s")
         }
         XCTAssertEqual(log.haptics, [.personalRecord])
+    }
+
+    func testARecordCrossedUnderManOverboardIsNotPlayedOnceItSettles() throws {
+        // Review of #304 at 383dc7f: a 200 s record, man overboard from 195 s to 215 s. The
+        // live 500 m crosses it at 201 s, under the mark, and settles at 276 s, after it: the
+        // safety check saw only settled values, so it played then.
+        var blockers = SpokenCueBlockers.none
+        let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in blockers })
+        let log = Log()
+        var alerts = try XCTUnwrap(
+            SessionRecordAlerts(
+                sport: .kayak, settings: .standard(for: .kayak), records: { [.paddle500m: 200] }, speaker: speaker,
+                haptic: { log.haptics.append($0) }))
+        var cues: SessionCues?
+        XCTAssertNil(alerts.update(metrics(elapsed: 190, movingTime: 190, best500: nil), cues: &cues))
+        blockers = SpokenCueBlockers(manOverboard: true)
+        XCTAssertNil(alerts.update(metrics(elapsed: 201, movingTime: 201, best500: 199.6, settlingBest500: true), cues: &cues))
+        blockers = .none
+        for t in stride(from: 215.0, through: 300, by: 1) {
+            let settled: Double? = t >= 276 ? 199.6 : nil
+            XCTAssertNil(
+                alerts.update(
+                    metrics(elapsed: t, movingTime: t, best500: 199.6, settlingBest500: true, settledBest500: settled), cues: &cues),
+                "played at \(t) s")
+        }
+        XCTAssertEqual(log.haptics, [])
     }
 
     func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {

@@ -87,7 +87,7 @@ final class PersonalRecordsStore {
 }
 
 /// One recording's new-record alert (docs/metrics.md "Personal records"): feed it every
-/// engine snapshot. A record beaten plays two taps and returns the alert for a banner, and
+/// engine snapshot. A record beaten plays one haptic and returns the alert for a banner, and
 /// the sentence is spoken through the session's cues when they are on. While a countdown,
 /// man overboard, an anchor alarm or a safety cue owns the user's attention the alert is
 /// dropped, never queued, so it can't compete with them or follow them late.

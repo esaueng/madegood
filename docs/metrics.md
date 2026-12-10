@@ -1671,13 +1671,12 @@ the sessions on that iPhone, not certified records, and the page says so.
 
 ### New record alert
 
-During a session, when a running best beats a stored record, the device plays two
-success taps 350 ms apart (routine haptics, see "Haptic priority": the second is dropped
-too if the gate would drop a routine haptic by then) and shows a banner ("New personal
-best · 500 m"). When any spoken cue is on for the sport it also says so: "New personal best. 500 meters in 2
-minutes 5 seconds." or "New personal bests. Two second speed, 27.2 knots. Ten second
-speed, 24.4 knots." (at most three named, then "And 2 more."). It is distinct from the
-windsurfing run callouts' "New top speed", which is a best of this session only.
+During a session, when a running best beats a stored record, the device plays a success
+haptic (a routine haptic, see "Haptic priority") and shows a banner ("New personal best ·
+500 m"). When any spoken cue is on for the sport it also says so: "New personal best. 500
+meters in 2 minutes 5 seconds." or "New personal bests. Two second speed, 27.2 knots. Ten
+second speed, 24.4 knots." (at most three named, then "And 2 more."). It is distinct from
+the windsurfing run callouts' "New top speed", which is a best of this session only.
 It is on by default per sport (Alerts and cues → New personal best).
 
 - **Which records.** Every kind of the sport except upwind VMG (a live session has no
@@ -1688,24 +1687,28 @@ It is on by default per sport (Alerts and cues → New personal best).
   rhythm held it), a vehicle leg to the last slow fix up to 60 s before its 10 s hold, and
   a portage to where it began (75 s of history). So the longest and farthest session
   compare the moving time and distance as they stood before the earliest point any of
-  those could still reach, and a paddling distance best counts only once its span ends
-  before that point. Speed bests are windowed bests of the fixes and are compared at once.
-  A paddling distance record is announced up to about 75 s after the span ended (the
-  vehicle leg and portage windows), and a tow or portage rolled back in that time never
-  sets one.
+  those could still reach, and the paddling distance bests compare the fastest spans
+  over the steps that ended by then, kept apart from the live bests: a faster span still
+  settling never hides one that has (a paddler speeding up keeps setting a faster live
+  500 m at every fix). Speed bests are windowed bests of the fixes and are compared at
+  once. A paddling distance record is announced up to about 75 s after the span ended
+  (the vehicle leg and portage windows), and a tow or portage rolled back in that time
+  never sets one.
 - **Once.** Each record is announced at most once a session, at the first fix where a
   settled value beats it; alerts are at least 30 s apart, and records beaten in between
   are announced together at the next one. Nothing is announced after the session ends.
 - **Safety first.** While a countdown, a man-overboard mark (or a press setting one), the
   anchor alarm or a safety cue (such as the turnaround alert) owns the user's attention,
-  the alert is dropped, not queued: no taps, banner or speech, and that record is not
-  announced later in the session. That holds within the 30 s gap too: a record beaten
-  under a safety alert is dropped then, not announced with the next one. The spoken sentence also follows the spoken cue rules
-  (10 s gap, water lock); the taps and banner play under water lock, the banner then
-  noting "Cue muted: water lock".
+  and for 30 s after, a record the session beats is dropped, not queued: no haptic,
+  banner or speech, and that record is not announced later in the session. This is
+  checked at every fix against the live values, before they settle and before the 30 s
+  gap between alerts, so a record crossed under a man-overboard mark stays dropped once
+  that value settles or the gap is over. The spoken sentence also follows the spoken cue
+  rules (10 s gap, water lock); the haptic and banner play under water lock, the banner
+  then noting "Cue muted: water lock".
 - **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
   never over a man-overboard mark, the anchor alarm or the watch's controls page (the
-  taps still play there), and VoiceOver reads it only when nothing was spoken for it. It
+  haptic still plays there), and VoiceOver reads it only when nothing was spoken for it. It
   is the most important live banner, so a distance alert in the same second doesn't
   replace it.
 - **The watch's copy.** The watch never computes records from History or calls the API.
