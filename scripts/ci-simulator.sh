@@ -2,6 +2,7 @@
 #   source ../../scripts/ci-simulator.sh
 #   sim_ensure_booted "$udid"
 #   sim_retry "$udid" xcrun simctl install "$udid" path/to/App.app
+# scripts/test-ci-simulator checks them against a fake simctl.
 #
 # On the hosted xcode-27 runner, `simctl bootstatus -b` has reported a boot as
 # finished (Status=4294967295 after 0 s) when the device never got there, and still
@@ -9,29 +10,54 @@
 # `simctl install` ran, which failed with SimError 405 ("Unable to lookup in current
 # state: Shutdown"). So never trust bootstatus alone: read the device's state back,
 # and boot again if it isn't Booted.
+#
+# Every simctl call has a deadline, so a hung call can't use up the job's time, and
+# a failed state query reads as Unknown instead of ending a `set -e` step.
 
 SIM_BOOT_ATTEMPTS=${SIM_BOOT_ATTEMPTS:-4}
+# Seconds for one `bootstatus -b`; a cold boot on the runner has taken up to ~4 min.
 SIM_BOOT_TIMEOUT=${SIM_BOOT_TIMEOUT:-300}
 SIM_RETRY_ATTEMPTS=${SIM_RETRY_ATTEMPTS:-4}
+# Seconds for any other simctl call (list, boot, shutdown, install, lookups).
+SIM_COMMAND_TIMEOUT=${SIM_COMMAND_TIMEOUT:-180}
+# Seconds to wait before re-reading the state after a boot, and the step of the
+# growing pause between attempts. Tests set them to 0.
+SIM_SETTLE_SECONDS=${SIM_SETTLE_SECONDS:-5}
+SIM_BACKOFF_SECONDS=${SIM_BACKOFF_SECONDS:-5}
 
-# The device's state (Booted, Shutdown, Booting, Shutting Down), or Unknown.
-sim_state() {
-  xcrun simctl list devices --json 2>/dev/null \
-    | jq -r --arg udid "$1" 'first(.devices[][] | select(.udid == $udid) | .state) // "Unknown"'
-}
-
-sim_name() {
-  xcrun simctl list devices --json 2>/dev/null \
-    | jq -r --arg udid "$1" 'first(.devices[][] | select(.udid == $udid) | .name) // "unknown device"'
-}
-
-# Run a command, ending it with SIGALRM (exit 142) after $1 seconds. Perl's alarm
-# survives exec, so no watchdog process is left behind.
+# Run a command, and after $1 seconds stop it and everything it started (its own
+# process group: TERM, then KILL), returning 124 like GNU timeout. Killing only the
+# command can leave a child holding the step's output open. macOS has no `timeout`.
 sim_with_timeout() {
   local seconds=$1
   shift
-  perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!"' "$seconds" "$@"
+  perl -e '
+    my $seconds = shift;
+    my $pid = fork() // die "fork: $!";
+    if ($pid == 0) { setpgrp(0, 0); exec @ARGV or die "exec $ARGV[0]: $!"; }
+    $SIG{ALRM} = sub {
+      print STDERR "Timed out after ${seconds}s: @ARGV\n";
+      kill "TERM", -$pid, $pid; sleep 2; kill "KILL", -$pid, $pid;
+      waitpid($pid, 0); exit 124;
+    };
+    alarm $seconds;
+    waitpid($pid, 0);
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+  ' "$seconds" "$@"
 }
+
+# One field (state or name) of a device, or $3 if simctl or jq fails. Never fails.
+sim_field() {
+  local udid=$1 field=$2 fallback=$3 listing value
+  listing=$(sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list devices --json 2>/dev/null) || listing=""
+  value=$(jq -r --arg udid "$udid" --arg field "$field" \
+    'first(.devices[][] | select(.udid == $udid) | .[$field]) // empty' <<<"$listing" 2>/dev/null) || value=""
+  echo "${value:-$fallback}"
+}
+
+# The device's state (Booted, Shutdown, Booting, Shutting Down), or Unknown.
+sim_state() { sim_field "$1" state Unknown; }
+sim_name() { sim_field "$1" name "unknown device"; }
 
 # Boot a simulator if needed and wait until it is Booted and stays Booted. Retries
 # with a shutdown and a growing pause; fails with an ::error:: if it never settles.
@@ -42,41 +68,42 @@ sim_ensure_booted() {
     state=$(sim_state "$udid")
     echo "Simulator $name ($udid) is $state (boot attempt $attempt of $SIM_BOOT_ATTEMPTS)"
     case "$state" in
-      "Shutting Down") sleep 10 ;;
-      Shutdown) xcrun simctl boot "$udid" || true ;;
+      "Shutting Down") sleep "$((2 * SIM_BACKOFF_SECONDS))" ;;
+      Shutdown) sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl boot "$udid" || true ;;
     esac
     # -b boots it if it is still shut down; bootstatus then waits for the boot to finish.
     sim_with_timeout "$SIM_BOOT_TIMEOUT" xcrun simctl bootstatus "$udid" -b || true
     # A boot can abort right after bootstatus reports it finished. Check it holds.
-    sleep 5
+    sleep "$SIM_SETTLE_SECONDS"
     state=$(sim_state "$udid")
     if [[ "$state" == Booted ]]; then
       echo "Simulator $name ($udid) is Booted"
       return 0
     fi
     echo "::warning::Simulator $name ($udid) is $state after boot attempt $attempt; retrying"
-    xcrun simctl shutdown "$udid" 2>/dev/null || true
-    sleep $((10 * attempt))
+    sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl shutdown "$udid" 2>/dev/null || true
+    sleep "$((2 * SIM_BACKOFF_SECONDS * attempt))"
   done
   echo "::error::Simulator $name ($udid) did not stay booted after $SIM_BOOT_ATTEMPTS attempts; it is $(sim_state "$udid")"
-  xcrun simctl list devices booted || true
+  sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list devices booted || true
   return 1
 }
 
 # Run a simctl command that needs the device booted (install, get_app_container),
-# retrying with a growing pause and re-booting the device between attempts.
+# each attempt under SIM_COMMAND_TIMEOUT, retrying with a growing pause and
+# re-booting the device between attempts.
 sim_retry() {
   local udid=$1 attempt status
   shift
   for ((attempt = 1; attempt <= SIM_RETRY_ATTEMPTS; attempt++)); do
     status=0
-    "$@" && return 0 || status=$?
+    sim_with_timeout "$SIM_COMMAND_TIMEOUT" "$@" && return 0 || status=$?
     if ((attempt == SIM_RETRY_ATTEMPTS)); then
       break
     fi
     echo "::warning::'$*' failed with exit code $status (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying"
     sim_ensure_booted "$udid" || return 1
-    sleep $((5 * attempt))
+    sleep "$((SIM_BACKOFF_SECONDS * attempt))"
   done
   echo "::error::'$*' failed $SIM_RETRY_ATTEMPTS times on $(sim_name "$udid") ($udid), which is $(sim_state "$udid"); last exit code $status"
   return "$status"

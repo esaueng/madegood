@@ -244,9 +244,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.apple == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
     runs-on: xcode-27
-    # The watch job also builds the iPhone app for its companion first (about 25
-    # minutes of boot and build before its tests).
-    timeout-minutes: ${{ matrix.platform == 'watchOS' && 125 || 90 }}
+    # Every step before the upload has its own cap, and the job's cap is their sum
+    # plus 5 minutes for job setup and cleanup, so the upload always gets its window
+    # even if every step runs to its cap:
+    #   iPhone: checkout 3 + mise 5 + project 10 + pick 2 + boot 15 + build 35
+    #           + class check 5 + tests 70 + upload 10 = 155, +5 = 160
+    #   Watch:  checkout 3 + mise 5 + project 10 + pick 2 + boot 25 + companion 40
+    #           + tests 90 + upload 10 = 185, +5 = 190
+    # Typical runs take 35-60 (iPhone) and 85-95 (Watch) minutes.
+    timeout-minutes: ${{ matrix.platform == 'watchOS' && 190 || 160 }}
     strategy:
       fail-fast: false
       matrix:
@@ -289,21 +295,25 @@ jobs:
         working-directory: apps/apple
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
           persist-credentials: false
 
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        timeout-minutes: 5
         with:
           install: true
           cache: true
 
       - name: Generate Xcode project
+        timeout-minutes: 10
         run: |
           tuist install
           tuist generate --no-open
 
       - name: Pick simulator
         id: simulator
+        timeout-minutes: 2
         env:
           PLATFORM: ${{ matrix.platform }}
           SIMULATOR_PREFIX: ${{ matrix.simulator-prefix }}
@@ -317,6 +327,7 @@ jobs:
       # reads the state back and boots again until the device stays Booted.
       - name: Boot test destination
         id: boot
+        timeout-minutes: ${{ matrix.platform == 'watchOS' && 25 || 15 }}
         env:
           PLATFORM: ${{ matrix.platform }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -339,6 +350,7 @@ jobs:
       # if the companion iPhone does not have the iOS app.
       - name: Install watch companion
         if: matrix.platform == 'watchOS' && steps.boot.outputs.companion != ''
+        timeout-minutes: 40
         env:
           COMPANION_UDID: ${{ steps.boot.outputs.companion }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -365,12 +377,40 @@ jobs:
 
       # The demo recordings use a synthetic route and need no GPS or Health permissions.
       # Ad-hoc signing keeps the apps' entitlements.
-      # The test steps stop well before the job's timeout so that a hung run still
-      # uploads its log and result bundle. A single test is failed after 10 minutes
-      # (the slowest seen take about 5), so one hung test can't eat the shard.
+      - name: Build iPhone UI tests
+        if: matrix.platform == 'iOS'
+        timeout-minutes: 35
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -workspace MadeGood.xcworkspace -scheme MadeGood \
+            -destination "id=$SIMULATOR_UDID" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
+            2>&1 | tee "$RUNNER_TEMP/ui-build.log" \
+            | grep --line-buffered -E '(error|warning):|\*\* TEST BUILD'
+
+      # The source scan in scripts/ui-test-shards can miss a class spelled in a way it
+      # doesn't parse; the built bundle can't. Every shard checks it, so a class in no
+      # shard fails every iPhone job instead of being skipped.
+      - name: Check every built UI test class has a shard
+        if: matrix.platform == 'iOS'
+        timeout-minutes: 5
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild test-without-building -workspace MadeGood.xcworkspace -scheme MadeGood \
+            -destination "id=$SIMULATOR_UDID" -only-testing:MadeGoodUITests \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -enumerate-tests -test-enumeration-style flat -test-enumeration-format json \
+            -test-enumeration-output-path "$RUNNER_TEMP/ui-tests.json"
+          ../../scripts/ui-test-shards verify-enumerated "$RUNNER_TEMP/ui-tests.json"
+
+      # A single test is failed after 10 minutes (the slowest seen take about 5), so
+      # one hung test can't eat the shard.
       - name: iPhone UI tests
         if: matrix.platform == 'iOS'
-        timeout-minutes: 75
+        timeout-minutes: 70
         env:
           SHARD: ${{ matrix.shard }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -393,13 +433,12 @@ jobs:
           echo "Shard $SHARD runs: $(tr '\n' ' ' <<< "$shard_classes")"
           source ../../scripts/ci-simulator.sh
           sim_ensure_booted "$SIMULATOR_UDID"
-          xcodebuild test -workspace MadeGood.xcworkspace -scheme MadeGood \
+          xcodebuild test-without-building -workspace MadeGood.xcworkspace -scheme MadeGood \
             -destination "id=$SIMULATOR_UDID" "${filters[@]}" \
             -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
             -maximum-test-execution-time-allowance 600 \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
-            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log" \
             | grep --line-buffered -E '(error|warning):|Test [Cc]ase|\*\* TEST'
 
@@ -407,7 +446,8 @@ jobs:
       # to pass on its own run.
       - name: Watch UI tests
         if: matrix.platform == 'watchOS'
-        # About 55 minutes, plus about 3.5 minutes for each failing test's retry.
+        # A ~10 minute build and ~45 minutes of tests, plus about 3.5 minutes for each
+        # failing test's retry.
         timeout-minutes: 90
         env:
           COMPANION_UDID: ${{ steps.boot.outputs.companion }}
@@ -436,16 +476,20 @@ jobs:
       # Screenshots for reviewing UI changes (synthetic demo data only).
       - name: Upload test results and screenshots
         if: always()
+        timeout-minutes: 10
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apple-ui-test-results-${{ matrix.artifact }}
           path: |
             ${{ runner.temp }}/UITests.xcresult
             ${{ runner.temp }}/ui-tests.log
+            ${{ runner.temp }}/ui-build.log
+            ${{ runner.temp }}/ui-tests.json
           retention-days: 7
 
   # Fails if an iPhone UI test class is in no shard or in two, so a new suite can't
-  # be skipped by the UI test jobs, which only run after merge.
+  # be skipped by the UI test jobs, which only run after merge. Also checks the UI
+  # jobs' simulator helpers against a fake simctl.
   ui-test-shards:
     name: UI test shards
     needs: changes
@@ -458,6 +502,7 @@ jobs:
           persist-credentials: false
       - run: scripts/ui-test-shards self-test
       - run: scripts/ui-test-shards plan
+      - run: scripts/test-ci-simulator
 
   web:
     name: Web typecheck, test, build
