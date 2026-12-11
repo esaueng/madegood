@@ -237,14 +237,15 @@ jobs:
 
   # Each UI job publishes its own results. None gates `CI`.
   # The iPhone suite runs in shards of about equal run time (scripts/ui-test-shards),
-  # each about 35 minutes of tests after a ~25 minute build. The `shard` numbers must
+  # each about 35 minutes of tests after a 10-25 minute boot and build. The `shard` numbers must
   # be 1 to the script's SHARD_COUNT; the UI test shards job checks that.
   apple-ui-tests:
     name: ${{ matrix.suite }} UI tests
     needs: changes
     if: needs.changes.outputs.apple == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
     runs-on: xcode-27
-    timeout-minutes: 90
+    # The watch job also builds the iPhone app for its companion first.
+    timeout-minutes: ${{ matrix.platform == 'watchOS' && 120 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -363,8 +364,12 @@ jobs:
 
       # The demo recordings use a synthetic route and need no GPS or Health permissions.
       # Ad-hoc signing keeps the apps' entitlements.
+      # The test steps stop well before the job's timeout so that a hung run still
+      # uploads its log and result bundle. A single test is failed after 10 minutes
+      # (the slowest seen take about 5), so one hung test can't eat the shard.
       - name: iPhone UI tests
         if: matrix.platform == 'iOS'
+        timeout-minutes: 75
         env:
           SHARD: ${{ matrix.shard }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -390,6 +395,8 @@ jobs:
           xcodebuild test -workspace MadeGood.xcworkspace -scheme MadeGood \
             -destination "id=$SIMULATOR_UDID" "${filters[@]}" \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
+            -maximum-test-execution-time-allowance 600 \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log" \
@@ -399,6 +406,7 @@ jobs:
       # to pass on its own run.
       - name: Watch UI tests
         if: matrix.platform == 'watchOS'
+        timeout-minutes: 80
         env:
           COMPANION_UDID: ${{ steps.boot.outputs.companion }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
@@ -415,6 +423,8 @@ jobs:
             -destination "id=$SIMULATOR_UDID" -only-testing:MadeGoodWatchUITests \
             -skip-testing:MadeGoodWatchUITests/WatchAppStoreScreenshots \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
+            -maximum-test-execution-time-allowance 600 \
             -retry-tests-on-failure -test-iterations 2 \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \

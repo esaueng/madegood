@@ -35,18 +35,18 @@ SHARD_COUNT = 5
 # Classes CI never runs: the App Store tours run from scripts/app-store-screenshots.
 EXCLUDED = {"PhoneAppStoreScreenshots"}
 
-# Seconds each class took on the hosted xcode-27 runner: the slowest of recent main
-# runs, from the "Test Case ... passed (N seconds)" lines in the job logs. Refresh
-# these when a shard drifts toward the timeout.
+# Seconds each class took on the hosted xcode-27 runner: the slowest of recent runs,
+# summed from the "Test Case ... passed/failed (N seconds)" lines in the job logs.
+# Refresh these when a shard drifts toward the timeout.
 TIMINGS = {
     "HistoryFiltersUITests": 133,
     "HistorySettingsUITests": 122,
     "PhoneAlertsAndCuesUITests": 186,
     "PhoneAnchorAlarmUITests": 157,
     "PhoneAppearanceUITests": 206,
-    "PhoneBackToLaunchUITests": 620,
+    "PhoneBackToLaunchUITests": 622,
     "PhoneConfirmationCardsUITests": 1403,
-    "PhoneCueFeedbackUITests": 243,
+    "PhoneCueFeedbackUITests": 355,
     "PhoneExportUITests": 49,
     "PhoneHistoryDeleteUITests": 55,
     "PhoneLogbookUITests": 295,
@@ -62,18 +62,20 @@ TIMINGS = {
     "PhoneReplayUITests": 1144,
     "PhoneSailingUITests": 291,
     "PhoneScreensUITests": 124,
+    "PhoneSessionDebriefUITests": 160,
     "PhoneSessionDetailsUITests": 563,
     "PhoneSessionMenusUITests": 172,
     "PhoneSessionSyncUITests": 178,
     "PhoneSessionUITests": 168,
-    "PhoneSportCardsUITests": 144,
+    "PhoneSportCardsUITests": 167,
     "PhoneSportOrderUITests": 46,
-    "PhoneStartLineUITests": 187,
+    "PhoneStartLineUITests": 205,
     "PhoneStatisticsUITests": 69,
-    "PhoneVoyageConsentUITests": 139,
+    "PhoneVoyageConsentUITests": 147,
+    "PhoneVoyageLogUITests": 240,
     "PhoneVoyageLoopbackUITests": 5,
-    "PhoneVoyageUITests": 65,
-    "PhoneVoyagesAvailabilityUITests": 14,
+    "PhoneVoyageUITests": 81,
+    "PhoneVoyagesAvailabilityUITests": 16,
     "PhoneWatchMirrorUITests": 26,
     "PhoneWeatherUITests": 62,
     "PhoneWindsurfUITests": 221,
