@@ -195,12 +195,14 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(banner.label.contains("Turn back"), "banner: \(banner.label)")
         let headingBack = app.buttons["turnaround.headingBack"]
         XCTAssertTrue(headingBack.exists)
+        // Wait for the banner to finish sliding in: a tap mid-slide is lost (#317).
+        let later = app.buttons["turnaround.later"]
+        waitForRest(later, in: app)
         XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
         waitForLabel(app.staticTexts["launch.turnaround"], "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
-        sleep(1)  // let it finish sliding in
         attachScreenshot("turn back")
-        app.buttons["turnaround.later"].tap()
+        later.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endWatchSession(app)
     }
@@ -214,6 +216,8 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 90))
         let alertedAt = Date()
         let headingBack = app.buttons["turnaround.headingBack"]
+        // Tap once it has finished sliding in: a tap mid-slide is lost (#317).
+        waitForRest(headingBack, in: app)
         XCTAssertTrue(headingBack.isHittable)
         headingBack.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

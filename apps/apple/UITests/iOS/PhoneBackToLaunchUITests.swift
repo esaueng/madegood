@@ -60,9 +60,11 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         scrollFullyIntoView(card, in: app, column: 0.1)
         waitForLabel(element("launch.turnaround", in: app), "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
-        sleep(1)  // let the banner finish sliding in
+        // Wait for the banner to finish sliding in: a tap mid-slide is lost (#317).
+        let later = app.buttons["turnaround.later"]
+        waitForRest(later, in: app)
         attachScreenshot("turn back")
-        app.buttons["turnaround.later"].tap()
+        later.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endSession(app)
         leaveSavedSession(app)
@@ -77,6 +79,8 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 90))
         let alertedAt = Date()
         let headingBack = app.buttons["turnaround.headingBack"]
+        // Tap once it has finished sliding in: a tap mid-slide is lost (#317).
+        waitForRest(headingBack, in: app)
         XCTAssertTrue(headingBack.isHittable)
         headingBack.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
