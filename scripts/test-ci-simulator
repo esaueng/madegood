@@ -16,7 +16,9 @@ watch=00000000-0000-0000-0000-000000000002
 # Shutdown, as on the runner), app-hangs (any content: installs and lookups hang),
 # lookup-hangs (how many coming app lookups hang), pairs-garbage and pairs-empty (how
 # many coming pair listings print valid JSON followed by garbage, or nothing, and
-# succeed) and pairs-two (any content: the watch is in two active pairs).
+# succeed), pairs-two (any content: the watch is in two active pairs), pairs-state
+# (the pair's state, or "missing" or "null") and pairs-nowatch (any content: an extra
+# record names no watch).
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 set -u
@@ -30,11 +32,20 @@ case "$1" in
     if take list-failures; then echo "CoreSimulatorService connection interrupted" >&2; exit 1; fi
     if [[ "${2:-}" == pairs ]]; then
       take pairs-empty && exit 0
-      pair='"watch":{"udid":"%s"},"phone":{"udid":"%s"},"state":"(active, connected)"'
+      state='"(active, connected)"'
+      [[ -s "$FAKE/pairs-state" ]] && state=$(cat "$FAKE/pairs-state")
+      case "$state" in
+        missing) state="" ;;
+        null) state=',"state":null' ;;
+        *) state=",\"state\":\"${state//\"/}\"" ;;
+      esac
+      pair="\"watch\":{\"udid\":\"%s\"},\"phone\":{\"udid\":\"%s\"}$state"
+      extra=""
+      [[ -s "$FAKE/pairs-nowatch" ]] && extra=',"R":{"phone":{"udid":"x"},"state":"(active, connected)"}'
       if [[ -s "$FAKE/pairs-two" ]]; then
-        printf "{\"pairs\":{\"P\":{$pair},\"Q\":{$pair}}}\\n" "$FAKE_WATCH" "$FAKE_UDID" "$FAKE_WATCH" "$FAKE_UDID"
+        printf "{\"pairs\":{\"P\":{$pair},\"Q\":{$pair}$extra}}\\n" "$FAKE_WATCH" "$FAKE_UDID" "$FAKE_WATCH" "$FAKE_UDID"
       else
-        printf "{\"pairs\":{\"P\":{$pair}}}\\n" "$FAKE_WATCH" "$FAKE_UDID"
+        printf "{\"pairs\":{\"P\":{$pair}$extra}}\\n" "$FAKE_WATCH" "$FAKE_UDID"
       fi
       if take pairs-garbage; then echo "garbage"; fi
     elif [[ "${3:-}" == --json ]]; then
@@ -145,6 +156,29 @@ run fail "a pair listing that stays empty is an error, not \"no companion\"" sim
 expect_output "::error::Could not list simulator pairs" "pair listing stays empty"
 fake Booted pairs-two 1
 run fail "a watch in two active pairs is an error" sim_companion "$watch"
+fake Booted pairs-state missing
+run fail "a pair record for the watch without a state is retried, then an error" sim_companion "$watch"
+expect_output "incomplete listing (attempt 3 of 3)" "pair state missing"
+expect_output "::error::Could not list simulator pairs" "pair state missing"
+fake Booted pairs-state null
+run fail "a pair record for the watch with a null state is retried, then an error" sim_companion "$watch"
+expect_output "incomplete listing (attempt 3 of 3)" "pair state null"
+expect_output "::error::Could not list simulator pairs" "pair state null"
+fake Booted pairs-state "(paired, somehow)"
+run fail "a pair record for the watch with an unknown state is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair state unknown"
+fake Booted pairs-state missing
+run 0 "a record without a state for another watch doesn't matter" \
+  "phone=\$(sim_companion 00000000-0000-0000-0000-00000000ffff); test -z \"\$phone\""
+fake Booted pairs-nowatch 1
+run fail "a pair record without a watch UDID is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair without a watch"
+fake Booted pairs-state "(active, disconnected)"
+run 0 "an active, disconnected pair is the companion" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+fake Booted pairs-state "(inactive, disconnected)"
+run 0 "a watch whose only pair is inactive has no active companion" \
+  "phone=\$(sim_companion $watch); test -z \"\$phone\""
 
 fake Booted lookup-hangs 2
 start=$SECONDS

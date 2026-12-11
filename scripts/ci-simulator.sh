@@ -114,10 +114,14 @@ sim_retry() {
 
 # The iPhone in an active pair with watch $1, or nothing if it has none. "No
 # companion" is decided only from a listing that is one whole, valid JSON document
-# whose .pairs object has no active pair for this watch. Anything else is a failed
-# listing, retried with fresh output each attempt, and an ::error:: once retries run
-# out: simctl failing or hanging, printing nothing, printing JSON with anything after
-# it, or listing more than one active iPhone (or a malformed UDID) for the watch.
+# whose .pairs object is complete for this watch: every record names its watch, and
+# each record for this watch has a known state, (active|inactive, connected|
+# disconnected) or (unavailable). Then nothing is printed only when no record for the
+# watch is active. Anything else is an incomplete listing, retried with fresh output
+# each attempt, and an ::error:: once retries run out: simctl failing or hanging,
+# printing nothing, printing JSON with anything after it, a record without a watch
+# UDID, a record for this watch whose state is missing, null or unknown, more than one
+# active iPhone for the watch, or a malformed iPhone UDID.
 sim_companion() {
   local watch=$1 attempt listing phone
   for ((attempt = 1; attempt <= SIM_RETRY_ATTEMPTS; attempt++)); do
@@ -126,8 +130,15 @@ sim_companion() {
     if listing=$(sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list pairs --json) \
       && [[ -n "${listing//[[:space:]]/}" ]] \
       && phone=$(jq -r -s --arg watch "$watch" '
+        def known_state:
+          type == "string" and test("^[(](active|inactive), (connected|disconnected)[)]$|^[(]unavailable[)]$");
         if length == 1 and (.[0] | type) == "object" and (.[0].pairs | type) == "object" then
-          [.[0].pairs[] | select(.watch.udid == $watch and ((.state // "") | startswith("(active,"))) | .phone.udid]
+          [.[0].pairs[]
+            | if type == "object" and (.watch | type) == "object" and (.watch.udid | type) == "string" then .
+              else error("a pair record without a watch UDID") end
+            | select(.watch.udid == $watch)
+            | if .state | known_state then . else error("a pair record for the watch without a known state") end]
+          | [.[] | select(.state | startswith("(active,")) | .phone.udid]
           | if length > 1 then error("more than one active iPhone for the watch")
             elif all(.[]; type == "string" and test("^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")) then .[0] // ""
             else error("a malformed iPhone UDID") end
@@ -138,7 +149,7 @@ sim_companion() {
       fi
       return 0
     fi
-    echo "::warning::Listing simulator pairs failed or gave an unusable listing (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying" >&2
+    echo "::warning::Listing simulator pairs failed or gave an incomplete listing (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying" >&2
     sleep "$((SIM_BACKOFF_SECONDS * attempt))"
   done
   echo "::error::Could not list simulator pairs after $SIM_RETRY_ATTEMPTS attempts" >&2
