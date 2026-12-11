@@ -244,8 +244,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.apple == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
     runs-on: xcode-27
-    # The watch job also builds the iPhone app for its companion first.
-    timeout-minutes: ${{ matrix.platform == 'watchOS' && 120 || 90 }}
+    # The watch job also builds the iPhone app for its companion first (about 25
+    # minutes of boot and build before its tests).
+    timeout-minutes: ${{ matrix.platform == 'watchOS' && 125 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -406,7 +407,8 @@ jobs:
       # to pass on its own run.
       - name: Watch UI tests
         if: matrix.platform == 'watchOS'
-        timeout-minutes: 80
+        # About 55 minutes, plus about 3.5 minutes for each failing test's retry.
+        timeout-minutes: 90
         env:
           COMPANION_UDID: ${{ steps.boot.outputs.companion }}
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
