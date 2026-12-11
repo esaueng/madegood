@@ -83,12 +83,6 @@ public enum PersonalRecordKind: String, Sendable, Hashable, CaseIterable, Codabl
         return lowerIsBetter ? value < other - margin : value > other + margin
     }
 
-    /// Whether `value` is strictly better than `other`, with no tolerance: what the live
-    /// history counts as an improvement, so that every value `isBetter` than a record is in it.
-    func improves(_ value: Double, on other: Double) -> Bool {
-        lowerIsBetter ? value < other : value > other
-    }
-
     /// Whether `value` can be a record: finite and positive.
     func isValid(_ value: Double) -> Bool { value.isFinite && value > 0 }
 }
@@ -359,73 +353,29 @@ public struct PersonalRecordAlert: Sendable, Hashable {
 }
 
 /// Watches one session's running bests against the stored records (docs/metrics.md
-/// "Personal records", "New record alert"). Feed it every engine snapshot, from the start
-/// of the session, whether or not there are records yet.
+/// "Personal records", "New record alert"). Feed it engine snapshots while the session may
+/// announce records; the recorder stops feeding it for good once a safety event fires
+/// (`SessionRecorder.judgeAlerts`).
 ///
 /// - Only a kind with a record can be beaten: with no records (none sent yet, or the
 ///   sport's first session) nothing is announced. `replaceRecords` takes newer ones
 ///   mid-session (the iPhone sent a record set since), so a stale one never counts.
-/// - Each kind keeps where its value improved (any strict improvement) in **data time**,
-///   never when the watch saw it, which a delayed fix or a resume dated back puts later. A
-///   value is only ever known to have improved within an interval: within the step that
-///   added the moving time or distance (`LiveMetrics.credited`, each step of a resume dated
-///   back at its own), or, for a best, between the previous fix and the fix that revealed
-///   it (its span or window can end anywhere in between, and the first span to beat a
-///   record need not be the fastest). A value that improved while the live value was
-///   missing, or that no step accounts for, improved at an unknown time.
-/// - A rollback (a pause dated back, a vehicle leg, a portage) only lowers them: those
-///   after the value it rolled back to are lowered to it, the first keeping an interval
-///   that covers its whole step and the time rolled back to. A record's **crossing** is
-///   the interval of the first of them that beats it (reaching back as far as any later
-///   one does), so it is known for any record, including one that arrives or changes
-///   mid-session; a rollback that still beats the record leaves it where it was, and one
-///   that no longer does lets a later crossing count afresh.
 /// - A kind is announced once its settled value beats the record (`LiveMetrics.settled`):
-///   a rollback can no longer take it back, so an alert can come up to about a minute
-///   after the crossing.
-/// - **Safety first.** While something more important owns the user's attention
-///   (`suppressed`), and for `minimumGap` after the first update at which it no longer does,
-///   nothing is announced. A record whose crossing touches such a window anywhere, or whose
-///   crossing cannot be placed, is dropped for good, not announced later; one crossed
-///   wholly before the window began is announced after it. Dropping is always safe; a late
-///   alert is not.
+///   a rollback (a pause dated back, a vehicle leg, a portage) can no longer take it back,
+///   so an alert can come up to about a minute after the live value passed the record.
 /// - Each kind is announced at most once a session.
 /// - Alerts are at least `minimumGap` apart; kinds settled in between wait and are announced
 ///   together at the next one.
 /// - Nothing is announced once the engine has finished.
 public struct PersonalRecordWatch: Sendable {
-    /// Seconds of session time between two alerts, and after a safety alert clears.
+    /// Seconds of session time between two alerts.
     public static let minimumGap = 30.0
 
     public let sport: Sport
     public private(set) var records: [PersonalRecordKind: Double]
     /// Kinds announced this session.
     public private(set) var announced: Set<PersonalRecordKind> = []
-    /// Each kind's value where it improved, oldest first, each strictly better than the one
-    /// before, as lowered by later rollbacks; their intervals start no later than any after.
-    private var improvements: [PersonalRecordKind: [Improvement]] = [:]
-    /// Kinds whose live value went missing after it was seen, without a rollback that took
-    /// it back: what happened before it is seen again is unknown.
-    private var unseen: Set<PersonalRecordKind> = []
-    /// The record each kind was dropped against (settled past it, its crossing under a safety
-    /// alert or unknown): never announced against it later.
-    private var dropped: [PersonalRecordKind: Double] = [:]
-    /// Spans of session time in which a crossing is dropped: from the first update at which
-    /// something more important owned attention to `minimumGap` after the first at which it
-    /// no longer did (nil while it still does).
-    private var safety: [(start: Double, cleared: Double?)] = []
     private var lastAlertAt: Double?
-    /// The latest fix seen at the last update: a best that improves now did so after it.
-    private var lastFix: Double?
-
-    /// A value and the data-time interval in which it was first reached (`from` to `t`);
-    /// `known` is false when that is unknown.
-    struct Improvement: Sendable, Equatable {
-        var from: Double
-        var t: Double
-        var value: Double
-        var known: Bool
-    }
 
     public init(sport: Sport, records: [PersonalRecordKind: Double]) {
         self.sport = sport
@@ -436,193 +386,32 @@ public struct PersonalRecordWatch: Sendable {
     /// Whether any record can be beaten.
     public var isEmpty: Bool { records.isEmpty }
 
-    /// Takes the records as they are now (the iPhone may have sent newer ones). Their
-    /// crossings come from the session's history, whenever they arrive.
+    /// Takes the records as they are now (the iPhone may have sent newer ones).
     public mutating func replaceRecords(_ new: [PersonalRecordKind: Double]) {
         let kinds = Set(PersonalRecordKind.kinds(for: sport))
         records = new.filter { kinds.contains($0.key) && $0.key.isValid($0.value) }
     }
 
     /// The records `metrics` settled past that have not been announced, when an alert may
-    /// play now. `suppressed` is asked at every update: whether something more important
-    /// owns the user's attention now.
-    public mutating func update(_ metrics: LiveMetrics, suppressed: () -> Bool = { false }) -> PersonalRecordAlert? {
-        guard !metrics.isFinished, metrics.elapsed.isFinite else { return nil }
+    /// play now.
+    public mutating func update(_ metrics: LiveMetrics) -> PersonalRecordAlert? {
+        guard !metrics.isFinished, metrics.elapsed.isFinite, !records.isEmpty else { return nil }
         let now = metrics.elapsed
-        if suppressed() {
-            if safety.last.map({ $0.cleared != nil }) ?? true { safety.append((now, nil)) }
-        } else if let last = safety.last, last.cleared == nil {
-            safety[safety.count - 1].cleared = now
-        }
-        note(metrics)
-        guard !records.isEmpty else { return nil }
+        if let last = lastAlertAt, now - last < Self.minimumGap, now >= last { return nil }
         let settled = Self.settledValues(sport: sport, metrics: metrics)
         var kinds: [PersonalRecordKind] = []
         var values: [PersonalRecordKind: Double] = [:]
         for kind in PersonalRecordKind.kinds(for: sport) where !announced.contains(kind) {
-            guard let record = records[kind], dropped[kind] != record, let value = settled[kind], kind.isValid(value),
+            guard let record = records[kind], let value = settled[kind], kind.isValid(value),
                 kind.isBetter(value, than: record)
             else { continue }
-            // Settled, so its crossing is final: one under a safety alert, or at a time the
-            // history cannot tell, drops it for good.
-            guard let crossing = crossing(of: kind, record: record), crossing.known,
-                !isUnderSafety(crossing.from...crossing.t)
-            else {
-                dropped[kind] = record
-                continue
-            }
             kinds.append(kind)
             values[kind] = value
         }
-        guard !kinds.isEmpty, !isQuiet(at: now) else { return nil }
-        if let last = lastAlertAt, now - last < Self.minimumGap, now >= last { return nil }
+        guard !kinds.isEmpty else { return nil }
         announced.formUnion(kinds)
         lastAlertAt = now
         return PersonalRecordAlert(kinds: kinds, values: values)
-    }
-
-    /// Adds what improved, where it did in data time; lowers what a rollback took back.
-    ///
-    /// The history is the running best of the corrected value timeline: every value where it
-    /// was reached, lowered by each later rollback to the value it rolled back to. A rollback
-    /// to `value` therefore lowers every later improvement to `value` and keeps the first of
-    /// them only if it still improves on the one before: the crossing of any record `value`
-    /// still beats stays where it was. An improvement is any strict one, with no tolerance,
-    /// so the crossing of a record (`isBetter`) is where the first value that beat it was
-    /// reached.
-    private mutating func note(_ metrics: LiveMetrics) {
-        let live = PersonalRecordSession.values(sport: sport, metrics: metrics)
-        let rolledBack = metrics.rolledBackTo != nil
-        // The live totals missing once seen, with no rollback: nothing live was seen, so
-        // even a kind not seen yet (no 500 m yet) may have improved meanwhile.
-        if !(live[.longestTime].map(PersonalRecordKind.longestTime.isValid) ?? false), !rolledBack,
-            improvements[.longestTime] != nil
-        {
-            unseen.formUnion(PersonalRecordKind.kinds(for: sport))
-        }
-        // A best that improves now did so after the fix seen last time, or within a step
-        // this sample credited (a resume dated back), and by the latest fix.
-        let revealedBy = metrics.latestFixTime
-        let since = min(lastFix ?? revealedBy ?? 0, metrics.credited.map(\.from).min() ?? .infinity)
-        for kind in PersonalRecordKind.kinds(for: sport) {
-            guard let value = live[kind], kind.isValid(value) else {
-                // Not yet seen (no moving time or 500 m yet): its first value is placed as
-                // any other. Taken back by a rollback (no 500 m since): the session as it
-                // stands never had it. Otherwise it is missing: what happened meanwhile is
-                // unknown.
-                if improvements[kind] != nil {
-                    if rolledBack { improvements[kind] = nil } else { unseen.insert(kind) }
-                }
-                continue
-            }
-            // Moved out and back so it is never copied: the totals improve at every fix.
-            var list = improvements.removeValue(forKey: kind) ?? []
-            var known = true
-            if unseen.remove(kind) != nil {
-                // Seen again after it went missing: a rollback meanwhile may have lowered any
-                // of it by an unknown amount, and what improved meanwhile improved at an
-                // unknown time. No crossing so far, nor the next, can be placed.
-                for index in list.indices { list[index].known = false }
-                known = false
-            }
-            let rollback = metrics.rolledBackTo
-            switch kind {
-            case .longestTime, .longestDistance:
-                for step in metrics.credited {
-                    let total = kind == .longestTime ? step.movingTime : step.distance
-                    guard kind.isValid(total) else { continue }
-                    if Self.observe(kind, total, from: step.from, to: step.t, known: known, rollback: rollback, in: &list) {
-                        known = true
-                    }
-                }
-                // Anything the steps do not account for has no data time.
-                Self.observe(
-                    kind, value, from: since, to: metrics.elapsed, known: false, rollback: rollback, in: &list)
-            default:
-                Self.observe(
-                    kind, value, from: since, to: revealedBy ?? metrics.elapsed, known: known && revealedBy != nil,
-                    rollback: rollback, in: &list)
-            }
-            improvements[kind] = list
-        }
-        if let revealedBy { lastFix = max(lastFix ?? revealedBy, revealedBy) }
-    }
-
-    /// Adds `value`, reached between data times `from` and `t`, if it improves on the
-    /// history, or lowers the history to it if it is worse (a rollback to data time
-    /// `rollback`). Returns whether it was an improvement.
-    @discardableResult
-    private static func observe(
-        _ kind: PersonalRecordKind, _ value: Double, from: Double, to t: Double, known: Bool, rollback: Double?,
-        in list: inout [Improvement]
-    ) -> Bool {
-        // The first improvement strictly better than `value`: the list is strictly ordered,
-        // so a binary search.
-        var low = 0
-        var high = list.count
-        while low < high {
-            let middle = (low + high) / 2
-            if kind.improves(list[middle].value, on: value) { high = middle } else { low = middle + 1 }
-        }
-        if low < list.count {
-            // A rollback: lower the improvements it took back to `value`. The first one kept
-            // was reached within its own step or at the time rolled back to, whichever
-            // reaches wider.
-            if low == 0 || kind.improves(value, on: list[low - 1].value) {
-                list[low].value = value
-                if let rollback {
-                    list[low].from = min(list[low].from, rollback)
-                    list[low].t = max(list[low].t, rollback)
-                }
-                list.removeSubrange((low + 1)...)
-                reachBack(to: list[low].from, in: &list)
-            } else {
-                list.removeSubrange(low...)
-            }
-            return false
-        }
-        guard list.last.map({ kind.improves(value, on: $0.value) }) ?? true else { return false }
-        let known = known && from.isFinite && t.isFinite
-        list.append(Improvement(from: min(from, t), t: t, value: value, known: known))
-        reachBack(to: min(from, t), in: &list)
-        return true
-    }
-
-    /// A better value reached as early as `from`: a record the ones before it beat may have
-    /// been beaten that early too, so their intervals start no later.
-    private static func reachBack(to from: Double, in list: inout [Improvement]) {
-        var index = list.count - 2
-        while index >= 0, list[index].from > from {
-            list[index].from = from
-            index -= 1
-        }
-    }
-
-    /// The first standing improvement of `kind` that beats `record`.
-    func crossing(of kind: PersonalRecordKind, record: Double) -> Improvement? {
-        guard let list = improvements[kind] else { return nil }
-        var low = 0
-        var high = list.count
-        while low < high {
-            let middle = (low + high) / 2
-            if kind.isBetter(list[middle].value, than: record) { high = middle } else { low = middle + 1 }
-        }
-        return low < list.count ? list[low] : nil
-    }
-
-    /// Something more important owns attention, or cleared less than `minimumGap` ago.
-    private func isQuiet(at time: Double) -> Bool {
-        guard let last = safety.last else { return false }
-        guard let cleared = last.cleared else { return true }
-        return time < cleared + Self.minimumGap
-    }
-
-    /// Whether a crossing within data times `interval` may fall in a safety window.
-    private func isUnderSafety(_ interval: ClosedRange<Double>) -> Bool {
-        safety.contains { window in
-            window.start <= interval.upperBound
-                && interval.lowerBound < (window.cleared.map { $0 + Self.minimumGap } ?? .infinity)
-        }
     }
 
     /// The record values of `metrics` that no rollback can take back: settled moving time and

@@ -24,7 +24,10 @@ final class AnchorGPSWatchdog {
     private let retryDelay: Duration
     private let checkInterval: Duration
     private(set) var hasSystemAlarm = false
-    private(set) var hasSoundingAlarm = false
+    private(set) var hasSoundingAlarm = false {
+        // A GPS-loss alarm sounding is a safety event (`SafetyEvents`).
+        didSet { if hasSoundingAlarm, !oldValue { SafetyEvents.fire() } }
+    }
 
     struct ClockReading {
         let uptime: TimeInterval

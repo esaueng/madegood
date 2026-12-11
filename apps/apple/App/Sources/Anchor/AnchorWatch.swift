@@ -76,7 +76,10 @@ final class AnchorWatch: NSObject {
     private var scheduleTask: Task<Void, Never>?
     private var driftRetry: Task<Void, Never>?
     private var evidenceStartedAt = ContinuousClock.now
-    private var saved: SavedWatch?
+    private var saved: SavedWatch? {
+        // A drift alarm coming due is a safety event (`SafetyEvents`).
+        didSet { if saved?.alertPending == true, oldValue?.alertPending != true { SafetyEvents.fire() } }
+    }
     private var driftRevision = 0
 
     private(set) var watch: AnchorAlarm?
@@ -107,15 +110,14 @@ final class AnchorWatch: NSObject {
 
     var isViewing: Bool { viewerCount > 0 }
     var isAlarming: Bool { saved?.alertPending == true || (watch != nil && driftSounding) }
-    private(set) var driftSounding = false
+    private(set) var driftSounding = false {
+        didSet { if driftSounding, !oldValue { SafetyEvents.fire() } }
+    }
     var gpsLossSounding: Bool { gpsWatchdog.hasSoundingAlarm }
     var canStopDrift: Bool { driftSounding || (DemoFeed.isEnabled && isAlarming) }
     var hasSoundingAlarm: Bool { driftSounding || gpsLossSounding }
     /// Any anchor alarm, drift or GPS loss, is due or sounding: spoken cues stay quiet.
     var ownsAudio: Bool { isAlarming || hasSoundingAlarm }
-    /// Armed, or an alarm still due or sounding: this iPhone's new record alert stays quiet
-    /// (`SessionRecordAlerts.isAnchorWatchArmed`). The watch never reads it.
-    var isArmedForRecords: Bool { watch != nil || ownsAudio }
     private var wantsDriftAlarm: Bool { saved?.alertPending == true || saved?.snooze != nil }
 
     init(

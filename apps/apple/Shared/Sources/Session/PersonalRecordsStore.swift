@@ -87,55 +87,38 @@ final class PersonalRecordsStore {
 }
 
 /// One recording's new-record alert (docs/metrics.md "Personal records"): feed it every
-/// engine snapshot. A record beaten plays one haptic and returns the alert for a banner, and
-/// the sentence is spoken through the session's cues when they are on. While a countdown,
-/// man overboard, this iPhone's armed anchor watch or a safety cue owns the user's
-/// attention, and for 30 s after, nothing is announced, and a record crossed then is dropped
-/// for the session (`PersonalRecordWatch`), so it can't compete with them or follow them late.
+/// engine snapshot while the recording's safety latch is clear. A record beaten plays one
+/// haptic and returns the alert for a banner, and the sentence is spoken through the
+/// session's cues when they are on. Once any safety event fires the recorder stops feeding
+/// it for the rest of the recording (`SessionRecorder.judgeAlerts`).
 @MainActor
 struct SessionRecordAlerts {
     private var watch: PersonalRecordWatch
     /// The records as they are now: read at every check, so a better record the iPhone sent
     /// mid-session counts at once instead of the one this recording started with.
     private let records: @MainActor () -> [PersonalRecordKind: Double]
-    private let speaker: CueSpeaker?
     private let playHaptic: @MainActor (Haptics.Event) -> Void
-    /// Whether this device's anchor watch is armed.
-    private let anchorArmed: @MainActor () -> Bool
-
-    /// This device's anchor watch, armed or with an alarm due or sounding: installed at
-    /// launch on the iPhone (`AnchorWatch`), read locally and at once. The watch has none
-    /// and ignores the iPhone's (docs/metrics.md "New record alert").
-    static var isAnchorWatchArmed: @MainActor () -> Bool = { false }
 
     /// Nil when the sport's record alert is off. With no record to beat (none sent yet, or
     /// the sport's first session) it stays quiet.
     init?(
         sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
-        speaker: CueSpeaker? = nil, haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) },
-        anchorArmed: @escaping @MainActor () -> Bool = { SessionRecordAlerts.isAnchorWatchArmed() }
+        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }
     ) {
         guard settings.recordAlert else { return nil }
         watch = PersonalRecordWatch(sport: sport, records: records())
         self.records = records
-        self.speaker = speaker
         playHaptic = haptic
-        self.anchorArmed = anchorArmed
     }
 
     /// The alert to show, with what became of its sentence (`notSpoken` with cues off), when
-    /// `metrics` settled past a record and it may play now. A record crossed while something
-    /// more important owns the user's attention, or within 30 s after, is dropped for the
-    /// session.
+    /// `metrics` settled past a record and it may play now. The recorder calls it only while
+    /// its safety latch is clear (`SessionRecorder.judgeAlerts`).
     mutating func update(_ metrics: LiveMetrics, cues: inout SessionCues?) -> (
         alert: PersonalRecordAlert, cue: CueOutcome
     )? {
         watch.replaceRecords(records())
-        let speaker = speaker ?? CueSpeaker.shared
-        let anchorArmed = anchorArmed
-        guard let alert = watch.update(metrics, suppressed: { speaker.safetyOwnsAttention || anchorArmed() }) else {
-            return nil
-        }
+        guard let alert = watch.update(metrics) else { return nil }
         playHaptic(.personalRecord)
         let cue = cues?.personalRecord(alert, metrics: metrics) ?? .notSpoken
         return (alert, cue)

@@ -166,6 +166,9 @@ final class SessionController {
         // mid-sentence, and no cue or routine haptic starts while the held fixes are
         // released (one can pass a distance alert) before the mark is active, so the mark
         // and its haptic never wait on the audio session or get cut off (`HapticGate`).
+        // The press is a safety event before anything else, refused or not: the fixes it
+        // releases can carry a record the recording must no longer announce (`SafetyEvents`).
+        SafetyEvents.fire()
         let result = haptics.holdingRoutine {
             cues.holdingCues {
                 // Fixes held for the motion analysis (`FixHold`) are newer than the latest

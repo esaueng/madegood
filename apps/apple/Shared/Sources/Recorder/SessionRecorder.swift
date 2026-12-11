@@ -211,9 +211,17 @@ final class SessionRecorder {
     private var turnaround: TurnaroundAlert?
     /// The session's running bests against the personal records (docs/metrics.md "Personal
     /// records"); nil when the sport's record alert is off. Not observed, and only ever
-    /// mutated in place: its history grows at every fix, so a copy would cost the session.
-    /// Internal so tests can install one.
+    /// mutated in place, never copied out and back at each fix. Internal so tests can
+    /// install one.
     @ObservationIgnored var recordAlerts: SessionRecordAlerts?
+    /// Set once any safety event fires on this device during this recording (a
+    /// man-overboard press, a "Turn back", an anchor alarm: `SafetyEvents`), and never
+    /// cleared before the next recording. From then on no record alert plays; records are
+    /// still computed, saved and shown in the session summary (docs/metrics.md "New record
+    /// alert"). Read only in `judgeAlerts`, after the safety checks of the same fix or tick.
+    @ObservationIgnored private(set) var safetyLatched = false
+    /// `SafetyEvents.count` when this recording started.
+    @ObservationIgnored private var safetyEventsAtStart = 0
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -400,6 +408,7 @@ final class SessionRecorder {
         // Read at every check, not once: records the iPhone sends mid-session count at once.
         recordAlerts = SessionRecordAlerts(
             sport: sport, settings: settings, records: { PersonalRecordsStore.shared.records(for: sport) })
+        clearSafetyLatch()
         personalRecordAlert = nil
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets
@@ -701,9 +710,10 @@ final class SessionRecorder {
             t: (line.mono ?? line.ts) - startUnix, latitude: line.lat, longitude: line.lon, altitude: line.alt,
             horizontalAccuracy: line.hacc, verticalAccuracy: line.vacc, speed: line.spd,
             speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
-        ingestNow(.gps(fix))
+        // Back to launch and the turnaround alert see an accepted fix in `ingestNow`, ahead
+        // of the record alert (`judgeAlerts`).
+        ingestNow(.gps(fix), acceptedBefore: before)
         if let after = engine?.snapshot.acceptedFixes, after > before {
-            updateReturnToLaunch(accepted: fix)
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
             workout?.addRouteFix(line)
             ManOverboard.shared.update(
@@ -759,7 +769,9 @@ final class SessionRecorder {
         return snapshot
     }
 
-    private func ingestNow(_ sample: Sample) {
+    /// `acceptedBefore`: for a fix, the engine's accepted fixes before it, to tell whether it
+    /// accepted this one.
+    private func ingestNow(_ sample: Sample, acceptedBefore: Int? = nil) {
         // In place: a copy of a still-stored engine would copy its growing buffers each fix.
         guard
             let (generated, snapshot) = engine.update({ engine in
@@ -793,7 +805,13 @@ final class SessionRecorder {
             if let runs = cues?.update(metrics: snapshot) {
                 runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
             }
-            checkPersonalRecords(snapshot)
+            var accepted: GPSFix?
+            if case .gps(let fix) = sample, let acceptedBefore, snapshot.acceptedFixes > acceptedBefore {
+                accepted = fix
+            }
+            judgeAlerts(snapshot) {
+                if let accepted { updateReturnToLaunch(accepted: accepted) }
+            }
         }
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -832,6 +850,7 @@ final class SessionRecorder {
         let fired = alert.check(at: t, suppressed: suppressed)
         turnaround = alert
         guard fired else { return }
+        SafetyEvents.fire()
         turnaroundAlerts = alert.alerts
         Haptics.play(.turnBack)
         CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
@@ -857,12 +876,30 @@ final class SessionRecorder {
         if confirm { Haptics.play(.headingBack) }
     }
 
-    /// A new personal record: the taps and speech play in `SessionRecordAlerts`; the banner
-    /// shows `personalRecordAlert`.
-    func checkPersonalRecords(_ snapshot: LiveMetrics) {
+    /// After each sample and each tick, the one place this recording's alerts are judged,
+    /// always in this order:
+    /// 1. Safety: `safety` runs this fix's or tick's turnaround check, which can fire a
+    ///    "Turn back". A man-overboard press and an anchor alarm fire on their own, the
+    ///    moment they happen, and are counted in `SafetyEvents`.
+    /// 2. The latch: any safety event fired since the recording started (or an anchor alarm
+    ///    still due or sounding) sets `safetyLatched`, for the rest of the recording.
+    /// 3. Records: a new record alert, only while the latch is still clear. A record
+    ///    crossed on the same fix as a "Turn back", or crossed earlier and not yet
+    ///    announced, is silenced.
+    /// Records never run ahead of the safety checks: `PersonalRecordsAppTests` fails if they do.
+    func judgeAlerts(_ snapshot: LiveMetrics, safety: () -> Void) {
+        safety()
+        if SafetyEvents.count != safetyEventsAtStart || SafetyEvents.isAnchorAlarming() { safetyLatched = true }
+        guard !safetyLatched else { return }
         // In place, not copied out and back: see `recordAlerts`.
         guard let alert = recordAlerts?.update(snapshot, cues: &cues) else { return }
         personalRecordAlert = PersonalRecordAlertEvent(id: nextCueEvent(), alert: alert.alert, cue: alert.cue)
+    }
+
+    /// A new recording starts with its latch clear, counting safety events from now.
+    func clearSafetyLatch() {
+        safetyLatched = false
+        safetyEventsAtStart = SafetyEvents.count
     }
 
     private func checkDistanceAlert() {
@@ -880,16 +917,16 @@ final class SessionRecorder {
         guard isRecording, engine != nil, let clock = monotonicClock else { return }
         releaseFixes()
         let now = clock.readNow().mono - startUnix
-        metrics = published(
-            engine.update { engine in
-                engine.advance(to: now)
-                return engine.snapshot
-            })
+        let snapshot = engine.update { engine in
+            engine.advance(to: now)
+            return engine.snapshot
+        }
+        metrics = published(snapshot)
         updateStrokes()
         noteMuted(cues?.tick(metrics: metrics, strokes: strokes))
         if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         updateTargets()
-        if let now = metrics?.elapsed { checkTurnaround(at: now) }
+        if let snapshot { judgeAlerts(snapshot) { checkTurnaround(at: snapshot.elapsed) } }
         refreshBackToLaunch()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -1133,6 +1170,7 @@ final class SessionRecorder {
         clearCueEvents()
         cues = nil
         recordAlerts = nil
+        clearSafetyLatch()
         liveTargets = nil
         targetZones = LiveTargets.Zones()
         returnToLaunch = nil

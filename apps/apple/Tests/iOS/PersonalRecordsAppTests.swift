@@ -160,9 +160,6 @@ final class PersonalRecordsAppTests: XCTestCase {
         metrics.distance = distance
         let through = settledThrough ?? elapsed
         metrics.settled = SettledTotals(through: through, movingTime: movingTime, distance: distance)
-        // As the engine reports a fix at `elapsed`: the step to it.
-        metrics.credited = [MovementCredit(from: elapsed, t: elapsed, movingTime: movingTime, distance: distance)]
-        metrics.latestFixTime = elapsed
         if let best500 {
             let end = best500Ends ?? best500
             let best = PaddlingDistanceBests(
@@ -182,7 +179,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker, haptic: { log.haptics.append($0) })
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: { [.longestTime: 3_600] }, speaker: speaker,
+                sport: .sailing, settings: settings, records: { [.longestTime: 3_600] },
                 haptic: { log.haptics.append($0) }))
 
         XCTAssertNil(alerts.update(metrics(elapsed: 3_500, movingTime: 3_500), cues: &cues))
@@ -205,7 +202,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertNil(cues)
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: { [.longestTime: 60] }, speaker: speaker,
+                sport: .sailing, settings: settings, records: { [.longestTime: 60] },
                 haptic: { log.haptics.append($0) }))
         XCTAssertEqual(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues)?.cue, .notSpoken)
         XCTAssertEqual(log.haptics, [.personalRecord])
@@ -222,7 +219,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         var cues = SessionCues(sport: .kayak, settings: settings, speaker: speaker)
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .kayak, settings: settings, records: { [.longestTime: 60] }, speaker: speaker,
+                sport: .kayak, settings: settings, records: { [.longestTime: 60] },
                 haptic: { log.haptics.append($0) }))
         let played = try XCTUnwrap(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
         XCTAssertEqual(played.cue, .muted(.waterLock))
@@ -259,7 +256,6 @@ final class PersonalRecordsAppTests: XCTestCase {
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
                 sport: .kayak, settings: .standard(for: .kayak), records: { store.records(for: .kayak) },
-                speaker: CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in .none }),
                 haptic: { log.haptics.append($0) }))
         var cues: SessionCues?
         store.receive(
@@ -271,133 +267,408 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertEqual(alerts.update(metrics(elapsed: 400, movingTime: 400, best500: 110), cues: &cues)?.alert.kinds, [.paddle500m])
     }
 
-    func testARecordBeatenUnderManOverboardInTheGapIsNeverPlayed() throws {
-        // Review of #304: one record at 100 s; a second at 110 s under a man-overboard mark,
-        // cleared at 125 s. It must not play once the 30 s gap is over (130 s).
-        var blockers = SpokenCueBlockers.none
-        let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in blockers })
-        let log = Log()
-        var alerts = try XCTUnwrap(
+    // MARK: Safety latch
+
+    /// A recorder with the record alert on against `records`, its latch clear, as a new
+    /// recording starts; `log` gets the alert's haptics.
+    private func makeRecorder(
+        _ sport: Sport, records: @escaping @MainActor () -> [PersonalRecordKind: Double], log: Log = Log()
+    ) throws -> SessionRecorder {
+        let recorder = SessionRecorder()
+        recorder.recordAlerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: .standard(for: .sailing),
-                records: { [.longestTime: 60, .longestDistance: 1_000] }, speaker: speaker,
-                haptic: { log.haptics.append($0) }))
-        var cues: SessionCues?
-        XCTAssertNotNil(alerts.update(metrics(elapsed: 100, movingTime: 61, distance: 900), cues: &cues))
-        blockers = SpokenCueBlockers(manOverboard: true)
-        XCTAssertNil(alerts.update(metrics(elapsed: 110, movingTime: 70, distance: 1_001), cues: &cues))
-        blockers = .none
-        for t in stride(from: 125.0, through: 200, by: 5) {
-            XCTAssertNil(
-                alerts.update(metrics(elapsed: t, movingTime: t - 40, distance: 1_002 + t), cues: &cues), "played at \(t) s")
-        }
-        XCTAssertEqual(log.haptics, [.personalRecord])
+                sport: sport, settings: .standard(for: sport), records: records, haptic: { log.haptics.append($0) }))
+        recorder.clearSafetyLatch()
+        return recorder
     }
 
-    func testARecordCrossedUnderManOverboardIsNotPlayedOnceItSettles() throws {
-        // Review of #304 at 383dc7f: a 200 s record, man overboard from 195 s to 215 s. The
-        // live 500 m crosses it at 201 s, under the mark, its span ending then; settled 75 s
-        // behind, it settles at 276 s, after the mark. The safety check saw only settled
-        // values, so it played then.
-        var blockers = SpokenCueBlockers.none
-        let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in blockers })
-        let log = Log()
-        var alerts = try XCTUnwrap(
-            SessionRecordAlerts(
-                sport: .kayak, settings: .standard(for: .kayak), records: { [.paddle500m: 200] }, speaker: speaker,
-                haptic: { log.haptics.append($0) }, anchorArmed: { false }))
-        var cues: SessionCues?
-        XCTAssertNil(alerts.update(metrics(elapsed: 190, movingTime: 190, settledThrough: 115), cues: &cues))
-        blockers = SpokenCueBlockers(manOverboard: true)
-        let crossing = metrics(elapsed: 201, movingTime: 201, best500: 199.6, best500Ends: 201, settledThrough: 126)
-        XCTAssertNil(crossing.settled?.paddlingBests, "not settled when crossed")
-        XCTAssertNil(alerts.update(crossing, cues: &cues))
-        blockers = .none
-        for t in stride(from: 215.0, through: 300, by: 1) {
-            let later = metrics(elapsed: t, movingTime: t, best500: 199.6, best500Ends: 201, settledThrough: t - 75)
-            XCTAssertNil(alerts.update(later, cues: &cues), "played at \(t) s")
+    /// The alerts a recorder shows, by the time of the update that showed each.
+    @MainActor
+    private final class Alerts {
+        var shown: [(t: Double, alert: PersonalRecordAlert)] = []
+        private var lastID: Int?
+
+        func note(_ recorder: SessionRecorder, at t: Double) {
+            guard let event = recorder.personalRecordAlert, event.id != lastID else { return }
+            lastID = event.id
+            shown.append((t, event.alert))
         }
-        XCTAssertEqual(log.haptics, [])
     }
 
-    func testOnTheIPhoneARecordCrossedWhileItsAnchorWatchIsArmedIsDropped() throws {
-        // The iPhone plays no record alert while its own anchor watch is armed (sounding or
-        // not), read locally at every fix; a record crossed then is dropped, and one crossed
-        // after it is disarmed (and the 30 s after) is announced.
-        var armed = true
-        let speaker = CueSpeaker(
-            synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in SpokenCueBlockers.none })
-        let log = Log()
-        var alerts = try XCTUnwrap(
-            SessionRecordAlerts(
-                sport: .sailing, settings: .standard(for: .sailing),
-                records: { [.longestTime: 200, .longestDistance: 1_000] }, speaker: speaker,
-                haptic: { log.haptics.append($0) }, anchorArmed: { armed }))
-        var cues: SessionCues?
-        XCTAssertNil(alerts.update(metrics(elapsed: 150, movingTime: 150, distance: 500), cues: &cues))
-        XCTAssertNil(alerts.update(metrics(elapsed: 201, movingTime: 201, distance: 600), cues: &cues))
-        armed = false
-        for t in stride(from: 300.0, through: 399, by: 1) {
-            XCTAssertNil(
-                alerts.update(metrics(elapsed: t, movingTime: t, distance: 600), cues: &cues), "played at \(t) s")
+    /// 1 Hz fixes heading east, each position agreeing with the speed over the second after it.
+    private func route(_ seconds: ClosedRange<Int>, speed: (Double) -> Double) -> [GPSFix] {
+        var along = 0.0
+        return seconds.map { second in
+            let t = Double(second)
+            if second > seconds.lowerBound { along += speed(t - 1) }
+            let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: along)
+            return GPSFix(
+                t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: speed(t),
+                speedAccuracy: 0.3, course: 90)
         }
-        let next = try XCTUnwrap(alerts.update(metrics(elapsed: 400, movingTime: 400, distance: 1_001), cues: &cues))
-        XCTAssertEqual(next.alert.kinds, [.longestDistance])
-        XCTAssertEqual(log.haptics, [.personalRecord])
     }
 
-    func testSafetyAlertsWinAndTheRecordIsDroppedNotQueued() throws {
-        var blockers = SpokenCueBlockers(manOverboard: true)
-        let synthesizer = FakeSynthesizer()
-        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in blockers })
+    /// A real man-overboard press (`SessionController.pressManOverboard`) at a known position,
+    /// with `releaseHeldFixes` run inside it as the recorder's would be. Cleared after.
+    private func pressManOverboard(releaseHeldFixes: (() -> Void)? = nil) throws -> ManOverboard.MarkResult {
+        let manOverboard = ManOverboard(defaults: try defaults())
+        manOverboard.lastKnownPosition = { nil }
+        manOverboard.update(ManOverboard.Position(latitude: 10, longitude: -30, at: Date()))
+        let speaker = CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in .none })
+        let gate = HapticGate(clock: { 0 }, isSafetyActive: { manOverboard.isActive }, player: { _ in })
+        let result = SessionController.pressManOverboard(
+            manOverboard, cues: speaker, haptics: gate, releaseHeldFixes: releaseHeldFixes, record: { _ in })
+        manOverboard.clear()
+        return result
+    }
+
+    func testSafetyIsJudgedBeforeRecordsOnTheSameFix() throws {
+        // Review of #304 at 4029fa7 (finding 3, SessionRecorder.swift:796): records were
+        // judged before the same fix's turnaround check, so a record and "Turn back" on one
+        // fix both played. `judgeAlerts` runs safety first: swap the two and this fails.
         let log = Log()
-        var settings = SportSettings.standard(for: .sailing)
-        settings.spokenCues.onLap = true
-        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker)
-        var alerts = try XCTUnwrap(
-            SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: { [.longestTime: 60, .longestDistance: 100] },
-                speaker: speaker, haptic: { log.haptics.append($0) }))
-        XCTAssertNil(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
-        // Cleared later: the dropped record does not come back late.
-        blockers = .none
-        XCTAssertNil(alerts.update(metrics(elapsed: 200, movingTime: 70), cues: &cues))
+        let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] }, log: log)
+        var safetyRan = false
+        recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {
+            // This fix's turnaround check fires "Turn back" (`checkTurnaround`).
+            XCTAssertNil(recorder.personalRecordAlert, "records judged before safety")
+            safetyRan = true
+            SafetyEvents.fire()
+        }
+        XCTAssertTrue(safetyRan)
+        XCTAssertTrue(recorder.safetyLatched)
+        XCTAssertNil(recorder.personalRecordAlert)
         XCTAssertTrue(log.haptics.isEmpty)
-        XCTAssertTrue(synthesizer.spoken.isEmpty)
+        // Without the safety event, the same fix announces it.
+        let control = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        control.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {}
+        XCTAssertEqual(control.personalRecordAlert?.alert.kinds, [.longestTime])
     }
 
-    func testOnlySafetyOwnsAttentionNotAMutedSpeaker() {
-        var blockers = SpokenCueBlockers(speakerUnavailable: true)
-        let synthesizer = FakeSynthesizer()
-        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in blockers })
-        // Water lock silences speech, but the taps and banner still matter.
-        XCTAssertTrue(speaker.isBlocked)
-        XCTAssertFalse(speaker.safetyOwnsAttention)
-        blockers = SpokenCueBlockers(anchorAlarm: true)
-        XCTAssertTrue(speaker.safetyOwnsAttention)
-        blockers = .none
-        XCTAssertTrue(speaker.speak("Turn back now", priority: .safety))
-        XCTAssertTrue(speaker.safetyOwnsAttention, "a safety cue still speaking")
-        speaker.stop()
-        XCTAssertTrue(speaker.speak("Lap 2"))
-        XCTAssertFalse(speaker.safetyOwnsAttention)
-        XCTAssertTrue(speaker.holdingCues { speaker.safetyOwnsAttention }, "a man-overboard press in progress")
+    func testATurnBackOnATickBetweenFixesSilencesTheRestOfTheSession() throws {
+        // Review of #304 at 4029fa7 (finding 2, SessionRecorder.swift:892): "Turn back" fired
+        // on a tick and finished speaking before the next fix, where records were judged, so
+        // a record on that fix played.
+        let log = Log()
+        let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100, .longestDistance: 1_000] }, log: log)
+        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99, distance: 900)) {}
+        recorder.judgeAlerts(metrics(elapsed: 99.5, movingTime: 99, distance: 900)) { SafetyEvents.fire() }
+        for t in stride(from: 100.0, through: 600, by: 0.5) {
+            recorder.judgeAlerts(metrics(elapsed: t, movingTime: t, distance: 10 * t)) {}
+        }
+        XCTAssertNil(recorder.personalRecordAlert)
+        XCTAssertTrue(log.haptics.isEmpty)
+    }
+
+    /// Windsurfing east at 10 m/s, speeding up to 14 m/s from 99 s to 102 s and holding it to
+    /// 110 s; no fix at 100 s, and the one at 101 s has no Doppler speed.
+    private func noDopplerFixes() -> [GPSFix] {
+        func speed(_ t: Double) -> Double { t <= 99 ? 10 : min(14, 10 + 4 * (t - 99) / 3) }
+        var along = 0.0
+        var fixes: [GPSFix] = []
+        for second in 0...110 {
+            let t = Double(second)
+            if second > 0 { along += (speed(t - 1) + speed(t)) / 2 }
+            guard second != 100 else { continue }
+            let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: along)
+            fixes.append(
+                GPSFix(
+                    t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5,
+                    speed: second == 101 ? nil : speed(t), speedAccuracy: 0.3, course: 90))
+        }
+        return fixes
+    }
+
+    /// Five 30 s legs back and forth at 10, 10, 10, 10 and 12 m/s, slowing by half through
+    /// each turn; the last turn (120 s) has no course from 121 s to 136 s, so it is confirmed
+    /// at 137 s.
+    private func lateTurnFixes() -> [GPSFix] {
+        let legs = [10.0, 10, 10, 10, 12]
+        func speed(_ t: Double) -> Double {
+            let leg = min(legs.count - 1, Int(t / 30))
+            let turn = (t / 30).rounded() * 30
+            let slowdown = turn > 0 && turn < Double(legs.count) * 30 ? 0.5 * max(0, 1 - abs(t - turn) / 3) : 0
+            return legs[leg] * (1 - slowdown)
+        }
+        var x = 0.0
+        var previous: (t: Double, v: Double)?
+        return (0...150).map { second in
+            let t = Double(second)
+            let direction = min(legs.count - 1, second / 30).isMultiple(of: 2) ? 1.0 : -1.0
+            let v = speed(t)
+            if let previous { x += direction * (previous.v + v) / 2 * (t - previous.t) }
+            previous = (t, v)
+            let point = Geo.destination(lat: 0, lon: 0, bearing: x >= 0 ? 90 : 270, distance: abs(x))
+            return GPSFix(
+                t: t, latitude: point.lat, longitude: point.lon, horizontalAccuracy: 5, speed: v,
+                course: (121...136).contains(second) ? nil : direction > 0 ? 90 : 270)
+        }
+    }
+
+    /// `fixes` through a windsurfing engine and the recorder, with a man-overboard press
+    /// between the fix at `pressAt` and the next.
+    private func windsurf(_ fixes: [GPSFix], records: [PersonalRecordKind: Double], pressAt: Double?) throws
+        -> [(t: Double, alert: PersonalRecordAlert)]
+    {
+        let recorder = try makeRecorder(.windsurfing, records: { records })
+        var engine = SessionEngine(sport: .windsurfing)
+        let alerts = Alerts()
+        for fix in fixes {
+            engine.ingest(.gps(fix))
+            recorder.judgeAlerts(engine.snapshot) {}
+            alerts.note(recorder, at: fix.t)
+            if fix.t == pressAt { _ = try pressManOverboard() }
+        }
+        return alerts.shown
+    }
+
+    func testAFixWithNoDopplerSpeedAfterADrillAnnouncesNothing() throws {
+        // Review of #304 at 4029fa7 (finding 1, PersonalRecords.swift:506): a mark from 50 s
+        // to 70 s, quiet to 100 s. The 10 s best first beats 10.01 m/s in the window ending
+        // about 99.4 s, but the fix at 101 s had no Doppler speed, so the crossing was placed
+        // after it and announced at 102 s.
+        let fixes = noDopplerFixes()
+        XCTAssertEqual(try windsurf(fixes, records: [.speed10s: 10.01], pressAt: nil).map(\.t), [102])
+        XCTAssertTrue(try windsurf(fixes, records: [.speed10s: 10.01], pressAt: 50).isEmpty)
+    }
+
+    func testALateTurnConfirmationAfterADrillAnnouncesNothing() throws {
+        // Review of #304 at 4029fa7 (finding 4, PersonalRecords.swift:542): a mark from 100 s
+        // to 105 s, quiet to 135 s. The fifth run's first 10 s ends by 130 s, but its turn is
+        // confirmed at 137 s, so the crossing was placed after 136 s and announced.
+        let fixes = lateTurnFixes()
+        let clear = try windsurf(fixes, records: [.speed5x10s: 10.1], pressAt: nil)
+        XCTAssertEqual(clear.map(\.t), [137])
+        XCTAssertEqual(clear.first?.alert.kinds, [.speed5x10s])
+        XCTAssertTrue(try windsurf(fixes, records: [.speed5x10s: 10.1], pressAt: 100).isEmpty)
+    }
+
+    func testEverySafetyEventLatchesTheRecording() throws {
+        // A man-overboard press, marked or refused at the mark limit; a watch mark the iPhone
+        // adopts (`WatchWorkoutMirror`) and "Turn back" (`checkTurnaround`) call
+        // `SafetyEvents.fire()` the same way; an anchor alarm due or sounding latches too.
+        let beaten = metrics(elapsed: 200, movingTime: 200)
+
+        let pressed = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        guard case .marked = try pressManOverboard() else { return XCTFail("the press should mark") }
+        pressed.judgeAlerts(beaten) {}
+        XCTAssertTrue(pressed.safetyLatched)
+        XCTAssertNil(pressed.personalRecordAlert)
+
+        let refused = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        let full = ManOverboard(defaults: try defaults())
+        full.lastKnownPosition = { nil }
+        for n in 0..<ManOverboard.markLimit {
+            full.update(ManOverboard.Position(latitude: 10, longitude: -30 + Double(n), at: Date()))
+            _ = full.press()
+        }
+        refused.clearSafetyLatch()
+        XCTAssertEqual(full.press(), .full)
+        refused.judgeAlerts(beaten) {}
+        XCTAssertTrue(refused.safetyLatched, "a refused press reached the alert stage")
+        while full.isActive { full.clear() }
+
+        var alarming = true
+        let saved = SafetyEvents.isAnchorAlarming
+        SafetyEvents.isAnchorAlarming = { alarming }
+        defer { SafetyEvents.isAnchorAlarming = saved }
+        let anchored = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        anchored.judgeAlerts(metrics(elapsed: 150, movingTime: 90)) {}
+        alarming = false
+        anchored.judgeAlerts(beaten) {}
+        XCTAssertTrue(anchored.safetyLatched, "never cleared within the recording")
+        XCTAssertNil(anchored.personalRecordAlert)
+    }
+
+    func testAManOverboardPressSilencesARecordOnTheFixesItReleases() throws {
+        // A press releases the fixes held for the motion analysis before it marks; a record
+        // settled on one of them is not announced.
+        let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99)) {}
+        _ = try pressManOverboard {
+            recorder.judgeAlerts(self.metrics(elapsed: 101, movingTime: 101)) {}
+        }
+        XCTAssertTrue(recorder.safetyLatched)
+        XCTAssertNil(recorder.personalRecordAlert)
+    }
+
+    func testANewRecordingStartsWithItsLatchClear() throws {
+        let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] })
+        SafetyEvents.fire()
+        recorder.judgeAlerts(metrics(elapsed: 50, movingTime: 50)) {}
+        XCTAssertTrue(recorder.safetyLatched)
+        // The next recording (`startRecording`, a new session UUID) counts from its own start.
+        recorder.clearSafetyLatch()
+        recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {}
+        XCTAssertFalse(recorder.safetyLatched)
+        XCTAssertEqual(recorder.personalRecordAlert?.alert.kinds, [.longestTime])
+    }
+
+    func testARecordBeatenAfterADrillStillAppearsInTheSessionSummary() throws {
+        // A man-overboard drill at 30 s, then 500 m at 2.5 m/s in 200 s against a 260 s
+        // record: no live alert, but the session keeps its 500 m, shows it in session detail
+        // and sets the record.
+        let store = PersonalRecordsStore(defaults: try defaults(), persists: true)
+        store.receive(
+            PersonalRecordsSnapshot(values: [.kayak: [.paddle500m: 260]], recentSessions: [], computedAt: 1)
+                .propertyList)
+        let log = Log()
+        let recorder = try makeRecorder(.kayak, records: { store.records(for: .kayak) }, log: log)
+        var engine = SessionEngine(sport: .kayak)
+        for fix in route(0...400, speed: { _ in 2.5 }) {
+            engine.ingest(.gps(fix))
+            recorder.judgeAlerts(engine.snapshot) {}
+            if fix.t == 30 { _ = try pressManOverboard() }
+        }
+        XCTAssertNil(recorder.personalRecordAlert)
+        XCTAssertTrue(log.haptics.isEmpty)
+        engine.ingest(.event(SessionEvent(t: 401, type: .stop)))
+        let final = engine.snapshot
+        // Session detail's "Fastest distances".
+        XCTAssertEqual(try XCTUnwrap(final.paddlingBests?.best500m?.time), 200, accuracy: 1e-6)
+        // As `SessionRecorder.stop` saves it: the records count it at once.
+        let summary = PersonalRecordSession(
+            sessionId: Self.id(7), sport: .kayak, startedAt: Date().timeIntervalSince1970, metrics: final)
+        XCTAssertEqual(try XCTUnwrap(summary.values[.paddle500m]), 200, accuracy: 1e-6)
+        store.remember(summary)
+        XCTAssertEqual(try XCTUnwrap(store.records(for: .kayak)[.paddle500m]), 200, accuracy: 1e-6)
+    }
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    /// A kayak snapshot's settled record values: what may be announced.
+    private func settledValues(_ metrics: LiveMetrics) -> [PersonalRecordKind: Double] {
+        guard let settled = metrics.settled else { return [:] }
+        var values: [PersonalRecordKind: Double] = [
+            .longestTime: settled.movingTime, .longestDistance: settled.distance,
+        ]
+        values[.paddle500m] = settled.paddlingBests?.best500m?.time
+        values[.paddle1km] = settled.paddlingBests?.best1km?.time
+        return values.filter { $0.value.isFinite && $0.value > 0 }
+    }
+
+    func testNoRecordAlertFromTheFirstSafetyEventAndEachBeforeItExactlyOnce() throws {
+        // Property over random kayak sessions (paddling, stops, tows that are rolled back)
+        // with random safety events, fired on an update's safety check or between updates
+        // (a fix each second and a tick half a second after it):
+        // - no record alert at or after the first safety event;
+        // - each kind at most once, and only with a settled value that beats its record;
+        // - before it, every kind whose settled value beat its record at least `minimumGap`
+        //   (plus an update) before it is announced, exactly once.
+        var random = Seeded(state: 0x5EED_0008)
+        var counts = (sessions: 0, latched: 0, announcedBefore: 0, silenced: 0)
+        for _ in 0..<80 {
+            let seconds = Int.random(in: 240...720, using: &random)
+            var segments: [(end: Double, speed: Double)] = []
+            var end = 0.0
+            while end < Double(seconds) {
+                end += Double.random(in: 10...120, using: &random)
+                let speed: Double =
+                    switch Int.random(in: 0..<10, using: &random) {
+                    case 0: 0
+                    case 1: Double.random(in: 6...12, using: &random)
+                    default: Double.random(in: 1.5...3.5, using: &random)
+                    }
+                segments.append((end, speed))
+            }
+            let fixes = route(0...seconds) { t in segments.first { t < $0.end }?.speed ?? 2 }
+            let records: [PersonalRecordKind: Double] = [
+                .longestTime: Double.random(in: 60...Double(seconds), using: &random),
+                .longestDistance: Double.random(in: 200...1_500, using: &random),
+                .paddle500m: Double.random(in: 150...260, using: &random),
+                .paddle1km: Double.random(in: 330...520, using: &random),
+            ]
+            var safety: [Double] = []
+            for _ in 0..<Int.random(in: 0...3, using: &random) {
+                safety.append(Double.random(in: 0...Double(seconds), using: &random))
+            }
+            safety.sort()
+            let firstSafety = safety.first ?? .infinity
+            let onSafetyCheck = Bool.random(using: &random)
+
+            let recorder = try makeRecorder(.kayak, records: { records })
+            var engine = SessionEngine(sport: .kayak)
+            let alerts = Alerts()
+            var firstBeaten: [PersonalRecordKind: Double] = [:]
+            var pending = safety[...]
+            func judge(at t: Double) {
+                let snapshot = engine.snapshot
+                for (kind, value) in settledValues(snapshot) where firstBeaten[kind] == nil {
+                    if let record = records[kind], kind.isBetter(value, than: record) { firstBeaten[kind] = t }
+                }
+                func fireDue() {
+                    while let next = pending.first, next <= t {
+                        SafetyEvents.fire()
+                        pending.removeFirst()
+                    }
+                }
+                if !onSafetyCheck { fireDue() }
+                recorder.judgeAlerts(snapshot) { if onSafetyCheck { fireDue() } }
+                alerts.note(recorder, at: t)
+                if let shown = alerts.shown.last, shown.t == t {
+                    for kind in shown.alert.kinds {
+                        let value = shown.alert.values[kind]
+                        XCTAssertTrue(
+                            value.map { kind.isBetter($0, than: records[kind] ?? .nan) } ?? false, "\(kind) at \(t) s")
+                        XCTAssertEqual(value, settledValues(snapshot)[kind], "\(kind) at \(t) s")
+                    }
+                }
+            }
+            for fix in fixes {
+                engine.ingest(.gps(fix))
+                judge(at: fix.t)
+                engine.advance(to: fix.t + 0.5)
+                judge(at: fix.t + 0.5)
+            }
+
+            counts.sessions += 1
+            if firstSafety.isFinite { counts.latched += 1 }
+            for shown in alerts.shown {
+                XCTAssertLessThan(shown.t, firstSafety, "an alert at or after the first safety event")
+            }
+            let announced = alerts.shown.flatMap(\.alert.kinds)
+            XCTAssertEqual(announced.count, Set(announced).count, "a kind announced twice: \(announced)")
+            let limit = min(firstSafety, Double(seconds) + 0.5)
+            for (kind, beaten) in firstBeaten {
+                let times = alerts.shown.filter { $0.alert.kinds.contains(kind) }.map(\.t)
+                if beaten + PersonalRecordWatch.minimumGap + 1 < limit {
+                    XCTAssertEqual(times.count, 1, "\(kind) beaten at \(beaten) s, safety at \(firstSafety) s")
+                    counts.announcedBefore += times.count
+                } else if beaten >= firstSafety {
+                    XCTAssertTrue(times.isEmpty)
+                    counts.silenced += 1
+                }
+                if let time = times.first { XCTAssertGreaterThanOrEqual(time, beaten) }
+            }
+        }
+        // The draw exercises both sides of the rule.
+        XCTAssertTrue(
+            counts.latched >= 30 && counts.announcedBefore >= 30 && counts.silenced >= 20, "\(counts)")
     }
 
     // MARK: Text
 
     func testTwelveHoursThroughTheRecorderStayCheap() throws {
         // Review of #304 at 533487f: the recorder copied its record alerts out and back at
-        // every fix, so the watch's history (which grows at every fix) was copied each time:
+        // every fix, so the watch's history (which grew at every fix) was copied each time:
         // quadratic over a session (1.9 s for 12 h at 1 Hz in a debug simulator build, against
-        // 0.09 s in place). Through the recorder's own check, 12 h must stay well under that.
+        // 0.09 s in place). Through the recorder's own judge, 12 h must stay well under that.
         let recorder = SessionRecorder()
         let settings = SportSettings.standard(for: .kayak)
         recorder.recordAlerts = try XCTUnwrap(
             SessionRecordAlerts(
                 sport: .kayak, settings: settings, records: { [.longestTime: 100_000, .longestDistance: 1e9] },
-                speaker: CueSpeaker(synthesizer: FakeSynthesizer(), session: FakeSession(), blockers: { _ in .none }),
-                haptic: { _ in }, anchorArmed: { false }))
+                haptic: { _ in }))
+        recorder.clearSafetyLatch()
         var snapshot = metrics(elapsed: 0, movingTime: 0)
         let clock = ContinuousClock()
         let elapsed = clock.measure {
@@ -407,9 +678,7 @@ final class PersonalRecordsAppTests: XCTestCase {
                 snapshot.movingTime = t
                 snapshot.distance = 2 * t
                 snapshot.settled = SettledTotals(through: t, movingTime: t, distance: 2 * t)
-                snapshot.credited = [MovementCredit(from: t - 1, t: t, movingTime: t, distance: 2 * t)]
-                snapshot.latestFixTime = t
-                recorder.checkPersonalRecords(snapshot)
+                recorder.judgeAlerts(snapshot) {}
             }
         }
         XCTAssertLessThan(elapsed, .milliseconds(750), "\(elapsed)")

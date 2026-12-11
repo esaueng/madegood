@@ -88,18 +88,6 @@ final class CueSpeaker {
         return reason
     }
 
-    /// Whether something more important than a routine alert owns the user's attention: a
-    /// countdown, a man-overboard mark (or a press still setting one), an anchor alarm, or a
-    /// safety cue still speaking. Unlike `isBlocked`, a muted watch speaker (water lock) is
-    /// not one: it silences speech, not taps or banners.
-    /// A man-overboard press decides it without reading the blockers (or the audio route).
-    var safetyOwnsAttention: Bool {
-        if holds > 0 { return true }
-        var owners = blockers
-        owners.speakerUnavailable = false
-        return owners.isBlocked || (synthesizer.isSpeaking && currentPriority == .safety)
-    }
-
     /// Speaks `text`, cutting off any cue still being spoken, unless that is a safety cue and
     /// this a routine one: then this one is dropped. Returns whether it spoke.
     @discardableResult

@@ -35,7 +35,7 @@ struct MadeGoodApp: App {
         AppleWeatherAttribution.prune()
         _ = AnchorWatch.shared
         CueSpeaker.shared.isAnchorAlarmSounding = { AnchorWatch.shared.ownsAudio }
-        SessionRecordAlerts.isAnchorWatchArmed = { AnchorWatch.shared.isArmedForRecords }
+        SafetyEvents.isAnchorAlarming = { AnchorWatch.shared.ownsAudio }
         // Staging copies of an interrupted transfer are never part of a recording.
         RecordingStore.removeStaleStagingFiles()
         // Prepared copies for sharing of recordings deleted since (or by an older build).

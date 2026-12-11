@@ -1694,47 +1694,37 @@ It is on by default per sport (Alerts and cues → New personal best).
   once. A paddling distance record is announced up to about 75 s after the span ended
   (the vehicle leg and portage windows), and a tow or portage rolled back in that time
   never sets one.
-- **Crossing.** Each kind keeps where its value improved, counting any strict
-  improvement (no tolerance), in data time, never when the improvement was noticed. A
-  value is only known to have improved within an interval: moving time and distance
-  within the step that added them (a resume dated back credits each step since the boat
-  moved again as its own), and a best between the fix before and the fix that revealed
-  it, since its span or window can end anywhere in between and the first span to beat a
-  record need not be the fastest. A fix that arrives after the session clock has moved on
-  is placed at its own time. A rollback only lowers them: each improvement after the value
-  it rolled back to is lowered to that value, and kept only while it still improves on
-  the one before; the first one kept keeps an interval that covers its whole step and the
-  time rolled back to (a pause dated back to a lap boundary inside a step). A record's
-  crossing is the interval of the first value, so corrected, that beats it (with the
-  tolerance records use), reaching back as far as any later value's does. It is known for
-  any record, including one the iPhone sends mid-session or the first one to arrive; a
-  rollback that still beats the record leaves its crossing where it was, and one that
-  takes it back lets a later crossing count afresh. This history is kept from the start
-  of the session, whether or not there are records yet. A live value that goes missing
-  (other than by a rollback taking it back) leaves what happened meanwhile unknown: no
-  crossing up to the first improvement once it returns can be placed. A record whose
-  crossing cannot be placed is dropped for good, never announced; dropping is always
-  safe, a late alert is not.
-- **Once.** Each record is announced at most once a session, at the first fix where a
-  settled value beats it; alerts are at least 30 s apart, and records settled in between
-  are announced together at the next one. Nothing is announced after the session ends.
-- **Safety first.** While a countdown, a man-overboard mark (or a press setting one), a
-  safety cue (such as the turnaround alert) or, on the iPhone, its own anchor watch
-  (armed, sounding or not) owns the user's attention, and for 30 s after the first fix at
-  which it no longer does, nothing is announced: no haptic, banner or speech. A record
-  whose crossing (its interval in data time) touches that time anywhere is dropped, not
-  queued: it is not announced later in the session, even once that value settles. One
-  crossed wholly before it began is announced after it. The safety owners are read at
-  every fix from the start of the session, so the 30 s can run up to one fix longer than
-  from the moment it cleared. The spoken sentence also follows the spoken cue rules (10 s
-  gap, water lock); the haptic and banner play under water lock, the banner then noting
-  "Cue muted: water lock".
-- **Each device, its own safety.** The iPhone reads its anchor watch locally at every
-  fix. The watch follows its own man overboard, countdown and safety cues and ignores
-  the iPhone's anchor alarm, which it could learn only late, if at all, over
-  WatchConnectivity. So a record buzz on the watch can coincide with the iPhone's anchor
-  alarm. That is accepted: it is one short routine tap on another device, and it cannot
-  mask or silence the iPhone's system alarm.
+- **Once.** Each record is announced at most once a session, at the first fix or second
+  where a settled value beats it; alerts are at least 30 s apart, and records settled in
+  between are announced together at the next one. Nothing is announced after the session
+  ends. The spoken sentence also follows the spoken cue rules (10 s gap, water lock); the
+  haptic and banner play under water lock, the banner then noting "Cue muted: water lock".
+- **Silent after any safety alert.** Once a safety event fires on a device during a
+  session, that device announces no more record alerts for the rest of the session: no
+  haptic, banner or speech. The safety events are a man-overboard press (marked, waiting
+  for a fix, or refused at the mark limit; on the iPhone, also a watch mark it takes or
+  refuses), the turnaround alert's "Turn back" (spoken, haptic or banner), and on the
+  iPhone an anchor alarm, drift or GPS loss, coming due or sounding. An armed anchor watch
+  with no alarm is not one. A record settled before the first safety event but not yet
+  announced when it fires (waiting out the 30 s between alerts) is silenced too. Records
+  are still computed and saved: the session's bests show in session detail, and it raises
+  the records like any other session. The latch belongs to one recording on one device:
+  it is never cleared within the session, and the next recording starts clear. Each event
+  is counted the moment it fires, so one that comes and goes between two fixes is not
+  missed. At each fix and each second the recorder judges safety first (the turnaround
+  check, then every safety event so far), then records, so a record and a safety alert on
+  the same fix never both play.
+- **The cost.** After a man-overboard drill or a turnaround reminder there are no live
+  record alerts on that outing. This is deliberate. Telling a record set before a safety
+  alert from one set during it needs to know when each value improved in data time, and
+  delayed fixes, rollbacks, fixes without Doppler speed and late turn confirmations kept
+  placing that time wrong (review of #304). The latch needs no timing, and a record alert
+  is the one thing worth losing.
+- **Each device, its own safety.** Each device latches on its own events only. The watch
+  never hears about the iPhone's anchor alarm, which it could learn only late, if at all,
+  over WatchConnectivity. So a record buzz on the watch can coincide with the iPhone's
+  anchor alarm. That is accepted: it is one short routine tap on another device, and it
+  cannot mask or silence the iPhone's system alarm.
 - **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
   never over a man-overboard mark, the anchor alarm or the watch's controls page (the
   haptic still plays there), and VoiceOver reads it only when nothing was spoken for it. It
