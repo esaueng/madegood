@@ -19,7 +19,7 @@ final class WatchAppStoreScreenshots: XCTestCase {
         sailing.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
 
-        // Pages: controls, metrics, sailing, back to launch, map. Wait for the wind estimate
+        // Pages: controls, metrics, sailing, back to launch, windward mark, map. Wait for the wind estimate
         // first, so every page shows a session well under way.
         goToPage(3, app)
         XCTAssertTrue(element("page.sailing", in: app).waitForExistence(timeout: 10))
@@ -32,7 +32,7 @@ final class WatchAppStoreScreenshots: XCTestCase {
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 10))
         sleep(2)
         attachAppStoreScreenshot("02-metrics")
-        goToPage(5, app)
+        goToPage(6, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
         sleep(3)  // map tiles
         attachAppStoreScreenshot("04-map")

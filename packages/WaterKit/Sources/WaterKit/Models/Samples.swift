@@ -174,6 +174,9 @@ public struct EventType: RawRepresentable, Sendable, Hashable, Codable, Expressi
     public static let gybe: EventType = "gybe"
     /// A start line end pinged during a race countdown (`StartLinePing.eventData`).
     public static let linePing: EventType = "linePing"
+    /// The windward mark pinged during the session (`WindwardMark.eventData`); one without
+    /// a position clears it.
+    public static let markPing: EventType = "markPing"
 }
 
 /// One sample from any stream, for code that processes streams in time order.

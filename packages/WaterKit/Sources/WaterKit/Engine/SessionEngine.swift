@@ -155,6 +155,9 @@ public struct SessionEngine: LiveAnalyzer {
     public private(set) var filter: GPSFilter
     /// The GPS decision and Doppler evidence used by the engine, for replay projection.
     private(set) var latestAcceptedGPS: (fix: GPSFix, isAnchor: Bool)?
+    /// Whether the latest accepted fix started a new GPS anchor (the first fix, a long gap,
+    /// or recovering from rejected fixes): live aids that compare fixes rebase there.
+    public var latestAcceptedIsAnchor: Bool { latestAcceptedGPS?.isAnchor ?? false }
     /// Events the engine created (auto-pause, auto-resume, auto-laps), for the recorder to
     /// store alongside the user's own events. User events are not repeated here.
     public private(set) var generatedEvents: [SessionEvent] = []
@@ -619,7 +622,9 @@ public struct SessionEngine: LiveAnalyzer {
 
     private var sailing: LiveSailing? {
         guard let sailingTracker else { return nil }
-        var live = LiveSailing(wind: sailingTracker.wind, tacks: sailingTracker.tacks, gybes: sailingTracker.gybes)
+        var live = LiveSailing(
+            wind: sailingTracker.wind, tacks: sailingTracker.tacks, gybes: sailingTracker.gybes,
+            windMeasurements: sailingTracker.windMeasurements)
         if let wind = sailingTracker.wind?.fromDegrees, let course, let speed = currentSpeed {
             live.trueWindAngle = SailingVMG.trueWindAngle(course: course, windFrom: wind)
             live.vmg = SailingVMG.vmg(speed: speed, course: course, windFrom: wind)

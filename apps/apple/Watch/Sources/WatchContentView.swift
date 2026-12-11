@@ -454,7 +454,7 @@ private struct SessionPages: View {
     @State private var turnBackBanner = false
     private let hero: LiveScreen
 
-    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch }
+    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch, mark }
 
     init(recorder: SessionRecorder, startedAt: Date, sport: Sport) {
         self.recorder = recorder
@@ -487,6 +487,10 @@ private struct SessionPages: View {
             }
             // Before the map: the safety aid is one swipe nearer than the display-only map.
             BackToLaunchPage(recorder: recorder, sport: sport).tag(Page.launch)
+            // After back to launch, so the safety aid stays one swipe from the sailing page.
+            if UserSettings.profile(for: sport).tracksSailing {
+                WindwardMarkPage(recorder: recorder, sport: sport).tag(Page.mark)
+            }
             MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
         }
         .tabViewStyle(.verticalPage)
@@ -538,6 +542,29 @@ private struct SessionPages: View {
         .onChange(of: manOverboard.awaitingFixSince) { _, pressed in
             if pressed != nil { Task { @MainActor in page = .manOverboard } }
         }
+        // Man overboard by any path (the controls, the Action button, a mark from the phone)
+        // closes the wind question, so it is not waiting on the Mark page afterwards.
+        .onChange(of: manOverboard.isActive, initial: true) { _, active in
+            if active { recorder.dismissWindPrompt() }
+        }
+        #if DEBUG
+            // A man-overboard press arriving while the wind is asked, as from the Action
+            // button, for the UI test that it closes the question.
+            .onChange(of: recorder.windPrompt?.id) { _, asked in
+                guard asked != nil, ProcessInfo.processInfo.arguments.contains("-uiTestManOverboardWhenAskedForWind")
+                else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    _ = SessionController.shared.markManOverboard()
+                }
+            }
+            // And one while a ping is still averaging, which finishes after it.
+            .onChange(of: recorder.markStatus.isPinging) { _, pinging in
+                guard pinging, ProcessInfo.processInfo.arguments.contains("-uiTestManOverboardWhilePinging")
+                else { return }
+                _ = SessionController.shared.markManOverboard()
+            }
+        #endif
         .onChange(of: recorder.distanceAlert) { _, alert in
             SessionRecorder.DistanceAlertEvent.changed(to: alert)
         }

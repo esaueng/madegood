@@ -30,6 +30,7 @@ analysis from the raw recording.
 | Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the website shows the distance) |
 | Motorboat log total | iPhone only (it needs the iPhone's library) | yes | no |
 | Back to launch | yes (watch: Back to launch page; iPhone: card) | no | no |
+| Windward mark, laylines, VMG to the mark | sailing: watch Mark page; iPhone card while mirroring | no (the mark is recorded, not yet drawn) | no |
 
 The website shows what the summary stores, plus the track (map, speed and heart-rate
 charts). Units are converted for display only. In the apps they are set per sport and
@@ -982,6 +983,9 @@ These are cues, not metrics, but they follow fixed rules:
   - windsurfing adds the 10 s best ("ten second best 23.1", without the unit just said
     with the speed).
 
+  Sailing with a windward mark also speaks a layline cue when any of these is on (see
+  "Windward mark and laylines"); it follows the same gap and blockers.
+
   A lap cue leads with the lap it closes ("Lap 2, …"), a timed cue with the session time
   in whole minutes ("1 hour 5 minutes, …"), and a distance alert cue says the milestone
   reached instead of the live distance: "2 kilometers, 7.4 kilometers an hour, 62
@@ -1065,14 +1069,14 @@ These are cues, not metrics, but they follow fixed rules:
   - **Banners**, in the distance alert's banner for 5 s (watch: bottom, and never on the
     controls page, so nothing covers the MOB button; iPhone: top): a run
     callout ("Run 7 · 24.8 kn", "New best · Run 8 · 27.2 kn"), a paddling target cue
-    ("Stroke rate high · 64 spm", "Speed on target") and, for a lap or timed cue held back
-    by one of those blockers, "Cue muted: water lock". A distance alert or run callout
-    whose sentence was held back carries that note as a second line. On the watch a
-    target banner is left out on a page already showing that metric's badge. On the watch
-    a new personal record has its own ("New personal best · 500 m", see "New record
-    alert").
+    ("Stroke rate high · 64 spm", "Speed on target"), a sailing layline ("Port layline ·
+    0.23 nm") and, for a lap or timed cue held back by one of those blockers, "Cue muted:
+    water lock". A distance alert, run callout or layline whose sentence was held back
+    carries that note as a second line. On the watch a target banner is left out on a page
+    already showing that metric's badge. On the watch a new personal record has its own
+    ("New personal best · 500 m", see "New record alert").
     Within a second of one banner a less important one is dropped, not queued (personal
-    record, distance alert, run, target, muted note, most important first).
+    record, distance alert, run, layline, target, muted note, most important first).
   - **Last run.** The speed bests show the last run called out: "Last run 7 · 24.8 kn".
   - **Safety first.** No banner shows, and none waits to show, while a man-overboard mark
     is active or the iPhone's anchor alarm is sounding; the countdown has its own screen.
@@ -1465,6 +1469,246 @@ owner's decision, not a calibration:
 [#289](https://github.com/esaueng/madegood/issues/289). Never move a constant toward later
 without a measured reason, and keep the property tests and the twelve scenarios passing.
 
+## Windward mark and laylines
+
+Sailing only. The sailor pings a windward mark on the watch, and the watch shows the
+distance, bearing, time and VMG to it, and the laylines. `WindwardMarkTracker` in WaterKit
+(`Stats/WindwardMark.swift`) is the reference. **Not for navigation:** the GPS is on the
+wrist, a few meters from the bow, and the laylines are an estimate from the boat's own
+track (see "Limits").
+
+**Pinging.** "Ping mark" on the watch's Mark page, pressed while passing the mark,
+averages the fixes from 3 s before to 2 s after the press exactly as a start line end
+does (see "Start line": accuracy ≤ 15 m, at least two fixes, each moved to the press
+time along its Doppler speed and course, weighted by 1/accuracy²; `PositionPingAverager`).
+Too few fixes: the ping fails with a failure buzz, the screen says "No GPS fix for the
+mark. Ping again." and any earlier mark stays. Pinging again with a mark set asks "Move
+the mark here?", and Clear Mark asks "Clear the mark?"; both confirmations follow the
+watch's wet-hands rules. A mark lasts for the session and is recorded in it (`markPing`
+events, docs/formats.md). Session detail does not draw it yet.
+
+**The wind.** After a good ping the watch asks "Wind from": 16 compass points (N, NNE, …,
+22.5° apart) on the Digital Crown, which works with wet hands and under Water Lock, or the
+big arrows either side. It opens on the end of the current estimate's axis nearer the
+user's last choice (on the last choice itself without an estimate); with no earlier choice,
+or once the hold on the wind has ended (below), nothing is preselected, so the user must pick. Skip
+("Clear Wind" when a wind is set) leaves no wind, after a new ping too: the mark's distance,
+bearing, time and VMG need no wind, only the laylines and their cue do. The wind button on
+the Mark page ("Wind NE", or "Set Wind") asks again any time. The question takes the Mark
+page's place rather than covering the session, so a swipe still reaches the controls' MOB
+button; man overboard by any path closes it, and a ping that finishes during man overboard
+asks nothing. The crown's detents play no haptic of their own (every haptic goes through
+the priority gate). The setting is live session state only: it is not recorded, and a new
+ping or clearing the mark keeps it.
+
+**Distance and bearing** from each accepted fix: great-circle distance and initial
+bearing (degrees true) from the fix to the mark, correct across 0/360° and the
+antimeridian, with the same `Geo` helpers as back to launch. Within 30 m the boat is **at
+the mark**: no bearing, arrow, time or layline. The arrow turns with the course over
+ground when the fix's Doppler speed is at least 0.5 m/s and its course accuracy is 30°
+or better (or not reported); otherwise it points from true north. A reading is shown for
+10 s after its fix, then blanked until the next one.
+
+**VMG to the mark** (velocity made good on course, VMC) = Doppler speed × cos(course −
+bearing to the mark): positive closing on the mark, negative opening. It is the
+time-weighted mean over the trailing 10 s, each fix standing for the step since the one
+before. Only trusted Doppler readings count (see "GPS cleaning"); a trusted speed too slow
+for a usable course counts as 0, a fix with no trusted speed adds nothing, and a gap of
+more than 5 s between fixes clears the window. It is shown in the sport's speed unit.
+
+**Time to the mark** = distance ÷ VMC, shown only while VMC is at least 0.3 m/s and the
+time is at most 4 h. It is a straight-line time at the current VMC: on a beat the boat
+has to tack, so it is the time if the current progress toward the mark holds, not a
+prediction of the legs to sail.
+
+**The laylines' wind.** The laylines use the user's wind, and only that, for their
+geometry: every layline, tack side and inside/outside decision. The live wind estimate (see
+"Sailing wind and VMG") knows only its axis, as GPS courses cannot tell a beat from a run
+(a run gybing at 135°/225° in a 000° wind gives a confident estimate of 180°, its legs
+taken as upwind), and it lags a shift, so it never places the laylines. It only gates them
+(below) and can end the hold on the user's wind early. They are shown only while:
+- the user has set the wind;
+- there is a live estimate, it is not light air, and it is confident (the gates below);
+- the user's wind still holds (below).
+
+**Holding the wind.** Laylines last a fixed **5 minutes** after the user sets the wind,
+and nothing extends them. The app's own wind check can only hide them early.
+- **Set** (or Clear Wind) reads the continuous clock first thing at the tap, and the hold
+  runs until 300 s after that reading. The deadline is never moved later, for any reason.
+- **The wind check.** A steady leg fits any wind: only a tack or gybe measures it. Each
+  one the session finds (see "Sailing maneuvers") gives the axis its course passed through
+  (`LiveSailing.windMeasurements`: when, and the axis), found up to a refresh after the leg
+  that follows it. One scan can find several, so the session passes on every one found in
+  the last 120 s, in time order, and the tracker weighs each. Any measurement **30°** or more
+  off the setting's axis ends the hold at once, a rounding (often 70° or more off)
+  included, whatever else the same scan or a later one finds. Agreeing measurements change
+  nothing. Every scan passes on its reading of every turn, and each is judged by its status:
+  a disagreeing one ends the hold unless it is a turn that was already in the session's
+  list when the user tapped Set and disagreed then too (a rounding just before the tap,
+  found again by the next scan). So a turn that agreed at the tap and is revised past 30° by
+  the fixes after it (a short leg after it turns out to be part of it), by however little,
+  ends the hold, and so does anything found after the tap, however its turn is dated (a
+  turn made just before the tap but found after it can only hide the laylines). The
+  session's turns, their count and the estimate keep each turn's first reading. Two readings
+  are the same turn only if their spans overlap by more than an instant and start within
+  0.5 s of each other; turns that merely touch, or any doubt, are different turns, and a
+  different turn is judged afresh, which can only hide the laylines.
+- **The clock.** Session time stops while the device sleeps (it runs on the boot uptime,
+  as the recording's times do), so the hold runs on a clock that does not stop
+  (`ContinuousClock`), and on that clock alone. The end is the moment it reaches the
+  deadline, checked live: the readings the watch shows, a layline banner (which also goes
+  then on its own), and a refresh the recorder schedules for that instant. The watch's Mark
+  page checks the deadline itself as it draws, so readings cached before it are never drawn
+  after it (on waking, say, before the refresh runs). A layline banner never leaves with an
+  animation, whatever takes it down, so no exit transition begun just before the deadline
+  draws it past. The banner overlay too decides as it draws whether a layline banner may
+  show: only before its deadline, with the hold not ended and the readings still on that
+  layline. Past the
+  deadline the page shows "Laylines last 5 min" in place of a cached estimate gate as well. Any sleep,
+  however short, counts. A fix's own time, or a time read before a stall, never moves the
+  deadline, so a fix processed late, a backward step of the wall clock or a stalled read
+  cannot keep the laylines up past it.
+
+Once the hold ends the laylines stay hidden until the user sets the wind again, with an
+honest reason: "Wind has shifted. Set wind again." when a turn disagreed, "Laylines last 5
+min. Set wind again." when the time ran out. That reason comes before the estimate's gates
+(no estimate, light air, low confidence, the mark downwind); only "At the mark" and "Set
+the wind" come first. Nothing processed later revives them, an
+agreeing tack included. Setting the wind (Set, or Clear Wind) redoes the latest reading at
+once, so a cleared wind's layline never lingers. The check runs on every fix, at the mark
+and without one.
+
+So a wind shown is the user's, at most 5 minutes old, with no tack or gybe since the tap
+measuring it 30° or more off. Between turns nothing is measured, and a tack in a reversed
+wind agrees with the setting's axis, so within the 5 minutes the laylines assume the wind
+has not moved far unseen.
+
+**Tacking angle.** The estimate's leg angle (the angle between its two legs) once the
+session has at least two tacks or gybes and the legs' bisector is within 45° of the wind
+(so the legs are the beat's, not a downwind pair). Otherwise 100°, a conservative guess:
+too wide a tacking angle overstands the mark, too narrow would fall short of it. The
+screens say which: "Tacks 92°, yours" or "Tacks 100°, assumed".
+
+**Laylines.** They run downwind from the mark at half the tacking angle either side of the
+wind W. With the bearing to the mark B and off = B − W (signed, −180…180, positive
+clockwise):
+- |off| < half: **inside the laylines**, "Tack to reach the mark";
+- off ≥ half: on the **port layline**, the mark lies on the port-tack course;
+- off ≤ −half: on the **starboard layline**;
+- |off| − half is how far past the layline the boat is; from 5° it is "Past the port
+  layline", "Overstood by 7°";
+- |off| > 90°: no layline (the mark is downwind).
+
+**Gates.** No layline is shown, rather than a confident-looking wrong one, and the screen
+says why ("No layline" and the reason):
+
+| Gate | Condition | Reason shown |
+|---|---|---|
+| Wind not set | the user has not set the wind | "Set the wind to show laylines." |
+| No wind | no live wind estimate yet | "The wind appears after a few tacks." |
+| Wind shifted | a turn measured the wind 30° or more off the user's (above) | "Wind has shifted. Set wind again." |
+| Wind expired | 5 minutes since the user set the wind (above) | "Laylines last 5 min. Set wind again." |
+| Light air | the estimate is a light-air one | "Light air: the wind estimate is too rough." |
+| Low confidence | axis confidence < 0.6, or axis uncertainty > 15° | "The wind estimate is not sure enough yet." |
+| Downwind | the mark more than 90° off the wind | "The mark is downwind of you." |
+| At the mark | within 30 m | "At the mark" (the title, with no reason) |
+
+The wind button sits right under the reason, one tap from setting it.
+
+**Layline cue.** Reaching a layline from inside plays a haptic (watch: the navigation
+"maneuver" haptic) and shows its banner (see "On screen": "Port layline · 0.23 nm"). The
+banner stays only while the readings still show that layline with the same wind: it goes
+at the next second's refresh once the hold ends, at once when the wind is cleared or set
+to another direction, the boat leaves the layline or the readings go stale. With
+any spoken cue on for the sport it also says "Port layline, mark …" with the distance in
+the sport's units (`SpokenCue.layline`). To keep a boat
+tacking near a layline from setting it off again and again:
+- a layline cues only once it is **armed**: the boat has been seen inside it by at least
+  max(5°, atan(15 m ÷ distance)), so near the mark the margin is about 15 m across;
+- no cue within 30 s of the last one;
+- a crossing caused by the user setting the wind re-bases silently, as does a layline
+  first seen from outside (a new mark, the first wind estimate, a gate lifted). Any gate
+  disarms both laylines.
+- a GPS discontinuity (a new anchor: the first fix, more than 30 s without one, or
+  recovering from rejected fixes; or a gap longer than 5 s) disarms both laylines too, so
+  the first fix back never sounds a crossing nobody saw.
+
+The cue is routine. Its speech goes through the spoken-cue gate (see "Start countdown
+and distance alerts"): it is dropped within 10 s of another cue and never interrupts or
+delays a safety cue. Its haptic and a ping's result buzz (success or failure) are routine haptics (see
+"Haptic priority"): dropped while a man-overboard press runs or its mark is active, and
+just after the man-overboard haptic, so a ping finishing after a MOB press never buzzes
+over the MOB confirmation; the Mark page still shows the result. They, the banner and the
+speech are also held back while an anchor alarm is due or sounding or a start countdown
+runs.
+
+**Display** (watch Mark page and iPhone card; display only):
+- **Bearing:** always "Mark · 045° true" (iPhone: "Bearing 45° true"); only the arrow
+  turns with the course, with "Arrow: your course" / "Arrow: north up" beside it, as back
+  to launch.
+- **Values:** distance, "To mark" (time) and "VMG" (iPhone: "VMG to mark"), a "−" when
+  opening. A phone older than the watch that gets a layline state it does not know shows
+  "No layline" and "This watch app is newer than this phone app."
+- **Always On (watch):** the arrow and bearing give way to "Raise wrist for direction";
+  distance, time and VMG stay, and VoiceOver speaks no direction either.
+- **VoiceOver:** the distance carries the direction relative to the course ("mark 40
+  degrees right of your course"), never bow terms, as back to launch; the layline (watch)
+  reads as one sentence with its reason or the tacking angle.
+- **iPhone:** while mirroring a watch session the card shows the watch's distance,
+  bearing, time and VMG to the mark, with the same freshness rule as back to launch (fix
+  age plus snapshot age within 10 s, else "Position not current"), and "Laylines on
+  watch" in place of the laylines. A snapshot's age on the iPhone rests on both devices'
+  clocks, so it cannot tell when the watch's hold on the wind ends: the watch mirrors no
+  laylines, and the card drops any an older watch app sends. The phone does not ping
+  marks for its own recordings.
+
+**Limits.**
+- **No current or leeway.** Everything uses the course over ground. In a current the
+  laylines move: a foul tide needs more than the layline shows, a fair one less. Leeway
+  is in the measured tacking angle only once it has been measured.
+- **GPS course, not heading through the water.** The tacking angle is the angle between
+  the courses over ground on the two tacks, assumed symmetric about the wind.
+- **The user's wind must be right.** The laylines are drawn from it, so its error is
+  theirs. The picker's 16 points are 22.5° apart, so rounding alone can put them 11.25°
+  off; a tack agreeing within 30° leaves a setting up to 30° off (plus the tack's own
+  error) shown for the rest of the 5 minutes.
+- **A shift within the hold goes unseen until a turn measures it.** The laylines stay on
+  the user's wind for up to 5 minutes after Set, whatever the wind does meanwhile on a
+  straight leg. A wind veering 0.5°/s is 30° off within a minute; any tack or gybe 30° or
+  more off ends the hold, so a shift is caught at the next maneuver or by the clock.
+- **What the hold costs.** No recorded race is in the fixtures yet, so it is measured on
+  synthetic ones (`howOftenARaceAsksForTheWindAgain`): a 1 h windward-leeward race (three
+  laps and a last beat, 10 s roundings) in a steady wind (±8° oscillations, a 10° veer,
+  tacks and gybes every 60 to 150 s), with tacks every 1 to 3 minutes, with a 4 minute
+  luff before the start, and in a shifty wind (±15° every 5 minutes, a 30° veer, ±6° of
+  course noise), alone and with tacks every 1 to 3 minutes. The user sets the wind to the
+  picker's nearest point as soon as the estimate is confident and again, at most once a
+  minute, whenever it is hidden. Times the race asks for the wind again an hour, by fixed
+  hold (nothing extends it):
+
+  | Hold | Steady | Tacks 1–3 min | Luff | Shifty | Shifty, tacks 1–3 min |
+  |---|---|---|---|---|---|
+  | 3 min | 21.7 | 19.7 | 21.8 | 20.7 | 10.3 |
+  | **5 min** | **13.5** | **13.5** | **14.2** | **14.5** | **7.2** |
+  | 10 min | 6.2 | 6.2 | 7.6 | 7.2 | 5.2 |
+
+  Four to seven of them are turns 30° or more off the setting, almost all of them the
+  roundings, each of which ends the hold (in the luff race one is a rounding found again by
+  a rescan that moved its start by a second, which counts as a different turn); the rest are the hold running out (3 minutes: 6 to 16 an
+  hour; 5 minutes: 3 to 8; 10 minutes: at most one, as every leg here is shorter than 10
+  minutes and a rounding ends the hold first). The laylines are shown for nearly all the
+  upwind time the estimate is confident: at 5 and 10 minutes 91% steady, 84% with tacks
+  every 1 to 3 minutes, 92% with the luff and 85 to 86% shifty (at 3 minutes 82 to 88%);
+  in the shifty race with tacks every 1 to 3 minutes the estimate itself is rarely
+  confident (19%). In the steady races the shown wind is never more than 30° off; in the
+  shifty ones it is for 25 s and 97 s an hour at 5 and 10 minutes (at most 38°), and 138 s
+  and 113 s at 3 minutes, where the user sets the wind more often. 5 minutes is the
+  default: about one ask a leg or rounding, and an unseen shift bounded to 5 minutes.
+  10 minutes asks half as often here only because no leg in these races outlasts it, so
+  they cannot show its cost: a shift on a long leg would go unseen twice as long.
+- **Not calibrated on the water yet.** The gates, the 100° default, the margins and the
+  30 s interval come from synthetic tracks; no recorded race has checked them.
+
 ## Heart rate
 
 Current heart rate is the latest reading. Average is the mean of the readings in moving
@@ -1614,7 +1858,8 @@ iPhone), the anchor alarm (the iPhone's warning that its system alarm could not 
 and the turnaround alert ("Turn back", and the confirmation of "Heading back") are
 **safety** haptics; everything else is **routine**: the countdown, sync, recording start,
 Pause and Resume (the watch's controls and Action + Side), laps, marks, distance alerts,
-run callouts, the watch's new record alert, paddling targets and the start line's buzzes. Nothing
+run callouts, the watch's new record alert, paddling targets, the start line's buzzes, and
+the windward mark's layline cue and ping result. Nothing
 plays a haptic around the gate (`HapticGateTests` scans the sources).
 
 - A safety haptic always plays at once, even over a routine one.

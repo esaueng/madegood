@@ -1012,10 +1012,12 @@ private struct LiveView: View {
             return .init(
                 session: watchWorkout.sessionID, readings: watchWorkout.readings.backToLaunch,
                 mirrorSequence: watchWorkout.sequence, sentAt: watchWorkout.sentAt,
-                receivedAt: watchWorkout.receivedAt, transit: watchWorkout.transit)
+                receivedAt: watchWorkout.receivedAt, transit: watchWorkout.transit,
+                mark: watchWorkout.readings.windwardMark)
         }
         return .init(
-            session: activeSessionID, readings: recorder?.backToLaunch, mirrorSequence: nil)
+            session: activeSessionID, readings: recorder?.backToLaunch, mirrorSequence: nil,
+            mark: recorder?.windwardMark)
     }
 
     /// The session on screen: this phone's recording, or the watch's mirrored one.
@@ -1081,6 +1083,10 @@ private struct LiveView: View {
             }
             if let sailing = readings.sailing {
                 sailingCard(sailing, course: readings.course, display: display)
+            }
+            // The watch's windward mark, while it has one (stale readings say so).
+            if backToLaunch.card.mark != nil || backToLaunch.card.markIsStale {
+                WindwardMarkCard(card: backToLaunch.card, display: display)
             }
             DisclosureGroup("More metrics") {
                 // On a card, as the other metrics are: the colored captions keep their

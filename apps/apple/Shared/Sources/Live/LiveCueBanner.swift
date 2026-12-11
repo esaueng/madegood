@@ -3,7 +3,7 @@ import WaterKit
 
 /// What the live screens show with a cue's haptic, so it always has something to look at
 /// (docs/metrics.md, "Spoken cues", "On screen"): a distance alert, a run callout, a
-/// paddling target cue, or a cue held back because something else owns the audio. Shown
+/// paddling target cue, a layline, or a cue held back because something else owns the audio. Shown
 /// for a few seconds in the distance alert's banner on the device that recorded it.
 struct LiveBanner: Equatable, Identifiable {
     /// Least important first: within a second of one banner, a less important one is not
@@ -11,6 +11,7 @@ struct LiveBanner: Equatable, Identifiable {
     enum Kind: Int, Comparable {
         case mutedCue
         case target
+        case layline
         case run
         case distanceAlert
         /// A new personal record: rare, and announced once a session.
@@ -29,6 +30,33 @@ struct LiveBanner: Equatable, Identifiable {
     var accessibilityIdentifier: String
     /// Nothing was spoken for it, so VoiceOver announces it. Never a new record's.
     var announces: Bool
+    /// A layline banner's layline: it shows only while the readings still show it.
+    var layline: Layline? = nil
+
+    /// Whether it leaves with an animation: never a layline banner, which goes at once
+    /// (`LiveBannerSlot.animates`).
+    var exitAnimates: Bool { layline == nil }
+
+    /// The layline a banner was raised for, the wind it was laid on, and when the hold on
+    /// that wind ends.
+    struct Layline: Equatable {
+        var side: LaylineSide
+        var windFrom: Double?
+        var holdUntil: ContinuousClock.Instant? = nil
+
+        /// Whether `readings` still show this layline at `now`: reached on the same side with
+        /// the same wind, before the hold on the user's wind ends (checked here, by the
+        /// continuous clock, not only when the readings next change). Not once the wind is
+        /// cleared or set to another direction, the boat leaves the layline, or the mark's
+        /// readings go stale (Sol re-checks of #306, cd49748 4 and 79f817e 3).
+        func isShown(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now) -> Bool {
+            if let holdUntil, now >= holdUntil { return false }
+            guard let readings, let windFrom, readings.windFrom == windFrom,
+                case .reached(let shown, _)? = readings.laylineStatus
+            else { return false }
+            return shown == side
+        }
+    }
 }
 
 extension LiveBanner {
@@ -100,6 +128,20 @@ extension LiveBanner {
             accessibilityIdentifier: "personalRecord.banner", announces: false)
     }
 
+    /// "Port layline · 0.23 nm": the layline reached and the distance left to the mark
+    /// (docs/metrics.md, "Windward mark and laylines"). VoiceOver reads the cue's sentence.
+    static func layline(_ event: SessionRecorder.LaylineAlertEvent, display: LiveDisplay) -> LiveBanner {
+        let name = event.side == .port ? "Port" : "Starboard"
+        let note = event.cue.mutedNote
+        return LiveBanner(
+            id: "layline.\(event.id)", kind: .layline, text: "\(name) layline · \(display.distance(event.distance))",
+            systemImage: "flag.fill", note: note,
+            accessibilityLabel: [SpokenCue.layline(event.side, markDistance: event.distance, unit: display.distance), note]
+                .compactMap { $0 }.joined(separator: " "),
+            accessibilityIdentifier: "cue.laylineBanner", announces: event.cue != .spoken,
+            layline: Layline(side: event.side, windFrom: event.windFrom, holdUntil: event.holdUntil))
+    }
+
     /// A lap or timed cue held back: "Cue muted: water lock".
     static func mutedCue(_ event: SessionRecorder.MutedCueEvent) -> LiveBanner {
         LiveBanner(
@@ -145,6 +187,11 @@ struct LiveBannerSlot: Equatable {
 
     private(set) var banner: LiveBanner?
     private var shownAt: Date?
+    /// Whether the last change to `banner` animates. A layline banner never leaves with an
+    /// animation, for any reason: an exit transition begun just before the hold's deadline
+    /// would still draw it past (Sol re-checks of #306, ccdc976 3 and 9d9bfd5 3). Every other
+    /// change animates.
+    private(set) var animates = true
 
     /// Shows `new` unless a more important banner appeared under a second before `now`.
     /// Returns whether it shows.
@@ -153,16 +200,55 @@ struct LiveBannerSlot: Equatable {
         if let banner, let shownAt, banner.kind > new.kind, now.timeIntervalSince(shownAt) < Self.precedenceWindow {
             return false
         }
+        // Replacing a layline banner is its exit too.
+        animates = banner?.exitAnimates ?? true
         banner = new
         shownAt = now
         return true
     }
 
-    /// Takes the banner `id` down, if it is still the one shown.
+    /// Takes the banner `id` down, if it is still the one shown: animated, unless it is a
+    /// layline banner (`LiveBanner.exitAnimates`).
     mutating func dismiss(_ id: LiveBanner.ID) {
-        guard banner?.id == id else { return }
-        banner = nil
+        guard let banner, banner.id == id else { return }
+        animates = banner.exitAnimates
+        self.banner = nil
         shownAt = nil
+    }
+
+    /// Takes a layline banner down once `readings` no longer show its layline at `now`, at
+    /// once. Returns whether it did.
+    @discardableResult
+    mutating func withdrawLayline(
+        unlessShownBy readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        guard let banner, let layline = banner.layline, !layline.isShown(by: readings, at: now) else { return false }
+        dismiss(banner.id)
+        return true
+    }
+
+    /// Takes `banner` down at the end of its time (`end(of:shownAt:)`).
+    mutating func expire(_ banner: LiveBanner) {
+        dismiss(banner.id)
+    }
+
+    /// The banner to draw at `now`, decided as it draws (Sol re-check of #306, aefd334, 2): a
+    /// layline banner only while `readings` (as they stand at `now`,
+    /// `SessionRecorder.windwardMark(at:)`) still show its layline, before its deadline, and
+    /// the hold on the wind has not ended. A watch waking past the deadline can redraw before
+    /// the banner's task or the recorder's refresh runs; it never draws an expired layline.
+    func drawn(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now) -> LiveBanner? {
+        guard let banner else { return nil }
+        guard let layline = banner.layline else { return banner }
+        return layline.isShown(by: readings, at: now) && readings?.windHoldEnded == nil ? banner : nil
+    }
+
+    /// When the banner shown at `shown` goes: after `lifetime`, or for a layline as its hold
+    /// on the user's wind ends, if sooner.
+    static func end(of banner: LiveBanner, shownAt shown: ContinuousClock.Instant) -> ContinuousClock.Instant {
+        let end = shown.advanced(by: lifetime)
+        guard let holdUntil = banner.layline?.holdUntil else { return end }
+        return min(end, holdUntil)
     }
 }
 
@@ -216,6 +302,30 @@ final class LiveBannerModel {
         announcement = nil
     }
 
+    /// Whether the last change to the banner animates (`LiveBannerSlot.animates`).
+    var animates: Bool { slot.animates }
+
+    /// The banner to draw at `now` (`LiveBannerSlot.drawn(by:at:)`).
+    func drawn(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now) -> LiveBanner? {
+        slot.drawn(by: readings, at: now)
+    }
+
+    /// Takes a layline banner down once `readings` no longer show it
+    /// (`LiveBannerSlot.withdrawLayline`), with its announcement.
+    func withdrawLayline(unlessShownBy readings: WindwardMarkReadings?) {
+        guard slot.withdrawLayline(unlessShownBy: readings) else { return }
+        announcement?.cancel()
+        announcement = nil
+    }
+
+    /// Takes `banner` down at the end of its time (`LiveBannerSlot.end(of:shownAt:)`).
+    func expire(_ banner: LiveBanner) {
+        guard slot.banner?.id == banner.id else { return }
+        slot.expire(banner)
+        announcement?.cancel()
+        announcement = nil
+    }
+
     /// Follows the recording's safety latch: once it sets, a record banner showing comes
     /// down, and none shows again until a recording with its latch clear.
     func setRecordsSilenced(_ silenced: Bool) {
@@ -245,7 +355,8 @@ struct LiveCueBanners: ViewModifier {
         let display = UserSettings.display(for: sport)
         content
             .overlay(alignment: edge == .top ? .top : .bottom) {
-                if let banner = model.banner, !suppressed {
+                // Decided as it draws, by the clock: see `LiveBannerSlot.drawn(by:at:)`.
+                if let banner = model.drawn(by: recorder?.windwardMark(at: .now)), !suppressed {
                     DistanceAlertBanner(
                         text: banner.text, systemImage: banner.systemImage, note: banner.note,
                         identifier: banner.accessibilityIdentifier
@@ -253,10 +364,16 @@ struct LiveCueBanners: ViewModifier {
                     .accessibilityLabel(banner.accessibilityLabel)
                     .allowsHitTesting(false)
                     .padding(edge == .top ? .top : [], 8)
-                    .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
+                    // A layline banner leaves with no transition: see `LiveBannerSlot.animates`.
+                    .transition(
+                        .asymmetric(
+                            insertion: .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity),
+                            removal: banner.exitAnimates
+                                ? .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity) : .identity))
                 }
             }
-            .animation(.snappy, value: model.banner)
+            // No animation for a layline banner leaving: it goes at once.
+            .animation(model.animates ? .snappy : nil, value: model.banner)
             .onChange(of: recorder?.distanceAlert) { _, event in
                 if let event { offer(.distanceAlert(event, display: display)) }
             }
@@ -269,6 +386,15 @@ struct LiveCueBanners: ViewModifier {
             .onChange(of: recorder?.personalRecordAlert) { _, event in
                 if let event { offer(.personalRecord(event, display: display)) }
             }
+            .onChange(of: recorder?.laylineAlert) { _, event in
+                // Only while the readings still show it (they are refreshed with the cue).
+                guard let event else { return }
+                let banner = LiveBanner.layline(event, display: display)
+                if banner.layline?.isShown(by: recorder?.windwardMark) == true { offer(banner) }
+            }
+            .onChange(of: recorder?.windwardMark) { _, readings in
+                model.withdrawLayline(unlessShownBy: readings)
+            }
             .onChange(of: recorder?.mutedCue) { _, event in
                 if let event { offer(.mutedCue(event)) }
             }
@@ -279,9 +405,9 @@ struct LiveCueBanners: ViewModifier {
                 if suppressed, let id = model.banner?.id { model.dismiss(id) }
             }
             .task(id: model.banner?.id) {
-                guard let id = model.banner?.id else { return }
-                try? await Task.sleep(for: LiveBannerSlot.lifetime)
-                if !Task.isCancelled { model.dismiss(id) }
+                guard let banner = model.banner else { return }
+                try? await Task.sleep(until: LiveBannerSlot.end(of: banner, shownAt: .now), clock: .continuous)
+                if !Task.isCancelled { model.expire(banner) }
             }
     }
 

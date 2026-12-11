@@ -119,6 +119,9 @@ final class TurnaroundDelivery {
 /// re-checks every second on its own, so the card goes "Position not current" when packets
 /// stop, without a new snapshot. This device's own recording is always current (the
 /// recorder blanks a stale reading itself).
+///
+/// The windward mark's card (`WindwardMarkCard`) is aged here the same way, from the same
+/// snapshot.
 @MainActor
 @Observable
 final class BackToLaunchCardModel {
@@ -135,6 +138,8 @@ final class BackToLaunchCardModel {
         /// on first sight).
         var receivedAt: ContinuousClock.Instant? = nil
         var transit: TimeInterval? = nil
+        /// Sailing: the windward mark's readings from the same snapshot or recorder.
+        var mark: WindwardMarkReadings? = nil
     }
 
     /// What the card shows.
@@ -143,6 +148,10 @@ final class BackToLaunchCardModel {
         var launch: BackToLaunchReadings?
         /// There is a reading, but it is too old to show.
         var isStale: Bool
+        /// The current windward mark reading; nil when there is none or it is too old.
+        var mark: WindwardMarkReadings? = nil
+        /// There is a mark reading, but it is too old to show.
+        var markIsStale = false
 
         static let empty = Card(launch: nil, isStale: false)
     }
@@ -200,7 +209,12 @@ final class BackToLaunchCardModel {
         }
         let age = input.mirrorSequence == nil ? 0 : snapshotAge(input)
         let launch = input.readings.flatMap { $0.isFresh(readingsAge: age) ? $0 : nil }
-        let next = Card(launch: launch, isStale: input.readings != nil && launch == nil)
+        // Never the laylines, even from an older watch that mirrors them: only the watch knows
+        // when its hold on the wind ends.
+        let mark = input.mark.flatMap { $0.isFresh(readingsAge: age) ? $0.withoutLaylines() : nil }
+        let next = Card(
+            launch: launch, isStale: input.readings != nil && launch == nil, mark: mark,
+            markIsStale: input.mark != nil && mark == nil)
         if next != card { card = next }
     }
 

@@ -673,6 +673,39 @@ extension CourseHistogram {
     }
 }
 
+/// One measurement of the wind's axis from a tack or gybe: the course midway between the
+/// legs either side of it (`SailingTurn.through`), upwind for a tack and downwind for a
+/// gybe, so only its axis is known. Courses on a steady leg measure nothing: they fit any
+/// wind the boat could be sailing in.
+public struct WindMeasurement: Sendable, Hashable {
+    /// When the course passed through the axis, session s.
+    public var t: Double
+    /// Degrees true; either end of the axis.
+    public var axis: Double
+    /// The turn's approach-leg edge to departure-leg edge, session s (`t...t` if unknown).
+    public var range: ClosedRange<Double>
+
+    /// How close, s, two readings of a turn's start must be to be the same turn.
+    public static let sameTurnStart = 0.5
+
+    public init(t: Double, axis: Double, range: ClosedRange<Double>? = nil) {
+        self.t = t
+        self.axis = axis
+        self.range = range ?? t...t
+    }
+
+    /// Whether `other` is this turn read again, in a later scan (the same turn revised,
+    /// or found unchanged): equal, or their ranges overlap by more than an instant and
+    /// start within `sameTurnStart`. Strict on purpose: two turns that only touch, or any
+    /// doubt, are different turns, and a different turn is weighed afresh, which can only
+    /// hide the laylines (Sol re-check of #306, 9d9bfd5, 2).
+    public func isSameTurn(as other: WindMeasurement) -> Bool {
+        if self == other { return true }
+        let overlap = min(range.upperBound, other.range.upperBound) - max(range.lowerBound, other.range.lowerBound)
+        return overlap > 0 && abs(range.lowerBound - other.range.lowerBound) <= Self.sameTurnStart
+    }
+}
+
 /// Live sailing state for the sport page.
 public struct LiveSailing: Sendable, Hashable {
     /// The track's wind estimate so far, its direction moved to the current local wind
@@ -687,17 +720,28 @@ public struct LiveSailing: Sendable, Hashable {
     /// without a wind estimate, speed or course.
     public var vmg: Double?
     public var trueWindAngle: Double?
+    /// Every tack or gybe the estimator has taken in (its turns feed the estimate's votes and
+    /// its shift trace) over the last `measurementHorizon` of fixes since it was found, in
+    /// time order. Each is found up to a refresh (10 s) after its departure leg, and one scan
+    /// can find several, so a consumer weighs each one, not only the latest. The estimate has
+    /// measured nothing about the wind since the last; steady legs keep an old axis.
+    public var windMeasurements: [WindMeasurement]
+
+    /// How long a measurement stays in `windMeasurements` after the scan that found it, s.
+    public static let measurementHorizon = 120.0
 
     public var maneuverCount: Int { tacks + gybes }
 
     public init(
-        wind: WindEstimate? = nil, tacks: Int = 0, gybes: Int = 0, vmg: Double? = nil, trueWindAngle: Double? = nil
+        wind: WindEstimate? = nil, tacks: Int = 0, gybes: Int = 0, vmg: Double? = nil, trueWindAngle: Double? = nil,
+        windMeasurements: [WindMeasurement] = []
     ) {
         self.wind = wind
         self.tacks = tacks
         self.gybes = gybes
         self.vmg = vmg
         self.trueWindAngle = trueWindAngle
+        self.windMeasurements = windMeasurements
     }
 }
 
@@ -769,6 +813,14 @@ struct SailingTracker: Sendable {
     }
     /// The estimate kept (with hysteresis; see `axisSwitchRefreshes`).
     private(set) var estimate: WindEstimate?
+    /// The turns found live in the last `LiveSailing.measurementHorizon` of fixes, as
+    /// measurements of the wind's axis, with when each was found.
+    private var recentMeasurements: [(found: Double, measurement: WindMeasurement)] = []
+    /// Every turn found in the last `measurementHorizon`, in time order (see
+    /// `LiveSailing.windMeasurements`).
+    var windMeasurements: [WindMeasurement] {
+        recentMeasurements.map(\.measurement).sorted { $0.t < $1.t }
+    }
     private(set) var trace: SailingWindTrace?
     /// For tests: how many times every observation was rescanned, and how many
     /// observations all scans visited.
@@ -893,11 +945,25 @@ struct SailingTracker: Sendable {
             // Exactly the turns session detail finds.
             turns = SailingManeuverDetector.turns(in: runs(from: 0))
         } else {
-            for turn in SailingManeuverDetector.turns(in: runs(from: first))
-            where !turns.contains(where: { $0.range.overlaps(turn.range) }) {
-                turns.append(turn)
+            for turn in SailingManeuverDetector.turns(in: runs(from: first)) {
+                // The turns, their count and the estimate keep a turn's first reading.
+                if !turns.contains(where: { $0.range.overlaps(turn.range) }) { turns.append(turn) }
+                // Every scan's reading of every turn is passed on (Sol re-checks of #306,
+                // ccdc976 1 and 9d9bfd5 1): a turn read again (`isSameTurn`), revised by
+                // the fixes since or not, replaces its earlier reading, and a consumer
+                // weighs it again; anything else is a new measurement.
+                let measurement = WindMeasurement(t: turn.t, axis: turn.through, range: turn.range)
+                let same = recentMeasurements.indices.filter {
+                    recentMeasurements[$0].measurement.isSameTurn(as: measurement)
+                }
+                if same.count == 1 {
+                    recentMeasurements[same[0]].measurement = measurement
+                } else {
+                    recentMeasurements.append((t, measurement))
+                }
             }
             turns.sort { $0.t < $1.t }
+            recentMeasurements.removeAll { t - $0.found > LiveSailing.measurementHorizon }
         }
         updateWind(final: final)
         guard let direction = estimate?.fromDegrees else {

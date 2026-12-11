@@ -48,6 +48,8 @@ enum Haptics {
         case targetLow
         case targetHigh
         case targetBack
+        /// Sailing: the boat reached a layline to the windward mark.
+        case layline
 
         /// Man overboard, the anchor alarm and the turnaround alert (its alert and its
         /// "Heading back") are safety haptics; everything else is routine (`HapticGate`). A
@@ -58,7 +60,7 @@ enum Haptics {
                 .safety
             case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
                 .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure,
-                .targetLow, .targetHigh, .targetBack:
+                .targetLow, .targetHigh, .targetBack, .layline:
                 .routine
             }
         }
@@ -88,6 +90,7 @@ enum Haptics {
                 case .targetHigh: .directionUp
                 case .targetBack: .click
                 case .turnBack: .retry
+                case .layline: .navigationGenericManeuver
                 }
             WKInterfaceDevice.current().play(type)
         #else
@@ -112,6 +115,8 @@ enum Haptics {
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 1)
             case .targetBack:
                 UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            case .layline:
+                UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             }
         #endif
     }

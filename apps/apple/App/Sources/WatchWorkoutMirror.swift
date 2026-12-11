@@ -150,11 +150,25 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
                 mark = ManOverboard.Mark(
                     latitude: point.lat, longitude: point.lon, markedAt: .now, positionAt: .now, positionAge: 0)
             }
+            // `-demoWatchMark`: a sailing session with a windward mark 420 m away at 040° true,
+            // on the port layline. Sent once, so the card goes stale 10 s later.
+            let markDemo = ProcessInfo.processInfo.arguments.contains("-demoWatchMark")
+            if markDemo {
+                readings.pauseState = .moving
+                readings.course = 0
+                readings.windwardMark = WindwardMarkReadings(
+                    WindwardMarkReading(
+                        t: 0, distance: 420, isAtMark: false, bearing: 40, arrow: 40, isCourseRelative: true, vmc: 3.1,
+                        timeToMark: 135, layline: .reached(.port, beyond: 0.5), windFrom: 355, tackAngle: 92,
+                        tackAngleIsMeasured: true),
+                    elapsed: 0)
+            }
             connect(connection)
             let sessionID = UUID()
             receive(
                 WorkoutMirrorSnapshot(
-                    sessionID: sessionID, sequence: 1, sport: .canoe, sentAt: .now, readings: readings,
+                    sessionID: sessionID, sequence: 1, sport: markDemo ? .sailing : .canoe, sentAt: .now,
+                    readings: readings,
                     manOverboard: mark, manOverboardMarks: mark.map { [$0] } ?? [], manOverboardCleared: []),
                 from: connection)
             if turnaround {

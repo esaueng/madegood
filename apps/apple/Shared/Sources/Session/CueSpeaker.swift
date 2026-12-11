@@ -405,6 +405,15 @@ struct SessionCues {
         say(.lap(index: index), metrics: metrics, strokes: strokes)
     }
 
+    /// The boat reached a layline to the windward mark (`WindwardMarkTracker`). The haptic is
+    /// the recorder's, which plays it with cues off too; this is the sentence, through the
+    /// gate like any routine cue, so it never cuts off a safety cue and is dropped while a
+    /// countdown, man overboard or an anchor alarm owns the audio.
+    @discardableResult
+    mutating func layline(_ cue: LaylineCue, metrics: LiveMetrics?) -> CueOutcome {
+        say(.layline(cue.side, markDistance: cue.distance), metrics: metrics, strokes: nil)
+    }
+
     /// The distance alert reached `milestone`, m.
     @discardableResult
     mutating func distanceAlert(_ milestone: Double, metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?)
