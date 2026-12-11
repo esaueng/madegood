@@ -985,6 +985,62 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertNil(recorder.personalRecordAlert)
     }
 
+    /// Review of #304 at f0b0959 (AnchorWatch.swift:129, AnchorGPSWatchdog.swift:309): a
+    /// disarm with the GPS backup under 10 s from due leaves it scheduled (too close to
+    /// cancel safely), and a recording started then started unlatched. Any anchor alarm
+    /// still scheduled, due or sounding now silences record alerts.
+    func testARecordingStartedAfterADisarmLeavesTheBackupDueStartsLatched() async throws {
+        let suite = "AnchorDriftAlarmTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let drift = FakeAlarms()
+        let gps = FakeAlarms()
+        let watch = AnchorWatch(
+            system: drift.driver, clock: { .init(uptime: gps.uptime, wallTime: gps.wallTime) },
+            defaults: defaults, gpsWatchdog: gps.makeWatchdog())
+        let saved = SafetyEvents.isAnchorActive
+        SafetyEvents.isAnchorActive = { watch.silencesRecordAlerts }
+        defer { SafetyEvents.isAnchorActive = saved }
+        let installed = expectation(description: "GPS backup scheduled")
+        gps.onSchedule = { _ in installed.fulfill() }
+        let point = try XCTUnwrap(AnchorAlarm.Point(latitude: 0, longitude: 0))
+        watch.begin(try XCTUnwrap(AnchorAlarm(anchor: point, radius: 30)), at: point, radius: 30)
+        await waitFor(installed)
+        gps.onSchedule = nil
+        let backup = try XCTUnwrap(gps.pending.first)
+        // Disarmed 5 s before the backup is due: too close to cancel, so it stays scheduled.
+        gps.advance(by: backup.value.timeIntervalSince(gps.wallTime) - 5)
+        watch.disarm()
+        XCTAssertNil(watch.watch)
+        XCTAssertEqual(gps.pending[backup.key], backup.value, "left to ring")
+        XCTAssertFalse(watch.ownsAudio, "not sounding yet")
+
+        let recorder = recording()
+        XCTAssertTrue(recorder.safetyLatched, "the backup can ring at any moment")
+    }
+
+    /// Review of #304 at f0b0959 (AnchorWatch.swift:477): the drift alarm's late cancels
+    /// fired one safety event after the loop, so a late first cancel followed by a second
+    /// that threw fired none. Each late cancel fires at once, and so does a cancel that
+    /// throws (the alarm's state is unknown).
+    func testALateDriftCancelThenAThrowingOneFiresForBoth() throws {
+        let (watch, system) = try driftWatch(#""confirmedOutside":false,"alertPending":false"#)
+        XCTAssertNotNil(watch.watch)
+        let second = try XCTUnwrap(UUID(uuidString: "837294E8-DBFD-4775-A1CE-86CF282A85DD"))
+        system.pending = [
+            AnchorWatch.soundID: system.wallTime.addingTimeInterval(60),
+            second: system.wallTime.addingTimeInterval(90),
+        ]
+        system.cancelLate = [AnchorWatch.soundID, second]
+        // The first cancel lands late; the next one throws.
+        system.onRemove = { _ in system.removeFailures = 1 }
+        let before = SafetyEvents.count
+        watch.reconcileSound()
+        XCTAssertEqual(system.failedRemovals, 1, "one cancel landed, the other threw")
+        XCTAssertEqual(system.pending.count, 1)
+        XCTAssertEqual(SafetyEvents.count, before + 2, "the late cancel, then the throw")
+    }
+
     func testDriftSnoozeReprojectsAfterRollbackAndOverlappingFix() async throws {
         let system = FakeAlarms()
         let suite = "AnchorDriftAlarmTests.\(UUID())"

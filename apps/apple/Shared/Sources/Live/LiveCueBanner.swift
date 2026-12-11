@@ -27,7 +27,7 @@ struct LiveBanner: Equatable, Identifiable {
     var note: String?
     var accessibilityLabel: String
     var accessibilityIdentifier: String
-    /// Nothing was spoken for it, so VoiceOver announces it.
+    /// Nothing was spoken for it, so VoiceOver announces it. Never a new record's.
     var announces: Bool
 }
 
@@ -88,7 +88,10 @@ extension LiveBanner {
             accessibilityIdentifier: "cue.targetBanner", announces: true)
     }
 
-    /// "New personal best · 500 m", with the record's value for VoiceOver.
+    /// "New personal best · 500 m", with the record's value for VoiceOver. Never announced:
+    /// an announcement can't be taken back once posted, so it could be read over a safety
+    /// alert that started after it. The banner stays an element VoiceOver reaches, and the
+    /// record is in the summary.
     static func personalRecord(_ event: SessionRecorder.PersonalRecordAlertEvent, display: LiveDisplay) -> LiveBanner {
         let note = event.cue.mutedNote
         return LiveBanner(
@@ -96,7 +99,7 @@ extension LiveBanner {
             note: note,
             accessibilityLabel: [event.alert.accessibilityText(display: display), note].compactMap { $0 }
                 .joined(separator: ". "),
-            accessibilityIdentifier: "personalRecord.banner", announces: event.cue != .spoken)
+            accessibilityIdentifier: "personalRecord.banner", announces: false)
     }
 
     /// A lap or timed cue held back: "Cue muted: water lock".
@@ -110,16 +113,13 @@ extension LiveBanner {
     /// How long a banner shows before VoiceOver announces it.
     static let announcementDelay: Duration = .seconds(1)
 
-    /// What VoiceOver reads for `banner`. A routine banner is polite: queued behind what
-    /// VoiceOver is saying (low priority), never cutting it off. A new record is never
-    /// queued (default priority, the replacement for a queue-announcement attribute of
-    /// false): it is read when posted or not at all, cut off by the next thing VoiceOver
-    /// says, so it can never wait behind speech and play during a safety alert that started
-    /// after it (docs/metrics.md "New record alert"). No safety alert is announced here:
-    /// those speak through `CueSpeaker` at safety priority, with their own haptics and labels.
+    /// What VoiceOver reads for `banner`: polite, queued behind what VoiceOver is saying
+    /// (low priority), never cutting it off. A new record's banner is never announced
+    /// (`personalRecord`). No safety alert is announced here: those speak through
+    /// `CueSpeaker` at safety priority, with their own haptics and labels.
     static func announcement(for banner: LiveBanner) -> AttributedString {
         var announcement = AttributedString(banner.accessibilityLabel)
-        announcement.accessibilitySpeechAnnouncementPriority = banner.kind == .personalRecord ? .default : .low
+        announcement.accessibilitySpeechAnnouncementPriority = .low
         return announcement
     }
 
@@ -170,12 +170,13 @@ struct LiveBannerSlot: Equatable {
 
 /// The one live banner a screen shows, and its VoiceOver announcement: the slot, plus the
 /// rule that a recording's safety latch (`SessionRecorder.safetyLatched`) takes a new
-/// record's banner down at once, with its pending announcement, and keeps any more away.
+/// record's banner down at once and keeps any more away. A record's banner is never
+/// announced (`LiveBanner.personalRecord`).
 @MainActor
 @Observable
 final class LiveBannerModel {
     private(set) var slot = LiveBannerSlot()
-    /// The recording's safety latch has set: no record banner shows or is announced.
+    /// The recording's safety latch has set: no record banner shows.
     private(set) var recordsSilenced = false
     @ObservationIgnored private var announcement: Task<Void, Never>?
     @ObservationIgnored private let delay: Duration
@@ -192,22 +193,20 @@ final class LiveBannerModel {
     var banner: LiveBanner? { slot.banner }
 
     /// Shows `banner` as `LiveBannerSlot.offer` decides, never a record's once the latch has
-    /// set. One that `announces` is read to VoiceOver after `delay` if it is still showing
-    /// then: a man-overboard mark or an anchor alarm in that time dismisses it
-    /// (`suppressed`), as does a more important banner or the safety latch, and then nothing
-    /// is announced. One already announced can still be read after an alarm that starts
-    /// later; VoiceOver has no way to take it back.
+    /// set. One that `announces` (never a record's) is read to VoiceOver after `delay` if it
+    /// is still showing then: a man-overboard mark or an anchor alarm in that time dismisses
+    /// it (`suppressed`), as does a more important banner, and then nothing is announced. One
+    /// already announced can still be read after an alarm that starts later; VoiceOver has no
+    /// way to take it back.
     func offer(_ banner: LiveBanner) {
         if banner.kind == .personalRecord, recordsSilenced { return }
         guard slot.offer(banner, at: .now) else { return }
         announcement?.cancel()
         announcement = nil
-        guard banner.announces else { return }
+        guard banner.announces, banner.kind != .personalRecord else { return }
         announcement = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, slot.banner == banner else { return }
-            // The latch checked again right before posting.
-            if banner.kind == .personalRecord, recordsSilenced { return }
             post(banner)
         }
     }
@@ -220,8 +219,7 @@ final class LiveBannerModel {
     }
 
     /// Follows the recording's safety latch: once it sets, a record banner showing comes
-    /// down with its pending announcement, and none shows again until a recording with its
-    /// latch clear.
+    /// down, and none shows again until a recording with its latch clear.
     func setRecordsSilenced(_ silenced: Bool) {
         recordsSilenced = silenced
         if silenced, let banner = slot.banner, banner.kind == .personalRecord { dismiss(banner.id) }

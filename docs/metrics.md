@@ -1075,8 +1075,8 @@ These are cues, not metrics, but they follow fixed rules:
   - **Last run.** The speed bests show the last run called out: "Last run 7 · 24.8 kn".
   - **Safety first.** No banner shows, and none waits to show, while a man-overboard mark
     is active or the iPhone's anchor alarm is sounding; the countdown has its own screen.
-    Banners take no taps or focus. VoiceOver announces a banner only when nothing was
-    spoken for it, at low priority, so it queues behind VoiceOver's own speech, and only
+    Banners take no taps or focus. VoiceOver announces a banner (never a new record's)
+    only when nothing was spoken for it, at low priority, so it queues behind VoiceOver's own speech, and only
     once it has shown for a second: one taken down by then (a mark, the anchor alarm, a
     more important banner) is not announced.
   - The iPhone mirroring a watch session shows none of these yet: the mirror carries no
@@ -1705,23 +1705,29 @@ It is on by default per sport (Alerts and cues → New personal best).
   for a fix, or refused at the mark limit; on the iPhone, also a watch mark it takes or
   refuses), the turnaround alert's "Turn back" (spoken, haptic or banner), and on the
   iPhone arming the anchor watch. **An iPhone recording plays no record alert while its
-  own anchor watch is armed**: arming it mid-recording latches the recording at once,
-  and a recording started with it armed starts latched. Armed counts by itself because
+  own anchor watch is armed, or while any anchor alarm is still scheduled, due or
+  sounding** (as after a disarm too close to due to cancel the GPS backup): arming it
+  mid-recording latches the recording at once, and a recording started then starts
+  latched. Armed counts by itself because
   its alarms can ring before the app hears of them (AlarmKit rings on its own). Every
   anchor alarm, drift or GPS loss, also fires one: coming due, scheduled to ring (a drift
   alarm's re-alert after Stop), failing to schedule, sounding, stopped (in the app or
   from the alarm on the Lock Screen, even if the app never saw it sound), or canceled so
-  late it may have rung, even by a disarm. A record settled before the first safety
+  late it may have rung, even by a disarm (each such cancel fires at once, before the
+  next is tried), or a cancel that fails, leaving its state unknown. A record settled before the first safety
   event but not yet announced when it fires (waiting out the 30 s between alerts) is
   silenced too. Records are still computed and saved: the session's bests show in
   session detail, and it raises the records like any other session. The latch belongs to
   one recording on one device: it is never cleared within the session, and the next
-  recording starts clear (unless the anchor watch is armed then). Each event latches the
-  recording the moment it fires, so one that comes and goes between two fixes is not
-  missed, and a record alert already in flight stops then: a record sentence queued or
-  speaking is cut off (other cues go on), and a record banner comes down with its
-  pending VoiceOver announcement. The speaker and the announcement check the latch again
-  right before they speak or post. At every update (each fix, accepted or rejected by
+  recording starts clear (unless an anchor alarm is armed or scheduled then). Each event
+  latches the recording the moment it fires, so one that comes and goes between two
+  fixes is not missed, and a record alert already in flight stops then: a record sentence
+  not yet started is removed, one speaking stops at its next word (other cues go on), and
+  a record banner comes down. The safety alert comes first: its haptic plays and its
+  speech is handed over (cutting off any routine sentence, a record's too) before the
+  latch sets, and setting the latch never touches the audio session, whose teardown can
+  be slow; the session is given back the usual way once nothing is speaking. A
+  man-overboard press stops speech, latches, marks and buzzes without waiting on it. At every update (each fix, accepted or rejected by
   the filter, each heart rate or event, and each second) the recorder judges safety first
   (the turnaround check, then every safety event so far), then records, in one place, so
   a record and a safety alert on the same update never both play.
@@ -1739,12 +1745,11 @@ It is on by default per sport (Alerts and cues → New personal best).
   cannot mask or silence the iPhone's system alarm.
 - **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
   never over a man-overboard mark, the anchor alarm or the watch's controls page (the
-  haptic still plays there), and VoiceOver reads it only when nothing was spoken for it. It
-  is the most important live banner, so a distance alert in the same second doesn't
-  replace it. Its VoiceOver announcement is never queued (default priority): it is read
-  when posted, 1 s after the banner appears, and the next thing VoiceOver says cuts it
-  off, so it can never wait behind other speech and play after a safety alert. The other
-  live banners' announcements stay polite (low priority, queued behind other speech).
+  haptic still plays there). It is the most important live banner, so a distance alert in
+  the same second doesn't replace it. VoiceOver never announces it: an announcement can't
+  be taken back once posted, so it could be read over a safety alert that started after
+  it. The banner stays an element VoiceOver can reach while it shows, and the record is
+  in the session summary. The other live banners are announced as before.
 - **The watch's copy.** The watch never computes records from History or calls the API.
   The iPhone sends each sport's record values in its application context (the settings
   path), with the IDs of sessions started in the last 30 days that they include (at most

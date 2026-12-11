@@ -24,6 +24,12 @@ final class AnchorGPSWatchdog {
     private let retryDelay: Duration
     private let checkInterval: Duration
     private(set) var hasSystemAlarm = false
+    /// A GPS backup alarm is scheduled or sounding in AlarmKit now, read live, or as the app
+    /// last knew it when AlarmKit can't be read (`AnchorWatch.silencesRecordAlerts`).
+    var hasScheduledAlarm: Bool {
+        let alarms = (try? system.snapshot()) ?? knownAlarms
+        return !alarms.pending.isEmpty || !alarms.sounding.isEmpty
+    }
     /// A GPS-loss alarm seen sounding. Like every way this alarm comes due, rings or is
     /// stopped (`reconcileOnce`, `reconcileAfterSystemStop`, `stopSoundingAlarms`, a late
     /// cancel), it is a safety event (`SafetyEvents`): the latch errs on the side of firing.
@@ -311,7 +317,14 @@ final class AnchorGPSWatchdog {
             guard let deadline = snapshot.pending[other],
                 canCancelPendingAnchorAlarm(deadline: deadline, now: clock().wallTime)
             else { continue }
-            let result = try system.cancelPending(other)
+            let result: AnchorCancelResult
+            do {
+                result = try system.cancelPending(other)
+            } catch {
+                // The alarm's state is unknown: it may be ringing (`SafetyEvents`).
+                SafetyEvents.fire()
+                throw error
+            }
             guard result != .notCancelled else { continue }
             knownAlarms.pending.removeValue(forKey: other)
             if ownership.currentID == other { ownership.currentID = nil }

@@ -57,6 +57,8 @@ final class CueSpeaker {
     private(set) var muteReason: CueMuteReason?
     /// The cue last handed to the synthesizer is a new record's sentence.
     private var currentIsRecord = false
+    /// The synthesizer has reported a word of the cue last handed to it.
+    private var currentStarted = false
     /// The recording's safety latch has set (`silenceRecordCues`): no record sentence speaks
     /// until the next recording allows them again.
     private(set) var recordCuesSilenced = false
@@ -107,15 +109,22 @@ final class CueSpeaker {
         if synthesizer.isSpeaking { synthesizer.stopNow() }
         currentPriority = priority
         currentIsRecord = isRecord
+        currentStarted = false
         synthesizer.speak(text)
         return true
     }
 
-    /// The recording's safety latch set: a record sentence queued or speaking stops now, and
-    /// none speaks until `allowRecordCues()`. Any other cue goes on.
+    /// The recording's safety latch set: no record sentence speaks until `allowRecordCues()`,
+    /// one handed over but not started yet is removed now, and one already speaking stops at
+    /// its next word. Any other cue goes on. Never touches the audio session, which can be
+    /// slow to give back: a safety cue or mark that set the latch never waits on it, and
+    /// the session is given back on the usual idle path once nothing is speaking.
     func silenceRecordCues() {
         recordCuesSilenced = true
-        if synthesizer.isSpeaking, currentIsRecord { stop() }
+        guard synthesizer.isSpeaking, currentIsRecord, !currentStarted else { return }
+        synthesizer.stopNow()
+        // A queued utterance stopped before it started reports no end.
+        Task { @MainActor [weak self] in self?.releaseSessionIfIdle() }
     }
 
     /// A new recording: record sentences may speak again.
@@ -169,9 +178,15 @@ final class CueSpeaker {
     private func handle(_ event: CueSynthesizerEvent) {
         switch event {
         case .word:
-            // An alarm or a man-overboard mark that began mid-cue owns the audio now; a
-            // safety latch set mid-sentence ends a record's.
-            if isBlocked || (currentIsRecord && recordCuesSilenced) { stop() }
+            currentStarted = true
+            // An alarm or a man-overboard mark that began mid-cue owns the audio now.
+            if isBlocked {
+                stop()
+            } else if currentIsRecord, recordCuesSilenced {
+                // A safety latch set mid-sentence ends a record's; its end gives the audio
+                // session back (`.ended`).
+                synthesizer.stopNow()
+            }
         case .ended:
             // A canceled utterance can end after the next one was queued; the session
             // stays while anything is queued. A queued utterance stopped before it started

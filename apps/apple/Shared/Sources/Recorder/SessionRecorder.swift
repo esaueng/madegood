@@ -224,6 +224,8 @@ final class SessionRecorder {
     private(set) var safetyLatched = false
     /// `SafetyEvents.count` when this recording started.
     @ObservationIgnored private var safetyEventsAtStart = 0
+    /// Speaks this recording's cues and "Turn back"; tests install a fake one.
+    @ObservationIgnored private var speaker = CueSpeaker.shared
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -855,14 +857,16 @@ final class SessionRecorder {
     /// before anything reads the audio route.
     private func checkTurnaround(at t: Double) {
         guard isRecording, var alert = turnaround else { return }
-        let suppressed = CueSpeaker.shared.isHoldingCues || ManOverboard.shared.isActive
+        let suppressed = speaker.isHoldingCues || ManOverboard.shared.isActive
         let fired = alert.check(at: t, suppressed: suppressed)
         turnaround = alert
         guard fired else { return }
-        SafetyEvents.fire()
         turnaroundAlerts = alert.alerts
+        // The safety haptic and speech first (a safety cue displaces a routine one, a
+        // record's included, keeping the audio session), then the latch.
         Haptics.play(.turnBack)
-        CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
+        speaker.speak(BackToLaunchText.turnBack, priority: .safety)
+        SafetyEvents.fire()
     }
 
     /// The user dismissed the turnaround alert's banner: snoozed for 2 min, then it repeats
@@ -905,7 +909,10 @@ final class SessionRecorder {
         } else {
             checkTurnaround(at: snapshot.elapsed)
         }
-        if SafetyEvents.count != safetyEventsAtStart || SafetyEvents.isAnchorActive() { latchSafety() }
+        // Once latched, the anchor's alarm state (read from AlarmKit) is not read again.
+        if !safetyLatched, SafetyEvents.count != safetyEventsAtStart || SafetyEvents.isAnchorActive() {
+            latchSafety()
+        }
         guard !safetyLatched else { return }
         deliverRecordAlert(snapshot)
     }
@@ -1261,6 +1268,7 @@ final class SessionRecorder {
             startUnix = 0
             stoppedAt = nil
             metrics = engine?.snapshot
+            if let speaker { self.speaker = speaker }
             startAlerts(sport: sport, settings: settings, records: records, haptic: haptic, speaker: speaker)
             state = .recording(sessionId: sessionId, startedAt: Date(), sport: sport)
         }
