@@ -90,6 +90,33 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertEqual(CueMuteReason.manOverboard.note, "Cue muted: man overboard")
     }
 
+    /// Review of #304 at 601c1db (LiveCueBanner.swift:119): the record announcement was queued
+    /// (low priority) like every banner's, so with VoiceOver busy it waited and could be read
+    /// after a man-overboard press. A record is never queued; routine banners stay polite.
+    func testARecordAnnouncementIsNeverQueuedAndRoutineOnesAre() throws {
+        let record = LiveBanner.personalRecord(
+            .init(
+                id: 1, alert: PersonalRecordAlert(kinds: [.speed2s], values: [.speed2s: 10]), cue: .muted(.waterLock)),
+            display: knots)
+        XCTAssertTrue(record.announces)
+        let read = LiveBanner.announcement(for: record)
+        XCTAssertEqual(String(read.characters), record.accessibilityLabel)
+        XCTAssertEqual(read.accessibilitySpeechAnnouncementPriority, .default, "a record must not queue")
+        XCTAssertNil(read.runs.first { $0.accessibilitySpeechAnnouncementPriority != .default })
+
+        let routine: [LiveBanner] = [
+            LiveBanner.mutedCue(.init(id: 2, reason: .waterLock)),
+            LiveBanner.distanceAlert(.init(id: 3, distance: 1_000, cue: .muted(.waterLock)), display: metric),
+            try XCTUnwrap(
+                LiveBanner.runs(
+                    .init(id: 4, callouts: [callout(7, top: 12)], cue: .muted(.waterLock)), display: knots)),
+        ]
+        for banner in routine {
+            XCTAssertEqual(
+                LiveBanner.announcement(for: banner).accessibilitySpeechAnnouncementPriority, .low, banner.id)
+        }
+    }
+
     func testLastRun() {
         XCTAssertNil(LastRunText(nil, display: knots))
         let run = LastRunText(

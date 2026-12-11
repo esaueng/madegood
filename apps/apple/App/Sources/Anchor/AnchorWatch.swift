@@ -77,7 +77,8 @@ final class AnchorWatch: NSObject {
     private var driftRetry: Task<Void, Never>?
     private var evidenceStartedAt = ContinuousClock.now
     private var saved: SavedWatch? {
-        // A drift alarm coming due is a safety event (`SafetyEvents`).
+        // A drift alarm coming due is a safety event (`SafetyEvents`); so are scheduling it,
+        // its Stop and a failure to schedule it (`driftAlarmStopped`, `scheduleDriftAlarm`).
         didSet { if saved?.alertPending == true, oldValue?.alertPending != true { SafetyEvents.fire() } }
     }
     private var driftRevision = 0
@@ -209,6 +210,9 @@ final class AnchorWatch: NSObject {
 
     func reconcileAfterSystemStop(id: UUID) async {
         if Self.soundSlots.contains(id) {
+            // The user stopped the drift alarm (the Lock Screen too): it rang, whether or not
+            // this app saw it sounding, and even after a disarm (`SafetyEvents`).
+            SafetyEvents.fire()
             rememberSounding([id])
             reconcileSound()
             await scheduleTask?.value
@@ -280,7 +284,11 @@ final class AnchorWatch: NSObject {
         reconcileSound()
     }
 
+    /// The drift alarm rang and was stopped, by the user in the app or from the alarm, or
+    /// seen gone after ringing: a safety event (`SafetyEvents`) even if no snapshot ever
+    /// showed it sounding.
     private func driftAlarmStopped() {
+        SafetyEvents.fire()
         driftRevision += 1
         let now = clock().uptime
         saved?.alertPending = false
@@ -473,8 +481,11 @@ final class AnchorWatch: NSObject {
         Task { [weak self] in self?.reconcileSound() }
     }
 
+    /// Only while the drift alarm is due or snoozed (`wantsDriftAlarm`): scheduled to ring,
+    /// a safety event (`SafetyEvents`).
     private func scheduleDriftAlarm(id: UUID, deadline: Date) {
         guard driftRetry == nil else { return }
+        SafetyEvents.fire()
         let revision = driftRevision
         scheduleTask = Task {
             defer {
@@ -501,7 +512,10 @@ final class AnchorWatch: NSObject {
         }
     }
 
+    /// The drift alarm is wanted but could not be scheduled: the haptic stands in for it, a
+    /// safety event (`SafetyEvents`) all the same.
     private func signalSoundFailure() {
+        SafetyEvents.fire()
         alarmError = true
         if UIApplication.shared.applicationState == .active {
             Haptics.play(.anchorAlarm)

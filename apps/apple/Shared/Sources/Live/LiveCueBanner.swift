@@ -110,13 +110,22 @@ extension LiveBanner {
     /// How long a banner shows before VoiceOver announces it.
     static let announcementDelay: Duration = .seconds(1)
 
-    /// Reads `text` to a VoiceOver user politely: queued behind what VoiceOver is saying,
-    /// never cutting it off.
+    /// What VoiceOver reads for `banner`. A routine banner is polite: queued behind what
+    /// VoiceOver is saying (low priority), never cutting it off. A new record is never
+    /// queued (default priority, the replacement for a queue-announcement attribute of
+    /// false): it is read when posted or not at all, cut off by the next thing VoiceOver
+    /// says, so it can never wait behind speech and play during a safety alert that started
+    /// after it (docs/metrics.md "New record alert"). No safety alert is announced here:
+    /// those speak through `CueSpeaker` at safety priority, with their own haptics and labels.
+    static func announcement(for banner: LiveBanner) -> AttributedString {
+        var announcement = AttributedString(banner.accessibilityLabel)
+        announcement.accessibilitySpeechAnnouncementPriority = banner.kind == .personalRecord ? .default : .low
+        return announcement
+    }
+
     @MainActor
-    static func announce(_ text: String) {
-        var announcement = AttributedString(text)
-        announcement.accessibilitySpeechAnnouncementPriority = .low
-        AccessibilityNotification.Announcement(announcement).post()
+    static func announce(_ banner: LiveBanner) {
+        AccessibilityNotification.Announcement(announcement(for: banner)).post()
     }
 }
 
@@ -226,7 +235,7 @@ struct LiveCueBanners: ViewModifier {
         // after an alarm that starts later; VoiceOver has no way to take it back.
         Task { @MainActor in
             try? await Task.sleep(for: LiveBanner.announcementDelay)
-            if slot.banner == banner { LiveBanner.announce(banner.accessibilityLabel) }
+            if slot.banner == banner { LiveBanner.announce(banner) }
         }
     }
 }

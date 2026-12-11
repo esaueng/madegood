@@ -1028,6 +1028,132 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         XCTAssertEqual(last.deadline.timeIntervalSince(system.wallTime), 2, accuracy: 0.5)
     }
 
+    // MARK: Every anchor alarm is a safety event
+
+    // Review of #304 at 601c1db (AnchorGPSWatchdog.swift:158): an alarm stopped before this
+    // app saw it sounding (from the Lock Screen, say) fired no `SafetyEvents`, so a recording
+    // kept announcing records after it. Each way an anchor alarm comes due, is scheduled to
+    // ring, rings or is stopped now fires one; each test below fails without its own.
+
+    /// Waits up to 5 s for `SafetyEvents.count` to move on from `before`.
+    private func waitForSafetyEvent(after before: Int, _ message: String) async {
+        for _ in 0..<500 where SafetyEvents.count == before {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotEqual(SafetyEvents.count, before, message)
+    }
+
+    private func installedWatchdog(_ system: FakeAlarms) async throws -> (AnchorGPSWatchdog, UUID) {
+        let watchdog = system.makeWatchdog()
+        let installed = expectation(description: "GPS backup scheduled")
+        system.onSchedule = { _ in installed.fulfill() }
+        watchdog.start()
+        await waitFor(installed)
+        system.onSchedule = nil
+        return (watchdog, try XCTUnwrap(system.pending.keys.first))
+    }
+
+    func testAGPSLossAlarmStoppedFromTheLockScreenUnseenIsASafetyEvent() async throws {
+        let system = FakeAlarms()
+        let (watchdog, id) = try await installedWatchdog(system)
+        // It rings and the user stops it from the Lock Screen before any snapshot shows it.
+        system.advance(by: 120)
+        system.fire(id)
+        system.sounding.remove(id)
+        let before = SafetyEvents.count
+        await watchdog.reconcileAfterSystemStop(id: id)
+        XCTAssertNotEqual(SafetyEvents.count, before)
+        XCTAssertFalse(watchdog.hasSoundingAlarm, "never seen sounding")
+        watchdog.stop()
+    }
+
+    func testAGPSLossAlarmStoppedInTheAppUnseenIsASafetyEvent() async throws {
+        let system = FakeAlarms()
+        let (watchdog, id) = try await installedWatchdog(system)
+        // A forward wall-clock correction rings it early; the app stops it before reading it.
+        system.wallTime.addTimeInterval(300)
+        system.fire(id)
+        let before = SafetyEvents.count
+        watchdog.stopSoundingAlarms()
+        XCTAssertEqual(system.stoppedByApp, [id])
+        XCTAssertNotEqual(SafetyEvents.count, before)
+        watchdog.stop()
+    }
+
+    func testAGPSLossAlarmComingDueIsASafetyEvent() async throws {
+        let system = FakeAlarms()
+        let (watchdog, _) = try await installedWatchdog(system)
+        system.advance(by: 121)
+        let before = SafetyEvents.count
+        watchdog.reconcile()
+        await waitForSafetyEvent(after: before, "due, before any snapshot shows it ringing")
+        watchdog.stop()
+    }
+
+    func testALateGPSLossCancelIsASafetyEvent() async throws {
+        let system = FakeAlarms()
+        let (watchdog, id) = try await installedWatchdog(system)
+        system.cancelLate = [id]
+        system.advance(by: 20)
+        let before = SafetyEvents.count
+        watchdog.renew(fixAge: 0, assessment: .withinOrUncertain)
+        await waitForSafetyEvent(after: before, "a cancel that may have silenced it as it rang")
+        XCTAssertTrue(system.cancelAttempts.contains(id))
+        watchdog.stop()
+    }
+
+    /// A drift watch restored with these saved fields, and its alarms.
+    private func driftWatch(_ fields: String, sounding: Set<UUID> = []) throws -> (AnchorWatch, FakeAlarms) {
+        let suite = "AnchorDriftAlarmTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(
+            Data(#"{"point":{"latitude":0,"longitude":0},"radius":10,\#(fields)}"#.utf8),
+            forKey: "anchorWatch.configuration")
+        let system = FakeAlarms()
+        system.sounding = sounding
+        let watch = AnchorWatch(
+            system: system.driver, clock: { .init(uptime: system.uptime, wallTime: system.wallTime) },
+            defaults: defaults, gpsWatchdog: FakeAlarms().makeWatchdog())
+        return (watch, system)
+    }
+
+    func testADriftAlarmStoppedFromTheLockScreenUnseenIsASafetyEvent() async throws {
+        // Due before this launch; it rang and was stopped from the Lock Screen unseen.
+        let (watch, _) = try driftWatch(#""confirmedOutside":true,"alertPending":true"#)
+        let before = SafetyEvents.count
+        await watch.reconcileAfterSystemStop(id: AnchorWatch.soundID)
+        XCTAssertNotEqual(SafetyEvents.count, before)
+        XCTAssertFalse(watch.ownsAudio, "stopped: nothing left for the latch to see later")
+    }
+
+    func testADriftAlarmStoppedInTheAppUnseenIsASafetyEvent() throws {
+        let (watch, system) = try driftWatch(
+            #""confirmedOutside":true,"alertPending":true"#, sounding: [AnchorWatch.soundID])
+        let before = SafetyEvents.count
+        watch.stopDriftAlarm()
+        XCTAssertEqual(system.stoppedByApp, [AnchorWatch.soundID])
+        XCTAssertNotEqual(SafetyEvents.count, before)
+    }
+
+    func testADriftAlarmScheduledToRingIsASafetyEvent() throws {
+        // Snoozed before this launch, nothing pending: the re-alert is scheduled.
+        let (watch, _) = try driftWatch(
+            #""confirmedOutside":true,"alertPending":false,"snooze":{"measuredAt":1000,"deadline":1060}"#)
+        let before = SafetyEvents.count
+        watch.reconcileSound()
+        XCTAssertNotEqual(SafetyEvents.count, before)
+    }
+
+    func testADriftAlarmThatCannotBeScheduledIsASafetyEvent() throws {
+        let (watch, system) = try driftWatch(#""confirmedOutside":true,"alertPending":true"#)
+        system.snapshotFailures = 1
+        let before = SafetyEvents.count
+        watch.reconcileSound()
+        XCTAssertTrue(watch.alarmError)
+        XCTAssertNotEqual(SafetyEvents.count, before)
+    }
+
     private func captureInterruptedInstall(
         in original: FakeAlarms, defaults: UserDefaults, install: () -> Void
     ) async throws -> FakeAlarms {

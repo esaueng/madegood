@@ -1704,16 +1704,20 @@ It is on by default per sport (Alerts and cues → New personal best).
   haptic, banner or speech. The safety events are a man-overboard press (marked, waiting
   for a fix, or refused at the mark limit; on the iPhone, also a watch mark it takes or
   refuses), the turnaround alert's "Turn back" (spoken, haptic or banner), and on the
-  iPhone an anchor alarm, drift or GPS loss, coming due or sounding. An armed anchor watch
-  with no alarm is not one. A record settled before the first safety event but not yet
+  iPhone an anchor alarm, drift or GPS loss: coming due, scheduled to ring (a drift
+  alarm's re-alert after Stop), failing to schedule, sounding, or stopped, in the app or
+  from the alarm on the Lock Screen, even if the app never saw it sound. An armed anchor
+  watch whose alarm is not due (the GPS-loss backup waiting on its 2 min deadline) is not
+  one. A record settled before the first safety event but not yet
   announced when it fires (waiting out the 30 s between alerts) is silenced too. Records
   are still computed and saved: the session's bests show in session detail, and it raises
   the records like any other session. The latch belongs to one recording on one device:
   it is never cleared within the session, and the next recording starts clear. Each event
   is counted the moment it fires, so one that comes and goes between two fixes is not
-  missed. At each fix and each second the recorder judges safety first (the turnaround
-  check, then every safety event so far), then records, so a record and a safety alert on
-  the same fix never both play.
+  missed. At every update (each fix, accepted or rejected by the filter, each heart rate
+  or event, and each second) the recorder judges safety first (the turnaround check,
+  then every safety event so far), then records, in one place, so a record and a safety
+  alert on the same update never both play.
 - **The cost.** After a man-overboard drill or a turnaround reminder there are no live
   record alerts on that outing. This is deliberate. Telling a record set before a safety
   alert from one set during it needs to know when each value improved in data time, and
@@ -1729,7 +1733,10 @@ It is on by default per sport (Alerts and cues → New personal best).
   never over a man-overboard mark, the anchor alarm or the watch's controls page (the
   haptic still plays there), and VoiceOver reads it only when nothing was spoken for it. It
   is the most important live banner, so a distance alert in the same second doesn't
-  replace it.
+  replace it. Its VoiceOver announcement is never queued (default priority): it is read
+  when posted, 1 s after the banner appears, and the next thing VoiceOver says cuts it
+  off, so it can never wait behind other speech and play after a safety alert. The other
+  live banners' announcements stay polite (low priority, queued behind other speech).
 - **The watch's copy.** The watch never computes records from History or calls the API.
   The iPhone sends each sport's record values in its application context (the settings
   path), with the IDs of sessions started in the last 30 days that they include (at most

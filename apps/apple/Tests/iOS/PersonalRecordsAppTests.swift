@@ -282,6 +282,38 @@ final class PersonalRecordsAppTests: XCTestCase {
         return recorder
     }
 
+    /// A live sailing recording through the recorder's own paths (`startForTesting`) with a
+    /// `turnaroundMinutes` budget, the record alert on against `records`.
+    private func liveRecorder(
+        turnaroundMinutes: Int?, records: [PersonalRecordKind: Double], log: Log = Log()
+    ) -> SessionRecorder {
+        var settings = SportSettings.standard(for: .sailing)
+        settings.turnaroundMinutes = turnaroundMinutes
+        let recorder = SessionRecorder()
+        recorder.startForTesting(
+            sport: .sailing, settings: settings, records: { records }, haptic: { log.haptics.append($0) })
+        return recorder
+    }
+
+    /// 1 Hz fixes at 3 m/s clockwise round a 30 m circle about launch's north side, so the
+    /// boat stays within 60 m of launch and "Turn back" comes due at half the budget. The
+    /// fixes at `rejecting` are 100 m accurate, which the engine rejects.
+    private func circle(_ seconds: ClosedRange<Int>, rejecting: Set<Int> = []) -> [GPSFix] {
+        let speed = 3.0
+        let radius = 30.0
+        let centre = Geo.destination(lat: 0, lon: 0, bearing: 180, distance: radius)
+        return seconds.map { second in
+            let t = Double(second)
+            let bearing = (speed * t / radius) * 180 / .pi
+            let point = Geo.destination(lat: centre.lat, lon: centre.lon, bearing: bearing, distance: radius)
+            let course = (bearing + 90).truncatingRemainder(dividingBy: 360)
+            return GPSFix(
+                t: t, latitude: point.lat, longitude: point.lon,
+                horizontalAccuracy: rejecting.contains(second) ? 100 : 5, speed: speed, speedAccuracy: 0.3,
+                course: course)
+        }
+    }
+
     /// The alerts a recorder shows, by the time of the update that showed each.
     @MainActor
     private final class Alerts {
@@ -322,27 +354,135 @@ final class PersonalRecordsAppTests: XCTestCase {
         return result
     }
 
-    func testSafetyIsJudgedBeforeRecordsOnTheSameFix() throws {
+    func testSafetyIsJudgedBeforeRecordsOnTheSameFix() {
         // Review of #304 at 4029fa7 (finding 3, SessionRecorder.swift:796): records were
         // judged before the same fix's turnaround check, so a record and "Turn back" on one
-        // fix both played. `judgeAlerts` runs safety first: swap the two and this fails.
+        // fix both played. On a live recording, the fix at 60 s settles the longest time past
+        // its 59.5 s record and makes "Turn back" due (half a 2 min budget): only "Turn back".
+        let records: [PersonalRecordKind: Double] = [.longestTime: 59.5]
+        let fixes = circle(0...60)
         let log = Log()
-        let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] }, log: log)
-        var safetyRan = false
-        recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {
-            // This fix's turnaround check fires "Turn back" (`checkTurnaround`).
-            XCTAssertNil(recorder.personalRecordAlert, "records judged before safety")
-            safetyRan = true
-            SafetyEvents.fire()
-        }
-        XCTAssertTrue(safetyRan)
+        let recorder = liveRecorder(turnaroundMinutes: 2, records: records, log: log)
+        for fix in fixes { recorder.ingestForTesting(fix) }
+        XCTAssertEqual(recorder.turnaroundAlerts, 1)
         XCTAssertTrue(recorder.safetyLatched)
         XCTAssertNil(recorder.personalRecordAlert)
         XCTAssertTrue(log.haptics.isEmpty)
-        // Without the safety event, the same fix announces it.
-        let control = try makeRecorder(.sailing, records: { [.longestTime: 100] })
-        control.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {}
-        XCTAssertEqual(control.personalRecordAlert?.alert.kinds, [.longestTime])
+        // Without the budget, the same fix announces it.
+        let control = liveRecorder(turnaroundMinutes: nil, records: records)
+        let alerts = Alerts()
+        for fix in fixes {
+            control.ingestForTesting(fix)
+            alerts.note(control, at: fix.t)
+        }
+        XCTAssertEqual(alerts.shown.map(\.t), [60])
+    }
+
+    func testARejectedFixChecksTheTurnaroundBeforeItReleasesARecord() {
+        // Review of #304 at 601c1db (SessionRecorder.swift:813): a fix the filter rejected
+        // judged records without the turnaround check, which only an accepted fix or a tick
+        // ran. With a 2 min budget, a distance record waiting on the 30 s gap after the
+        // first alert (30 s) was released by a rejected fix at 60 s, ahead of the "Turn back"
+        // due then (half the budget).
+        let records: [PersonalRecordKind: Double] = [.longestTime: 29.5, .longestDistance: 120]
+        let fixes = circle(0...60, rejecting: [60])
+        // Without the budget: the rejected fix at 60 s does release the distance record.
+        let control = liveRecorder(turnaroundMinutes: nil, records: records)
+        let released = Alerts()
+        for fix in fixes {
+            control.ingestForTesting(fix)
+            released.note(control, at: fix.t)
+        }
+        XCTAssertEqual(released.shown.map(\.t), [30, 60])
+        XCTAssertEqual(released.shown.last?.alert.kinds, [.longestDistance])
+        XCTAssertEqual(control.metrics?.acceptedFixes, 60, "the fix at 60 s is rejected")
+
+        let recorder = liveRecorder(turnaroundMinutes: 2, records: records)
+        let alerts = Alerts()
+        for fix in fixes {
+            recorder.ingestForTesting(fix)
+            alerts.note(recorder, at: fix.t)
+            if fix.t < 60 { XCTAssertEqual(recorder.turnaroundAlerts, 0, "\(fix.t) s") }
+        }
+        XCTAssertEqual(recorder.turnaroundAlerts, 1, "\"Turn back\" on the rejected fix")
+        XCTAssertTrue(recorder.safetyLatched)
+        XCTAssertEqual(alerts.shown.map(\.t), [30])
+    }
+
+    func testALiveRecordingFallsSilentAtTurnBackAndStaysSilent() {
+        // Sol's untested item at 601c1db: the latch through a whole live recording, fixes and
+        // the once-a-second tick through the recorder's own paths. Records beaten before
+        // "Turn back" (60 s) are announced; one beaten after it, never.
+        let records: [PersonalRecordKind: Double] = [.longestTime: 9.5, .longestDistance: 400]
+        func run(_ minutes: Int?) -> (SessionRecorder, [(t: Double, alert: PersonalRecordAlert)]) {
+            let recorder = liveRecorder(turnaroundMinutes: minutes, records: records)
+            let alerts = Alerts()
+            for fix in circle(0...300) {
+                recorder.ingestForTesting(fix)
+                alerts.note(recorder, at: fix.t)
+                recorder.tickForTesting(at: fix.t + 0.5)
+                alerts.note(recorder, at: fix.t + 0.5)
+                if fix.t == 59 { XCTAssertEqual(recorder.turnaroundAlerts ?? 0, 0) }
+            }
+            return (recorder, alerts.shown)
+        }
+        let (control, clear) = run(nil)
+        XCTAssertEqual(clear.map(\.alert.kinds), [[.longestTime], [.longestDistance]])
+        XCTAssertGreaterThan(clear.last?.t ?? 0, 60, "the distance record falls after 60 s")
+        XCTAssertFalse(control.safetyLatched)
+
+        let (recorder, shown) = run(2)
+        XCTAssertGreaterThanOrEqual(recorder.turnaroundAlerts ?? 0, 1)
+        XCTAssertTrue(recorder.safetyLatched)
+        XCTAssertEqual(shown.map(\.alert.kinds), [[.longestTime]])
+        XCTAssertEqual(shown.map(\.t), clear.prefix(1).map(\.t))
+    }
+
+    /// The app's sources, from this file's path: Tests/iOS/ → apps/apple.
+    private static let appleRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    func testOnlyJudgeAlertsDeliversARecordAlertAndOnlyAfterSafety() throws {
+        // Review of #304 at 601c1db: a path that judged records without the turnaround check.
+        // Only `deliverRecordAlert` updates the record alerts or shows one, it is private,
+        // and only `judgeAlerts` calls it, after this update's safety checks and the latch.
+        var sources: [String: String] = [:]
+        for folder in ["App", "Shared", "Watch", "Widgets", "WatchWidgets", "Integrations"] {
+            let url = Self.appleRoot.appendingPathComponent(folder)
+            let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil)
+            guard let walker else { continue }
+            for case let file as URL in walker where file.pathExtension == "swift" {
+                sources[file.path] = try String(contentsOf: file, encoding: .utf8)
+            }
+        }
+        let path = Self.appleRoot.appendingPathComponent("Shared/Sources/Recorder/SessionRecorder.swift").path
+        let recorder = try XCTUnwrap(sources[path], "sources not found")
+        func count(_ pattern: String, in text: String) -> Int { text.matches(of: try! Regex(pattern)).count }
+        for (file, text) in sources where file != path {
+            XCTAssertEqual(count(#"recordAlerts\??\.update\(|personalRecordAlert\s*=[^=]"#, in: text), 0, file)
+        }
+        XCTAssertEqual(count(#"recordAlerts\??\.update\("#, in: recorder), 1)
+        XCTAssertEqual(count(#"deliverRecordAlert\("#, in: recorder), 2, "its declaration and one call")
+        XCTAssertEqual(count(#"private func deliverRecordAlert\("#, in: recorder), 1)
+
+        func body(of function: String) throws -> Substring {
+            let start = try XCTUnwrap(recorder.range(of: "func \(function)("), function)
+            let end = try XCTUnwrap(recorder.range(of: "\n    }\n", range: start.upperBound..<recorder.endIndex))
+            return recorder[start.lowerBound..<end.upperBound]
+        }
+        let deliver = try body(of: "deliverRecordAlert")
+        XCTAssertEqual(count(#"recordAlerts\??\.update\("#, in: String(deliver)), 1)
+        let shows = #"personalRecordAlert\s*=\s*PersonalRecordAlertEvent\("#
+        XCTAssertEqual(count(shows, in: recorder), 1)
+        XCTAssertEqual(count(shows, in: String(deliver)), 1)
+        let judge = String(try body(of: "judgeAlerts"))
+        let order = ["updateReturnToLaunch(accepted:", "checkTurnaround(at:", "safetyLatched = true",
+            "guard !safetyLatched", "deliverRecordAlert("].map { judge.range(of: $0)?.lowerBound }
+        XCTAssertFalse(order.contains(nil), judge)
+        XCTAssertEqual(order.compactMap { $0 }, order.compactMap { $0 }.sorted(), "safety, latch, then records")
+        // Every update reaches it: each sample (`ingestNow`) and each tick.
+        XCTAssertEqual(count(#"judgeAlerts\(snapshot"#, in: recorder), 2)
+        XCTAssertEqual(count(#"judgeAlerts\(snapshot, accepted: accepted\)"#, in: recorder), 1)
     }
 
     func testATurnBackOnATickBetweenFixesSilencesTheRestOfTheSession() throws {
@@ -351,10 +491,12 @@ final class PersonalRecordsAppTests: XCTestCase {
         // a record on that fix played.
         let log = Log()
         let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100, .longestDistance: 1_000] }, log: log)
-        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99, distance: 900)) {}
-        recorder.judgeAlerts(metrics(elapsed: 99.5, movingTime: 99, distance: 900)) { SafetyEvents.fire() }
+        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99, distance: 900))
+        // The tick at 99.5 s: its turnaround check fires "Turn back".
+        SafetyEvents.fire()
+        recorder.judgeAlerts(metrics(elapsed: 99.5, movingTime: 99, distance: 900))
         for t in stride(from: 100.0, through: 600, by: 0.5) {
-            recorder.judgeAlerts(metrics(elapsed: t, movingTime: t, distance: 10 * t)) {}
+            recorder.judgeAlerts(metrics(elapsed: t, movingTime: t, distance: 10 * t))
         }
         XCTAssertNil(recorder.personalRecordAlert)
         XCTAssertTrue(log.haptics.isEmpty)
@@ -415,7 +557,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         let alerts = Alerts()
         for fix in fixes {
             engine.ingest(.gps(fix))
-            recorder.judgeAlerts(engine.snapshot) {}
+            recorder.judgeAlerts(engine.snapshot)
             alerts.note(recorder, at: fix.t)
             if fix.t == pressAt { _ = try pressManOverboard() }
         }
@@ -451,7 +593,7 @@ final class PersonalRecordsAppTests: XCTestCase {
 
         let pressed = try makeRecorder(.sailing, records: { [.longestTime: 100] })
         guard case .marked = try pressManOverboard() else { return XCTFail("the press should mark") }
-        pressed.judgeAlerts(beaten) {}
+        pressed.judgeAlerts(beaten)
         XCTAssertTrue(pressed.safetyLatched)
         XCTAssertNil(pressed.personalRecordAlert)
 
@@ -464,7 +606,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         }
         refused.clearSafetyLatch()
         XCTAssertEqual(full.press(), .full)
-        refused.judgeAlerts(beaten) {}
+        refused.judgeAlerts(beaten)
         XCTAssertTrue(refused.safetyLatched, "a refused press reached the alert stage")
         while full.isActive { full.clear() }
 
@@ -473,9 +615,9 @@ final class PersonalRecordsAppTests: XCTestCase {
         SafetyEvents.isAnchorAlarming = { alarming }
         defer { SafetyEvents.isAnchorAlarming = saved }
         let anchored = try makeRecorder(.sailing, records: { [.longestTime: 100] })
-        anchored.judgeAlerts(metrics(elapsed: 150, movingTime: 90)) {}
+        anchored.judgeAlerts(metrics(elapsed: 150, movingTime: 90))
         alarming = false
-        anchored.judgeAlerts(beaten) {}
+        anchored.judgeAlerts(beaten)
         XCTAssertTrue(anchored.safetyLatched, "never cleared within the recording")
         XCTAssertNil(anchored.personalRecordAlert)
     }
@@ -484,9 +626,9 @@ final class PersonalRecordsAppTests: XCTestCase {
         // A press releases the fixes held for the motion analysis before it marks; a record
         // settled on one of them is not announced.
         let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] })
-        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99)) {}
+        recorder.judgeAlerts(metrics(elapsed: 99, movingTime: 99))
         _ = try pressManOverboard {
-            recorder.judgeAlerts(self.metrics(elapsed: 101, movingTime: 101)) {}
+            recorder.judgeAlerts(self.metrics(elapsed: 101, movingTime: 101))
         }
         XCTAssertTrue(recorder.safetyLatched)
         XCTAssertNil(recorder.personalRecordAlert)
@@ -495,11 +637,11 @@ final class PersonalRecordsAppTests: XCTestCase {
     func testANewRecordingStartsWithItsLatchClear() throws {
         let recorder = try makeRecorder(.sailing, records: { [.longestTime: 100] })
         SafetyEvents.fire()
-        recorder.judgeAlerts(metrics(elapsed: 50, movingTime: 50)) {}
+        recorder.judgeAlerts(metrics(elapsed: 50, movingTime: 50))
         XCTAssertTrue(recorder.safetyLatched)
         // The next recording (`startRecording`, a new session UUID) counts from its own start.
         recorder.clearSafetyLatch()
-        recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101)) {}
+        recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101))
         XCTAssertFalse(recorder.safetyLatched)
         XCTAssertEqual(recorder.personalRecordAlert?.alert.kinds, [.longestTime])
     }
@@ -517,7 +659,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         var engine = SessionEngine(sport: .kayak)
         for fix in route(0...400, speed: { _ in 2.5 }) {
             engine.ingest(.gps(fix))
-            recorder.judgeAlerts(engine.snapshot) {}
+            recorder.judgeAlerts(engine.snapshot)
             if fix.t == 30 { _ = try pressManOverboard() }
         }
         XCTAssertNil(recorder.personalRecordAlert)
@@ -558,8 +700,8 @@ final class PersonalRecordsAppTests: XCTestCase {
 
     func testNoRecordAlertFromTheFirstSafetyEventAndEachBeforeItExactlyOnce() throws {
         // Property over random kayak sessions (paddling, stops, tows that are rolled back)
-        // with random safety events, fired on an update's safety check or between updates
-        // (a fix each second and a tick half a second after it):
+        // with random safety events, fired between updates (a fix each second and a tick half a
+        // second after it):
         // - no record alert at or after the first safety event;
         // - each kind at most once, and only with a settled value that beats its record;
         // - before it, every kind whose settled value beat its record at least `minimumGap`
@@ -593,7 +735,9 @@ final class PersonalRecordsAppTests: XCTestCase {
             }
             safety.sort()
             let firstSafety = safety.first ?? .infinity
-            let onSafetyCheck = Bool.random(using: &random)
+            // Kept so the seeded sessions stay as they were: a safety event on an update's
+            // own check fires inside `judgeAlerts` ahead of records, as one just before it does.
+            _ = Bool.random(using: &random)
 
             let recorder = try makeRecorder(.kayak, records: { records })
             var engine = SessionEngine(sport: .kayak)
@@ -611,8 +755,8 @@ final class PersonalRecordsAppTests: XCTestCase {
                         pending.removeFirst()
                     }
                 }
-                if !onSafetyCheck { fireDue() }
-                recorder.judgeAlerts(snapshot) { if onSafetyCheck { fireDue() } }
+                fireDue()
+                recorder.judgeAlerts(snapshot)
                 alerts.note(recorder, at: t)
                 if let shown = alerts.shown.last, shown.t == t {
                     for kind in shown.alert.kinds {
@@ -678,7 +822,7 @@ final class PersonalRecordsAppTests: XCTestCase {
                 snapshot.movingTime = t
                 snapshot.distance = 2 * t
                 snapshot.settled = SettledTotals(through: t, movingTime: t, distance: 2 * t)
-                recorder.judgeAlerts(snapshot) {}
+                recorder.judgeAlerts(snapshot)
             }
         }
         XCTAssertLessThan(elapsed, .milliseconds(750), "\(elapsed)")

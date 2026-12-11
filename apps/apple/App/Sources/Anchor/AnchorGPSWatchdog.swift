@@ -24,8 +24,10 @@ final class AnchorGPSWatchdog {
     private let retryDelay: Duration
     private let checkInterval: Duration
     private(set) var hasSystemAlarm = false
+    /// A GPS-loss alarm seen sounding. Like every way this alarm comes due, rings or is
+    /// stopped (`reconcileOnce`, `reconcileAfterSystemStop`, `stopSoundingAlarms`, a late
+    /// cancel), it is a safety event (`SafetyEvents`): the latch errs on the side of firing.
     private(set) var hasSoundingAlarm = false {
-        // A GPS-loss alarm sounding is a safety event (`SafetyEvents`).
         didSet { if hasSoundingAlarm, !oldValue { SafetyEvents.fire() } }
     }
 
@@ -139,6 +141,8 @@ final class AnchorGPSWatchdog {
         guard let snapshot = try? system.snapshot() else { return }
         for id in snapshot.sounding {
             if (try? system.stopSounding(id)) == true {
+                // It rang, whether or not this app saw it sounding.
+                SafetyEvents.fire()
                 // Reconcile the disappearance the same way as a system Stop.
                 knownAlarms.sounding.insert(id)
                 persistDeadline()
@@ -157,6 +161,9 @@ final class AnchorGPSWatchdog {
 
     func reconcileAfterSystemStop(id: UUID) async {
         guard Self.slots.contains(id) else { return }
+        // The user stopped it from the alarm (the Lock Screen too): it rang, whether or not
+        // this app saw it sounding.
+        SafetyEvents.fire()
         // A Stop action can confirm delivery before we've seen the alarm ring
         // or received the result of an install.
         if knownAlarms.pending[id] != nil || ownership.installingID == id {
@@ -243,7 +250,10 @@ final class AnchorGPSWatchdog {
             ownership.installingID = nil
             changed = true
         }
-        if let current = ownership.currentID, snapshot.stoppedAlarms(since: knownAlarms).contains(current) {
+        let stopped = snapshot.stoppedAlarms(since: knownAlarms)
+        // Rang and went away: delivered and stopped, even between two snapshots.
+        if !stopped.isEmpty { SafetyEvents.fire() }
+        if let current = ownership.currentID, stopped.contains(current) {
             ownership.currentID = nil
             loss.snooze(at: now.uptime)
             changed = true
@@ -251,6 +261,8 @@ final class AnchorGPSWatchdog {
         knownAlarms = snapshot
         if changed { persistDeadline() }
         guard let request = loss.request else { return }
+        // Due: the alarm rings now or is about to, whatever AlarmKit shows yet.
+        if request.deadline <= now.uptime { SafetyEvents.fire() }
 
         let desired = now.wallTime.addingTimeInterval(request.delay(at: now.uptime))
         hasSystemAlarm = hasSoundingAlarm || snapshot.pending.values.contains {
@@ -307,6 +319,7 @@ final class AnchorGPSWatchdog {
                 // The app was suspended between the check and the cancel long enough
                 // for the alarm to have started ringing: never leave that silenced
                 // without a word. Sound the backup again now; Stop snoozes it as usual.
+                SafetyEvents.fire()
                 loss.alertNow(at: clock().uptime)
                 reconcileRequested = true
             }
