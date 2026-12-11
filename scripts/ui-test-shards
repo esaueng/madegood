@@ -1,0 +1,810 @@
+#!/usr/bin/env python3
+"""Split the iPhone UI test classes into CI shards of about equal run time.
+
+CI runs each shard as its own job (`apple-ui-tests` in .github/workflows/ci.yml), so
+each one stays well under the job's timeout. The plan is deterministic: classes are
+weighed by their measured run time on the hosted runner and placed, heaviest first,
+into the lightest shard. A class that is not in TIMINGS yet (a new suite) is weighed
+by its number of test methods, so it lands in a shard automatically.
+
+The classes come from exactly the source globs Project.swift gives the
+MadeGoodUITests target, and CI also checks the plan against the classes the built
+test bundle contains (`verify-enumerated`), so a class the source scan misses still
+fails the job instead of being skipped.
+
+Usage:
+  scripts/ui-test-shards plan            Print every shard, its classes and estimate.
+  scripts/ui-test-shards classes <n>     Print shard n's classes (1-based), one per line.
+  scripts/ui-test-shards check           Fail unless every class is in exactly one shard
+                                         and the iPhone entries of ci.yml's UI test
+                                         matrix run shards 1...SHARD_COUNT. Reads
+                                         ci.yml with Ruby's standard YAML library.
+  scripts/ui-test-shards verify-enumerated <tests.json>
+                                         Also fail unless every class in the built bundle
+                                         (xcodebuild -enumerate-tests JSON) is in a shard.
+  scripts/ui-test-shards self-test       Check the checks against synthetic cases.
+
+`classes` and `verify-enumerated` run the same check first, without the matrix part
+(the ubuntu UI test shards job checks the matrix), so a broken plan fails the job
+instead of silently skipping tests.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APPLE = ROOT / "apps/apple"
+PROJECT = APPLE / "Project.swift"
+WORKFLOW = ROOT / ".github/workflows/ci.yml"
+TARGET = "MadeGoodUITests"
+JOB = "apple-ui-tests"
+
+# Shards the iPhone entries of the UI test matrix run (`shard: 1` ... `shard: N`).
+# About 34 minutes of tests each.
+SHARD_COUNT = 5
+
+# Classes CI never runs: the App Store tours run from scripts/app-store-screenshots.
+EXCLUDED = {"PhoneAppStoreScreenshots"}
+
+# Seconds each class took on the hosted xcode-27 runner: the slowest of recent runs,
+# summed from the "Test Case ... passed/failed (N seconds)" lines in the job logs.
+# Refresh these when a shard drifts toward the timeout.
+TIMINGS = {
+    "HistoryFiltersUITests": 133,
+    "HistorySettingsUITests": 122,
+    "PhoneAlertsAndCuesUITests": 186,
+    "PhoneAnchorAlarmUITests": 157,
+    "PhoneAppearanceUITests": 206,
+    "PhoneBackToLaunchUITests": 622,
+    "PhoneConfirmationCardsUITests": 1403,
+    "PhoneCueFeedbackUITests": 355,
+    "PhoneExportUITests": 49,
+    "PhoneHistoryDeleteUITests": 55,
+    "PhoneLogbookUITests": 295,
+    "PhoneManOverboardUITests": 661,
+    "PhoneMomentsUITests": 276,
+    "PhoneMotorboatUITests": 119,
+    "PhoneOffWaterTrimUITests": 534,
+    "PhonePaddlingUITests": 526,
+    "PhonePrivacyUITests": 41,
+    "PhonePrivateVoyageSyncUITests": 48,
+    "PhoneRecentUITests": 60,
+    "PhoneRecentlyDeletedUITests": 205,
+    "PhoneReplayUITests": 1144,
+    "PhoneSailingUITests": 291,
+    "PhoneScreensUITests": 124,
+    "PhoneSessionDebriefUITests": 160,
+    "PhoneSessionDetailsUITests": 563,
+    "PhoneSessionMenusUITests": 172,
+    "PhoneSessionSyncUITests": 178,
+    "PhoneSessionUITests": 168,
+    "PhoneSportCardsUITests": 167,
+    "PhoneSportOrderUITests": 46,
+    "PhoneStartLineUITests": 205,
+    "PhoneStatisticsUITests": 69,
+    "PhoneVoyageConsentUITests": 147,
+    "PhoneVoyageLogUITests": 240,
+    "PhoneVoyageLoopbackUITests": 5,
+    "PhoneVoyageUITests": 81,
+    "PhoneVoyagesAvailabilityUITests": 16,
+    "PhoneWatchMirrorUITests": 26,
+    "PhoneWeatherUITests": 62,
+    "PhoneWindsurfUITests": 221,
+}
+
+# Weight per test method for a class without a measured time: about the mean of the
+# measured tests.
+SECONDS_PER_UNTIMED_TEST = 90
+
+
+class ConfigError(Exception):
+    """Project.swift, ci.yml or an enumeration is in a form this script can't read."""
+
+
+# --- Which Swift files the test target compiles ------------------------------------
+
+
+def target_globs(project_text, target=TARGET):
+    """The `sources:` globs of `target` in Project.swift, which must be plain strings."""
+    names = [m.start() for m in re.finditer(r'\bname:\s*"%s"' % re.escape(target), project_text)]
+    if len(names) != 1:
+        raise ConfigError(f'Project.swift names target "{target}" {len(names)} times; expected once')
+    rest = project_text[names[0]:]
+    following = rest.find(".target(")
+    block = rest if following < 0 else rest[:following]
+    sources = re.search(r"\bsources:\s*\[(.*?)\]", block, re.S)
+    if not sources:
+        raise ConfigError(f"can't find the sources of {target} in Project.swift")
+    body = sources.group(1)
+    if not re.fullmatch(r'\s*(?:"[^"\\]*"\s*,?\s*)+', body):
+        raise ConfigError(f"the sources of {target} are not a plain list of glob strings; teach target_globs the new form")
+    return re.findall(r'"([^"\\]*)"', body)
+
+
+def swift_files(base, globs):
+    files = set()
+    for pattern in globs:
+        if pattern.endswith("/**"):
+            folder = base / pattern[:-3]
+            matched = list(folder.rglob("*.swift")) if folder.is_dir() else []
+        elif "*" in pattern:
+            matched = [path for path in base.glob(pattern) if path.suffix == ".swift"]
+        else:
+            matched = [base / pattern] if (base / pattern).is_file() else []
+        if not matched:
+            raise ConfigError(f'source glob "{pattern}" matches no Swift files')
+        files.update(matched)
+    return sorted(files)
+
+
+# --- Which classes in them are XCTestCase subclasses --------------------------------
+
+COMMENT_OR_STRING = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|/\*[\s\S]*?\*/|//[^\n]*')
+# `class Name: Base` in any spelling: attributes and modifiers before it, newlines
+# anywhere, generic parameters, and a module-qualified base (XCTest.XCTestCase).
+# `class func` and `class var` don't match: no colon follows their keyword.
+CLASS_RE = re.compile(r"\bclass\s+([A-Za-z_]\w*)\s*(?:<[^>{]*>)?\s*:\s*([A-Za-z_][\w.]*)")
+EXTENSION_RE = re.compile(r"\bextension\s+([A-Za-z_][\w.]*)")
+TYPEALIAS_RE = re.compile(r"\btypealias\s+([A-Za-z_]\w*)\s*=\s*([A-Za-z_][\w.]*)")
+TEST_RE = re.compile(r"\bfunc\s+(test\w*)\s*\(")
+
+
+def blank(match):
+    return re.sub(r"[^\n]", " ", match.group(0))
+
+
+def discover_in(files):
+    """Return {class: number of test methods} for every XCTestCase subclass."""
+    supers, tests, aliases = {}, {}, {}
+    for path in files:
+        text = COMMENT_OR_STRING.sub(blank, path.read_text(encoding="utf-8"))
+        declarations = []
+        for match in CLASS_RE.finditer(text):
+            name, base = match.group(1), match.group(2).split(".")[-1]
+            supers[name] = base
+            declarations.append((match.start(), name))
+        for match in EXTENSION_RE.finditer(text):
+            declarations.append((match.start(), match.group(1).split(".")[-1]))
+        for match in TYPEALIAS_RE.finditer(text):
+            aliases[match.group(1)] = match.group(2).split(".")[-1]
+        declarations.sort()
+        for match in TEST_RE.finditer(text):
+            owner = None
+            for start, name in declarations:
+                if start > match.start():
+                    break
+                owner = name
+            if owner:
+                tests[owner] = tests.get(owner, 0) + 1
+
+    def resolve(name, seen=()):
+        while name in aliases and name not in seen:
+            seen += (name,)
+            name = aliases[name]
+        return name
+
+    def is_test_case(name):
+        seen = set()
+        base = resolve(supers.get(name, ""))
+        while base and base not in seen:
+            if base == "XCTestCase":
+                return True
+            seen.add(base)
+            base = resolve(supers.get(base, ""))
+        return False
+
+    return {name: tests.get(name, 0) for name in supers if is_test_case(name)}
+
+
+def discover(project=PROJECT):
+    globs = target_globs(project.read_text(encoding="utf-8"))
+    return discover_in(swift_files(project.parent, globs))
+
+
+# --- The plan ----------------------------------------------------------------------
+
+
+def weight(name, test_count):
+    return TIMINGS.get(name, test_count * SECONDS_PER_UNTIMED_TEST)
+
+
+def plan(classes, shard_count=SHARD_COUNT):
+    """Place classes, heaviest first, into the lightest shard (lowest index on ties)."""
+    shards = [[] for _ in range(shard_count)]
+    loads = [0] * shard_count
+    runnable = {name: count for name, count in classes.items() if name not in EXCLUDED}
+    for name in sorted(runnable, key=lambda name: (-weight(name, runnable[name]), name)):
+        index = min(range(shard_count), key=lambda i: (loads[i], i))
+        shards[index].append(name)
+        loads[index] += weight(name, runnable[name])
+    return [sorted(shard) for shard in shards], loads
+
+
+# --- ci.yml's UI test matrix ---------------------------------------------------------
+
+
+# The UI job's matrix may use only these keys, spelled exactly so (GitHub matches
+# matrix keys ignoring case, so a key spelled any other way is an error, not ignored).
+MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "shard", "artifact")
+REQUIRED_MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "artifact")
+PLATFORMS = ("iOS", "watchOS")
+
+# Reads ci.yml with Ruby's standard YAML library (Psych) through its node API, so the
+# checks see each value as written in the file, not as Psych would convert it: GitHub
+# reads `shard: 0b101` as the string "0b101" where Psych would make it 5. Prints
+# {"errors": [...], "entries": [...]}; exits non-zero only when the YAML doesn't parse.
+RUBY_MATRIX = r"""
+require "psych"
+require "json"
+
+JOB = ARGV.fetch(0)
+KEYS = ARGV.fetch(1).split(",")
+REQUIRED = ARGV.fetch(2).split(",")
+PLATFORMS = ARGV.fetch(3).split(",")
+SHARD = /\A[1-9][0-9]*\z/
+PLAIN = Psych::Nodes::Scalar::PLAIN
+Bad = Class.new(StandardError)
+
+def kind(node)
+  node.class.name.split("::").last.downcase
+end
+
+def at(node)
+  node.respond_to?(:start_line) ? " (line #{node.start_line + 1})" : ""
+end
+
+# The keys of a mapping, in order, as [name, key node, value node]. A key must be an
+# untagged scalar; a plain << (a merge key) or a key repeated in any spelling of
+# case is an error, because GitHub would read the mapping differently from us.
+def pairs(node, path, errors)
+  seen = {}
+  node.children.each_slice(2).map do |key, value|
+    unless key.is_a?(Psych::Nodes::Scalar) && key.tag.nil?
+      errors << "#{path} has a key that is not a plain string#{at(key)}"
+      next
+    end
+    name = key.value
+    errors << "#{path} uses a merge key (<<)#{at(key)}" if name == "<<"
+    folded = name.downcase
+    if seen.key?(folded)
+      errors << "#{path} has the key #{name.inspect} more than once (keys are compared ignoring case)#{at(key)}"
+    end
+    seen[folded] = true
+    [name, key, value]
+  end.compact
+end
+
+def mapping(node, path)
+  raise Bad, "#{path} is not a mapping#{at(node)}" unless node.is_a?(Psych::Nodes::Mapping)
+  node
+end
+
+def child(node, path, name, errors)
+  found = pairs(mapping(node, path), path, errors).select { |key, _, _| key == name }
+  raise Bad, "#{path} has no #{name}#{at(node)}" if found.empty?
+  found.first[2]
+end
+
+# Anywhere in the UI job: no aliases, no merge keys, no repeated keys.
+def walk_job(node, path, errors)
+  case node
+  when Psych::Nodes::Alias
+    errors << "#{path} uses an alias (*#{node.anchor})#{at(node)}"
+  when Psych::Nodes::Mapping
+    pairs(node, path, errors).each { |name, _, value| walk_job(value, "#{path}.#{name}", errors) }
+  when Psych::Nodes::Sequence
+    node.children.each_with_index { |item, i| walk_job(item, "#{path}[#{i}]", errors) }
+  end
+end
+
+# Anywhere in the matrix: no anchors, no tags, no ${{ }} expressions.
+def walk_matrix(node, path, errors)
+  return if node.is_a?(Psych::Nodes::Alias) # walk_job reports it
+  errors << "#{path} sets an anchor (&#{node.anchor})#{at(node)}" if node.respond_to?(:anchor) && node.anchor
+  errors << "#{path} has an explicit tag (#{node.tag})#{at(node)}" if node.respond_to?(:tag) && node.tag
+  case node
+  when Psych::Nodes::Scalar
+    errors << "#{path} uses a ${{ }} expression#{at(node)}" if node.value.include?("${{")
+  when Psych::Nodes::Mapping
+    node.children.each_slice(2) do |key, value|
+      name = key.is_a?(Psych::Nodes::Scalar) ? key.value : "?"
+      walk_matrix(key, "#{path} key #{name.inspect}", errors)
+      walk_matrix(value, "#{path}.#{name}", errors)
+    end
+  when Psych::Nodes::Sequence
+    node.children.each_with_index { |item, i| walk_matrix(item, "#{path}[#{i}]", errors) }
+  end
+end
+
+def entry(node, path, errors)
+  unless node.is_a?(Psych::Nodes::Mapping)
+    errors << "#{path} is a #{kind(node)}, not a mapping of matrix keys#{at(node)}"
+    return nil
+  end
+  values = {}
+  pairs(node, path, []).each do |name, key, value|
+    unless KEYS.include?(name)
+      errors << "#{path} has the key #{name.inspect}; matrix entries may use only #{KEYS.join(', ')}, spelled exactly so#{at(key)}"
+      next
+    end
+    unless value.is_a?(Psych::Nodes::Scalar)
+      errors << "#{path}.#{name} is a #{kind(value)}, not a single value#{at(value)}"
+      next
+    end
+    values[name] = value
+  end
+  REQUIRED.each { |name| errors << "#{path} has no #{name}#{at(node)}" unless values.key?(name) }
+  platform = values["platform"]
+  if platform && !PLATFORMS.include?(platform.value)
+    errors << "#{path}.platform is #{platform.value.inspect}; it must be exactly one of #{PLATFORMS.join(', ')}#{at(platform)}"
+  end
+  result = {}
+  values.each do |name, value|
+    if name == "shard"
+      # The raw source text, not a converted value: only a plain, untagged, unquoted
+      # decimal number means the same to GitHub (a string) and to `classes <n>`.
+      if value.style == PLAIN && value.tag.nil? && SHARD.match?(value.value)
+        result[name] = Integer(value.value, 10)
+      else
+        written = value.style == PLAIN ? value.value : "a quoted or block value #{value.value.inspect}"
+        errors << "#{path}.shard is #{written}; it must be a whole number from 1 written in plain digits, without quotes, tags or other notation#{at(value)}"
+      end
+    else
+      result[name] = value.value
+    end
+  end
+  result
+end
+
+errors = []
+entries = []
+begin
+  stream = Psych.parse_stream(STDIN.read)
+  raise Bad, "ci.yml must hold exactly one YAML document; it has #{stream.children.length}" unless stream.children.length == 1
+  root = stream.children.first.root
+  jobs = child(root, "the document", "jobs", errors)
+  job_path = "jobs.#{JOB}"
+  matches = pairs(mapping(jobs, "jobs"), "jobs", errors).select { |name, _, _| name.downcase == JOB.downcase }
+  raise Bad, "ci.yml has no job named #{JOB}" if matches.empty?
+  raise Bad, "ci.yml has jobs named #{matches.map(&:first).join(' and ')}; job names are compared ignoring case" if matches.length > 1
+  raise Bad, "ci.yml has no job named #{JOB} (only #{matches.first.first})" unless matches.first.first == JOB
+  job = mapping(matches.first[2], job_path)
+  walk_job(job, job_path, errors)
+  strategy = child(job, job_path, "strategy", [])
+  matrix = child(strategy, "#{job_path}.strategy", "matrix", [])
+  matrix_path = "#{job_path}.strategy.matrix"
+  walk_matrix(matrix, matrix_path, errors)
+  names = pairs(mapping(matrix, matrix_path), matrix_path, []).map(&:first)
+  errors << "#{matrix_path} has exclude; list each run under include instead" if names.include?("exclude")
+  others = names - ["include", "exclude"]
+  errors << "#{matrix_path} may have only include; it also has #{others.join(', ')}" unless others.empty?
+  include_node = child(matrix, matrix_path, "include", [])
+  unless include_node.is_a?(Psych::Nodes::Sequence) && !include_node.children.empty?
+    raise Bad, "#{matrix_path}.include is not a non-empty list#{at(include_node)}"
+  end
+  include_node.children.each_with_index do |item, i|
+    result = entry(item, "#{matrix_path}.include[#{i}]", errors)
+    entries << result if result
+  end
+rescue Bad => error
+  errors << error.message
+end
+puts JSON.generate({ "errors" => errors.uniq, "entries" => entries })
+"""
+
+
+def matrix_entries(workflow_text, job=JOB):
+    """The `strategy.matrix.include` entries of `job`, after a strict schema check:
+    only `include` (no base axes, no exclude), entries with only MATRIX_KEYS spelled
+    exactly, plain-digit shards, and no aliases, anchors, merge keys, tags, ${{ }}
+    expressions, or keys repeated in any case. Anything else raises ConfigError."""
+    args = ["ruby", "-e", RUBY_MATRIX, job, ",".join(MATRIX_KEYS), ",".join(REQUIRED_MATRIX_KEYS), ",".join(PLATFORMS)]
+    try:
+        result = subprocess.run(args, input=workflow_text, capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        raise ConfigError("checking ci.yml's matrix needs ruby (for its standard YAML library)") from None
+    if result.returncode != 0:
+        raise ConfigError(f"can't parse ci.yml: {result.stderr.strip()}")
+    parsed = json.loads(result.stdout)
+    if parsed["errors"]:
+        raise ConfigError("ci.yml's UI test matrix breaks its schema:\n  " + "\n  ".join(parsed["errors"]))
+    return parsed["entries"]
+
+
+def matrix_problems(entries, shard_count=SHARD_COUNT):
+    found, numbers = [], []
+    for entry in entries:
+        label = entry.get("suite", "?")
+        if entry.get("platform") != "iOS":
+            if "shard" in entry:
+                found.append(f"matrix entry {label} ({entry.get('platform')}) sets shard {entry['shard']}; only iOS entries run shards")
+            continue
+        number = entry.get("shard")
+        if not isinstance(number, int) or isinstance(number, bool):
+            found.append(f"iOS matrix entry {label} has no numeric shard")
+            continue
+        numbers.append(number)
+    repeated = sorted({n for n in numbers if numbers.count(n) > 1})
+    missing = sorted(set(range(1, shard_count + 1)) - set(numbers))
+    extra = sorted(set(numbers) - set(range(1, shard_count + 1)))
+    if repeated:
+        found.append(f"iOS matrix entries run shard(s) {repeated} more than once")
+    if missing:
+        found.append(f"no iOS matrix entry runs shard(s) {missing}, so their classes would be skipped")
+    if extra:
+        found.append(f"iOS matrix entries run shard(s) {extra}, outside 1...{shard_count}")
+    return found
+
+
+# --- Checks -------------------------------------------------------------------------
+
+
+def placements(shards):
+    placed = {}
+    for index, shard in enumerate(shards, start=1):
+        for name in shard:
+            placed.setdefault(name, []).append(index)
+    return placed
+
+
+def problems(classes, shards, entries=None, timings=TIMINGS):
+    """Every way the plan could skip or repeat a class, as messages."""
+    found = []
+    placed = placements(shards)
+    for name in sorted(classes):
+        if name in EXCLUDED:
+            if name in placed:
+                found.append(f"{name} is excluded but placed in shard(s) {placed[name]}")
+            continue
+        where = placed.get(name, [])
+        if not where:
+            found.append(f"{name} is in no shard")
+        elif len(where) > 1:
+            found.append(f"{name} is in {len(where)} shards: {where}")
+    for name in sorted(set(placed) - set(classes)):
+        found.append(f"{name} is placed in a shard but is not a UI test class")
+    for name in sorted(EXCLUDED - set(classes)):
+        found.append(f"EXCLUDED names {name}, which is not a UI test class")
+    for name in sorted(set(timings) - set(classes)):
+        found.append(f"TIMINGS names {name}, which is not a UI test class; remove it")
+    for index, shard in enumerate(shards, start=1):
+        if not shard:
+            found.append(f"shard {index} has no classes")
+    if entries is not None:
+        found += matrix_problems(entries, len(shards))
+    return found
+
+
+def enumerated_classes(data, target=TARGET):
+    """Test classes of `target` in `xcodebuild -enumerate-tests` JSON output."""
+    if data.get("errors"):
+        raise ConfigError(f"test enumeration reported errors: {data['errors']}")
+    classes = set()
+    for value in data.get("values", []):
+        for test in value.get("enabledTests", []):
+            parts = test.get("identifier", "").split("/")
+            if len(parts) < 3:
+                raise ConfigError(f"test enumeration lists {test.get('identifier')!r}, not individual tests")
+            if parts[0] == target:
+                classes.add(parts[1])
+    if not classes:
+        raise ConfigError(f"test enumeration lists no {target} tests")
+    return classes
+
+
+def enumerated_problems(enumerated, classes, shards):
+    found = []
+    placed = placements(shards)
+    for name in sorted(enumerated - EXCLUDED):
+        where = placed.get(name, [])
+        if not where:
+            found.append(f"{name} is in the built test bundle but in no shard; the source scan missed it")
+        elif len(where) > 1:
+            found.append(f"{name} is in the built test bundle and in {len(where)} shards: {where}")
+    for name in sorted(set(placed) - enumerated):
+        if classes.get(name, 0) > 0:
+            found.append(f"{name} is planned but not in the built test bundle")
+    return found
+
+
+def report(found):
+    for message in found:
+        print(f"::error::UI test shards: {message}", file=sys.stderr)
+    return not found
+
+
+def check(matrix=True):
+    """The plan's checks; with matrix, also ci.yml's matrix (needs ruby, so the
+    ubuntu UI test shards job runs it and the macOS UI jobs leave it out)."""
+    classes = discover()
+    shards, _ = plan(classes)
+    entries = matrix_entries(WORKFLOW.read_text(encoding="utf-8")) if matrix else None
+    return report(problems(classes, shards, entries))
+
+
+# --- Self-test ----------------------------------------------------------------------
+
+MATRIX = """\
+jobs:
+  other:
+    runs-on: ubuntu-latest
+  apple-ui-tests:
+    name: ${{{{ matrix.suite }}}} UI tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+{entries}
+    steps:
+      - run: true
+"""
+
+
+def matrix_yaml(*entries):
+    lines = []
+    for suite, platform, shard in entries:
+        lines += [f"          - suite: {suite}", "            # a comment", f"            platform: {platform}"]
+        lines += ["            simulator-prefix: Device", f"            artifact: {suite.replace(' ', '-')}"]
+        if shard is not None:
+            lines.append(f"            shard: {shard}")
+    return MATRIX.format(entries="\n".join(lines))
+
+
+BLOCK_SCALAR = """\
+jobs:
+  apple-ui-tests:
+    env:
+      NOTES: |
+        strategy:
+          matrix:
+            include:
+              - suite: iPhone 1
+                platform: iOS
+                shard: 1
+              - suite: iPhone 2
+                platform: iOS
+                shard: 2
+    strategy:
+      matrix:
+        include:
+          - suite: iPhone 1
+            platform: iOS
+            simulator-prefix: iPhone
+            artifact: iPhone-1
+            shard: 1
+          - suite: Watch
+            platform: watchOS
+            simulator-prefix: Apple Watch
+            artifact: Watch
+"""
+
+ANCHORS = """\
+x-iphone: &iphone
+  platform: iOS
+  simulator-prefix: iPhone
+  artifact: iPhone
+jobs:
+  apple-ui-tests:
+    strategy:
+      matrix:
+        include:
+          - <<: *iphone
+            suite: iPhone 1
+            shard: 1
+          - <<: *iphone
+            suite: iPhone 2
+            shard: 2
+          - suite: Watch
+            platform: watchOS
+            simulator-prefix: Apple Watch
+            artifact: Watch
+"""
+
+FLOW_ENTRY = "simulator-prefix: Device, artifact: a"
+FLOW = f"""\
+jobs:
+  apple-ui-tests:
+    strategy: {{matrix: {{include: [{{suite: iPhone 1, platform: iOS, shard: 1, {FLOW_ENTRY}}},
+      {{suite: iPhone 2, platform: "iOS", shard: 2, {FLOW_ENTRY}}}, {{suite: Watch, platform: watchOS, {FLOW_ENTRY}}}]}}}}
+"""
+
+SOURCES = {
+    "Project.swift": 'let p = Project(targets: [\n  .target(\n    name: "MadeGoodUITests",\n'
+    '    sources: ["UITests/iOS/**", "UITests/Shared/**"]\n  ),\n'
+    '  .target(name: "Other", sources: ["Elsewhere/**"]),\n])\n',
+    "UITests/iOS/Plain.swift": "final class PlainTests: XCTestCase {\n  func testOne() {}\n  func testTwo() {}\n}\n"
+    "class Helper: NSObject { class func testLike() {} }\n"
+    "// class CommentedTests: XCTestCase {}\nlet text = \"class StringTests: XCTestCase\"\n",
+    "UITests/iOS/Spellings.swift": "@MainActor\nfinal\nclass\n  MultiLineTests\n  : XCTest.XCTestCase {\n"
+    "  func testA() async throws {}\n}\ntypealias Base = XCTestCase\nopen class AliasTests: Base {}\n"
+    "extension AliasTests { func testExtended() {} }\nclass SubTests: PlainTests { func testSub() {} }\n",
+    "UITests/Shared/Support.swift": "extension XCTestCase { func waitAMoment() {} }\n"
+    "class SharedTests: XCTestCase { func testShared() {} }\n",
+    "Elsewhere/NotCompiled.swift": "class ElsewhereTests: XCTestCase { func testNo() {} }\n",
+}
+
+
+def self_test():
+    results = []
+
+    def expect(label, ok, detail=""):
+        results.append(ok)
+        print(f"{'ok' if ok else 'FAIL'}: {label}{': ' + str(detail) if detail else ''}")
+
+    def raises(function, *args):
+        try:
+            function(*args)
+        except ConfigError as error:
+            return str(error)
+        return None
+
+    two = matrix_entries(matrix_yaml(("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("Watch", "watchOS", None)))
+    classes = {"A": 2, "B": 1, "C": 1, "PhoneAppStoreScreenshots": 6}
+    shards, _ = plan(classes, 2)
+    plan_cases = {
+        "a valid plan": (shards, []),
+        "a missing class": ([["A"], ["B"]], ["C is in no shard"]),
+        "a class in two shards": ([["A", "C"], ["B", "C"]], ["C is in 2 shards: [1, 2]"]),
+        "an excluded class placed": ([["A", "PhoneAppStoreScreenshots"], ["B", "C"]], ["excluded"]),
+    }
+    for label, (candidate, expected) in plan_cases.items():
+        found = problems(classes, candidate, two, timings={})
+        expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
+    placed = sorted(name for shard in shards for name in shard)
+    expect("the plan places every runnable class once", placed == ["A", "B", "C"], placed)
+
+    matrix_cases = {
+        "a valid matrix": (two, []),
+        "a shard moved to the watch entry": (
+            [("iPhone 1", "iOS", 1), ("Watch", "watchOS", 2)],
+            ["Watch (watchOS) sets shard 2", "no iOS matrix entry runs shard(s) [2]"],
+        ),
+        "a shard removed": ([("iPhone 1", "iOS", 1), ("Watch", "watchOS", None)], ["no iOS matrix entry runs shard(s) [2]"]),
+        "a shard duplicated": (
+            [("iPhone 1", "iOS", 1), ("iPhone 1 again", "iOS", 1), ("iPhone 2", "iOS", 2)],
+            ["shard(s) [1] more than once"],
+        ),
+        "an extra shard": ([("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("iPhone 3", "iOS", 3)], ["shard(s) [3], outside"]),
+        "an iOS entry without a shard": ([("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("iPhone", "iOS", None)], ["has no numeric shard"]),
+    }
+    for label, (entries, expected) in matrix_cases.items():
+        parsed = entries if entries is two else matrix_entries(matrix_yaml(*entries))
+        found = matrix_problems(parsed, 2)
+        expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
+    yaml_cases = {
+        # Text in a block scalar that looks like the strategy must not be read as it.
+        "a strategy copied into a block scalar": (BLOCK_SCALAR, ["no iOS matrix entry runs shard(s) [2]"]),
+        "flow-style entries": (FLOW, []),
+        "flow-style entries missing a shard": (
+            FLOW.replace(", shard: 2,", ","), ["has no numeric shard", "no iOS matrix entry runs shard(s) [2]"]),
+    }
+    for label, (text, expected) in yaml_cases.items():
+        found = matrix_problems(matrix_entries(text), 2)
+        expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
+
+    # The schema: anything GitHub could read differently from this checker is an error.
+    valid = matrix_yaml(("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("Watch", "watchOS", None))
+    shard_two = "            shard: 2\n"
+    assert valid.count(shard_two) == 1 and valid.count("            platform: iOS\n") == 2
+    sixth = "          - {Platform: iOS, Shard: 5, suite: iPhone 5, simulator-prefix: Device, artifact: a}\n"
+    flow_sixth = FLOW.replace("]}}", ", {Platform: iOS, Shard: 5, suite: iPhone 5, " + FLOW_ENTRY + "}]}}")
+    schema_cases = {
+        # Psych reads 0b101 as 5; GitHub keeps the string "0b101", and `classes 0b101` fails.
+        "a shard written 0b10": (valid.replace(shard_two, "            shard: 0b10\n"), "shard is 0b10"),
+        "a shard written 0x2": (valid.replace(shard_two, "            shard: 0x2\n"), "shard is 0x2"),
+        "a shard written 2.0": (valid.replace(shard_two, "            shard: 2.0\n"), "shard is 2.0"),
+        "a shard written 02": (valid.replace(shard_two, "            shard: 02\n"), "shard is 02"),
+        "a shard written 1_0": (valid.replace(shard_two, "            shard: 1_0\n"), "shard is 1_0"),
+        "a quoted shard": (valid.replace(shard_two, '            shard: "2"\n'), "quoted"),
+        "a single-quoted shard": (valid.replace(shard_two, "            shard: '2'\n"), "quoted"),
+        "a tagged shard": (valid.replace(shard_two, "            shard: !!int 2\n"), "explicit tag"),
+        "a non-specific tag on a shard": (valid.replace(shard_two, "            shard: ! 2\n"), "explicit tag"),
+        "an empty shard": (valid.replace(shard_two, "            shard:\n"), "shard is ;"),
+        # GitHub matches matrix keys ignoring case, so Shard is a shard this checker must not miss.
+        "a sixth entry in flow style with capitalized keys": (valid.replace("    steps:", sixth.rstrip("\n") + "\n    steps:"), 'the key "Platform"'),
+        "a flow-style matrix with a capitalized sixth entry": (flow_sixth, 'the key "Shard"'),
+        "a key differing only in case": (valid.replace(shard_two, "            Shard: 2\n"), 'the key "Shard"'),
+        "an unknown key": (valid.replace(shard_two, shard_two + "            os: latest\n"), 'the key "os"'),
+        "a platform in another case": (valid.replace("            platform: iOS\n", "            platform: IOS\n", 1), 'platform is "IOS"'),
+        "an entry without an artifact": (valid.replace("            artifact: Watch\n", ""), "has no artifact"),
+        "a nested value": (valid.replace(shard_two, "            shard: [2]\n"), "not a single value"),
+        "a ${{ }} value": (valid.replace("suite: Watch", "suite: ${{ github.ref }}"), "expression"),
+        "an include from an expression": (
+            MATRIX.format(entries="          ${{ fromJSON(needs.x.outputs.m) }}").replace("include:\n  ", "include:"),
+            "expression"),
+        "a matrix from an expression": (
+            valid.replace("      matrix:\n        include:", "      matrix: ${{ fromJSON(x) }}\n      other:\n        include:"),
+            "not a mapping"),
+        "an exclude": (valid.replace("    steps:", "        exclude:\n          - suite: Watch\n    steps:"), "has exclude"),
+        "a base axis": (valid.replace("        include:", "        shard: [1, 2]\n        include:"), "may have only include"),
+        "a key repeated in an entry": (valid.replace(shard_two, shard_two + shard_two), '"shard" more than once'),
+        "a key repeated elsewhere in the job": (
+            valid.replace("      fail-fast: false\n", "      fail-fast: false\n      Fail-Fast: true\n"), '"Fail-Fast" more than once'),
+        "the job twice in different case": (valid.replace("  other:", "  Apple-UI-Tests:\n    runs-on: x\n  other:"), "compared ignoring case"),
+        "entries built from anchors, aliases and merge keys": (ANCHORS, "alias"),
+        "an anchor in the matrix": (valid.replace("          - suite: Watch", "          - &w\n            suite: Watch"), "anchor"),
+        "a merge key in the job": (valid.replace("    strategy:", "    <<: {}\n    strategy:"), "merge key"),
+        "two YAML documents": (valid + "---\n" + valid, "exactly one YAML document"),
+        "a workflow without the job": ("jobs:\n  other: {}\n", "no job named"),
+        "YAML that doesn't parse": ("jobs: [unclosed\n", "can't parse"),
+    }
+    expect("the schema accepts the valid fixture", raises(matrix_entries, valid) is None, raises(matrix_entries, valid))
+    for label, (text, expected) in schema_cases.items():
+        error = raises(matrix_entries, text)
+        expect(f"{label} is an error", error is not None and expected in error, error)
+
+    with tempfile.TemporaryDirectory() as folder:
+        base = Path(folder)
+        for name, text in SOURCES.items():
+            (base / name).parent.mkdir(parents=True, exist_ok=True)
+            (base / name).write_text(text, encoding="utf-8")
+        found = discover(base / "Project.swift")
+        wanted = {"PlainTests": 2, "MultiLineTests": 1, "AliasTests": 1, "SubTests": 1, "SharedTests": 1}
+        expect("discovery reads the target's globs, Shared included, in every spelling", found == wanted, found)
+        (base / "Project.swift").write_text(SOURCES["Project.swift"].replace(
+            '["UITests/iOS/**", "UITests/Shared/**"]', '[.glob("UITests/**", excluding: ["x"])]'), encoding="utf-8")
+        expect("an unreadable sources list is an error", raises(discover, base / "Project.swift") is not None)
+
+    bundle = {"errors": [], "values": [{"enabledTests": [
+        {"identifier": f"{TARGET}/{name}/testOne()"} for name in ("A", "B", "C", "D", "PhoneAppStoreScreenshots")]}]}
+    found = enumerated_problems(enumerated_classes(bundle), classes, shards)
+    expect("a built class the source scan missed is caught", any("D is in the built test bundle but in no shard" in m for m in found), found)
+    expect("enumeration errors are an error", raises(enumerated_classes, {"errors": ["Tests must be run on a concrete device"]}) is not None)
+    expect("a target-level enumeration is an error",
+           raises(enumerated_classes, {"values": [{"enabledTests": [{"identifier": TARGET}]}]}) is not None)
+    return all(results)
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ""
+    try:
+        if command == "check":
+            if not check():
+                return 1
+            print(f"UI test shards: every class is in exactly one of {SHARD_COUNT} shards.")
+            return 0
+        if command == "self-test":
+            return 0 if self_test() else 1
+        if command == "plan":
+            classes = discover()
+            shards, loads = plan(classes)
+            for index, (shard, load) in enumerate(zip(shards, loads), start=1):
+                print(f"Shard {index}: ~{load / 60:.0f} min, {len(shard)} classes")
+                for name in shard:
+                    note = "" if name in TIMINGS else " (untimed, estimated)"
+                    print(f"  {name} ~{weight(name, classes[name])} s{note}")
+            return 0 if check() else 1
+        if command == "classes" and len(argv) == 3 and argv[2].isdigit():
+            index = int(argv[2])
+            if not 1 <= index <= SHARD_COUNT:
+                print(f"Shard {index} is outside 1...{SHARD_COUNT}", file=sys.stderr)
+                return 2
+            if not check(matrix=False):
+                return 1
+            shards, _ = plan(discover())
+            print("\n".join(shards[index - 1]))
+            return 0
+        if command == "verify-enumerated" and len(argv) == 3:
+            if not check(matrix=False):
+                return 1
+            classes = discover()
+            shards, _ = plan(classes)
+            data = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
+            enumerated = enumerated_classes(data)
+            if not report(enumerated_problems(enumerated, classes, shards)):
+                return 1
+            print(f"UI test shards: all {len(enumerated)} classes in the built bundle are planned.")
+            return 0
+    except ConfigError as error:
+        print(f"::error::UI test shards: {error}", file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

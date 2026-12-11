@@ -79,6 +79,13 @@ skipped when their area is untouched. Changing `ci.yml` or the script runs every
 Pull requests skip the slow macOS jobs (WaterKit tests on macOS and the iOS + watchOS UI
 tests); they run on pushes to `main` and on manual runs (Actions > CI > Run workflow on
 your branch). The UI tests never gate `CI`, so check them after merging UI changes.
+A new push to a pull request cancels its older run; runs on `main` are never cancelled.
+The iPhone UI tests run in shards of about equal run time: `scripts/ui-test-shards plan`
+shows them, new test classes join one automatically, and the `UI test shards` job fails
+if a class is in no shard or in two; each iPhone UI job also checks the classes in the
+built test bundle against the plan. Refresh the script's timings from the job logs when
+a shard nears its timeout. The UI jobs' simulator helpers (`scripts/ci-simulator.sh`)
+have their own test: `scripts/test-ci-simulator`.
 
 ## Pull requests
 

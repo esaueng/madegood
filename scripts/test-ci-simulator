@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Checks scripts/ci-simulator.sh against a fake `xcrun simctl` that can abort boots,
+# fail `simctl list`, and hang or fail installs, the ways the hosted runner has.
+# Needs bash, jq and perl; runs on Linux and macOS. Usage: scripts/test-ci-simulator
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/bin"
+udid=00000000-0000-0000-0000-000000000001
+watch=00000000-0000-0000-0000-000000000002
+
+# The fake keeps its state in files under $FAKE: state, list-failures (how many
+# coming `simctl list` calls fail), boot-aborts (how many coming boots end
+# Shutdown, as on the runner), app-hangs (any content: installs and lookups hang),
+# lookup-hangs (how many coming app lookups hang), pairs-garbage and pairs-empty (how
+# many coming pair listings print valid JSON followed by garbage, or nothing, and
+# succeed), pairs-two (any content: the watch is in two active pairs), pairs-state
+# (the pair's state, or "missing" or "null") and pairs-nowatch (any content: an extra
+# record names no watch).
+cat > "$work/bin/xcrun" <<'FAKE'
+#!/usr/bin/env bash
+set -u
+count() { cat "$FAKE/$1" 2>/dev/null || echo 0; }
+take() { local n; n=$(count "$1"); if ((n > 0)); then echo $((n - 1)) > "$FAKE/$1"; return 0; fi; return 1; }
+boot() { if take boot-aborts; then echo Shutdown > "$FAKE/state"; else echo Booted > "$FAKE/state"; fi; }
+[[ "$1" == simctl ]] || exit 2
+shift
+case "$1" in
+  list)
+    if take list-failures; then echo "CoreSimulatorService connection interrupted" >&2; exit 1; fi
+    if [[ "${2:-}" == pairs ]]; then
+      take pairs-empty && exit 0
+      state='"(active, connected)"'
+      [[ -s "$FAKE/pairs-state" ]] && state=$(cat "$FAKE/pairs-state")
+      case "$state" in
+        missing) state="" ;;
+        null) state=',"state":null' ;;
+        *) state=",\"state\":\"${state//\"/}\"" ;;
+      esac
+      pair="\"watch\":{\"udid\":\"%s\"},\"phone\":{\"udid\":\"%s\"}$state"
+      extra=""
+      [[ -s "$FAKE/pairs-nowatch" ]] && extra=',"R":{"phone":{"udid":"x"},"state":"(active, connected)"}'
+      if [[ -s "$FAKE/pairs-two" ]]; then
+        printf "{\"pairs\":{\"P\":{$pair},\"Q\":{$pair}$extra}}\\n" "$FAKE_WATCH" "$FAKE_UDID" "$FAKE_WATCH" "$FAKE_UDID"
+      else
+        printf "{\"pairs\":{\"P\":{$pair}$extra}}\\n" "$FAKE_WATCH" "$FAKE_UDID"
+      fi
+      if take pairs-garbage; then echo "garbage"; fi
+    elif [[ "${3:-}" == --json ]]; then
+      printf '{"devices":{"rt":[{"udid":"%s","name":"Fake iPhone","state":"%s"}]}}\n' "$FAKE_UDID" "$(cat "$FAKE/state")"
+    else
+      echo "== Devices =="
+    fi ;;
+  boot) boot ;;
+  bootstatus) [[ "$(cat "$FAKE/state")" == Shutdown ]] && boot; exit 0 ;;
+  shutdown) echo Shutdown > "$FAKE/state" ;;
+  install|get_app_container)
+    if [[ -s "$FAKE/app-hangs" ]] || { [[ "$1" == get_app_container ]] && take lookup-hangs; }; then sleep 30; fi
+    if [[ "$(cat "$FAKE/state")" != Booted ]]; then
+      echo "Unable to lookup in current state: $(cat "$FAKE/state")" >&2
+      exit 149
+    fi ;;
+  *) exit 2 ;;
+esac
+FAKE
+chmod +x "$work/bin/xcrun"
+
+failures=0
+show() { while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$1"; }
+# Runs "$@" in a fresh `set -euo pipefail` shell with the helpers sourced. $1 is the
+# expected exit status (0 or "fail"), $2 the label; the fake starts from $FAKE.
+run() {
+  local expected=$1 label=$2 status=0 output
+  shift 2
+  output=$(PATH="$work/bin:$PATH" FAKE="$work/fake" FAKE_UDID="$udid" FAKE_WATCH="$watch" \
+    SIM_SETTLE_SECONDS=0 SIM_BACKOFF_SECONDS=0 SIM_BOOT_ATTEMPTS=3 SIM_RETRY_ATTEMPTS=3 \
+    bash -euo pipefail -c "source '$here/ci-simulator.sh'; $*" 2>&1) || status=$?
+  if [[ "$expected" == 0 && "$status" == 0 ]] || [[ "$expected" == fail && "$status" != 0 ]]; then
+    echo "ok: $label"
+  else
+    echo "FAIL: $label (exit $status)"
+    show "$output"
+    failures=$((failures + 1))
+  fi
+  LAST_OUTPUT=$output
+}
+fake() { rm -rf "$work/fake"; mkdir -p "$work/fake"; echo "$1" > "$work/fake/state"; shift
+  while (($#)); do echo "$2" > "$work/fake/$1"; shift 2; done; }
+expect_state() {
+  if [[ "$(cat "$work/fake/state")" != "$1" ]]; then
+    echo "FAIL: $2: the device is $(cat "$work/fake/state"), not $1"
+    failures=$((failures + 1))
+  fi
+}
+expect_output() {
+  if ! grep -q -- "$1" <<< "$LAST_OUTPUT"; then
+    echo "FAIL: $2: no \"$1\" in the output"
+    show "$LAST_OUTPUT"
+    failures=$((failures + 1))
+  fi
+}
+
+fake Shutdown boot-aborts 2
+run 0 "a boot that aborts twice is retried until the device stays Booted" sim_ensure_booted "$udid"
+expect_state Booted "aborted boots"
+expect_output "is Shutdown after boot attempt 1; retrying" "aborted boots"
+
+fake Shutdown list-failures 3
+run 0 "failing simctl list calls read as Unknown and don't end the step" sim_ensure_booted "$udid"
+expect_state Booted "failing simctl list"
+
+fake Shutdown boot-aborts 99
+run fail "a device that never boots fails with an error" sim_ensure_booted "$udid"
+expect_output "::error::Simulator Fake iPhone ($udid) did not stay booted after 3 attempts" "never boots"
+
+fake Shutdown
+run 0 "an install on a Shutdown device boots it and retries" \
+  sim_retry "$udid" xcrun simctl install "$udid" App.app
+expect_state Booted "install on Shutdown"
+expect_output "failed with exit code 149" "install on Shutdown"
+
+fake Booted app-hangs yes
+start=$SECONDS
+run fail "a hung install is cut off by the deadline and fails" \
+  SIM_COMMAND_TIMEOUT=1 sim_retry "$udid" xcrun simctl install "$udid" App.app
+expect_output "::error::'xcrun simctl install $udid App.app' failed 3 times" "hung install"
+if ((SECONDS - start > 20)); then
+  echo "FAIL: hung install: took $((SECONDS - start)) s"
+  failures=$((failures + 1))
+fi
+
+fake Booted list-failures 2
+run 0 "the companion lookup retries a failing pair listing" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+fake Booted list-failures 99
+run fail "a pair listing that keeps failing is an error, not \"no companion\"" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing fails"
+fake Booted
+run 0 "a watch with no active pair has no companion" \
+  "phone=\$(sim_companion 00000000-0000-0000-0000-00000000ffff); test -z \"\$phone\""
+fake Booted pairs-garbage 1
+run 0 "a listing with garbage after its JSON is retried and gives exactly one UDID" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+expect_output "Listing simulator pairs failed" "pair listing has garbage"
+fake Booted pairs-garbage 3
+run fail "a listing that always has garbage after its JSON is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing always has garbage"
+fake Booted pairs-empty 1
+run 0 "an empty pair listing is retried, not read as \"no companion\"" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+expect_output "Listing simulator pairs failed" "pair listing is empty"
+fake Booted pairs-empty 3
+run fail "a pair listing that stays empty is an error, not \"no companion\"" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing stays empty"
+fake Booted pairs-two 1
+run fail "a watch in two active pairs is an error" sim_companion "$watch"
+fake Booted pairs-state missing
+run fail "a pair record for the watch without a state is retried, then an error" sim_companion "$watch"
+expect_output "incomplete listing (attempt 3 of 3)" "pair state missing"
+expect_output "::error::Could not list simulator pairs" "pair state missing"
+fake Booted pairs-state null
+run fail "a pair record for the watch with a null state is retried, then an error" sim_companion "$watch"
+expect_output "incomplete listing (attempt 3 of 3)" "pair state null"
+expect_output "::error::Could not list simulator pairs" "pair state null"
+fake Booted pairs-state "(paired, somehow)"
+run fail "a pair record for the watch with an unknown state is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair state unknown"
+fake Booted pairs-state missing
+run 0 "a record without a state for another watch doesn't matter" \
+  "phone=\$(sim_companion 00000000-0000-0000-0000-00000000ffff); test -z \"\$phone\""
+fake Booted pairs-nowatch 1
+run fail "a pair record without a watch UDID is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair without a watch"
+fake Booted pairs-state "(active, disconnected)"
+run 0 "an active, disconnected pair is the companion" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+fake Booted pairs-state "(inactive, disconnected)"
+run 0 "a watch whose only pair is inactive has no active companion" \
+  "phone=\$(sim_companion $watch); test -z \"\$phone\""
+
+fake Booted lookup-hangs 2
+start=$SECONDS
+run 0 "a hung app lookup is cut off and polled again" \
+  SIM_POLL_TIMEOUT=1 sim_wait_for_app "$watch" 5 app.example.watchkitapp
+fake Booted app-hangs yes
+run fail "app lookups that always hang end the wait within its bound" \
+  SIM_POLL_TIMEOUT=1 sim_wait_for_app "$watch" 3 app.example.watchkitapp
+if ((SECONDS - start > 40)); then
+  echo "FAIL: hung lookups: took $((SECONDS - start)) s"
+  failures=$((failures + 1))
+fi
+
+if ((failures)); then
+  echo "$failures check(s) failed"
+  exit 1
+fi
+echo "All simulator helper checks passed."
