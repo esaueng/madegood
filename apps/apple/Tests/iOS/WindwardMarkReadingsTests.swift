@@ -659,6 +659,9 @@ final class WindwardMarkReadingsTests: XCTestCase {
     /// banner's expiry, VoiceOver read "Port layline" after the banner was gone. The
     /// announcement checks the readings by the clock just before it posts. Here the model's
     /// clock is injected and no expiry runs at all, so the announcement always runs first.
+    /// Sol re-check of #306, 7644a26: VoiceOver queues an announcement and the app cannot
+    /// take it back, so one posted with 200 ms left could be read after the deadline. A
+    /// layline banner is posted only with at least `laylineAnnouncementMargin` (5 s) left.
     func testALaylineAnnouncementChecksTheHoldAsItPosts() async throws {
         let origin = ContinuousClock.now
         func at(_ seconds: Double) -> ContinuousClock.Instant { origin.advanced(by: .seconds(seconds)) }
@@ -702,13 +705,25 @@ final class WindwardMarkReadingsTests: XCTestCase {
             XCTAssertEqual(current, [], "current readings, at \(postAt)")
         }
         // Inside the hold, but ended by a disagreeing turn, or with no readings: silent.
-        let shifted = await announced(postAt: at(399.95)) { _ in ended }
+        let shifted = await announced(postAt: at(360)) { _ in ended }
         XCTAssertEqual(shifted, [])
-        let none = await announced(postAt: at(399.95)) { _ in nil }
+        let none = await announced(postAt: at(360)) { _ in nil }
         XCTAssertEqual(none, [])
-        // Inside the hold, still on the layline: announced.
-        let inside = await announced(postAt: at(399.95)) { cached.asOf($0, holdUntil: until) }
-        XCTAssertEqual(inside, [banner.id])
+        // Inside the hold, still on the layline: announced with 5 s or more left, not with
+        // less.
+        XCTAssertEqual(LiveBanner.laylineAnnouncementMargin, .seconds(5))
+        let cases: [(left: Double, expected: [LiveBanner.ID])] = [
+            (0.2, []), (4.9, []), (5, [banner.id]), (5.1, [banner.id]), (60, [banner.id]),
+        ]
+        for (left, expected) in cases {
+            let inside = await announced(postAt: at(400 - left)) { cached.asOf($0, holdUntil: until) }
+            XCTAssertEqual(inside, expected, "\(left) s left")
+        }
+        // A layline banner with no deadline known is not announced.
+        let noDeadline = LiveBanner.layline(
+            .init(id: 3, side: .port, distance: 600, cue: .notSpoken, windFrom: cached.windFrom, holdUntil: nil),
+            display: knots)
+        XCTAssertFalse(noDeadline.mayAnnounce(by: cached, at: at(300)))
         // Other banners are announced whatever the mark says.
         var posted: [LiveBanner.ID] = []
         let model = LiveBannerModel(delay: .zero, post: { posted.append($0.id) }, now: { at(401) })

@@ -62,7 +62,8 @@ struct LiveBanner: Equatable, Identifiable {
     /// stand then (`SessionRecorder.windwardMark(at:)`): always, unless it is a layline
     /// banner, which needs its layline still shown before its deadline and the hold on the
     /// wind not ended. The one test for every late step: the overlay as it draws, the offer,
-    /// and the VoiceOver announcement just before it posts.
+    /// and the VoiceOver announcement just before it posts (which also keeps a margin before
+    /// the deadline, `mayAnnounce(by:at:)`).
     func isLive(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant) -> Bool {
         guard let layline else { return true }
         return layline.isShown(by: readings, at: now) && readings?.windHoldEnded == nil
@@ -162,6 +163,24 @@ extension LiveBanner {
 
     /// How long a banner shows before VoiceOver announces it.
     static let announcementDelay: Duration = .seconds(1)
+
+    /// A layline banner is announced only with at least this much of the hold on the user's
+    /// wind left. VoiceOver queues an announcement behind what it is already saying and the
+    /// app cannot take one back, so one posted just before the deadline could be read after
+    /// it. The margin is a cushion for that queue, not a guarantee: a hold ended by a shift
+    /// cannot be foreseen (the check as it posts covers that), and a queue longer than this
+    /// can still read one late.
+    static let laylineAnnouncementMargin: Duration = .seconds(5)
+
+    /// Whether this banner may be posted to VoiceOver at `now`: `isLive(by:at:)`, and for a
+    /// layline banner at least `laylineAnnouncementMargin` of its hold left. One with no
+    /// deadline known is not announced.
+    func mayAnnounce(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant) -> Bool {
+        guard isLive(by: readings, at: now) else { return false }
+        guard let layline else { return true }
+        guard let holdUntil = layline.holdUntil else { return false }
+        return now.duration(to: holdUntil) >= Self.laylineAnnouncementMargin
+    }
 
     /// What VoiceOver reads for `banner`: polite, queued behind what VoiceOver is saying
     /// (low priority), never cutting it off. A new record's banner is never announced
@@ -297,10 +316,13 @@ final class LiveBannerModel {
     /// way to take it back.
     ///
     /// A layline banner is announced only if, just before it posts, `readings` at the clock's
-    /// `now` still show it (`LiveBanner.isLive(by:at:)`, the overlay's own test): a watch that
-    /// sleeps across the hold's deadline or a shift can run this before the banner's expiry
-    /// or the recorder's refresh, and must not read out a layline no longer shown (Sol
-    /// re-check of #306, 4d046f6). Without `readings`, a layline banner is never announced.
+    /// `now` still show it (`LiveBanner.isLive(by:at:)`, the overlay's own test) with at least
+    /// `LiveBanner.laylineAnnouncementMargin` of its hold left (`mayAnnounce(by:at:)`): a
+    /// watch that sleeps across the hold's deadline or a shift can run this before the
+    /// banner's expiry or the recorder's refresh (Sol re-check of #306, 4d046f6). Without
+    /// `readings`, a layline banner is never announced. So the app never posts one after the
+    /// hold has ended or within the margin of its deadline; one VoiceOver has already queued
+    /// may still be read after either (Sol re-check of #306, 7644a26: a platform limit).
     func offer(
         _ banner: LiveBanner,
         readings: @escaping @MainActor (ContinuousClock.Instant) -> WindwardMarkReadings? = { _ in nil }
@@ -314,7 +336,7 @@ final class LiveBannerModel {
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, slot.banner == banner else { return }
             let now = self.now()
-            guard banner.isLive(by: readings(now), at: now) else { return }
+            guard banner.mayAnnounce(by: readings(now), at: now) else { return }
             post(banner)
         }
     }
