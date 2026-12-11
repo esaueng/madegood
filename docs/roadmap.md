@@ -34,7 +34,7 @@ App Store work, which only the owner can do:
 
 Next for the sports already in the app: the [sport additions](#sport-additions). The
 first wave has merged: spoken cues, back to launch, paddling targets and windsurf run
-callouts.
+callouts. So have the turnaround alert, personal records and the sailing windward mark.
 
 ## Phase 0: Foundations
 
@@ -168,18 +168,22 @@ for navigation". Each feature documents its rules in docs/metrics.md.
 split from #248 into #273: it needs a time-home estimate that errs early and real
 recordings to calibrate it.
 
+**Second wave** (merged): the turnaround alert (#300), personal records (#304) and the
+windward mark (#306). Records and the windward mark alert on the watch only; the
+windward mark's laylines last a fixed 5 minutes after the sailor sets the wind.
+
 | Sport | Addition | Status | Issue |
 |---|---|---|---|
 | All | Spoken cues for laps, distance alerts and a timed summary (AirPods or speaker) | ✅ #267 | #247 |
 | All | Back to launch: bearing, distance and time home | ✅ #268 | #248 |
 | All | Turnaround alert: turn back in time to reach launch | 🟡 #300; calibration: #289 | #273 |
-| All | Personal records across sessions, with a new-record alert | ⬜ | #249 |
+| All | Personal records across sessions, with a new-record alert | ✅ #304 | #249 |
 | Paddling | Stroke-rate and pace target ranges with out-of-range haptics | ✅ #269 | #250 |
 | Paddling | Interval workouts (work / rest repeats) on top of the target ranges | ⬜ | #251 |
 | Canoe, SUP | Switch-sides reminder and side balance | ⬜ | #252 |
 | Paddling | Wind and current effect by heading, outbound vs return | ⬜ | #253 |
 | Paddling | Watch wrist and paddling style setting or short calibration | ⬜ | #254 |
-| Sailing | Windward mark, laylines and VMG to the mark | ⬜ | #255 |
+| Sailing | Windward mark, laylines and VMG to the mark | ✅ #306 | #255 |
 | Sailing | Distance lost per tack and gybe, and recovery time | ⬜ | #256 |
 | Sailing | Start review: distance and speed at the gun, time to cross, OCS | ⬜ | #257 |
 | Sailing | Live lift and header against the mean wind | ⬜ | #258 |
@@ -191,8 +195,8 @@ recordings to calibrate it.
 | Motorboat | Speed limit alert | ⬜ | #264 |
 | Motorboat | Engine hours and service reminders | ⬜ | #265 |
 
-Suggested order now: records (#249) and the windward mark (#255), then the turnaround
-alert (#273) once real recordings can calibrate it, then the rest by sport. The accuracy
+Suggested order now: calibrate the turnaround alert (#289) once real recordings exist,
+then the rest by sport. The accuracy
 checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #260 and
 #273, which rely on stroke, maneuver, run and speed numbers.
 
@@ -201,7 +205,7 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 | Task | Status | Pull requests |
 |---|---|---|
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Voyages are hidden in Release builds until Phase 5 ships (#138) |
-| 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | ⬜ | |
+| 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310 |
 | 3. Voyages sync, D1 tables, web voyage page | 🟡 | private sync of completed legs, local opt-in only: #55 (docs/private-voyage-sync.md) |
 | 4. Routes and waypoints, navigation data, OpenSeaMap, offline regions | ⬜ | |
 | 5. Live sharing (positions, Durable Object, live page, delay, backfill) | 🟡 | loopback-only prototype: #56 (docs/voyage-sharing.md, docs/local-voyage-transport.md); live links unregistered while sharing is off (#202) |
