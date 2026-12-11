@@ -57,6 +57,16 @@ struct LiveBanner: Equatable, Identifiable {
             return shown == side
         }
     }
+
+    /// Whether this banner may still be shown or announced at `now`, by `readings` as they
+    /// stand then (`SessionRecorder.windwardMark(at:)`): always, unless it is a layline
+    /// banner, which needs its layline still shown before its deadline and the hold on the
+    /// wind not ended. The one test for every late step: the overlay as it draws, the offer,
+    /// and the VoiceOver announcement just before it posts.
+    func isLive(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant) -> Bool {
+        guard let layline else { return true }
+        return layline.isShown(by: readings, at: now) && readings?.windHoldEnded == nil
+    }
 }
 
 extension LiveBanner {
@@ -238,9 +248,8 @@ struct LiveBannerSlot: Equatable {
     /// the hold on the wind has not ended. A watch waking past the deadline can redraw before
     /// the banner's task or the recorder's refresh runs; it never draws an expired layline.
     func drawn(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now) -> LiveBanner? {
-        guard let banner else { return nil }
-        guard let layline = banner.layline else { return banner }
-        return layline.isShown(by: readings, at: now) && readings?.windHoldEnded == nil ? banner : nil
+        guard let banner, banner.isLive(by: readings, at: now) else { return nil }
+        return banner
     }
 
     /// When the banner shown at `shown` goes: after `lifetime`, or for a layline as its hold
@@ -262,15 +271,19 @@ final class LiveBannerModel {
     private(set) var slot = LiveBannerSlot()
     /// The recording's safety latch has set: no record banner shows.
     private(set) var recordsSilenced = false
-    @ObservationIgnored private var announcement: Task<Void, Never>?
+    /// The announcement waiting out `delay` (internal so tests can await it).
+    @ObservationIgnored private(set) var announcement: Task<Void, Never>?
     @ObservationIgnored private let delay: Duration
+    @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     @ObservationIgnored private let post: @MainActor (LiveBanner) -> Void
 
     init(
         delay: Duration = LiveBanner.announcementDelay,
-        post: @escaping @MainActor (LiveBanner) -> Void = { LiveBanner.announce($0) }
+        post: @escaping @MainActor (LiveBanner) -> Void = { LiveBanner.announce($0) },
+        now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
     ) {
         self.delay = delay
+        self.now = now
         self.post = post
     }
 
@@ -282,7 +295,16 @@ final class LiveBannerModel {
     /// it (`suppressed`), as does a more important banner, and then nothing is announced. One
     /// already announced can still be read after an alarm that starts later; VoiceOver has no
     /// way to take it back.
-    func offer(_ banner: LiveBanner) {
+    ///
+    /// A layline banner is announced only if, just before it posts, `readings` at the clock's
+    /// `now` still show it (`LiveBanner.isLive(by:at:)`, the overlay's own test): a watch that
+    /// sleeps across the hold's deadline or a shift can run this before the banner's expiry
+    /// or the recorder's refresh, and must not read out a layline no longer shown (Sol
+    /// re-check of #306, 4d046f6). Without `readings`, a layline banner is never announced.
+    func offer(
+        _ banner: LiveBanner,
+        readings: @escaping @MainActor (ContinuousClock.Instant) -> WindwardMarkReadings? = { _ in nil }
+    ) {
         if banner.kind == .personalRecord, recordsSilenced { return }
         guard slot.offer(banner, at: .now) else { return }
         announcement?.cancel()
@@ -291,6 +313,8 @@ final class LiveBannerModel {
         announcement = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, slot.banner == banner else { return }
+            let now = self.now()
+            guard banner.isLive(by: readings(now), at: now) else { return }
             post(banner)
         }
     }
@@ -387,10 +411,12 @@ struct LiveCueBanners: ViewModifier {
                 if let event { offer(.personalRecord(event, display: display)) }
             }
             .onChange(of: recorder?.laylineAlert) { _, event in
-                // Only while the readings still show it (they are refreshed with the cue).
+                // Only while the readings, as they stand now, still show it: the watch can
+                // sleep between the cue and this.
                 guard let event else { return }
                 let banner = LiveBanner.layline(event, display: display)
-                if banner.layline?.isShown(by: recorder?.windwardMark) == true { offer(banner) }
+                let now = ContinuousClock.now
+                if banner.isLive(by: recorder?.windwardMark(at: now), at: now) { offer(banner) }
             }
             .onChange(of: recorder?.windwardMark) { _, readings in
                 model.withdrawLayline(unlessShownBy: readings)
@@ -413,7 +439,9 @@ struct LiveCueBanners: ViewModifier {
 
     private func offer(_ banner: LiveBanner) {
         guard !suppressed else { return }
-        model.offer(banner)
+        // The announcement checks a layline banner against the readings as they stand when
+        // it posts.
+        model.offer(banner) { [recorder] now in recorder?.windwardMark(at: now) }
     }
 }
 

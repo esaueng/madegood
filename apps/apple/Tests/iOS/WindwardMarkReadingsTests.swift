@@ -653,6 +653,71 @@ final class WindwardMarkReadingsTests: XCTestCase {
         XCTAssertNotNil(muted.drawn(by: nil, at: at(401)))
     }
 
+    /// Sol re-check of #306, 4d046f6: the port layline reached with spoken cues off (so the
+    /// banner is announced to VoiceOver after `announcementDelay`) 100 ms before the hold's
+    /// deadline, and the watch asleep across both. If the announcement's task ran before the
+    /// banner's expiry, VoiceOver read "Port layline" after the banner was gone. The
+    /// announcement checks the readings by the clock just before it posts. Here the model's
+    /// clock is injected and no expiry runs at all, so the announcement always runs first.
+    func testALaylineAnnouncementChecksTheHoldAsItPosts() async throws {
+        let origin = ContinuousClock.now
+        func at(_ seconds: Double) -> ContinuousClock.Instant { origin.advanced(by: .seconds(seconds)) }
+        let clock = HoldClock(origin: origin)
+        var tracker = tracker(bearing: 47, t: 398)
+        tracker.setWind(0, at: 100)
+        let cached = try XCTUnwrap(WindwardMarkReadings(tracker, at: 398.5, continuous: 398.5))
+        guard case .reached(.port, _)? = cached.laylineStatus else {
+            return XCTFail("the premise: on the port layline: \(String(describing: cached.laylineStatus))")
+        }
+        let until = clock.instant(try XCTUnwrap(tracker.holdUntil))
+        XCTAssertEqual(until, at(400))
+        let banner = LiveBanner.layline(
+            .init(id: 1, side: .port, distance: 600, cue: .notSpoken, windFrom: cached.windFrom, holdUntil: until),
+            display: knots)
+        XCTAssertTrue(banner.announces, "the premise: spoken cues off, so VoiceOver reads it")
+        let ended: WindwardMarkReadings = {
+            var ended = cached
+            ended.windHoldEnded = WindHoldEnd.shifted.rawValue
+            return ended
+        }()
+
+        /// Offers the banner at 399.9 s and runs its announcement with the clock at `postAt`
+        /// and the recorder's readings from `readings`. Returns what was posted.
+        func announced(
+            postAt: ContinuousClock.Instant,
+            readings: @escaping @MainActor (ContinuousClock.Instant) -> WindwardMarkReadings?
+        ) async -> [LiveBanner.ID] {
+            var posted: [LiveBanner.ID] = []
+            let model = LiveBannerModel(delay: .zero, post: { posted.append($0.id) }, now: { postAt })
+            model.offer(banner, readings: readings)
+            XCTAssertEqual(model.banner, banner, "still in the slot: no expiry has run")
+            await model.announcement?.value
+            return posted
+        }
+        // Past the deadline, the readings cached on the layline or brought up to date: silent.
+        for postAt in [until, at(401)] {
+            let stale = await announced(postAt: postAt) { _ in cached }
+            XCTAssertEqual(stale, [], "cached readings, at \(postAt)")
+            let current = await announced(postAt: postAt) { cached.asOf($0, holdUntil: until) }
+            XCTAssertEqual(current, [], "current readings, at \(postAt)")
+        }
+        // Inside the hold, but ended by a disagreeing turn, or with no readings: silent.
+        let shifted = await announced(postAt: at(399.95)) { _ in ended }
+        XCTAssertEqual(shifted, [])
+        let none = await announced(postAt: at(399.95)) { _ in nil }
+        XCTAssertEqual(none, [])
+        // Inside the hold, still on the layline: announced.
+        let inside = await announced(postAt: at(399.95)) { cached.asOf($0, holdUntil: until) }
+        XCTAssertEqual(inside, [banner.id])
+        // Other banners are announced whatever the mark says.
+        var posted: [LiveBanner.ID] = []
+        let model = LiveBannerModel(delay: .zero, post: { posted.append($0.id) }, now: { at(401) })
+        let muted = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
+        model.offer(muted)
+        await model.announcement?.value
+        XCTAssertEqual(posted, [muted.id])
+    }
+
     /// Sol re-check of #306 (aefd334), 3: a layline banner shown at 31 m, then a fix at 28 m
     /// carrying a turn that disagrees with the user's wind. The readings say "at the mark",
     /// not that the wind shifted, so the banner animated out. Whatever the readings show, a

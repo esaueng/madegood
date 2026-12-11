@@ -1566,7 +1566,11 @@ and nothing extends them. The app's own wind check can only hide them early.
   animation, whatever takes it down, so no exit transition begun just before the deadline
   draws it past. The banner overlay too decides as it draws whether a layline banner may
   show: only before its deadline, with the hold not ended and the readings still on that
-  layline. Past the
+  layline. The same test, by the clock at that moment, runs when the cue's banner is
+  offered and just before VoiceOver announces it (spoken cues off), so a watch waking past
+  the deadline or a shift never reads out a layline no longer shown, whatever runs first.
+  The haptic and the spoken cue play at once with the cue, which the tracker raises only
+  after checking the clock. Past the
   deadline the page shows "Laylines last 5 min" in place of a cached estimate gate as well. Any sleep,
   however short, counts. A fix's own time, or a time read before a stall, never moves the
   deadline, so a fix processed late, a backward step of the wall clock or a stalled read
