@@ -334,6 +334,33 @@ extension XCTestCase {
         }
     #endif
 
+    /// Waits until `element` has finished moving: its frame lies inside the window and is the
+    /// same on two checks in a row. Use it before tapping something that slides in, like a
+    /// banner. XCUITest reads an element's frame where it is drawn at that moment, and a
+    /// sliver of it on screen already counts as hittable, so a tap mid-transition goes to that
+    /// sliver and lands after the element has moved on: the tap is lost (#317).
+    func waitForRest(
+        _ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 10,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let window = app.windows.firstMatch.frame
+        var last: CGRect?
+        let atRest = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                guard element.exists else {
+                    last = nil
+                    return false
+                }
+                let frame = element.frame
+                defer { last = frame }
+                return window.contains(frame) && frame == last
+            }, object: nil)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [atRest], timeout: timeout), .completed,
+            "\(element) never came to rest inside \(window); last frame: \(String(describing: last))",
+            file: file, line: line)
+    }
+
     /// Waits until the element's label equals `label`.
     func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 15) {
         let predicate = NSPredicate(format: "label == %@", label)
