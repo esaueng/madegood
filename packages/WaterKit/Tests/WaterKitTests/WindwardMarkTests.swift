@@ -528,6 +528,52 @@ import Testing
         #expect(ends[30] == .shifted)
     }
 
+    /// Sol re-check of #306, 760a756: with 000° set at 320 s on a turn measured at 29.875°,
+    /// fixes stop at 329 s and resume after a GPS gap. The first scan after it revises the
+    /// turn to 30.5°, but the revision kept the turn's first scan's date, so the same scan
+    /// dropped it as more than 2 minutes old when the gap ended at 441 s: no shift, and the
+    /// laylines stayed up. At 440 s it was kept and ended the hold. A revision is dated by
+    /// the scan that made it, so both end the hold, and it stays passed on afterwards.
+    @Test(arguments: [440.0, 441.0])
+    func aRevisionAfterAGPSGapEndsTheHold(resumeAt: Double) {
+        var engine = SailingTracker()
+        var tracker = WindwardMarkTracker(
+            mark: WindwardMark(latitude: 10.02, longitude: -30, time: 0, fixes: 3, accuracy: 4))
+        var ends: [Double: WindHoldEnd?] = [:]
+        var measurements: [Double: [WindMeasurement]] = [:]
+        var laylines: [Double: LaylineStatus?] = [:]
+        func feed(_ t: Double, _ course: Double, _ speed: Double) {
+            engine.ingest(t: t, speed: speed, course: course, courseAccuracy: 5)
+            tracker.ingest(
+                GPSFix(
+                    t: t, latitude: 10, longitude: -30, horizontalAccuracy: 4, speed: speed, course: course,
+                    courseAccuracy: 5),
+                sailing: LiveSailing(
+                    wind: engine.wind, tacks: engine.tacks, gybes: engine.gybes,
+                    windMeasurements: engine.windMeasurements),
+                now: t)
+            if t == 320 { tracker.setWind(0, at: t) }
+            ends[t] = tracker.holdEnded
+            measurements[t] = engine.windMeasurements
+            laylines[t] = tracker.latest?.layline
+        }
+        for i in 0..<150 { feed(Double(i), 45, 5) }
+        engine.breakRun()
+        for i in 150..<300 { feed(Double(i), 330, 5) }
+        let turn = Array(repeating: 330.0, count: 14) + [0, 30, 60, 91, 91, 91, 86] + Array(repeating: 91, count: 9)
+        for (i, heading) in turn.enumerated() { feed(300 + Double(i), heading, (14...16).contains(i) ? 2.5 : 5) }
+        for i in 0...10 { feed(resumeAt + Double(i), 330, 5) }
+
+        #expect(measurements[320]?.map(\.axis) == [29.875], "the premise: found agreeing before the tap")
+        #expect(ends[320] == .some(nil))
+        #expect(ends[329] == .some(nil), "the premise: nothing has disagreed before the gap")
+        #expect(measurements[resumeAt]?.map(\.axis) == [30.5], "the revision is passed on")
+        #expect(ends[resumeAt] == .shifted)
+        #expect(laylines[resumeAt] == .unavailable(.windShifted))
+        #expect(measurements[resumeAt + 10]?.map(\.axis) == [30.5], "and stays passed on for its horizon")
+        #expect(ends[resumeAt + 10] == .shifted)
+    }
+
     /// Sol re-check of #306, 9d9bfd5, 2: two distinct turns, 10…17 s measuring 29.875° (before
     /// 000° was set at 20 s) and 17…24 s measuring 30.5°, shared an endpoint, so the second
     /// was taken for the first revised under 1° and dropped. Turns that only touch are

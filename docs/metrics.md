@@ -1545,7 +1545,10 @@ and nothing extends them. The app's own wind check can only hide them early.
   nothing. Every scan passes on its reading of every turn, and each is judged by its status:
   a disagreeing one ends the hold unless it is a turn that was already in the session's
   list when the user tapped Set and disagreed then too (a rounding just before the tap,
-  found again by the next scan). So a turn that agreed at the tap and is revised past 30° by
+  found again by the next scan). A revised reading counts as found by the scan that revised
+  it, so it stays in the list for the 120 s after that scan, however long ago the turn was
+  first found (after a GPS gap of two minutes the first scan can revise a turn and would
+  otherwise drop it the same moment). So a turn that agreed at the tap and is revised past 30° by
   the fixes after it (a short leg after it turns out to be part of it), by however little,
   ends the hold, and so does anything found after the tap, however its turn is dated (a
   turn made just before the tap but found after it can only hide the laylines). The

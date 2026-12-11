@@ -721,13 +721,14 @@ public struct LiveSailing: Sendable, Hashable {
     public var vmg: Double?
     public var trueWindAngle: Double?
     /// Every tack or gybe the estimator has taken in (its turns feed the estimate's votes and
-    /// its shift trace) over the last `measurementHorizon` of fixes since it was found, in
-    /// time order. Each is found up to a refresh (10 s) after its departure leg, and one scan
+    /// its shift trace) over the last `measurementHorizon` of fixes since it was found or last
+    /// revised, in time order. Each is found up to a refresh (10 s) after its departure leg, and one scan
     /// can find several, so a consumer weighs each one, not only the latest. The estimate has
     /// measured nothing about the wind since the last; steady legs keep an old axis.
     public var windMeasurements: [WindMeasurement]
 
-    /// How long a measurement stays in `windMeasurements` after the scan that found it, s.
+    /// How long a measurement stays in `windMeasurements` after the scan that found it, or
+    /// that last revised it, s.
     public static let measurementHorizon = 120.0
 
     public var maneuverCount: Int { tacks + gybes }
@@ -813,10 +814,10 @@ struct SailingTracker: Sendable {
     }
     /// The estimate kept (with hysteresis; see `axisSwitchRefreshes`).
     private(set) var estimate: WindEstimate?
-    /// The turns found live in the last `LiveSailing.measurementHorizon` of fixes, as
-    /// measurements of the wind's axis, with when each was found.
+    /// The turns found or revised live in the last `LiveSailing.measurementHorizon` of fixes,
+    /// as measurements of the wind's axis, with the scan that last changed each.
     private var recentMeasurements: [(found: Double, measurement: WindMeasurement)] = []
-    /// Every turn found in the last `measurementHorizon`, in time order (see
+    /// Every turn found or revised in the last `measurementHorizon`, in time order (see
     /// `LiveSailing.windMeasurements`).
     var windMeasurements: [WindMeasurement] {
         recentMeasurements.map(\.measurement).sorted { $0.t < $1.t }
@@ -957,7 +958,12 @@ struct SailingTracker: Sendable {
                     recentMeasurements[$0].measurement.isSameTurn(as: measurement)
                 }
                 if same.count == 1 {
-                    recentMeasurements[same[0]].measurement = measurement
+                    // A revision is a new reading, dated by this scan: it must reach the hold
+                    // before the age limit below can drop it (Sol re-check of #306, 760a756: a
+                    // GPS gap delayed the scan that revised a turn found two minutes before).
+                    if recentMeasurements[same[0]].measurement != measurement {
+                        recentMeasurements[same[0]] = (t, measurement)
+                    }
                 } else {
                     recentMeasurements.append((t, measurement))
                 }
