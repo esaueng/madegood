@@ -55,6 +55,11 @@ final class CueSpeaker {
     /// Why cues cannot play, as of the last check (each cue, and each second of a recording
     /// through `refreshMuteReason()`); nil when they can. For the live cue status.
     private(set) var muteReason: CueMuteReason?
+    /// The cue last handed to the synthesizer is a new record's sentence.
+    private var currentIsRecord = false
+    /// The recording's safety latch has set (`silenceRecordCues`): no record sentence speaks
+    /// until the next recording allows them again.
+    private(set) var recordCuesSilenced = false
 
     init(
         synthesizer: any CueSynthesizer, session: any CueAudioSession,
@@ -89,10 +94,11 @@ final class CueSpeaker {
     }
 
     /// Speaks `text`, cutting off any cue still being spoken, unless that is a safety cue and
-    /// this a routine one: then this one is dropped. Returns whether it spoke.
+    /// this a routine one: then this one is dropped. A new record's sentence (`isRecord`) is
+    /// dropped once the recording's safety latch has set. Returns whether it spoke.
     @discardableResult
-    func speak(_ text: String, priority: CuePriority = .routine) -> Bool {
-        guard !text.isEmpty, refreshMuteReason() == nil else { return false }
+    func speak(_ text: String, priority: CuePriority = .routine, isRecord: Bool = false) -> Bool {
+        guard !text.isEmpty, !(isRecord && recordCuesSilenced), refreshMuteReason() == nil else { return false }
         if synthesizer.isSpeaking, currentPriority > priority { return false }
         if !holdsSession {
             guard session.activate() else { return false }
@@ -100,8 +106,21 @@ final class CueSpeaker {
         }
         if synthesizer.isSpeaking { synthesizer.stopNow() }
         currentPriority = priority
+        currentIsRecord = isRecord
         synthesizer.speak(text)
         return true
+    }
+
+    /// The recording's safety latch set: a record sentence queued or speaking stops now, and
+    /// none speaks until `allowRecordCues()`. Any other cue goes on.
+    func silenceRecordCues() {
+        recordCuesSilenced = true
+        if synthesizer.isSpeaking, currentIsRecord { stop() }
+    }
+
+    /// A new recording: record sentences may speak again.
+    func allowRecordCues() {
+        recordCuesSilenced = false
     }
 
     /// Stops a cue mid-sentence, or one still queued, for something more important (a
@@ -150,8 +169,9 @@ final class CueSpeaker {
     private func handle(_ event: CueSynthesizerEvent) {
         switch event {
         case .word:
-            // An alarm or a man-overboard mark that began mid-cue owns the audio now.
-            if isBlocked { stop() }
+            // An alarm or a man-overboard mark that began mid-cue owns the audio now; a
+            // safety latch set mid-sentence ends a record's.
+            if isBlocked || (currentIsRecord && recordCuesSilenced) { stop() }
         case .ended:
             // A canceled utterance can end after the next one was queued; the session
             // stays while anything is queued. A queued utterance stopped before it started
@@ -399,6 +419,13 @@ struct SessionCues {
         return (callouts, say(.runs(callouts), metrics: metrics, strokes: nil))
     }
 
+    /// The recording's safety latch set: a record sentence in flight stops, and no more speak
+    /// (`CueSpeaker.silenceRecordCues`).
+    func silenceRecordCues() { (speaker ?? CueSpeaker.shared).silenceRecordCues() }
+
+    /// A new recording: record sentences may speak again.
+    func allowRecordCues() { (speaker ?? CueSpeaker.shared).allowRecordCues() }
+
     /// Live bests beat personal records: speech only, through the gate like any cue (the
     /// alert's tap and banner are the recorder's, and play whether cues are on or not).
     @discardableResult
@@ -459,9 +486,12 @@ struct SessionCues {
         let values = SpokenCueValues(
             distance: metrics.distance, speed: metrics.speed, strokeRate: strokes?.strokeRate,
             vmg: metrics.sailing?.vmg, best10s: metrics.maxSpeed10s)
+        var isRecord = false
+        if case .personalRecord = trigger { isRecord = true }
         let spoke = speaker.speak(
             SpokenCue.text(
-                for: trigger, sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit))
+                for: trigger, sport: sport, values: values, speedUnit: speedUnit, distanceUnit: distanceUnit),
+            isRecord: isRecord)
         // Only a cue actually spoken starts the gap: one dropped for a safety cue speaking
         // must not silence a lap a few seconds later.
         if spoke { gate.recordSpoken(at: metrics.elapsed) }

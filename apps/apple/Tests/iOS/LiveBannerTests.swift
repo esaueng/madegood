@@ -117,6 +117,37 @@ final class LiveBannerTests: XCTestCase {
         }
     }
 
+    /// Review of #304 at 4e19165 (LiveCueBanner.swift:192/229): a record banner offered just
+    /// before the safety latch still showed, and its delayed VoiceOver announcement posted
+    /// after the latch. The latch now takes it down with its announcement.
+    func testTheSafetyLatchTakesARecordBannerDownWithItsAnnouncement() async throws {
+        var posted: [LiveBanner.ID] = []
+        let model = LiveBannerModel(delay: .milliseconds(100)) { posted.append($0.id) }
+        let record = LiveBanner.personalRecord(
+            .init(
+                id: 1, alert: PersonalRecordAlert(kinds: [.speed2s], values: [.speed2s: 10]), cue: .muted(.waterLock)),
+            display: knots)
+        XCTAssertTrue(record.announces)
+        model.offer(record)
+        XCTAssertEqual(model.banner, record)
+        // Within the announcement delay, a safety event latches the recording.
+        model.setRecordsSilenced(true)
+        XCTAssertNil(model.banner)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(posted, [])
+        // No record banner shows while latched; others still do, and are announced.
+        model.offer(record)
+        XCTAssertNil(model.banner)
+        let muted = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
+        model.offer(muted)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(model.banner, muted)
+        XCTAssertEqual(posted, [muted.id])
+        // A routine banner stays up when the latch sets.
+        model.setRecordsSilenced(true)
+        XCTAssertEqual(model.banner, muted)
+    }
+
     func testLastRun() {
         XCTAssertNil(LastRunText(nil, display: knots))
         let run = LastRunText(

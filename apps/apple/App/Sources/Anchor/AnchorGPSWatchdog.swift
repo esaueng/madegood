@@ -315,11 +315,13 @@ final class AnchorGPSWatchdog {
             guard result != .notCancelled else { continue }
             knownAlarms.pending.removeValue(forKey: other)
             if ownership.currentID == other { ownership.currentID = nil }
+            // It may have started ringing: a safety event even after a disarm, which clears
+            // the request before it cancels (`stop`).
+            if result == .cancelledLate { SafetyEvents.fire() }
             if result == .cancelledLate, loss.request != nil {
                 // The app was suspended between the check and the cancel long enough
                 // for the alarm to have started ringing: never leave that silenced
                 // without a word. Sound the backup again now; Stop snoozes it as usual.
-                SafetyEvents.fire()
                 loss.alertNow(at: clock().uptime)
                 reconcileRequested = true
             }

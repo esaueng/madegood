@@ -139,7 +139,11 @@ final class PersonalRecordsAppTests: XCTestCase {
             spoken.append(text)
             speaking = true
         }
-        func stopNow() { speaking = false }
+        func stopNow() {
+            stops += 1
+            speaking = false
+        }
+        var stops = 0
     }
 
     private final class FakeSession: CueAudioSession {
@@ -278,20 +282,23 @@ final class PersonalRecordsAppTests: XCTestCase {
         recorder.recordAlerts = try XCTUnwrap(
             SessionRecordAlerts(
                 sport: sport, settings: .standard(for: sport), records: records, haptic: { log.haptics.append($0) }))
-        recorder.clearSafetyLatch()
+        recorder.resetSafetyLatch()
         return recorder
     }
 
     /// A live sailing recording through the recorder's own paths (`startForTesting`) with a
     /// `turnaroundMinutes` budget, the record alert on against `records`.
     private func liveRecorder(
-        turnaroundMinutes: Int?, records: [PersonalRecordKind: Double], log: Log = Log()
+        turnaroundMinutes: Int?, records: [PersonalRecordKind: Double], log: Log = Log(), speaker: CueSpeaker? = nil
     ) -> SessionRecorder {
         var settings = SportSettings.standard(for: .sailing)
         settings.turnaroundMinutes = turnaroundMinutes
+        // Spoken cues on (laps) when a speaker is given, so the record is spoken through it.
+        settings.spokenCues.onLap = speaker != nil
         let recorder = SessionRecorder()
         recorder.startForTesting(
-            sport: .sailing, settings: settings, records: { records }, haptic: { log.haptics.append($0) })
+            sport: .sailing, settings: settings, records: { records }, haptic: { log.haptics.append($0) },
+            speaker: speaker)
         return recorder
     }
 
@@ -438,6 +445,67 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertEqual(shown.map(\.t), clear.prefix(1).map(\.t))
     }
 
+    // MARK: Record alerts in flight when the latch sets
+
+    // Review of #304 at 4e19165 (SessionRecorder.swift:905, CueSpeaker.swift:150): the latch
+    // only kept new record alerts away, so a record sentence already handed to the speaker
+    // went on after a safety event. Setting the latch now stops it at once.
+
+    /// A recorder whose 10 s longest-time record has just been announced and spoken through
+    /// `synthesizer`, still speaking.
+    private func speakingARecord(_ synthesizer: FakeSynthesizer) throws -> (SessionRecorder, CueSpeaker) {
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
+        let recorder = liveRecorder(turnaroundMinutes: nil, records: [.longestTime: 9.5], speaker: speaker)
+        for fix in circle(0...10) { recorder.ingestForTesting(fix) }
+        XCTAssertEqual(recorder.personalRecordAlert?.cue, .spoken)
+        XCTAssertEqual(synthesizer.spoken.count, 1)
+        XCTAssertTrue(synthesizer.spoken.first?.hasPrefix("New personal best. Longest session") == true)
+        XCTAssertTrue(synthesizer.speaking)
+        return (recorder, speaker)
+    }
+
+    func testARecordSentenceStillQueuedWhenTheLatchSetsIsDropped() throws {
+        let synthesizer = FakeSynthesizer()
+        let (recorder, speaker) = try speakingARecord(synthesizer)
+        // Handed over, no word spoken yet: a man-overboard press fires now.
+        let stops = synthesizer.stops
+        SafetyEvents.fire()
+        XCTAssertTrue(recorder.safetyLatched, "at once, not at the next update")
+        XCTAssertEqual(synthesizer.stops, stops + 1)
+        XCTAssertFalse(synthesizer.speaking)
+        // Nothing more: the next record is never announced, and a record sentence is refused.
+        for fix in circle(11...200) { recorder.ingestForTesting(fix) }
+        XCTAssertFalse(speaker.speak("New personal best.", isRecord: true))
+        XCTAssertEqual(synthesizer.spoken.count, 1)
+    }
+
+    func testARecordSentenceMidSpeechWhenTheLatchSetsIsCutOff() throws {
+        let synthesizer = FakeSynthesizer()
+        let (recorder, _) = try speakingARecord(synthesizer)
+        synthesizer.onEvent?(.word)
+        XCTAssertTrue(synthesizer.speaking, "a word on: nothing blocks it yet")
+        let stops = synthesizer.stops
+        SafetyEvents.fire()
+        XCTAssertTrue(recorder.safetyLatched)
+        XCTAssertEqual(synthesizer.stops, stops + 1, "stopped mid-sentence")
+        XCTAssertFalse(synthesizer.speaking)
+    }
+
+    func testTheLatchLeavesOtherCuesAndAllowsRecordsAgainNextRecording() {
+        let synthesizer = FakeSynthesizer()
+        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
+        XCTAssertTrue(speaker.speak("Lap 2."))
+        speaker.silenceRecordCues()
+        XCTAssertTrue(synthesizer.speaking, "only a record's sentence stops")
+        synthesizer.onEvent?(.word)
+        XCTAssertTrue(synthesizer.speaking)
+        XCTAssertFalse(speaker.speak("New personal best.", isRecord: true))
+        XCTAssertTrue(speaker.speak("Lap 3."))
+        speaker.allowRecordCues()
+        XCTAssertTrue(speaker.speak("New personal best.", isRecord: true))
+        XCTAssertEqual(synthesizer.spoken, ["Lap 2.", "Lap 3.", "New personal best."])
+    }
+
     /// The app's sources, from this file's path: Tests/iOS/ → apps/apple.
     private static let appleRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -476,7 +544,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertEqual(count(shows, in: recorder), 1)
         XCTAssertEqual(count(shows, in: String(deliver)), 1)
         let judge = String(try body(of: "judgeAlerts"))
-        let order = ["updateReturnToLaunch(accepted:", "checkTurnaround(at:", "safetyLatched = true",
+        let order = ["updateReturnToLaunch(accepted:", "checkTurnaround(at:", "latchSafety()",
             "guard !safetyLatched", "deliverRecordAlert("].map { judge.range(of: $0)?.lowerBound }
         XCTAssertFalse(order.contains(nil), judge)
         XCTAssertEqual(order.compactMap { $0 }, order.compactMap { $0 }.sorted(), "safety, latch, then records")
@@ -604,16 +672,16 @@ final class PersonalRecordsAppTests: XCTestCase {
             full.update(ManOverboard.Position(latitude: 10, longitude: -30 + Double(n), at: Date()))
             _ = full.press()
         }
-        refused.clearSafetyLatch()
+        refused.resetSafetyLatch()
         XCTAssertEqual(full.press(), .full)
         refused.judgeAlerts(beaten)
         XCTAssertTrue(refused.safetyLatched, "a refused press reached the alert stage")
         while full.isActive { full.clear() }
 
         var alarming = true
-        let saved = SafetyEvents.isAnchorAlarming
-        SafetyEvents.isAnchorAlarming = { alarming }
-        defer { SafetyEvents.isAnchorAlarming = saved }
+        let saved = SafetyEvents.isAnchorActive
+        SafetyEvents.isAnchorActive = { alarming }
+        defer { SafetyEvents.isAnchorActive = saved }
         let anchored = try makeRecorder(.sailing, records: { [.longestTime: 100] })
         anchored.judgeAlerts(metrics(elapsed: 150, movingTime: 90))
         alarming = false
@@ -640,7 +708,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         recorder.judgeAlerts(metrics(elapsed: 50, movingTime: 50))
         XCTAssertTrue(recorder.safetyLatched)
         // The next recording (`startRecording`, a new session UUID) counts from its own start.
-        recorder.clearSafetyLatch()
+        recorder.resetSafetyLatch()
         recorder.judgeAlerts(metrics(elapsed: 101, movingTime: 101))
         XCTAssertFalse(recorder.safetyLatched)
         XCTAssertEqual(recorder.personalRecordAlert?.alert.kinds, [.longestTime])
@@ -812,7 +880,7 @@ final class PersonalRecordsAppTests: XCTestCase {
             SessionRecordAlerts(
                 sport: .kayak, settings: settings, records: { [.longestTime: 100_000, .longestDistance: 1e9] },
                 haptic: { _ in }))
-        recorder.clearSafetyLatch()
+        recorder.resetSafetyLatch()
         var snapshot = metrics(elapsed: 0, movingTime: 0)
         let clock = ContinuousClock()
         let elapsed = clock.measure {

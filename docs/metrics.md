@@ -1704,26 +1704,34 @@ It is on by default per sport (Alerts and cues → New personal best).
   haptic, banner or speech. The safety events are a man-overboard press (marked, waiting
   for a fix, or refused at the mark limit; on the iPhone, also a watch mark it takes or
   refuses), the turnaround alert's "Turn back" (spoken, haptic or banner), and on the
-  iPhone an anchor alarm, drift or GPS loss: coming due, scheduled to ring (a drift
-  alarm's re-alert after Stop), failing to schedule, sounding, or stopped, in the app or
-  from the alarm on the Lock Screen, even if the app never saw it sound. An armed anchor
-  watch whose alarm is not due (the GPS-loss backup waiting on its 2 min deadline) is not
-  one. A record settled before the first safety event but not yet
-  announced when it fires (waiting out the 30 s between alerts) is silenced too. Records
-  are still computed and saved: the session's bests show in session detail, and it raises
-  the records like any other session. The latch belongs to one recording on one device:
-  it is never cleared within the session, and the next recording starts clear. Each event
-  is counted the moment it fires, so one that comes and goes between two fixes is not
-  missed. At every update (each fix, accepted or rejected by the filter, each heart rate
-  or event, and each second) the recorder judges safety first (the turnaround check,
-  then every safety event so far), then records, in one place, so a record and a safety
-  alert on the same update never both play.
-- **The cost.** After a man-overboard drill or a turnaround reminder there are no live
-  record alerts on that outing. This is deliberate. Telling a record set before a safety
-  alert from one set during it needs to know when each value improved in data time, and
-  delayed fixes, rollbacks, fixes without Doppler speed and late turn confirmations kept
-  placing that time wrong (review of #304). The latch needs no timing, and a record alert
-  is the one thing worth losing.
+  iPhone arming the anchor watch. **An iPhone recording plays no record alert while its
+  own anchor watch is armed**: arming it mid-recording latches the recording at once,
+  and a recording started with it armed starts latched. Armed counts by itself because
+  its alarms can ring before the app hears of them (AlarmKit rings on its own). Every
+  anchor alarm, drift or GPS loss, also fires one: coming due, scheduled to ring (a drift
+  alarm's re-alert after Stop), failing to schedule, sounding, stopped (in the app or
+  from the alarm on the Lock Screen, even if the app never saw it sound), or canceled so
+  late it may have rung, even by a disarm. A record settled before the first safety
+  event but not yet announced when it fires (waiting out the 30 s between alerts) is
+  silenced too. Records are still computed and saved: the session's bests show in
+  session detail, and it raises the records like any other session. The latch belongs to
+  one recording on one device: it is never cleared within the session, and the next
+  recording starts clear (unless the anchor watch is armed then). Each event latches the
+  recording the moment it fires, so one that comes and goes between two fixes is not
+  missed, and a record alert already in flight stops then: a record sentence queued or
+  speaking is cut off (other cues go on), and a record banner comes down with its
+  pending VoiceOver announcement. The speaker and the announcement check the latch again
+  right before they speak or post. At every update (each fix, accepted or rejected by
+  the filter, each heart rate or event, and each second) the recorder judges safety first
+  (the turnaround check, then every safety event so far), then records, in one place, so
+  a record and a safety alert on the same update never both play.
+- **The cost.** After a man-overboard drill or a turnaround reminder, and on an iPhone
+  recording made with its anchor watch armed, there are no live record alerts on that
+  outing. This is deliberate. Telling a record set before a safety alert from one set
+  during it needs to know when each value improved in data time, and delayed fixes,
+  rollbacks, fixes without Doppler speed and late turn confirmations kept placing that
+  time wrong (review of #304). The latch needs no timing, and a record alert is the one
+  thing worth losing.
 - **Each device, its own safety.** Each device latches on its own events only. The watch
   never hears about the iPhone's anchor alarm, which it could learn only late, if at all,
   over WatchConnectivity. So a record buzz on the watch can coincide with the iPhone's

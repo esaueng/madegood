@@ -214,12 +214,14 @@ final class SessionRecorder {
     /// mutated in place, never copied out and back at each fix. Internal so tests can
     /// install one.
     @ObservationIgnored var recordAlerts: SessionRecordAlerts?
-    /// Set once any safety event fires on this device during this recording (a
-    /// man-overboard press, a "Turn back", an anchor alarm: `SafetyEvents`), and never
-    /// cleared before the next recording. From then on no record alert plays; records are
-    /// still computed, saved and shown in the session summary (docs/metrics.md "New record
-    /// alert"). Read only in `judgeAlerts`, after the safety checks of the same fix or tick.
-    @ObservationIgnored private(set) var safetyLatched = false
+    /// Set the moment any safety event fires on this device during this recording (a
+    /// man-overboard press, a "Turn back", arming the anchor watch or an anchor alarm:
+    /// `SafetyEvents`), or from the start when the iPhone's anchor watch is armed then, and
+    /// never cleared before the next recording. From then on no record alert plays, and one
+    /// in flight stops (`latchSafety`); records are still computed, saved and shown in the
+    /// session summary (docs/metrics.md "New record alert"). Observed: the live banners drop
+    /// a record banner when it sets.
+    private(set) var safetyLatched = false
     /// `SafetyEvents.count` when this recording started.
     @ObservationIgnored private var safetyEventsAtStart = 0
 
@@ -230,14 +232,14 @@ final class SessionRecorder {
     /// A new recording's alerts, cues, targets and safety latch, all clear.
     private func startAlerts(
         sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
-        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }
+        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }, speaker: CueSpeaker? = nil
     ) {
         distanceAlert = nil
         clearCueEvents()
         distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
-        cues = SessionCues(sport: sport, settings: settings)
+        cues = SessionCues(sport: sport, settings: settings, speaker: speaker)
         recordAlerts = SessionRecordAlerts(sport: sport, settings: settings, records: records, haptic: haptic)
-        clearSafetyLatch()
+        resetSafetyLatch()
         personalRecordAlert = nil
         let targets = LiveTargets(settings: settings, sport: sport)
         liveTargets = targets.isEmpty ? nil : targets
@@ -889,8 +891,9 @@ final class SessionRecorder {
     ///    which back to launch and the alert take in first), which can fire a "Turn back".
     ///    A man-overboard press and an anchor alarm fire on their own, the moment they
     ///    happen, and are counted in `SafetyEvents`.
-    /// 2. The latch: any safety event fired since the recording started (or an anchor alarm
-    ///    still due or sounding) sets `safetyLatched`, for the rest of the recording.
+    /// 2. The latch: any safety event fired since the recording started (or the anchor watch
+    ///    armed, or an alarm of it due or sounding) sets `safetyLatched`, for the rest of the
+    ///    recording. Each event also sets it the moment it fires (`safetyEventFired`).
     /// 3. Records: a new record alert (`deliverRecordAlert`), only while the latch is still
     ///    clear. A record crossed on the same update as a "Turn back", or crossed earlier
     ///    and not yet announced, is silenced.
@@ -902,7 +905,7 @@ final class SessionRecorder {
         } else {
             checkTurnaround(at: snapshot.elapsed)
         }
-        if SafetyEvents.count != safetyEventsAtStart || SafetyEvents.isAnchorAlarming() { safetyLatched = true }
+        if SafetyEvents.count != safetyEventsAtStart || SafetyEvents.isAnchorActive() { latchSafety() }
         guard !safetyLatched else { return }
         deliverRecordAlert(snapshot)
     }
@@ -914,10 +917,26 @@ final class SessionRecorder {
         personalRecordAlert = PersonalRecordAlertEvent(id: nextCueEvent(), alert: alert.alert, cue: alert.cue)
     }
 
-    /// A new recording starts with its latch clear, counting safety events from now.
-    func clearSafetyLatch() {
+    /// A new recording's latch, counting safety events from now: clear, unless the iPhone's
+    /// anchor watch is armed (or an alarm of it due or sounding), which silences record
+    /// alerts from the start. From now on each event latches it as it fires.
+    func resetSafetyLatch() {
         safetyLatched = false
         safetyEventsAtStart = SafetyEvents.count
+        cues?.allowRecordCues()
+        SafetyEvents.listen(self)
+        if SafetyEvents.isAnchorActive() { latchSafety() }
+    }
+
+    /// Sets the latch and stops every record alert in flight on this device, at once: a
+    /// record sentence queued or speaking stops (`CueSpeaker.silenceRecordCues`), and the
+    /// live banners, which observe `safetyLatched`, drop a record banner and its pending
+    /// VoiceOver announcement (`LiveBannerModel`). Both check again before they speak or
+    /// post.
+    private func latchSafety() {
+        guard !safetyLatched else { return }
+        safetyLatched = true
+        cues?.silenceRecordCues()
     }
 
     private func checkDistanceAlert() {
@@ -1192,7 +1211,7 @@ final class SessionRecorder {
         clearCueEvents()
         cues = nil
         recordAlerts = nil
-        clearSafetyLatch()
+        resetSafetyLatch()
         liveTargets = nil
         targetZones = LiveTargets.Zones()
         returnToLaunch = nil
@@ -1233,7 +1252,7 @@ final class SessionRecorder {
         /// `ingestForTesting` and `tickForTesting`, through the recorder's own paths.
         func startForTesting(
             sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
-            haptic: @escaping @MainActor (Haptics.Event) -> Void
+            haptic: @escaping @MainActor (Haptics.Event) -> Void, speaker: CueSpeaker? = nil
         ) {
             let sessionId = UUID()
             engine = SessionEngine(sport: sport)
@@ -1242,7 +1261,7 @@ final class SessionRecorder {
             startUnix = 0
             stoppedAt = nil
             metrics = engine?.snapshot
-            startAlerts(sport: sport, settings: settings, records: records, haptic: haptic)
+            startAlerts(sport: sport, settings: settings, records: records, haptic: haptic, speaker: speaker)
             state = .recording(sessionId: sessionId, startedAt: Date(), sport: sport)
         }
 
@@ -1264,4 +1283,9 @@ final class SessionRecorder {
             advance(to: t)
         }
     #endif
+}
+
+extension SessionRecorder: SafetyEvents.Listener {
+    /// A safety event fired on this device: the latch sets now, not at the next update.
+    func safetyEventFired() { latchSafety() }
 }

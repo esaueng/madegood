@@ -930,10 +930,59 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         system.onSchedule = nil
 
         system.advance(by: 20)
+        // Review of #304 at 4e19165 (AnchorGPSWatchdog.swift:195/318): disarm cleared the
+        // request before it canceled, so a backup that rang as it was canceled late fired
+        // no safety event, and a recording kept announcing records.
+        let recorder = recording()
         watchdog.stop()
         XCTAssertTrue(system.pending.isEmpty)
+        XCTAssertTrue(recorder.safetyLatched, "it may have rung")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(system.attempts.count, 1)
+    }
+
+    /// An iPhone sailing recording through the recorder's own paths, record alert on, its
+    /// latch clear unless the anchor watch silences it from the start.
+    private func recording() -> SessionRecorder {
+        let recorder = SessionRecorder()
+        recorder.startForTesting(
+            sport: .sailing, settings: .standard(for: .sailing), records: { [.longestTime: 9.5] }, haptic: { _ in })
+        return recorder
+    }
+
+    /// Review of #304 at 4e19165 (AnchorGPSWatchdog.swift:222): the GPS backup could ring
+    /// before the watchdog's update saw it, and a fix in that gap announced a record. The
+    /// owner's rule: no record alert on an iPhone recording while its anchor watch is armed.
+    func testArmingTheAnchorWatchMidRecordingLatchesAtOnce() throws {
+        let (watch, _) = try driftWatch(nil)
+        let saved = SafetyEvents.isAnchorActive
+        SafetyEvents.isAnchorActive = { watch.silencesRecordAlerts }
+        defer { SafetyEvents.isAnchorActive = saved }
+        let recorder = recording()
+        XCTAssertFalse(recorder.safetyLatched)
+        let point = try XCTUnwrap(AnchorAlarm.Point(latitude: 0, longitude: 0))
+        watch.begin(try XCTUnwrap(AnchorAlarm(anchor: point, radius: 30)), at: point, radius: 30)
+        XCTAssertTrue(recorder.safetyLatched, "at once, before any alarm")
+        XCTAssertFalse(watch.ownsAudio)
+        watch.disarm()
+        XCTAssertTrue(recorder.safetyLatched, "for the rest of the recording")
+    }
+
+    func testARecordingStartedWhileTheAnchorWatchIsArmedStartsLatched() throws {
+        let (watch, _) = try driftWatch(#""confirmedOutside":false,"alertPending":false"#)
+        XCTAssertNotNil(watch.watch)
+        XCTAssertFalse(watch.ownsAudio, "armed, no alarm")
+        let saved = SafetyEvents.isAnchorActive
+        SafetyEvents.isAnchorActive = { watch.silencesRecordAlerts }
+        defer { SafetyEvents.isAnchorActive = saved }
+        let recorder = recording()
+        XCTAssertTrue(recorder.safetyLatched)
+        var metrics = SessionEngine(sport: .sailing).snapshot
+        metrics.elapsed = 20
+        metrics.movingTime = 20
+        metrics.settled = SettledTotals(through: 20, movingTime: 20, distance: 0)
+        recorder.judgeAlerts(metrics)
+        XCTAssertNil(recorder.personalRecordAlert)
     }
 
     func testDriftSnoozeReprojectsAfterRollbackAndOverlappingFix() async throws {
@@ -1102,14 +1151,16 @@ final class AnchorGPSWatchdogTests: XCTestCase {
         watchdog.stop()
     }
 
-    /// A drift watch restored with these saved fields, and its alarms.
-    private func driftWatch(_ fields: String, sounding: Set<UUID> = []) throws -> (AnchorWatch, FakeAlarms) {
+    /// A drift watch restored with these saved fields (none: not armed), and its alarms.
+    private func driftWatch(_ fields: String?, sounding: Set<UUID> = []) throws -> (AnchorWatch, FakeAlarms) {
         let suite = "AnchorDriftAlarmTests.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(
-            Data(#"{"point":{"latitude":0,"longitude":0},"radius":10,\#(fields)}"#.utf8),
-            forKey: "anchorWatch.configuration")
+        if let fields {
+            defaults.set(
+                Data(#"{"point":{"latitude":0,"longitude":0},"radius":10,\#(fields)}"#.utf8),
+                forKey: "anchorWatch.configuration")
+        }
         let system = FakeAlarms()
         system.sounding = sounding
         let watch = AnchorWatch(

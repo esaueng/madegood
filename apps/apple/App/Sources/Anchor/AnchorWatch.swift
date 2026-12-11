@@ -83,7 +83,11 @@ final class AnchorWatch: NSObject {
     }
     private var driftRevision = 0
 
-    private(set) var watch: AnchorAlarm?
+    /// Arming it is a safety event (`SafetyEvents`): an iPhone recording plays no record
+    /// alert while its own anchor watch is armed (`silencesRecordAlerts`).
+    private(set) var watch: AnchorAlarm? {
+        didSet { if watch != nil, oldValue == nil { SafetyEvents.fire() } }
+    }
     private(set) var position: Position?
     private var assessed: Assessed?
 
@@ -119,6 +123,10 @@ final class AnchorWatch: NSObject {
     var hasSoundingAlarm: Bool { driftSounding || gpsLossSounding }
     /// Any anchor alarm, drift or GPS loss, is due or sounding: spoken cues stay quiet.
     var ownsAudio: Bool { isAlarming || hasSoundingAlarm }
+    /// Armed, or an alarm still due or sounding after a disarm: an iPhone recording plays no
+    /// record alert now (`SafetyEvents.isAnchorActive`). Armed counts in itself, because its
+    /// alarms can ring before this app hears of them.
+    var silencesRecordAlerts: Bool { watch != nil || ownsAudio }
     private var wantsDriftAlarm: Bool { saved?.alertPending == true || saved?.snooze != nil }
 
     init(
@@ -259,6 +267,12 @@ final class AnchorWatch: NSObject {
 
         // Location and the screen can change while the system's permission sheet is open.
         guard !Task.isCancelled, isViewing, position?.isUsable == true, !locationBlocked else { return }
+        begin(configured, at: anchor, radius: radius)
+    }
+
+    /// Arms `configured` once permissions and the position are settled (`arm`); internal for
+    /// tests.
+    func begin(_ configured: AnchorAlarm, at anchor: AnchorAlarm.Point, radius: Double) {
         evidenceStartedAt = .now
         saved = SavedWatch(point: anchor, radius: radius)
         watch = configured
@@ -466,6 +480,8 @@ final class AnchorWatch: NSObject {
             guard canCancelPendingAnchorAlarm(deadline: deadline, now: clock().wallTime) else { continue }
             if try system.cancelPending(other) == .cancelledLate { late = true }
         }
+        // It may have started ringing, even with the watch disarmed (`SafetyEvents`).
+        if late { SafetyEvents.fire() }
         return late
     }
 
