@@ -87,6 +87,9 @@ public enum SpokenCueTrigger: Sendable, Hashable {
     /// Windsurfing runs ended (`RunCallouts`), oldest first: normally one; a stop that
     /// confirms a turn ends two on one fix, and they are said together.
     case runs([RunCallout])
+    /// Sailing: the boat reached a layline to the windward mark (`WindwardMarkTracker`),
+    /// `markDistance` m from it.
+    case layline(LaylineSide, markDistance: Double)
 }
 
 /// The live values a cue may say, SI.
@@ -132,6 +135,7 @@ public enum SpokenCue {
         case .interval(let elapsed): parts.append(duration(elapsed))
         case .distanceAlert(let milestone): distance = milestone
         case .runs(let callouts): return runs(callouts, speedUnit: speedUnit)
+        case .layline(let side, let markDistance): return layline(side, markDistance: markDistance, unit: distanceUnit)
         }
         let distanceText = Self.distance(distance, unit: distanceUnit)
         parts.append(sport == .motorboating ? "trip \(distanceText)" : distanceText)
@@ -155,6 +159,14 @@ public enum SpokenCue {
             break
         }
         return parts.joined(separator: ", ")
+    }
+
+    /// A layline cue: "Port layline, mark 420 meters." It names the layline by the tack that
+    /// fetches the mark along it and the distance left, in the display unit.
+    public static func layline(_ side: LaylineSide, markDistance: Double, unit: DistanceUnit) -> String {
+        let name = side == .port ? "Port" : "Starboard"
+        guard markDistance.isFinite, markDistance > 0 else { return "\(name) layline." }
+        return "\(name) layline, mark \(distance(markDistance, unit: unit))."
     }
 
     /// A run callout. The record word sits next to the number it names, so the words caught
@@ -368,6 +380,8 @@ public struct SpokenCueGate: Sendable, Hashable {
         case .distanceAlert: settings.onDistanceAlert
         case .interval: settings.intervalSeconds != nil
         case .runs: settings.runCallouts
+        // The mark is the opt-in: any spoken cue on says the laylines too.
+        case .layline: settings.isEnabled
         }
     }
 

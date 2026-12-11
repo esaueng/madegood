@@ -6,11 +6,15 @@ import SwiftUI
 struct NotForNavigationLabel: View {
     var inset: CGFloat = 8
     var identifier = "label.notForNavigation"
+    /// Wraps onto a second line rather than truncating, for a column of text where the
+    /// largest sizes leave no room for one line (the 40 mm watch at AX5).
+    var wraps = false
 
     var body: some View {
         Text("Not for navigation")
             .font(.caption2.weight(.semibold))
-            .lineLimit(1)
+            .lineLimit(wraps ? 2 : 1)
+            .multilineTextAlignment(.center)
             .minimumScaleFactor(0.8)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

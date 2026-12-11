@@ -37,10 +37,15 @@ struct LiveReadings: Codable, Equatable, Sendable {
     /// The user tapped "Heading back" on the turnaround alert: no more alerts this session.
     /// Nil when the alert is off, and from older watch apps.
     var turnaroundHeadedBack: Bool?
+    /// Sailing: distance, bearing, VMG and time to the pinged windward mark, and the
+    /// laylines, while the fix is fresh. Optional for older watch apps; older phone apps
+    /// ignore it.
+    var windwardMark: WindwardMarkReadings?
 
     init(
         _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics? = nil, targets: LiveTargets.Zones? = nil,
-        backToLaunch: BackToLaunchReadings? = nil, turnaroundAlerts: Int? = nil, turnaroundHeadedBack: Bool? = nil
+        backToLaunch: BackToLaunchReadings? = nil, turnaroundAlerts: Int? = nil, turnaroundHeadedBack: Bool? = nil,
+        windwardMark: WindwardMarkReadings? = nil
     ) {
         elapsed = metrics?.elapsed ?? 0
         movingTime = metrics?.movingTime ?? 0
@@ -63,6 +68,7 @@ struct LiveReadings: Codable, Equatable, Sendable {
         self.backToLaunch = backToLaunch
         self.turnaroundAlerts = turnaroundAlerts
         self.turnaroundHeadedBack = turnaroundHeadedBack
+        self.windwardMark = windwardMark
     }
 }
 
@@ -70,16 +76,18 @@ extension LiveReadings {
     /// What the watch mirrors when it sends a snapshot: the latest metrics, and back to launch
     /// with the fix's age at `sessionTime`, the session clock read when `sentAt` is stamped.
     /// Not the readings from the last screen update: the mirror sends on its own schedule, so
-    /// a fix 9.8 s old at that update can be 10.7 s old when sent.
+    /// a fix 9.8 s old at that update can be 10.7 s old when sent. The windward mark is aged
+    /// the same way, and sent without its laylines (`WindwardMarkReadings.withoutLaylines`).
     static func mirrored(
         _ metrics: LiveMetrics?, strokes: StrokeDetector.Metrics?, targets: LiveTargets.Zones?,
         returnToLaunch: ReturnToLaunch?, turnaround: TurnaroundAlert? = nil, turnaroundAlerts: Int? = nil,
-        sessionTime: Double
+        windwardMark: WindwardMarkTracker? = nil, sessionTime: Double
     ) -> LiveReadings {
         LiveReadings(
             metrics, strokes: strokes, targets: targets,
             backToLaunch: BackToLaunchReadings(returnToLaunch, at: sessionTime, turnaround: turnaround),
-            turnaroundAlerts: turnaroundAlerts, turnaroundHeadedBack: turnaround.map { $0.headedBackAt != nil })
+            turnaroundAlerts: turnaroundAlerts, turnaroundHeadedBack: turnaround.map { $0.headedBackAt != nil },
+            windwardMark: WindwardMarkReadings(windwardMark, at: sessionTime)?.withoutLaylines())
     }
 }
 

@@ -183,7 +183,7 @@ final class HapticGateTests: XCTestCase {
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
             .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure, .targetLow, .targetHigh,
-            .targetBack,
+            .targetBack, .layline,
         ]
         XCTAssertTrue(safety.allSatisfy { $0.priority == .safety })
         XCTAssertTrue(routine.allSatisfy { $0.priority == .routine })
@@ -243,6 +243,37 @@ final class HapticGateTests: XCTestCase {
             }
         }
         XCTAssertEqual(bypasses, [], "play haptics with Haptics.play so HapticGate can drop them")
+    }
+
+    /// The Digital Crown's detents are system haptics too, on by default: every
+    /// `digitalCrownRotation` turns them off (Sol re-check of #306, the wind picker).
+    func testNoDigitalCrownDetentBypassesTheGate() throws {
+        let sources = try Self.sources()
+        XCTAssertTrue(sources.contains { $0.path == "Watch/Sources/WindwardMarkPage.swift" }, "sources not found")
+        var calls = 0
+        var bypasses: [String] = []
+        for file in sources {
+            let text = file.text
+            var search = text.startIndex
+            while let start = text.range(of: "digitalCrownRotation(", range: search..<text.endIndex) {
+                // The call's arguments, up to its closing parenthesis.
+                var depth = 1
+                var end = start.upperBound
+                while end < text.endIndex, depth > 0 {
+                    if text[end] == "(" { depth += 1 } else if text[end] == ")" { depth -= 1 }
+                    end = text.index(after: end)
+                }
+                let arguments = text[start.upperBound..<end]
+                calls += 1
+                if arguments.firstMatch(of: try Regex(#"isHapticFeedbackEnabled:\s*false"#)) == nil {
+                    let line = text[..<start.lowerBound].count { $0 == "\n" } + 1
+                    bypasses.append("\(file.path):\(line)")
+                }
+                search = end
+            }
+        }
+        XCTAssertGreaterThan(calls, 0, "the wind picker's crown")
+        XCTAssertEqual(bypasses, [], "pass isHapticFeedbackEnabled: false, or play detents through Haptics.play")
     }
 
     /// Both live screens play a distance alert's haptic through the shared handler the

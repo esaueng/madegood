@@ -38,8 +38,18 @@ public struct StartLinePing: Sendable, Hashable, Codable {
 
 /// Averages the good fixes around a ping press into one position. Each fix is moved to the
 /// moment of the press along its own Doppler speed and course, so a boat sailing past
-/// the pin pings where it was at the press, not the middle of the window.
-public struct StartLinePingAverager: Sendable {
+/// the pin pings where it was at the press, not the middle of the window. Shared by the
+/// start line's ends (`StartLinePingAverager`) and the windward mark (`WindwardMarkState`).
+public struct PositionPingAverager: Sendable {
+    /// A ping event's `fixes` count read back: a whole number in 0...Int32.max, else 0. A
+    /// damaged or hand-edited value (1e20, NaN, -3, 2.5) is never converted unchecked, which
+    /// would trap.
+    static func fixCount(_ value: JSONValue?) -> Int {
+        guard case .number(let count)? = value, let fixes = Int(exactly: count), (0...Int(Int32.max)).contains(fixes)
+        else { return 0 }
+        return fixes
+    }
+
     /// Fixes from this long before the press count, s.
     public static let lookBack = 3.0
     /// The ping waits this long after the press for more fixes, s.
@@ -53,7 +63,6 @@ public struct StartLinePingAverager: Sendable {
     /// Doppler speed above this is not believed for the projection, m/s (about 58 kn).
     static let maximumProjectionSpeed = 30.0
 
-    public let end: StartLineEnd
     public let pressedAt: Double
     private var sum = (x: 0.0, y: 0.0, z: 0.0)
     private var weight = 0.0
@@ -62,8 +71,7 @@ public struct StartLinePingAverager: Sendable {
     public private(set) var fixes = 0
     private var seen = Set<Double>()
 
-    public init(end: StartLineEnd, pressedAt: Double) {
-        self.end = end
+    public init(pressedAt: Double) {
         self.pressedAt = pressedAt
     }
 
@@ -114,13 +122,54 @@ public struct StartLinePingAverager: Sendable {
         return (moved.lat, moved.lon)
     }
 
-    /// The averaged ping, or nil with fewer than `minimumFixes` usable fixes.
-    public var ping: StartLinePing? {
+    /// The averaged position and the mean reported accuracy, or nil with fewer than
+    /// `minimumFixes` usable fixes.
+    public var position: (latitude: Double, longitude: Double, accuracy: Double?)? {
         guard fixes >= Self.minimumFixes, weight > 0 else { return nil }
         guard let mean = SphereVector(x: sum.x, y: sum.y, z: sum.z).normalized else { return nil }
+        return (mean.latitude, mean.longitude, accuracyCount > 0 ? accuracySum / Double(accuracyCount) : nil)
+    }
+}
+
+/// A start line end's ping: `PositionPingAverager` for one end.
+public struct StartLinePingAverager: Sendable {
+    public static let lookBack = PositionPingAverager.lookBack
+    public static let lookAhead = PositionPingAverager.lookAhead
+    public static let maximumAccuracy = PositionPingAverager.maximumAccuracy
+    public static let minimumFixes = PositionPingAverager.minimumFixes
+
+    public let end: StartLineEnd
+    private var average: PositionPingAverager
+
+    public init(end: StartLineEnd, pressedAt: Double) {
+        self.end = end
+        average = PositionPingAverager(pressedAt: pressedAt)
+    }
+
+    public var pressedAt: Double { average.pressedAt }
+    public var fixes: Int { average.fixes }
+
+    /// The window of fix times this ping uses.
+    public var window: ClosedRange<Double> { average.window }
+
+    /// Whether the window has passed at `now` (same clock as the fixes).
+    public func isComplete(at now: Double) -> Bool { average.isComplete(at: now) }
+
+    /// Adds a fix; see `PositionPingAverager.add(_:)`.
+    @discardableResult
+    public mutating func add(_ fix: GPSFix) -> Bool { average.add(fix) }
+
+    /// See `PositionPingAverager.project(_:to:)`.
+    public static func project(_ fix: GPSFix, to time: Double) -> (latitude: Double, longitude: Double)? {
+        PositionPingAverager.project(fix, to: time)
+    }
+
+    /// The averaged ping, or nil with fewer than `minimumFixes` usable fixes.
+    public var ping: StartLinePing? {
+        guard let position = average.position else { return nil }
         return StartLinePing(
-            end: end, latitude: mean.latitude, longitude: mean.longitude, time: pressedAt, fixes: fixes,
-            accuracy: accuracyCount > 0 ? accuracySum / Double(accuracyCount) : nil)
+            end: end, latitude: position.latitude, longitude: position.longitude, time: pressedAt,
+            fixes: average.fixes, accuracy: position.accuracy)
     }
 }
 
@@ -341,8 +390,7 @@ extension StartLinePing {
             case .string(let endName)? = data["end"], let end = StartLineEnd(rawValue: endName),
             case .number(let latitude)? = data["lat"], case .number(let longitude)? = data["lon"]
         else { return nil }
-        var fixes = 0
-        if case .number(let count)? = data["fixes"] { fixes = Int(count) }
+        let fixes = PositionPingAverager.fixCount(data["fixes"])
         var age = 0.0
         if case .number(let value)? = data["age"] { age = value }
         var accuracy: Double?

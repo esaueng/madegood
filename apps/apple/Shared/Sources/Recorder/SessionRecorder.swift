@@ -83,6 +83,28 @@ final class SessionRecorder {
     /// The user tapped "Heading back" on the turnaround alert, here or on a mirroring
     /// iPhone: no more alerts this session.
     private(set) var turnaroundHeadedBack = false
+    /// Sailing: distance, bearing, VMG and time to the pinged windward mark and the laylines,
+    /// while the fix is fresh (docs/metrics.md "Windward mark and laylines"). Not for
+    /// navigation. The mark itself is recorded (`markPing` events).
+    private(set) var windwardMark: WindwardMarkReadings?
+
+    /// `windwardMark` as it stands at `now`: its laylines checked against the hold's deadline
+    /// on the continuous clock at the moment of asking, so a screen drawn after the deadline
+    /// (on waking, before `refreshWindwardMark` runs) never shows a cached layline.
+    func windwardMark(at now: ContinuousClock.Instant) -> WindwardMarkReadings? {
+        windwardMark?.asOf(now, holdUntil: windHoldUntil)
+    }
+
+    /// When the hold on the user's wind ends, on the continuous clock; nil without one.
+    var windHoldUntil: ContinuousClock.Instant? {
+        markTracker?.holdUntil.flatMap { until in holdClock.map { $0.instant(until) } }
+    }
+    /// Whether there is a mark, a ping in progress or just failed, and the user's wind.
+    private(set) var markStatus = WindwardMarkStatus()
+    /// Asking where the wind is from: after a good ping, or from the Mark page.
+    private(set) var windPrompt: WindPrompt?
+    /// The latest layline cue, for a banner.
+    private(set) var laylineAlert: LaylineAlertEvent?
     /// Called with the session folder after a recording stops.
     var onFinish: ((URL) -> Void)?
 
@@ -129,6 +151,10 @@ final class SessionRecorder {
     private var heldFixes = FixHold<Held>()
     /// Unix time of the session start; engine times are seconds since it.
     private var startUnix = 0.0
+    /// The windward mark's hold clock this recording, which counts the device's sleep.
+    private var holdClock: HoldClock?
+    /// Refreshes the windward mark's readings the moment the hold on the user's wind ends.
+    private var holdExpiry: (until: Double, task: Task<Void, Never>)?
     /// The stop's time on the engine's clock while `stop()` runs, nil otherwise.
     private var stoppedAt: Double?
     /// Fixes and the workout's heart-rate readings not yet read by the engine.
@@ -202,6 +228,23 @@ final class SessionRecorder {
         mutedCue = MutedCueEvent(id: nextCueEvent(), reason: reason)
     }
 
+    /// A layline cue as its haptic played.
+    struct LaylineAlertEvent: Equatable, Identifiable {
+        /// Counts banner events in the session, so the same layline twice is still a change.
+        var id: Int
+        var side: LaylineSide
+        /// The distance to the mark, m.
+        var distance: Double
+        /// What became of the sentence.
+        var cue: CueOutcome
+        /// The wind the layline was laid on, degrees true: its banner goes once the readings
+        /// show another wind or none.
+        var windFrom: Double? = nil
+        /// When the hold on that wind ends, on the continuous clock: its banner goes then,
+        /// whatever the readings show.
+        var holdUntil: ContinuousClock.Instant? = nil
+    }
+
     private var distanceAlertTracker: DistanceAlert?
     /// Spoken cues for this recording; nil when the sport has them off.
     private var cues: SessionCues?
@@ -231,6 +274,10 @@ final class SessionRecorder {
     private(set) var safetyLatched = false
     /// `SafetyEvents.count` when this recording started.
     @ObservationIgnored private var safetyEventsAtStart = 0
+    /// The windward mark, for sports that track sailing.
+    private var markTracker: WindwardMarkTracker?
+    /// Finishes a ping whose window ends without a fix to close it.
+    private var pingTimer: Task<Void, Never>?
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -263,6 +310,12 @@ final class SessionRecorder {
         turnaroundAlerts = turnaround == nil ? nil : 0
         turnaroundHeadedBack = false
         backToLaunch = nil
+        markTracker = UserSettings.profile(for: sport).tracksSailing ? WindwardMarkTracker() : nil
+        windwardMark = nil
+        markStatus = WindwardMarkStatus()
+        windPrompt = nil
+        laylineAlert = nil
+        pingTimer?.cancel()
     }
 
     // MARK: Start
@@ -387,6 +440,7 @@ final class SessionRecorder {
         let sessionId = UUID()
         let startedAt = Date()
         let recorderClock = RecorderClock(startedAt: startedAt, uptime: ProcessInfo.processInfo.systemUptime)
+        let holdClock = HoldClock()
         let folder = RecordingStore.folder(for: sessionId)
         // Before the folder exists, so the watch never sends or deletes it while recording.
         RecordingTransfer.shared.markActive(folder, true)
@@ -405,6 +459,7 @@ final class SessionRecorder {
         // times from here on, and only those are written (docs/formats.md, "Clocks").
         let clock = recorderClock.base
         monotonicClock = recorderClock
+        self.holdClock = holdClock
         // A watch writes a version its phone reads (docs/formats.md, "Which version a device
         // writes"); every file of the recording uses the same one.
         let version = RecordingTransfer.recordingVersion()
@@ -592,7 +647,7 @@ final class SessionRecorder {
             guard liveSession == sessionID, isRecording, let metrics, let clock = monotonicClock else { return nil }
             return LiveReadings.mirrored(
                 metrics, strokes: strokes, targets: targetZones, returnToLaunch: returnToLaunch,
-                turnaround: turnaround, turnaroundAlerts: turnaroundAlerts,
+                turnaround: turnaround, turnaroundAlerts: turnaroundAlerts, windwardMark: markTracker,
                 sessionTime: clock.readNow().mono - startUnix)
         }
     #endif
@@ -664,6 +719,183 @@ final class SessionRecorder {
         }
         writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .mob, data: data))
         ingest(.event(SessionEvent(t: now.mono - startUnix, type: .mob, data: data)))
+        // The wind question never stands between the sailor and the way back.
+        dismissWindPrompt()
+    }
+
+    // MARK: Windward mark
+
+    /// Whether this session can ping a windward mark (sports that track sailing).
+    var canPingMark: Bool { isRecording && markTracker != nil }
+
+    /// Pings the windward mark at the current position, averaged over the fixes from
+    /// `PositionPingAverager.lookBack` before to `lookAhead` after the press, as the start
+    /// line's ends. A good ping replaces the mark; a failed one keeps it.
+    func pingMark() {
+        guard isRecording, markTracker?.pending == nil, let now = monotonicClock?.readNow() else { return }
+        markTracker?.startPing(at: now.mono - startUnix)
+        markStatus.pingFailed = false
+        refreshMarkStatus()
+        Haptics.play(.mark)
+        pingTimer?.cancel()
+        pingTimer = Task { [weak self] in
+            // A little past the window, for a fix still on its way.
+            try? await Task.sleep(for: .seconds(PositionPingAverager.lookAhead + 1))
+            guard !Task.isCancelled, let self, self.isRecording else { return }
+            if let outcome = self.markTracker?.finishPing() { self.pingFinished(outcome) }
+        }
+    }
+
+    /// Clears the mark (after the watch's confirmation), recording that it was cleared.
+    func clearMark() {
+        guard isRecording, markTracker?.mark != nil || markTracker?.pending != nil,
+            let now = monotonicClock?.readNow()
+        else { return }
+        pingTimer?.cancel()
+        markTracker?.clear()
+        markStatus.pingFailed = false
+        writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .markPing))
+        refreshWindwardMark()
+        refreshMarkStatus()
+    }
+
+    private func pingFinished(_ outcome: WindwardMarkTracker.PingOutcome) {
+        pingTimer?.cancel()
+        switch outcome {
+        case .marked(let mark):
+            if let now = monotonicClock?.readNow() {
+                // The mark in use from now on (docs/formats.md, events): session detail can
+                // show it, and published recordings leave it out.
+                writers[.events]?.append(
+                    RawFormat.EventLine(ts: now.unix, mono: now.mono, type: .markPing, data: mark.eventData))
+            }
+            markStatus.pingFailed = false
+            // The laylines need the user's wind: ask, offering the last choice.
+            askWind()
+        case .failed:
+            markStatus.pingFailed = true
+        }
+        // Silent while safety owns the wrist: the Mark page still shows the result.
+        Self.playPingResult(outcome, blockers: CueSpeaker.shared.blockers)
+        refreshWindwardMark()
+        refreshMarkStatus()
+    }
+
+    private func refreshMarkStatus() {
+        let status = WindwardMarkStatus(
+            hasMark: markTracker?.mark != nil, isPinging: markTracker?.pending != nil,
+            pingFailed: markStatus.pingFailed, windSetting: markTracker?.windSetting)
+        if status != markStatus { markStatus = status }
+    }
+
+    /// Asks where the wind is from, offering the end of the current estimate nearer the
+    /// user's last choice (nothing preselected without one, or once the wind has shifted).
+    /// Never while man overboard is active: a ping finishing after a MOB press asks nothing.
+    func askWind() {
+        guard isRecording, let markTracker, !ManOverboard.shared.isActive else { return }
+        windPrompt = WindPrompt(
+            id: (windPrompt?.id ?? 0) + 1, suggested: markTracker.suggestedWind(sailing: metrics?.sailing))
+    }
+
+    /// Sets the user's wind, degrees true (live session state only; nothing is recorded).
+    func setWind(_ direction: Double) {
+        // The clock before anything else runs: the hold is dated by the tap, not by the last
+        // fix or a later stall, so its fixed deadline can only come early.
+        let now = holdClock?.seconds()
+        windPrompt = nil
+        guard isRecording, markTracker != nil else { return }
+        markTracker?.setWind(direction, at: now)
+        refreshWindwardMark()
+        refreshMarkStatus()
+    }
+
+    /// Skip: no wind, so no laylines and no cue until the user sets one. A setting from
+    /// before a new ping is not carried over unasked.
+    func skipWind() {
+        // The clock first, as for `setWind`.
+        let now = holdClock?.seconds()
+        windPrompt = nil
+        guard isRecording, markTracker?.windSetting != nil else { return }
+        markTracker?.setWind(nil, at: now)
+        refreshWindwardMark()
+        refreshMarkStatus()
+    }
+
+    /// Closes the wind question without an answer, leaving the setting as it was: man
+    /// overboard took over (`SessionPages` calls this whenever it becomes active).
+    func dismissWindPrompt() { windPrompt = nil }
+
+    /// Feeds an accepted fix to the windward mark with the live wind, and plays a layline cue.
+    private func updateWindwardMark(accepted fix: GPSFix) {
+        guard isRecording, markTracker != nil else { return }
+        // A new GPS anchor rebases the layline cue (no crossing is heard across it). The hold
+        // ends at the clock's time, not the fix's.
+        let isAnchor = engine?.latestAcceptedIsAnchor ?? false
+        let update = markTracker?.ingest(
+            fix, sailing: metrics?.sailing, isAnchor: isAnchor, now: holdClock?.seconds())
+        if let outcome = update?.ping { pingFinished(outcome) }
+        if let cue = update?.cue, Self.markFeedbackAllowed(CueSpeaker.shared.blockers) {
+            // Routine: `HapticGate` drops it while man overboard is active or a press runs.
+            Haptics.play(.layline)
+            let outcome = cues?.layline(cue, metrics: metrics) ?? .notSpoken
+            laylineAlert = LaylineAlertEvent(
+                id: nextCueEvent(), side: cue.side, distance: cue.distance, cue: outcome,
+                windFrom: markTracker?.latest?.windFrom,
+                holdUntil: windHoldUntil)
+        }
+        refreshWindwardMark()
+    }
+
+    /// The windward mark's feedback (a layline cue, a ping's result buzz) never competes
+    /// with a safety state. Its haptics are routine, so `HapticGate` drops them while man
+    /// overboard is active, while a press runs (it can release a held fix that finishes a
+    /// ping or reaches a layline before its mark is active) and just after a safety haptic:
+    /// a ping finishing after a MOB press never buzzes over its confirmation (Sol review of
+    /// #306). The gate does not know the countdown or the anchor alarm, which hold the
+    /// mark's feedback back here. The layline's speech has its own gate too (`SessionCues`).
+    static func markFeedbackAllowed(_ blockers: SpokenCueBlockers) -> Bool {
+        !(blockers.anchorAlarm || blockers.countdown)
+    }
+
+    /// Buzzes a finished ping's result (`.sync`, or `.failure`) through `haptics`, unless
+    /// the mark's feedback is held back. Returns whether it played.
+    @discardableResult
+    static func playPingResult(
+        _ outcome: WindwardMarkTracker.PingOutcome, blockers: SpokenCueBlockers, haptics: HapticGate = .shared
+    ) -> Bool {
+        guard markFeedbackAllowed(blockers) else { return false }
+        return switch outcome {
+        case .marked: haptics.play(.sync)
+        case .failed: haptics.play(.failure)
+        }
+    }
+
+    /// Every tick too, and at the instant the hold on the user's wind ends: it ends by the
+    /// continuous clock, between fixes and ticks, and then for good until the user sets the
+    /// wind again.
+    private func refreshWindwardMark() {
+        let now = holdClock?.seconds()
+        if let now { markTracker?.advance(to: now) }
+        // Fresh by the engine's clock; held by the continuous one.
+        let readings = metrics.flatMap { WindwardMarkReadings(markTracker, at: $0.elapsed, continuous: now) }
+        if readings != windwardMark { windwardMark = readings }
+        scheduleHoldExpiry()
+    }
+
+    /// Wakes `refreshWindwardMark` the moment the hold on the user's wind ends.
+    private func scheduleHoldExpiry() {
+        let until = markTracker?.holdUntil
+        guard until != holdExpiry?.until else { return }
+        holdExpiry?.task.cancel()
+        holdExpiry = nil
+        guard let until, let instant = holdClock?.instant(until) else { return }
+        let task = Task { @MainActor [weak self] in
+            try? await Task.sleep(until: instant, clock: .continuous)
+            guard !Task.isCancelled, let self, self.holdExpiry?.until == until else { return }
+            self.holdExpiry = nil
+            self.refreshWindwardMark()
+        }
+        holdExpiry = (until, task)
     }
 
     func pause() { userEvent(.pause) }
@@ -736,6 +968,7 @@ final class SessionRecorder {
         // of the record alert.
         ingestNow(.gps(fix), acceptedBefore: before)
         if let after = engine?.snapshot.acceptedFixes, after > before {
+            updateWindwardMark(accepted: fix)
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
             workout?.addRouteFix(line)
             ManOverboard.shared.update(
@@ -975,6 +1208,7 @@ final class SessionRecorder {
         updateTargets()
         if let snapshot { judgeAlerts(snapshot) }
         refreshBackToLaunch()
+        refreshWindwardMark()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
         #endif
@@ -1117,6 +1351,7 @@ final class SessionRecorder {
         // one being spoken stops and gives the audio back.
         cues = nil
         CueSpeaker.shared.stop()
+        pingTimer?.cancel()
 
         for loop in loops { loop.cancel() }
         loops = []
@@ -1213,6 +1448,9 @@ final class SessionRecorder {
         liveSession = nil
         stoppedAt = nil
         monotonicClock = nil
+        holdClock = nil
+        holdExpiry?.task.cancel()
+        holdExpiry = nil
         distanceAlertTracker = nil
         distanceAlert = nil
         clearCueEvents()

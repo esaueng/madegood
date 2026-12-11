@@ -191,6 +191,16 @@ writes the line in use at the `start` event's `ts`, one event per pinged end:
 optional); `age` the seconds from the ping to the event (the ping was at `ts - age`).
 It holds positions, so it is not part of published recordings or shared copies.
 
+`markPing` records the sailing windward mark pinged on the watch (docs/metrics.md,
+"Windward mark and laylines"), written when the ping's averaging finishes:
+`{"ts":…,"type":"markPing","data":{"lat":…,"lon":…,"fixes":3,"hacc":4.0}}`. `fixes` and
+`hacc` are as for `linePing`; the press was a few seconds before `ts` (the averaging runs
+2 s past it). A `fixes` that is not a whole number from 0 to 2³¹ − 1 reads as 0, here and in
+`linePing`. A `markPing` without `data` means the mark was cleared. The mark in force at any time is the
+latest `markPing` before it. A failed ping writes nothing. It holds a position, so like
+`linePing` it is not part of published recordings or shared copies. Older readers keep it as
+an unknown type, so the format version is unchanged.
+
 **clock**: `{"unix":1809165660.5,"mono":1809165660.0}` (here the wall clock is 0.5 s
 ahead of the monotonic clock 60 s in).
 

@@ -247,3 +247,26 @@ final class RecorderClock: Sendable {
         return now
     }
 }
+
+/// The clock the windward mark's hold on the user's wind runs on: a `ContinuousClock`, which keeps counting while the device sleeps, in seconds from `origin`.
+/// `RecorderClock` runs on the boot uptime, which stops while the device sleeps, and so do
+/// session times (Sol re-checks of #306, bcb2d59 2 and 79f817e). Nothing else uses it: the
+/// recording's times stay on the uptime clock.
+struct HoldClock: Sendable {
+    let origin: ContinuousClock.Instant
+
+    init(origin: ContinuousClock.Instant = .now) {
+        self.origin = origin
+    }
+
+    /// Seconds on this clock at `instant`.
+    func seconds(at instant: ContinuousClock.Instant = .now) -> Double {
+        let elapsed = origin.duration(to: instant)
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) * 1e-18
+    }
+
+    /// The instant `seconds` s on this clock.
+    func instant(_ seconds: Double) -> ContinuousClock.Instant {
+        origin.advanced(by: .seconds(seconds))
+    }
+}
