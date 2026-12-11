@@ -42,6 +42,10 @@ public struct SportSettings: Sendable, Hashable {
     /// Turnaround alert budget, minutes from the session start; nil for off, the default
     /// (docs/metrics.md "Turnaround alert").
     public var turnaroundMinutes: Int? = nil
+    /// On the watch, a tap and a banner when a live running best beats a personal record
+    /// (docs/metrics.md "New record alert"); never spoken, and never on the iPhone. On by
+    /// default.
+    public var recordAlert = true
 
     public init(
         speedUnit: SpeedUnit? = nil, distanceUnit: DistanceUnit? = nil, firstScreen: LiveScreen = .speed,
@@ -196,6 +200,8 @@ extension SportSettings {
         public static func actionButton(_ sport: Sport) -> String { "settings.actionButton.\(sport.rawValue)" }
         public static func turnaround(_ sport: Sport) -> String { "settings.turnaround.\(sport.rawValue)" }
         public static let planingSpeedThreshold = "settings.planingSpeedThreshold.windsurfing"
+        /// Stored only when off.
+        public static func recordAlert(_ sport: Sport) -> String { "settings.recordAlert.\(sport.rawValue)" }
 
         /// Units for every sport, before units became per sport.
         public static let legacySpeedUnit = "settings.speedUnit"
@@ -206,7 +212,7 @@ extension SportSettings {
             let shared = [
                 speedUnit(sport), distanceUnit(sport), firstScreen(sport), autoPause(sport), saveWorkout(sport),
                 distanceAlert(sport), countdown(sport), hidden(sport), fuelBurn(sport), fuelIdleBurn(sport),
-                fuelUnit(sport), actionButton(sport), turnaround(sport),
+                fuelUnit(sport), actionButton(sport), turnaround(sport), recordAlert(sport),
             ]
             let keys = sport == .windsurfing ? shared + [planingSpeedThreshold] : shared
             return keys + SpokenCueSettings.Key.all(sport) + targets(sport)
@@ -256,6 +262,7 @@ extension SportSettings {
         }
         spokenCues = SpokenCueSettings(sport: sport, reading: value)
         readTargets(sport: sport, reading: value)
+        if let on = Self.bool(value(Key.recordAlert(sport))) { recordAlert = on }
     }
 
     private static func burnRate(_ value: Any?, allowZero: Bool = false) -> Double? {
@@ -289,6 +296,7 @@ extension SportSettings {
         set(Key.turnaround(sport), turnaroundMinutes.flatMap { Self.turnaroundRange.contains($0) ? $0 : nil })
         spokenCues.write(sport: sport, to: set)
         writeTargets(sport: sport, to: set)
+        set(Key.recordAlert(sport), recordAlert ? nil : false)
     }
 
     /// Moves units chosen before they were per sport onto every sport that has no unit of

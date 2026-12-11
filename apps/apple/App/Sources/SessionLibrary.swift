@@ -16,8 +16,13 @@ final class SessionLibrary {
         var historyRoute: HistoryRoute?
         var isTrimmed: Bool
         var trimUnavailable: Bool
+        /// Sailing with the user's wind direction: the selection's mean upwind VMG, m/s, as
+        /// session detail shows it (docs/metrics.md "Personal records"). Nil without one.
+        var upwindVMG: Double?
 
-        init(selection: SessionSelection, isTrimmed: Bool, trimUnavailable: Bool = false) {
+        init(
+            selection: SessionSelection, isTrimmed: Bool, trimUnavailable: Bool = false, upwindVMG: Double? = nil
+        ) {
             sport = selection.track.sport
             startedAt = selection.track.startedAt
             metrics = selection.replay.metrics
@@ -25,6 +30,26 @@ final class SessionLibrary {
             historyRoute = HistoryRoute(fixSpans: selection.replay.fixSpans)
             self.isTrimmed = isTrimmed
             self.trimUnavailable = trimUnavailable
+            self.upwindVMG = upwindVMG
+        }
+
+        /// The summary of an analyzed recording.
+        init(_ loaded: LoadedSession, windFromDegreesTrue wind: Double?) {
+            self.init(
+                selection: loaded.selection, isTrimmed: loaded.trim != nil, trimUnavailable: loaded.trimUnavailable,
+                upwindVMG: Self.upwindVMG(loaded, windFromDegreesTrue: wind))
+        }
+
+        /// Upwind VMG needs the wind's side, which only a direction the user entered gives
+        /// here (a forecast comparison is local to the detail screen). The untrimmed analysis
+        /// is in the track file just written; a trim needs its own.
+        static func upwindVMG(_ loaded: LoadedSession, windFromDegreesTrue wind: Double?) -> Double? {
+            guard loaded.selection.track.sport == .sailing, let wind else { return nil }
+            if loaded.trim == nil, case .object(let fields)? = loaded.originalAnalyzedTrack?.summary {
+                if case .number(let value)? = fields["upwindVMG"] { return value }
+                return nil
+            }
+            return loaded.selection.sailingAnalysis(windFromDegreesTrue: wind).upwindVMG
         }
     }
 
@@ -60,6 +85,8 @@ final class SessionLibrary {
     private(set) var hasLoaded = false
     /// Deleted sessions that can still be recovered, most recently deleted first.
     private(set) var deleted: [DeletedItem] = []
+    /// Recordings are being analyzed: summaries, and so totals and records, are incomplete.
+    private(set) var isAnalyzing = false
     /// Posted on the main actor after a trim or wind override is saved or removed.
     static let didChangeAnalysisInputs = Notification.Name("SessionLibrary.didChangeAnalysisInputs")
     enum SavedTrim: Hashable, Sendable {
@@ -214,13 +241,12 @@ final class SessionLibrary {
         let missing = currentKeys.values.filter { key in
             cache[key.entry.folder]?.key != key && inFlight.insert(key).inserted
         }
+        isAnalyzing = !inFlight.isEmpty
         guard !missing.isEmpty else { return }
         Task {
             let results = await Task.detached(priority: .userInitiated) {
                 missing.map { key in
-                    let summary = key.analyze().map {
-                        Summary(selection: $0.selection, isTrimmed: $0.trim != nil, trimUnavailable: $0.trimUnavailable)
-                    }
+                    let summary = key.analyze().map { Summary($0, windFromDegreesTrue: key.windFromDegreesTrue) }
                     return (key, summary)
                 }
             }.value
@@ -238,6 +264,7 @@ final class SessionLibrary {
                 }
             }
             updateItems(current, sources: currentKeys)
+            isAnalyzing = !inFlight.isEmpty
         }
     }
 
@@ -252,7 +279,13 @@ final class SessionLibrary {
         }
         var updated = source
         updated.savedTrim = trim.map(SavedTrim.trimmed) ?? .original
-        cache[source.entry.folder] = (updated, summary)
+        // The editor's summary has no upwind VMG (it needs the sailing analysis with the
+        // user's wind): such a session is analyzed again, so its record follows the trim.
+        if summary.sport == .sailing, source.windFromDegreesTrue != nil {
+            cache[source.entry.folder] = nil
+        } else {
+            cache[source.entry.folder] = (updated, summary)
+        }
         reload()
         NotificationCenter.default.post(name: Self.didChangeAnalysisInputs, object: nil)
         return updated

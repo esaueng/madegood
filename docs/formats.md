@@ -700,6 +700,25 @@ Limits while one device runs an older build:
   the newer device's value back and the reset is undone there too. This affects only
   mixed builds and ends once both devices run a build with per-setting versions.
 
+### Personal records
+
+The iPhone's application context also carries `personalRecords` (docs/metrics.md,
+"Personal records"), for the watch's new record alert. It is optional: an iPhone
+without records, a demo launch, or a build before #249 sends none, and a watch that
+gets none keeps the copy it has. It is not part of `SettingsSync` and has no stamps:
+the iPhone is its only writer, and the latest one wins.
+
+| Key | Value |
+|---|---|
+| `version` | `1`. A reader drops a snapshot with any other version: no records rather than misread ones. |
+| `records` | Sport raw value (`kayak`, `windsurfing`, ...) → kind → value, SI (s for times and paddling distances, m, m/s). Kinds: `movingTime`, `distance`, `paddle500m`, `paddle1km`, `paddle5km`, `speed2s`, `speed10s`, `speed5x10s`, `speed100m`, `speed500m`, `speedNauticalMile`, `speed1h`, `alpha500`, `upwindVMG`. |
+| `recent` | IDs (UUID strings) of sessions started within 30 days of `computedAt` that `records` includes; at most 300, the newest. |
+| `computedAt` | Unix time, s. |
+
+Readers skip sports, kinds and IDs they don't know and values that are not finite and
+positive, so a newer iPhone can add kinds without a version bump. Kind names never
+change meaning; a change of definition or unit needs a new kind or a new version.
+
 ---
 
 ## Account export

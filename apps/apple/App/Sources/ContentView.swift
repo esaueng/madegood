@@ -77,6 +77,9 @@ struct ContentView: View {
         }
         // New, finished and deleted recordings reach the upload queue.
         .onChange(of: library.items.map(\.entry)) { sessionSync?.recordingsChanged() }
+        // Records follow every added, deleted, restored or re-analyzed session, once
+        // History has analyzed them all.
+        .onChange(of: PersonalRecordsSync.Input(library), initial: true) { _, input in PersonalRecordsSync.update(input) }
         // A trim or wind edit re-freezes a queued session, or re-uploads a synced one.
         .onReceive(NotificationCenter.default.publisher(for: SessionLibrary.didChangeAnalysisInputs)) { _ in
             sessionSync?.recordingsChanged()

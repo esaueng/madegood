@@ -137,6 +137,17 @@ final class SessionRecorder {
     /// How many of the engine's generated events are already in events.ndjson.
     private var writtenGeneratedEvents = 0
 
+    /// The latest new personal record, for the watch's banner (its haptic plays when it is
+    /// set; it is never spoken). Never set on the iPhone (`playsLiveRecordAlerts`). Not
+    /// recorded: a display feature.
+    private(set) var personalRecordAlert: PersonalRecordAlertEvent?
+
+    struct PersonalRecordAlertEvent: Equatable, Identifiable {
+        /// Numbered with the cue events below.
+        var id: Int
+        var alert: PersonalRecordAlert
+    }
+
     struct DistanceAlertEvent: Equatable, Identifiable {
         /// Counts alerts in the session, so the same distance twice is still a change.
         var id: Int
@@ -197,9 +208,61 @@ final class SessionRecorder {
     private var liveTargets: LiveTargets?
     private var returnToLaunch: ReturnToLaunch?
     private var turnaround: TurnaroundAlert?
+    /// The session's running bests against the personal records (docs/metrics.md "New
+    /// record alert"); nil on the iPhone and when the sport's record alert is off. Not
+    /// observed, and only ever mutated in place, never copied out and back at each fix.
+    /// Internal so tests can install one.
+    @ObservationIgnored var recordAlerts: SessionRecordAlerts?
+    /// Whether this device plays live record alerts: the watch only (a haptic and a banner).
+    /// An iPhone recording shows its records in the session summary and the records page.
+    nonisolated static var playsLiveRecordAlerts: Bool {
+        #if os(watchOS)
+            true
+        #else
+            false
+        #endif
+    }
+    /// Set the moment any safety event fires on this device during this recording (a
+    /// man-overboard press or a "Turn back": `SafetyEvents`), and never cleared before the
+    /// next recording. From then on no record alert plays, and a record banner showing comes
+    /// down; records are still computed, saved and shown in the session summary
+    /// (docs/metrics.md "New record alert"). Observed: the live banners drop a record banner
+    /// when it sets.
+    private(set) var safetyLatched = false
+    /// `SafetyEvents.count` when this recording started.
+    @ObservationIgnored private var safetyEventsAtStart = 0
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
+    }
+
+    /// A new recording's alerts, cues, targets and safety latch, all clear. Live record
+    /// alerts only where `liveRecordAlerts` (the watch).
+    private func startAlerts(
+        sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
+        haptic: @escaping @MainActor (Haptics.Event) -> Void = { Haptics.play($0) }, speaker: CueSpeaker? = nil,
+        liveRecordAlerts: Bool = SessionRecorder.playsLiveRecordAlerts
+    ) {
+        distanceAlert = nil
+        clearCueEvents()
+        distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
+        cues = SessionCues(sport: sport, settings: settings, speaker: speaker)
+        recordAlerts =
+            liveRecordAlerts
+            ? SessionRecordAlerts(sport: sport, settings: settings, records: records, haptic: haptic) : nil
+        resetSafetyLatch()
+        personalRecordAlert = nil
+        let targets = LiveTargets(settings: settings, sport: sport)
+        liveTargets = targets.isEmpty ? nil : targets
+        hasSpokenCues = cues != nil
+        hasTargets = liveTargets != nil
+        if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
+        targetZones = LiveTargets.Zones()
+        returnToLaunch = ReturnToLaunch()
+        turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds, config: .standard(for: sport))
+        turnaroundAlerts = turnaround == nil ? nil : 0
+        turnaroundHeadedBack = false
+        backToLaunch = nil
     }
 
     // MARK: Start
@@ -353,7 +416,12 @@ final class SessionRecorder {
             version: version, analysisSettings: .init(profile: profile))
         self.meta = meta
         writeMeta()
-        engine = SessionEngine(profile: profile)
+        // The live distance bests only feed the watch's new record alert (session detail
+        // replays them): on the iPhone, or with the alert off, the engine does not track them.
+        var liveProfile = profile
+        liveProfile.tracksDistanceBests =
+            profile.tracksDistanceBests && Self.playsLiveRecordAlerts && UserSettings.settings(for: sport).recordAlert
+        engine = SessionEngine(profile: liveProfile)
         liveSession = sessionId
         heldFixes = FixHold()
         startUnix = clock.startUnix
@@ -371,22 +439,10 @@ final class SessionRecorder {
             windsurf = nil
         #endif
         trackPoints = []
-        distanceAlert = nil
-        clearCueEvents()
-        let settings = UserSettings.settings(for: sport)
-        distanceAlertTracker = DistanceAlert(interval: settings.distanceAlertMetres(for: sport))
-        cues = SessionCues(sport: sport, settings: settings)
-        let targets = LiveTargets(settings: settings, sport: sport)
-        liveTargets = targets.isEmpty ? nil : targets
-        hasSpokenCues = cues != nil
-        hasTargets = liveTargets != nil
-        if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
-        targetZones = LiveTargets.Zones()
-        returnToLaunch = ReturnToLaunch()
-        turnaround = TurnaroundAlert(budget: settings.turnaroundSeconds, config: .standard(for: sport))
-        turnaroundAlerts = turnaround == nil ? nil : 0
-        turnaroundHeadedBack = false
-        backToLaunch = nil
+        // Read at every check, not once: records the iPhone sends mid-session count at once.
+        startAlerts(
+            sport: sport, settings: UserSettings.settings(for: sport),
+            records: { PersonalRecordsStore.shared.records(for: sport) })
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -676,9 +732,10 @@ final class SessionRecorder {
             t: (line.mono ?? line.ts) - startUnix, latitude: line.lat, longitude: line.lon, altitude: line.alt,
             horizontalAccuracy: line.hacc, verticalAccuracy: line.vacc, speed: line.spd,
             speedAccuracy: line.spdacc, course: line.crs, courseAccuracy: line.crsacc)
-        ingestNow(.gps(fix))
+        // Back to launch and the turnaround alert see an accepted fix in `judgeAlerts`, ahead
+        // of the record alert.
+        ingestNow(.gps(fix), acceptedBefore: before)
         if let after = engine?.snapshot.acceptedFixes, after > before {
-            updateReturnToLaunch(accepted: fix)
             appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon))
             workout?.addRouteFix(line)
             ManOverboard.shared.update(
@@ -734,7 +791,9 @@ final class SessionRecorder {
         return snapshot
     }
 
-    private func ingestNow(_ sample: Sample) {
+    /// `acceptedBefore`: for a fix, the engine's accepted fixes before it, to tell whether it
+    /// accepted this one.
+    private func ingestNow(_ sample: Sample, acceptedBefore: Int? = nil) {
         // In place: a copy of a still-stored engine would copy its growing buffers each fix.
         guard
             let (generated, snapshot) = engine.update({ engine in
@@ -764,8 +823,16 @@ final class SessionRecorder {
         }
         checkDistanceAlert()
         liveTargets?.observe(snapshot.pauseState)
-        if isRecording, let runs = cues?.update(metrics: snapshot) {
-            runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+        if isRecording {
+            if let runs = cues?.update(metrics: snapshot) {
+                runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+            }
+            var accepted: GPSFix?
+            if case .gps(let fix) = sample, let acceptedBefore, snapshot.acceptedFixes > acceptedBefore {
+                accepted = fix
+            }
+            // Every sample: an accepted fix, a rejected one, a heart rate or an event.
+            judgeAlerts(snapshot, accepted: accepted)
         }
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -805,8 +872,10 @@ final class SessionRecorder {
         turnaround = alert
         guard fired else { return }
         turnaroundAlerts = alert.alerts
+        // The safety haptic and speech first, then the latch.
         Haptics.play(.turnBack)
         CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
+        SafetyEvents.fire()
     }
 
     /// The user dismissed the turnaround alert's banner: snoozed for 2 min, then it repeats
@@ -829,6 +898,53 @@ final class SessionRecorder {
         if confirm { Haptics.play(.headingBack) }
     }
 
+    /// After each sample (an accepted or rejected fix, a heart rate, an event) and each
+    /// tick, the one place this recording's alerts are judged, always in this order:
+    /// 1. Safety: this update's turnaround check (`accepted`: the fix this sample added,
+    ///    which back to launch and the alert take in first), which can fire a "Turn back".
+    ///    A man-overboard press fires on its own, the moment it happens; both are counted in
+    ///    `SafetyEvents`.
+    /// 2. The latch: any safety event fired since the recording started sets
+    ///    `safetyLatched`, for the rest of the recording. Each event also sets it the moment
+    ///    it fires (`safetyEventFired`).
+    /// 3. Records: a new record alert (`deliverRecordAlert`), only while the latch is still
+    ///    clear. A record crossed on the same update as a "Turn back", or crossed earlier
+    ///    and not yet announced, is silenced.
+    /// Nothing else delivers a record alert: `PersonalRecordsAppTests` scans the sources
+    /// for another path, and fails if records run ahead of the safety checks.
+    func judgeAlerts(_ snapshot: LiveMetrics, accepted fix: GPSFix? = nil) {
+        if let fix {
+            updateReturnToLaunch(accepted: fix)
+        } else {
+            checkTurnaround(at: snapshot.elapsed)
+        }
+        if SafetyEvents.count != safetyEventsAtStart { latchSafety() }
+        guard !safetyLatched else { return }
+        deliverRecordAlert(snapshot)
+    }
+
+    /// Only `judgeAlerts` calls this, after the safety checks and the latch.
+    private func deliverRecordAlert(_ snapshot: LiveMetrics) {
+        // In place, not copied out and back: see `recordAlerts`.
+        guard let alert = recordAlerts?.update(snapshot) else { return }
+        personalRecordAlert = PersonalRecordAlertEvent(id: nextCueEvent(), alert: alert)
+    }
+
+    /// A new recording's latch, clear and counting safety events from now. From now on each
+    /// event latches it as it fires.
+    func resetSafetyLatch() {
+        safetyLatched = false
+        safetyEventsAtStart = SafetyEvents.count
+        SafetyEvents.listen(self)
+    }
+
+    /// Sets the latch at once. The live banners observe `safetyLatched` and take a record
+    /// banner down (`LiveBannerModel`).
+    private func latchSafety() {
+        guard !safetyLatched else { return }
+        safetyLatched = true
+    }
+
     private func checkDistanceAlert() {
         guard isRecording, let distance = metrics?.distance,
             let reached = distanceAlertTracker?.update(distance: distance)
@@ -843,17 +959,21 @@ final class SessionRecorder {
     private func tick() {
         guard isRecording, engine != nil, let clock = monotonicClock else { return }
         releaseFixes()
-        let now = clock.readNow().mono - startUnix
-        metrics = published(
-            engine.update { engine in
-                engine.advance(to: now)
-                return engine.snapshot
-            })
+        advance(to: clock.readNow().mono - startUnix)
+    }
+
+    /// A tick at session time `now`.
+    private func advance(to now: Double) {
+        let snapshot = engine.update { engine in
+            engine.advance(to: now)
+            return engine.snapshot
+        }
+        metrics = published(snapshot)
         updateStrokes()
         noteMuted(cues?.tick(metrics: metrics, strokes: strokes))
         if hasSpokenCues { CueSpeaker.shared.refreshMuteReason() }
         updateTargets()
-        if let now = metrics?.elapsed { checkTurnaround(at: now) }
+        if let snapshot { judgeAlerts(snapshot) }
         refreshBackToLaunch()
         #if os(iOS)
             if let liveSport { liveActivity.update(metrics, sport: liveSport) }
@@ -1064,6 +1184,13 @@ final class SessionRecorder {
         }
 
         let folder = folder
+        // On the watch, this session counts toward the records there until the iPhone's
+        // include it. The iPhone computes its records from History.
+        if Self.playsLiveRecordAlerts, let meta, let final = metrics {
+            PersonalRecordsStore.shared.remember(
+                PersonalRecordSession(
+                    sessionId: meta.sessionId, sport: meta.sport, startedAt: meta.startedAt, metrics: final))
+        }
         #if os(watchOS)
             if stoppingSport == .windsurfing, let folder, let profile = engine?.profile {
                 // The transfer may remove the recording once it is inactive.
@@ -1090,6 +1217,8 @@ final class SessionRecorder {
         distanceAlert = nil
         clearCueEvents()
         cues = nil
+        recordAlerts = nil
+        resetSafetyLatch()
         liveTargets = nil
         targetZones = LiveTargets.Zones()
         returnToLaunch = nil
@@ -1105,6 +1234,7 @@ final class SessionRecorder {
 
     private func clearCueEvents() {
         runCallout = nil
+        personalRecordAlert = nil
         targetCue = nil
         mutedCue = nil
         hasSpokenCues = false
@@ -1120,4 +1250,53 @@ final class SessionRecorder {
             lastError = "Could not write meta.json: \(error.localizedDescription)"
         }
     }
+
+    #if DEBUG
+        // MARK: Tests
+
+        /// Tests: a recording of `sport` with `settings`, its alerts, latch and turnaround as
+        /// `startRecording` sets them, but no sensors, files, workout or clock. Fed only by
+        /// `ingestForTesting` and `tickForTesting`, through the recorder's own paths. Its cues
+        /// speak through `speaker`; `liveRecordAlerts` as on the watch (true) or the iPhone.
+        func startForTesting(
+            sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
+            haptic: @escaping @MainActor (Haptics.Event) -> Void, speaker: CueSpeaker? = nil,
+            liveRecordAlerts: Bool = SessionRecorder.playsLiveRecordAlerts
+        ) {
+            let sessionId = UUID()
+            engine = SessionEngine(sport: sport)
+            liveSession = sessionId
+            heldFixes = FixHold()
+            startUnix = 0
+            stoppedAt = nil
+            metrics = engine?.snapshot
+            startAlerts(
+                sport: sport, settings: settings, records: records, haptic: haptic, speaker: speaker,
+                liveRecordAlerts: liveRecordAlerts)
+            state = .recording(sessionId: sessionId, startedAt: Date(), sport: sport)
+        }
+
+        /// A fix as the location source delivers it (`ingestFix`), at session time `fix.t`.
+        func ingestForTesting(_ fix: GPSFix) {
+            guard let liveSession else { return }
+            ingestFix(
+                RawFormat.GPSLine(
+                    ts: fix.t, mono: fix.t, lat: fix.latitude, lon: fix.longitude, alt: fix.altitude,
+                    hacc: fix.horizontalAccuracy, vacc: fix.verticalAccuracy, spd: fix.speed,
+                    spdacc: fix.speedAccuracy, crs: fix.course, crsacc: fix.courseAccuracy),
+                session: liveSession)
+        }
+
+        /// The once-a-second tick (`tick`), at session time `t`.
+        func tickForTesting(at t: Double) {
+            guard isRecording, engine != nil else { return }
+            releaseFixes()
+            advance(to: t)
+        }
+    #endif
+}
+
+extension SessionRecorder: SafetyEvents.Listener {
+    /// A safety event fired on this device: the latch sets now, not at the next update.
+    func safetyEventFired() { latchSafety() }
 }

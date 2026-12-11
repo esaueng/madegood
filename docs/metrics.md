@@ -23,6 +23,8 @@ analysis from the raw recording.
 | Windsurf speed categories | yes | yes | yes |
 | Strokes, stroke rate, distance per stroke, sides | yes | yes, from the raw recording | no |
 | Paddling 1 km splits | no | yes (replay) | no |
+| Paddling fastest 500 m, 1 km, 5 km | no (on the watch they feed the new record alert) | yes (replay) | no |
+| Personal records | watch: new record alert only | iPhone: History → Personal records | no |
 | Paddling 100-stroke intervals | no | yes (replay, from the raw recording) | no |
 | Sailing wind axis, VMG, tacks and gybes | yes | yes | yes |
 | Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the website shows the distance) |
@@ -1038,8 +1040,9 @@ These are cues, not metrics, but they follow fixed rules:
     the sentence names which best, next to its number: "New top speed. Run 8, 27.2
     knots. Ten second best 23.1.", "Run 9, top 25 knots. New ten second best, 24.4." or,
     for both, "New top speed and ten second best. Run 10, 28 knots. Ten second 25.2."
-    Bests from outside the session (`RunCalloutBests`, for all-time records) also count
-    when beaten; the apps pass none yet.
+    Bests from outside the session (`RunCalloutBests`) also count when beaten; the apps
+    pass none, so "new top speed" stays a best of this session. All-time records have
+    their own alert on the watch (see "New record alert").
   - **Runs ending together.** A stop that confirms a turn also ends the run after it, so
     two runs can end on one fix. They get one haptic (the new-best one if either set a
     best) and one sentence naming both, so the latest is never dropped: "Runs 6 and 7,
@@ -1065,14 +1068,16 @@ These are cues, not metrics, but they follow fixed rules:
     ("Stroke rate high · 64 spm", "Speed on target") and, for a lap or timed cue held back
     by one of those blockers, "Cue muted: water lock". A distance alert or run callout
     whose sentence was held back carries that note as a second line. On the watch a
-    target banner is left out on a page already showing that metric's badge. Within a
-    second of one banner a less important one is dropped, not queued (distance alert, run,
-    target, muted note, most important first).
+    target banner is left out on a page already showing that metric's badge. On the watch
+    a new personal record has its own ("New personal best · 500 m", see "New record
+    alert").
+    Within a second of one banner a less important one is dropped, not queued (personal
+    record, distance alert, run, target, muted note, most important first).
   - **Last run.** The speed bests show the last run called out: "Last run 7 · 24.8 kn".
   - **Safety first.** No banner shows, and none waits to show, while a man-overboard mark
     is active or the iPhone's anchor alarm is sounding; the countdown has its own screen.
-    Banners take no taps or focus. VoiceOver announces a banner only when nothing was
-    spoken for it, at low priority, so it queues behind VoiceOver's own speech, and only
+    Banners take no taps or focus. VoiceOver announces a banner (never a new record's)
+    only when nothing was spoken for it, at low priority, so it queues behind VoiceOver's own speech, and only
     once it has shown for a second: one taken down by then (a mark, the anchor alarm, a
     more important banner) is not announced.
   - The iPhone mirroring a watch session shows none of these yet: the mirror carries no
@@ -1607,10 +1612,9 @@ the watch a second haptic can cut off one still playing. Man overboard (a mark, 
 press waiting for a fix, the refusal at the mark limit, a watch mark reaching the
 iPhone), the anchor alarm (the iPhone's warning that its system alarm could not be set)
 and the turnaround alert ("Turn back", and the confirmation of "Heading back") are
-**safety** haptics; everything else is
-**routine**: the countdown, sync, recording start, Pause and Resume (the watch's controls
-and Action + Side), laps, marks, distance alerts, run callouts, paddling targets and the
-start line's buzzes. Nothing
+**safety** haptics; everything else is **routine**: the countdown, sync, recording start,
+Pause and Resume (the watch's controls and Action + Side), laps, marks, distance alerts,
+run callouts, the watch's new record alert, paddling targets and the start line's buzzes. Nothing
 plays a haptic around the gate (`HapticGateTests` scans the sources).
 
 - A safety haptic always plays at once, even over a routine one.
@@ -1626,6 +1630,129 @@ Banners and spoken cues are unaffected; spoken cues follow their own rules (abov
 "Start countdown and distance alerts"). Every safety haptic is also announced
 (`HapticGate.safetyHapticPlayed`), so the iPhone stops listening for a spoken voyage log
 entry at once (docs/voyage-log.md).
+
+## Personal records
+
+The iPhone keeps each sport's personal records over History: the best value of each kind
+and the session that set it (History → Personal records). They are personal bests from
+the sessions on that iPhone, not certified records, and the page says so.
+
+| Sport | Records |
+|---|---|
+| Kayak, canoe, SUP | Fastest 500 m, 1 km and 5 km (time, lower is better) |
+| Windsurfing | 2 s, 10 s, 5 × 10 s, 100 m, 500 m, nautical mile, 1 hour, Alpha 500 (m/s) |
+| Sailing | Mean upwind VMG (m/s) |
+| Every sport | Longest session (moving time) and farthest session (distance) |
+
+- **Values come from session detail.** Each record is the value session detail shows for
+  that session, from the same replay of the selected track (a trim applies): moving
+  time and distance as in "Moving time and auto-pause" and "Distance", windsurf
+  categories as in "Windsurf speed categories", and upwind VMG as in "Sailing wind and
+  VMG". Opening a record opens its session.
+- **Paddling fastest distances.** The shortest time to cover 500 m, 1 km or 5 km in one
+  stretch of the engine's accepted moving steps, the same steps as "Paddling replay
+  splits": a pause, a stop, a step to a new GPS anchor or a step longer than 5 s ends a
+  stretch. A span may start and end between fixes, interpolating time in proportion to
+  distance along a step, so the best 1 km is never slower than any complete 1 km split.
+  A vehicle leg's steps are rolled back with it. The engine finds them as it goes, so
+  live and replay agree; they are not stored in the track summary (the website does not
+  show them yet), and older recordings get them when History analyzes them again.
+- **Sailing upwind VMG** needs the wind's side. Only a wind direction the user entered
+  gives it here (the estimate alone can't tell upwind from downwind, and a forecast
+  comparison stays on the detail screen), so only those sessions have a VMG record.
+- **Which sessions count.** Every analyzed session in History. Recently Deleted is left
+  out: deleting the session that holds a record gives the next best, and restoring it
+  gives the record back. A re-analysis (a trim, a new wind direction, an analyzer
+  update) recomputes them. A recording History can't analyze yet doesn't count; the page
+  says how many are waiting.
+- **Ties.** A value must beat the record by more than one part in a billion. A tie keeps
+  the session that set it first (the earlier start; at the same start, the lower session
+  ID), so a record moves only when it is beaten.
+- Invalid values (not finite, zero or negative) are never records.
+
+### New record alert
+
+The new record alert plays on the watch only. During a watch session, when a running best
+beats a stored record, the watch plays a success haptic (a routine haptic, see "Haptic
+priority") and shows a banner ("New personal best · 500 m"). It is never spoken. It is
+distinct from the windsurfing run callouts' "New top speed", which is a best of this
+session only. It is on by default per sport (Alerts and cues → New personal best).
+
+An iPhone recording plays no live record alert of any kind: no haptic, banner or speech.
+Its records are still computed and saved, and show in the session summary, the records
+page and the stored records once History has analyzed it.
+
+- **Which records.** Every kind of the sport except upwind VMG (a live session has no
+  wind side). With the alert off, and always on the iPhone, the live engine does not
+  track the paddling distance bests at all (session detail still shows them).
+- **Settled values only.** The engine can still take back what it has counted: an
+  auto-pause is dated back to where the boat slowed (up to 10 s, more while the stroke
+  rhythm held it), a vehicle leg to the last slow fix up to 60 s before its 10 s hold, and
+  a portage to where it began (75 s of history). So the longest and farthest session
+  compare the moving time and distance as they stood before the earliest point any of
+  those could still reach, and the paddling distance bests compare the fastest spans
+  over the steps that ended by then, kept apart from the live bests: a faster span still
+  settling never hides one that has (a paddler speeding up keeps setting a faster live
+  500 m at every fix). Speed bests are windowed bests of the fixes and are compared at
+  once. A paddling distance record is announced up to about 75 s after the span ended
+  (the vehicle leg and portage windows), and a tow or portage rolled back in that time
+  never sets one.
+- **Once.** Each record is announced at most once a session, at the first fix or second
+  where a settled value beats it; alerts are at least 30 s apart, and records settled in
+  between are announced together at the next one. Nothing is announced after the session
+  ends. The haptic and banner play under water lock.
+- **Silent after any safety alert.** Once a safety event fires on the watch during a
+  session, the watch announces no more record alerts for the rest of the session: no
+  haptic or banner. The safety events are a man-overboard press (marked, waiting for a
+  fix, or refused at the mark limit) and the turnaround alert's "Turn back" (spoken,
+  haptic or banner). A record settled before the first safety event but not yet
+  announced when it fires (waiting out the 30 s between alerts) is silenced too. Records
+  are still computed and saved: the session's bests show in session detail, and it
+  raises the records like any other session. The latch belongs to one recording: it is
+  never cleared within the session, and the next recording starts clear. Each event
+  latches the recording the moment it fires, so one that comes and goes between two
+  fixes is not missed, and a record banner showing comes down then. The safety alert
+  comes first: its haptic plays and "Turn back" is handed to the speaker before the latch
+  sets. At every update (each fix, accepted or rejected by the filter, each heart rate or
+  event, and each second) the recorder judges safety first (the turnaround check, then
+  every safety event so far), then records, in one place, so a record and a safety alert
+  on the same update never both play.
+- **The cost.** After a man-overboard drill or a turnaround reminder there are no live
+  record alerts on that outing. This is deliberate. Telling a record set before a safety
+  alert from one set during it needs to know when each value improved in data time, and
+  delayed fixes, rollbacks, fixes without Doppler speed and late turn confirmations kept
+  placing that time wrong (review of #304). The latch needs no timing, and a record alert
+  is the one thing worth losing.
+- **The watch's own safety only.** The watch never hears about the iPhone's anchor
+  alarm, which it could learn only late, if at all, over WatchConnectivity. So a record
+  tap on the watch can coincide with the iPhone's anchor alarm. That is accepted: it is
+  one short routine tap on another device, and it cannot mask or silence the iPhone's
+  system alarm.
+- **A tap cut short.** A man-overboard or "Turn back" haptic that starts while the
+  record's tap is still playing can cut it off, or be delayed by up to WatchKit's
+  minimum gap between haptics (about 100 ms). Every routine watch haptic (laps, distance
+  alerts, laylines) behaves the same way; it is a platform limit, not one of this alert.
+- **The banner** is a live banner like the others ("On screen" under "Spoken cues"): 5 s,
+  never over a man-overboard mark or the watch's controls page (the haptic still plays
+  there). It is the most important live banner, so a distance alert in the same second
+  doesn't replace it. VoiceOver never announces it: an announcement can't be taken back
+  once posted, so it could be read over a safety alert that started after it. The banner
+  stays an element VoiceOver can reach while it shows, and the record is in the session
+  summary. The other live banners are announced as before.
+- **The watch's copy.** The watch never computes records from History or calls the API.
+  The iPhone sends each sport's record values in its application context (the settings
+  path), with the IDs of sessions started in the last 30 days that they include (at most
+  300). The iPhone computes them only once History has analyzed every recording, so a
+  half-loaded library never sends records that are easier to beat.
+  The watch also keeps its own sessions from the last 30 days that the iPhone has not
+  included yet (one just recorded there, not yet transferred); they can raise a record
+  on the watch but never lower one. With no records from the iPhone (never paired, a newer
+  format it can't read, or the sport's first session) there is nothing to beat and no
+  alert plays. A session reads the watch's current copy at every fix, so a better record
+  the iPhone sends mid-session replaces the one the session started with, and a stale
+  copy can miss a record, never announce a false one. Launches with a demo argument
+  (such as `-demoSession` or `-demoOffWater`) keep records in memory only: they neither
+  read, write nor send stored records.
 
 ## Session summary
 

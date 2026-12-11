@@ -16,8 +16,8 @@ struct HistoryView: View {
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     /// The question being typed in the logbook field.
     @State private var question = ""
-    /// Sessions and logbook answers pushed by value, so a session opened from an answer
-    /// goes on top of it.
+    /// Sessions, logbook answers and `HistoryPage`s (Personal records) pushed by value, so a
+    /// session opened from one goes on top of it.
     @State private var path = NavigationPath()
 
     private var isFiltered: Bool { sport != nil || dates != .all }
@@ -112,6 +112,15 @@ struct HistoryView: View {
             .navigationTitle("History")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    // A value link, like the sessions it opens: SwiftUI shows value-pushed pages
+                    // before view-pushed ones, so a session opened from a view-pushed page
+                    // would land under it.
+                    NavigationLink(value: HistoryPage.records) {
+                        Label("Personal records", systemImage: "trophy")
+                    }
+                    .accessibilityIdentifier("history.records")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
                         StatisticsView(library: library)
                     } label: {
@@ -133,6 +142,11 @@ struct HistoryView: View {
             ) {
                 let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !text.isEmpty { path.append(LogbookQuestion(text: text)) }
+            }
+            .navigationDestination(for: HistoryPage.self) { page in
+                switch page {
+                case .records: RecordsView(library: library)
+                }
             }
             .sheet(isPresented: $choosingDates) {
                 HistoryDateRangePicker(range: dates.range(on: DemoClock.now, calendar: calendar)) { start, end in
@@ -417,4 +431,9 @@ extension View {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
     }
+}
+
+/// Pages History opens by value, so sessions they open stack above them.
+enum HistoryPage: Hashable {
+    case records
 }

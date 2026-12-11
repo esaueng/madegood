@@ -13,6 +13,8 @@ struct LiveBanner: Equatable, Identifiable {
         case target
         case run
         case distanceAlert
+        /// A new personal record: rare, and announced once a session.
+        case personalRecord
 
         static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
@@ -25,7 +27,7 @@ struct LiveBanner: Equatable, Identifiable {
     var note: String?
     var accessibilityLabel: String
     var accessibilityIdentifier: String
-    /// Nothing was spoken for it, so VoiceOver announces it.
+    /// Nothing was spoken for it, so VoiceOver announces it. Never a new record's.
     var announces: Bool
 }
 
@@ -86,6 +88,18 @@ extension LiveBanner {
             accessibilityIdentifier: "cue.targetBanner", announces: true)
     }
 
+    /// "New personal best · 500 m", with the record's value for VoiceOver: the watch's live
+    /// record alert, with its haptic and never spoken. Never announced either: an
+    /// announcement can't be taken back once posted, so it could be read over a safety alert
+    /// that started after it. The banner stays an element VoiceOver reaches, and the record
+    /// is in the summary.
+    static func personalRecord(_ event: SessionRecorder.PersonalRecordAlertEvent, display: LiveDisplay) -> LiveBanner {
+        LiveBanner(
+            id: "record.\(event.id)", kind: .personalRecord, text: event.alert.bannerText, systemImage: "trophy.fill",
+            note: nil, accessibilityLabel: event.alert.accessibilityText(display: display),
+            accessibilityIdentifier: "personalRecord.banner", announces: false)
+    }
+
     /// A lap or timed cue held back: "Cue muted: water lock".
     static func mutedCue(_ event: SessionRecorder.MutedCueEvent) -> LiveBanner {
         LiveBanner(
@@ -97,13 +111,19 @@ extension LiveBanner {
     /// How long a banner shows before VoiceOver announces it.
     static let announcementDelay: Duration = .seconds(1)
 
-    /// Reads `text` to a VoiceOver user politely: queued behind what VoiceOver is saying,
-    /// never cutting it off.
-    @MainActor
-    static func announce(_ text: String) {
-        var announcement = AttributedString(text)
+    /// What VoiceOver reads for `banner`: polite, queued behind what VoiceOver is saying
+    /// (low priority), never cutting it off. A new record's banner is never announced
+    /// (`personalRecord`). No safety alert is announced here: those speak through
+    /// `CueSpeaker` at safety priority, with their own haptics and labels.
+    static func announcement(for banner: LiveBanner) -> AttributedString {
+        var announcement = AttributedString(banner.accessibilityLabel)
         announcement.accessibilitySpeechAnnouncementPriority = .low
-        AccessibilityNotification.Announcement(announcement).post()
+        return announcement
+    }
+
+    @MainActor
+    static func announce(_ banner: LiveBanner) {
+        AccessibilityNotification.Announcement(announcement(for: banner)).post()
     }
 }
 
@@ -146,6 +166,64 @@ struct LiveBannerSlot: Equatable {
     }
 }
 
+/// The one live banner a screen shows, and its VoiceOver announcement: the slot, plus the
+/// rule that a recording's safety latch (`SessionRecorder.safetyLatched`) takes a new
+/// record's banner down at once and keeps any more away. A record's banner is never
+/// announced (`LiveBanner.personalRecord`).
+@MainActor
+@Observable
+final class LiveBannerModel {
+    private(set) var slot = LiveBannerSlot()
+    /// The recording's safety latch has set: no record banner shows.
+    private(set) var recordsSilenced = false
+    @ObservationIgnored private var announcement: Task<Void, Never>?
+    @ObservationIgnored private let delay: Duration
+    @ObservationIgnored private let post: @MainActor (LiveBanner) -> Void
+
+    init(
+        delay: Duration = LiveBanner.announcementDelay,
+        post: @escaping @MainActor (LiveBanner) -> Void = { LiveBanner.announce($0) }
+    ) {
+        self.delay = delay
+        self.post = post
+    }
+
+    var banner: LiveBanner? { slot.banner }
+
+    /// Shows `banner` as `LiveBannerSlot.offer` decides, never a record's once the latch has
+    /// set. One that `announces` (never a record's) is read to VoiceOver after `delay` if it
+    /// is still showing then: a man-overboard mark or an anchor alarm in that time dismisses
+    /// it (`suppressed`), as does a more important banner, and then nothing is announced. One
+    /// already announced can still be read after an alarm that starts later; VoiceOver has no
+    /// way to take it back.
+    func offer(_ banner: LiveBanner) {
+        if banner.kind == .personalRecord, recordsSilenced { return }
+        guard slot.offer(banner, at: .now) else { return }
+        announcement?.cancel()
+        announcement = nil
+        guard banner.announces else { return }
+        announcement = Task { [weak self, delay] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, slot.banner == banner else { return }
+            post(banner)
+        }
+    }
+
+    func dismiss(_ id: LiveBanner.ID) {
+        guard slot.banner?.id == id else { return }
+        slot.dismiss(id)
+        announcement?.cancel()
+        announcement = nil
+    }
+
+    /// Follows the recording's safety latch: once it sets, a record banner showing comes
+    /// down, and none shows again until a recording with its latch clear.
+    func setRecordsSilenced(_ silenced: Bool) {
+        recordsSilenced = silenced
+        if silenced, let banner = slot.banner, banner.kind == .personalRecord { dismiss(banner.id) }
+    }
+}
+
 /// Shows the recorder's live banners over a live screen: at the top on iPhone, the bottom
 /// on the watch, as the distance alert always has. Haptics stay where they were: this only
 /// shows.
@@ -161,13 +239,13 @@ struct LiveCueBanners: ViewModifier {
     /// Whether the page on screen already shows `metric`'s target badge; its banner is then
     /// left out.
     var showsTargetBadge: (LiveTargets.Metric) -> Bool = { _ in false }
-    @State private var slot = LiveBannerSlot()
+    @State private var model = LiveBannerModel()
 
     func body(content: Content) -> some View {
         let display = UserSettings.display(for: sport)
         content
             .overlay(alignment: edge == .top ? .top : .bottom) {
-                if let banner = slot.banner, !suppressed {
+                if let banner = model.banner, !suppressed {
                     DistanceAlertBanner(
                         text: banner.text, systemImage: banner.systemImage, note: banner.note,
                         identifier: banner.accessibilityIdentifier
@@ -178,7 +256,7 @@ struct LiveCueBanners: ViewModifier {
                     .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
                 }
             }
-            .animation(.snappy, value: slot.banner)
+            .animation(.snappy, value: model.banner)
             .onChange(of: recorder?.distanceAlert) { _, event in
                 if let event { offer(.distanceAlert(event, display: display)) }
             }
@@ -188,30 +266,28 @@ struct LiveCueBanners: ViewModifier {
             .onChange(of: recorder?.targetCue) { _, event in
                 if let event, !showsTargetBadge(event.metric) { offer(.target(event, display: display)) }
             }
+            .onChange(of: recorder?.personalRecordAlert) { _, event in
+                if let event { offer(.personalRecord(event, display: display)) }
+            }
             .onChange(of: recorder?.mutedCue) { _, event in
                 if let event { offer(.mutedCue(event)) }
             }
-            .onChange(of: suppressed) { _, suppressed in
-                if suppressed, let id = slot.banner?.id { slot.dismiss(id) }
+            .onChange(of: recorder?.safetyLatched == true, initial: true) { _, latched in
+                model.setRecordsSilenced(latched)
             }
-            .task(id: slot.banner?.id) {
-                guard let id = slot.banner?.id else { return }
+            .onChange(of: suppressed) { _, suppressed in
+                if suppressed, let id = model.banner?.id { model.dismiss(id) }
+            }
+            .task(id: model.banner?.id) {
+                guard let id = model.banner?.id else { return }
                 try? await Task.sleep(for: LiveBannerSlot.lifetime)
-                if !Task.isCancelled { slot.dismiss(id) }
+                if !Task.isCancelled { model.dismiss(id) }
             }
     }
 
     private func offer(_ banner: LiveBanner) {
         guard !suppressed else { return }
-        guard slot.offer(banner, at: .now), banner.announces else { return }
-        // Announce only once the banner has stood for a moment: a man-overboard mark or an
-        // anchor alarm in that time dismisses it (`suppressed`), as does a more important
-        // banner, and then nothing is announced. One already announced can still be read
-        // after an alarm that starts later; VoiceOver has no way to take it back.
-        Task { @MainActor in
-            try? await Task.sleep(for: LiveBanner.announcementDelay)
-            if slot.banner == banner { LiveBanner.announce(banner.accessibilityLabel) }
-        }
+        model.offer(banner)
     }
 }
 

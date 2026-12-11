@@ -182,10 +182,26 @@ final class HapticGateTests: XCTestCase {
         let safety: [Haptics.Event] = [.manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack]
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
-            .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow, .targetHigh, .targetBack,
+            .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure, .targetLow, .targetHigh,
+            .targetBack,
         ]
         XCTAssertTrue(safety.allSatisfy { $0.priority == .safety })
         XCTAssertTrue(routine.allSatisfy { $0.priority == .routine })
+    }
+
+    /// Review of #304: the record alert played a second tap 350 ms after the first, from a
+    /// task that only asked the gate again. A man-overboard haptic 100 ms after the first tap,
+    /// cleared by the time the task resumed after the guard window, let it play. The record
+    /// alert is one routine haptic now: nothing plays after the one the gate allowed.
+    func testAPersonalRecordPlaysOnceAndNothingFollowsAManOverboardHaptic() async throws {
+        let gate = makeGate()
+        XCTAssertTrue(gate.play(.personalRecord))
+        now += 0.1
+        XCTAssertTrue(gate.play(.manOverboard))
+        // The mark is cleared and the guard window is over.
+        now += HapticGate.guardWindow + 1
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(played, [.personalRecord, .manOverboard])
     }
 
     // MARK: Every haptic goes through the gate

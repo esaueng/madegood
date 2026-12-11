@@ -21,6 +21,7 @@ import Testing
         #expect(kayak.countdownSeconds == nil)
         #expect(!kayak.isHidden)
         #expect(kayak.actionButton == .lap)
+        #expect(kayak.recordAlert)
 
         let sailing = SportSettings.standard(for: .sailing)
         #expect(!sailing.autoPause)
@@ -49,6 +50,7 @@ import Testing
         settings.isHidden = true
         settings.actionButton = .manOverboard
         settings.turnaroundMinutes = 120
+        settings.recordAlert = false
         settings.write(sport: .sailing, to: store.write)
         #expect(SportSettings(sport: .sailing, reading: store.read) == settings)
         // Other sports are untouched.
@@ -68,6 +70,23 @@ import Testing
         settings.autoPause = true
         settings.write(sport: .kayak, to: store.write)
         #expect(store.values[SportSettings.Key.autoPause(.kayak)] == nil)
+    }
+
+    /// The record alert is on by default, so only "off" is stored; installs from before it
+    /// read as on, and it syncs like every per-sport key.
+    @Test func recordAlertIsStoredOnlyWhenOff() {
+        let store = Store()
+        var settings = SportSettings.standard(for: .windsurfing)
+        settings.recordAlert = false
+        settings.write(sport: .windsurfing, to: store.write)
+        #expect(store.values[SportSettings.Key.recordAlert(.windsurfing)] as? Bool == false)
+        #expect(!SportSettings(sport: .windsurfing, reading: store.read).recordAlert)
+        settings.recordAlert = true
+        settings.write(sport: .windsurfing, to: store.write)
+        #expect(store.values[SportSettings.Key.recordAlert(.windsurfing)] == nil)
+        store.values[SportSettings.Key.recordAlert(.kayak)] = "0"
+        #expect(!SportSettings(sport: .kayak, reading: store.read).recordAlert)
+        #expect(SportSettings.Key.allSports.contains(SportSettings.Key.recordAlert(.sup)))
     }
 
     /// Existing installs stored auto-pause and Health per sport under these names.

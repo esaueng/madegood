@@ -11,6 +11,9 @@ public struct SportProfile: Sendable, Hashable {
     public var tracksSpeedCategories: Bool
     /// Whether the engine estimates wind and counts tacks and gybes (docs/metrics.md).
     public var tracksSailing: Bool
+    /// Whether the engine finds the fastest 500 m, 1 km and 5 km (docs/metrics.md "Paddling
+    /// distance bests").
+    public var tracksDistanceBests: Bool
     /// Windsurfing planing threshold, m/s.
     public var planingSpeedThreshold: Double
     /// Vehicle detection (docs/metrics.md "Transport"); nil turns it off.
@@ -24,7 +27,7 @@ public struct SportProfile: Sendable, Hashable {
         sport: Sport, autoPause: AutoPause.Config, autoLapDistance: Double? = nil, savesWorkoutByDefault: Bool = true,
         tracksSpeedCategories: Bool? = nil, tracksSailing: Bool? = nil,
         planingSpeedThreshold: Double = SportSettings.defaultPlaningSpeedThreshold, transport: Transport.Config? = nil,
-        activity: PaddlingActivity.Rules? = nil
+        activity: PaddlingActivity.Rules? = nil, tracksDistanceBests: Bool? = nil
     ) {
         self.sport = sport
         self.autoPause = autoPause
@@ -32,6 +35,7 @@ public struct SportProfile: Sendable, Hashable {
         self.savesWorkoutByDefault = savesWorkoutByDefault
         self.tracksSpeedCategories = tracksSpeedCategories ?? (sport == .windsurfing)
         self.tracksSailing = tracksSailing ?? (sport == .sailing)
+        self.tracksDistanceBests = tracksDistanceBests ?? sport.isPaddling
         self.planingSpeedThreshold = planingSpeedThreshold
         self.transport = transport
         self.activity = activity

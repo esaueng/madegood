@@ -37,6 +37,10 @@ enum Haptics {
         case runEnd
         /// A windsurfing run ended with a new best: distinct from `runEnd`.
         case runBest
+        /// A live best beat a personal record (all-time), on the watch: one success haptic,
+        /// played once through the gate like every routine one, with nothing deferred that
+        /// could follow a safety haptic. The iPhone never plays it.
+        case personalRecord
         /// The press did nothing it could confirm.
         case failure
         /// A paddling target: the live value fell below its range, rose above it, or came
@@ -53,8 +57,8 @@ enum Haptics {
             case .manOverboard, .manOverboardRefused, .anchorAlarm, .turnBack, .headingBack:
                 .safety
             case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
-                .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .failure, .targetLow,
-                .targetHigh, .targetBack:
+                .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure,
+                .targetLow, .targetHigh, .targetBack:
                 .routine
             }
         }
@@ -77,7 +81,7 @@ enum Haptics {
                 case .paused: .stop
                 case .countdownMinute, .distanceAlert, .manOverboard, .runEnd, .anchorAlarm: .notification
                 case .countdownSecond, .lap, .mark: .click
-                case .runBest, .headingBack: .success
+                case .runBest, .headingBack, .personalRecord: .success
                 case .sync: .directionUp
                 case .failure, .overTheLine, .manOverboardRefused: .failure
                 case .targetLow: .directionDown
@@ -88,7 +92,7 @@ enum Haptics {
             WKInterfaceDevice.current().play(type)
         #else
             switch event {
-            case .countdownStarted, .recordingStarted, .distanceAlert, .runBest, .headingBack:
+            case .countdownStarted, .recordingStarted, .distanceAlert, .runBest, .headingBack, .personalRecord:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             case .runEnd, .paused, .resumed:
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
