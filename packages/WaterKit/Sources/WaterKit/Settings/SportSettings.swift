@@ -42,8 +42,9 @@ public struct SportSettings: Sendable, Hashable {
     /// Turnaround alert budget, minutes from the session start; nil for off, the default
     /// (docs/metrics.md "Turnaround alert").
     public var turnaroundMinutes: Int? = nil
-    /// A tap and a banner when a live running best beats a personal record (docs/metrics.md
-    /// "Personal records"), spoken too when any spoken cue is on. On by default.
+    /// On the watch, a tap and a banner when a live running best beats a personal record
+    /// (docs/metrics.md "New record alert"); never spoken, and never on the iPhone. On by
+    /// default.
     public var recordAlert = true
 
     public init(

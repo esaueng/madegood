@@ -139,21 +139,12 @@ final class PersonalRecordsAppTests: XCTestCase {
             spoken.append(text)
             speaking = true
         }
-        func stopNow() {
-            stops += 1
-            speaking = false
-        }
-        var stops = 0
+        func stopNow() { speaking = false }
     }
 
     private final class FakeSession: CueAudioSession {
-        var deactivations = 0
-        var onDeactivate: (() -> Void)?
         func activate() -> Bool { true }
-        func deactivate() {
-            deactivations += 1
-            onDeactivate?()
-        }
+        func deactivate() {}
     }
 
     /// A snapshot settled through `settledThrough` (by default its latest fix: nothing left
@@ -179,66 +170,23 @@ final class PersonalRecordsAppTests: XCTestCase {
         return metrics
     }
 
-    func testARecordAlertTapsShowsAndSpeaksWhenCuesAreOn() throws {
-        let synthesizer = FakeSynthesizer()
-        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
+    func testARecordAlertTapsOnceAndReturnsTheAlertForItsBanner() throws {
         let log = Log()
-        var settings = SportSettings.standard(for: .sailing)
-        settings.spokenCues.onLap = true
-        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker, haptic: { log.haptics.append($0) })
         var alerts = try XCTUnwrap(
             SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: { [.longestTime: 3_600] },
+                sport: .sailing, settings: .standard(for: .sailing), records: { [.longestTime: 3_600] },
                 haptic: { log.haptics.append($0) }))
-
-        XCTAssertNil(alerts.update(metrics(elapsed: 3_500, movingTime: 3_500), cues: &cues))
-        let played = try XCTUnwrap(alerts.update(metrics(elapsed: 3_700, movingTime: 3_601), cues: &cues))
-        XCTAssertEqual(played.alert.kinds, [.longestTime])
-        XCTAssertEqual(played.cue, .spoken)
+        XCTAssertNil(alerts.update(metrics(elapsed: 3_500, movingTime: 3_500)))
+        let alert = try XCTUnwrap(alerts.update(metrics(elapsed: 3_700, movingTime: 3_601)))
+        XCTAssertEqual(alert.kinds, [.longestTime])
         XCTAssertEqual(log.haptics, [.personalRecord])
-        XCTAssertEqual(synthesizer.spoken, ["New personal best. Longest session, 1 hour."])
         // Once a session.
-        XCTAssertNil(alerts.update(metrics(elapsed: 4_000, movingTime: 3_900), cues: &cues))
+        XCTAssertNil(alerts.update(metrics(elapsed: 4_000, movingTime: 3_900)))
         XCTAssertEqual(log.haptics.count, 1)
-    }
 
-    func testWithCuesOffTheAlertStillTapsButSaysNothing() throws {
-        let synthesizer = FakeSynthesizer()
-        let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
-        let log = Log()
-        let settings = SportSettings.standard(for: .sailing)
-        var cues = SessionCues(sport: .sailing, settings: settings, speaker: speaker)
-        XCTAssertNil(cues)
-        var alerts = try XCTUnwrap(
-            SessionRecordAlerts(
-                sport: .sailing, settings: settings, records: { [.longestTime: 60] },
-                haptic: { log.haptics.append($0) }))
-        XCTAssertEqual(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues)?.cue, .notSpoken)
-        XCTAssertEqual(log.haptics, [.personalRecord])
-        XCTAssertTrue(synthesizer.spoken.isEmpty)
-    }
-
-    func testUnderWaterLockTheAlertTapsAndItsBannerSaysTheCueWasMuted() throws {
-        let synthesizer = FakeSynthesizer()
-        let speaker = CueSpeaker(
-            synthesizer: synthesizer, session: FakeSession(), blockers: { _ in SpokenCueBlockers(speakerUnavailable: true) })
-        let log = Log()
-        var settings = SportSettings.standard(for: .kayak)
-        settings.spokenCues.onLap = true
-        var cues = SessionCues(sport: .kayak, settings: settings, speaker: speaker)
-        var alerts = try XCTUnwrap(
-            SessionRecordAlerts(
-                sport: .kayak, settings: settings, records: { [.longestTime: 60] },
-                haptic: { log.haptics.append($0) }))
-        let played = try XCTUnwrap(alerts.update(metrics(elapsed: 100, movingTime: 61), cues: &cues))
-        XCTAssertEqual(played.cue, .muted(.waterLock))
-        XCTAssertEqual(log.haptics, [.personalRecord])
-        XCTAssertTrue(synthesizer.spoken.isEmpty)
-
-        let banner = LiveBanner.personalRecord(
-            .init(id: 3, alert: played.alert, cue: played.cue), display: .standard(for: .kayak))
+        let banner = LiveBanner.personalRecord(.init(id: 3, alert: alert), display: .standard(for: .sailing))
         XCTAssertEqual(banner.text, "New personal best · Longest session")
-        XCTAssertEqual(banner.note, "Cue muted: water lock")
+        XCTAssertNil(banner.note)
         XCTAssertEqual(banner.kind, .personalRecord)
         XCTAssertFalse(banner.announces, "VoiceOver never announces a record (LiveBannerTests)")
         XCTAssertTrue(banner.kind > .distanceAlert, "a distance alert in the same second does not cover it")
@@ -250,8 +198,7 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertNil(SessionRecordAlerts(sport: .kayak, settings: off, records: { [.longestTime: 60] }))
         // The first session, or a watch the iPhone has not sent records to: nothing to beat.
         var none = try XCTUnwrap(SessionRecordAlerts(sport: .kayak, settings: .standard(for: .kayak), records: { [:] }))
-        var cues: SessionCues?
-        XCTAssertNil(none.update(metrics(elapsed: 3_600, movingTime: 3_600, distance: 9_000), cues: &cues))
+        XCTAssertNil(none.update(metrics(elapsed: 3_600, movingTime: 3_600, distance: 9_000)))
     }
 
     func testARecordTheIPhoneSendsMidSessionCountsAtOnce() throws {
@@ -266,14 +213,13 @@ final class PersonalRecordsAppTests: XCTestCase {
             SessionRecordAlerts(
                 sport: .kayak, settings: .standard(for: .kayak), records: { store.records(for: .kayak) },
                 haptic: { log.haptics.append($0) }))
-        var cues: SessionCues?
         store.receive(
             PersonalRecordsSnapshot(values: [.kayak: [.paddle500m: 120]], recentSessions: [], computedAt: 2)
                 .propertyList)
-        XCTAssertNil(alerts.update(metrics(elapsed: 300, movingTime: 300, best500: 140), cues: &cues))
+        XCTAssertNil(alerts.update(metrics(elapsed: 300, movingTime: 300, best500: 140)))
         XCTAssertTrue(log.haptics.isEmpty)
         // Beating the newer one still counts.
-        XCTAssertEqual(alerts.update(metrics(elapsed: 400, movingTime: 400, best500: 110), cues: &cues)?.alert.kinds, [.paddle500m])
+        XCTAssertEqual(alerts.update(metrics(elapsed: 400, movingTime: 400, best500: 110))?.kinds, [.paddle500m])
     }
 
     // MARK: Safety latch
@@ -292,18 +238,20 @@ final class PersonalRecordsAppTests: XCTestCase {
     }
 
     /// A live sailing recording through the recorder's own paths (`startForTesting`) with a
-    /// `turnaroundMinutes` budget, the record alert on against `records`.
+    /// `turnaroundMinutes` budget, the record alert on against `records`: as on the watch
+    /// (`liveRecordAlerts`), or as on the iPhone. With a `speaker`, spoken cues are on
+    /// (laps) and speak through it.
     private func liveRecorder(
-        turnaroundMinutes: Int?, records: [PersonalRecordKind: Double], log: Log = Log(), speaker: CueSpeaker? = nil
+        turnaroundMinutes: Int?, records: [PersonalRecordKind: Double], log: Log = Log(), speaker: CueSpeaker? = nil,
+        liveRecordAlerts: Bool = true
     ) -> SessionRecorder {
         var settings = SportSettings.standard(for: .sailing)
         settings.turnaroundMinutes = turnaroundMinutes
-        // Spoken cues on (laps) when a speaker is given, so the record is spoken through it.
         settings.spokenCues.onLap = speaker != nil
         let recorder = SessionRecorder()
         recorder.startForTesting(
             sport: .sailing, settings: settings, records: { records }, haptic: { log.haptics.append($0) },
-            speaker: speaker)
+            speaker: speaker, liveRecordAlerts: liveRecordAlerts)
         return recorder
     }
 
@@ -450,129 +398,50 @@ final class PersonalRecordsAppTests: XCTestCase {
         XCTAssertEqual(shown.map(\.t), clear.prefix(1).map(\.t))
     }
 
-    // MARK: Record alerts in flight when the latch sets
+    // MARK: Where live record alerts play
 
-    // Review of #304 at 4e19165 (SessionRecorder.swift:905, CueSpeaker.swift:150): the latch
-    // only kept new record alerts away, so a record sentence already handed to the speaker
-    // went on after a safety event. Setting the latch now stops it at once.
+    // The owner's decision on #304 (after review at 55b3d8f): live record alerts on the
+    // watch only, a haptic and a banner, never spoken; an iPhone recording plays none and
+    // shows its records in the session summary.
 
-    /// A recorder whose 10 s longest-time record has just been announced and spoken through
-    /// `synthesizer`, still speaking.
-    private func speakingARecord(
-        _ synthesizer: FakeSynthesizer, session: FakeSession = FakeSession(), turnaroundMinutes: Int? = nil
-    ) throws -> (SessionRecorder, CueSpeaker) {
-        let speaker = CueSpeaker(synthesizer: synthesizer, session: session, blockers: { _ in .none })
-        let recorder = liveRecorder(
-            turnaroundMinutes: turnaroundMinutes, records: [.longestTime: 9.5], speaker: speaker)
-        for fix in circle(0...10) { recorder.ingestForTesting(fix) }
-        XCTAssertEqual(recorder.personalRecordAlert?.cue, .spoken)
-        XCTAssertEqual(synthesizer.spoken.count, 1)
-        XCTAssertTrue(synthesizer.spoken.first?.hasPrefix("New personal best. Longest session") == true)
-        XCTAssertTrue(synthesizer.speaking)
-        return (recorder, speaker)
-    }
-
-    func testARecordSentenceStillQueuedWhenTheLatchSetsIsDropped() throws {
-        let synthesizer = FakeSynthesizer()
-        let (recorder, speaker) = try speakingARecord(synthesizer)
-        // Handed over, no word spoken yet: a man-overboard press fires now.
-        let stops = synthesizer.stops
-        SafetyEvents.fire()
-        XCTAssertTrue(recorder.safetyLatched, "at once, not at the next update")
-        XCTAssertEqual(synthesizer.stops, stops + 1)
-        XCTAssertFalse(synthesizer.speaking)
-        // Nothing more: the next record is never announced, and a record sentence is refused.
-        for fix in circle(11...200) { recorder.ingestForTesting(fix) }
-        XCTAssertFalse(speaker.speak("New personal best.", isRecord: true))
-        XCTAssertEqual(synthesizer.spoken.count, 1)
-    }
-
-    /// Review of #304 at f0b0959 (CueSpeaker.swift:116): the latch stopped a record sentence
-    /// mid-speech with `stop()`, which gives the audio session back synchronously, slowly,
-    /// before the safety cue that set it. Now it stops at the record's next word and leaves
-    /// the session to the usual idle path (its end).
-    func testARecordSentenceMidSpeechWhenTheLatchSetsStopsAtItsNextWord() throws {
-        let synthesizer = FakeSynthesizer()
-        let session = FakeSession()
-        let (recorder, _) = try speakingARecord(synthesizer, session: session)
-        synthesizer.onEvent?(.word)
-        XCTAssertTrue(synthesizer.speaking, "a word on: nothing blocks it yet")
-        let stops = synthesizer.stops
-        SafetyEvents.fire()  // As arming the anchor watch: no safety speech replaces it.
-        XCTAssertTrue(recorder.safetyLatched)
-        XCTAssertEqual(session.deactivations, 0, "the latch never touches the audio session")
-        synthesizer.onEvent?(.word)
-        XCTAssertEqual(synthesizer.stops, stops + 1, "stopped at its next word")
-        XCTAssertFalse(synthesizer.speaking)
-        XCTAssertEqual(session.deactivations, 0)
-        synthesizer.onEvent?(.ended)
-        XCTAssertEqual(session.deactivations, 1, "given back once nothing speaks")
-    }
-
-    /// Review of #304 at f0b0959 (CueSpeaker.swift:116): "Turn back" while a record sentence
-    /// spoke latched first, and the latch's stop gave the audio session back before "Turn
-    /// back" was handed over, which then had to take it again (dropped if that failed). The
-    /// safety cue now goes first, displacing the record's sentence, and keeps the session.
-    func testTurnBackWhileARecordSpeaksKeepsTheSessionAndSpeaks() throws {
-        let synthesizer = FakeSynthesizer()
-        let session = FakeSession()
-        let (recorder, _) = try speakingARecord(synthesizer, session: session, turnaroundMinutes: 2)
-        synthesizer.onEvent?(.word)
-        XCTAssertTrue(synthesizer.speaking)
-        // "Turn back" comes due at half the 2 min budget, the record's sentence still speaking.
-        for fix in circle(11...60) {
-            recorder.ingestForTesting(fix)
-            XCTAssertEqual(session.deactivations, 0, "at \(fix.t) s")
-        }
-        XCTAssertEqual(recorder.turnaroundAlerts, 1)
-        XCTAssertTrue(recorder.safetyLatched)
-        XCTAssertEqual(synthesizer.spoken.last, BackToLaunchText.turnBack)
-        XCTAssertTrue(synthesizer.speaking, "Turn back is speaking")
-        synthesizer.onEvent?(.word)
-        XCTAssertTrue(synthesizer.speaking, "the latch leaves Turn back alone")
-        XCTAssertEqual(session.deactivations, 0)
-    }
-
-    /// Review of #304 at f0b0959 (CueSpeaker.swift:116): a man-overboard press while a record
-    /// sentence spoke latched first, and the latch gave the audio session back, slowly,
-    /// before the mark and its haptic. Now the press marks and buzzes first; the session is
-    /// given back after, on the usual idle path.
-    func testAManOverboardPressWhileARecordSpeaksMarksAndBuzzesBeforeTheSessionGoes() async throws {
-        let synthesizer = FakeSynthesizer()
-        let session = FakeSession()
-        let (recorder, speaker) = try speakingARecord(synthesizer, session: session)
-        synthesizer.onEvent?(.word)
-        var log: [String] = []
-        session.onDeactivate = { log.append("deactivate") }
-        let manOverboard = ManOverboard(defaults: try defaults())
-        manOverboard.lastKnownPosition = { nil }
-        manOverboard.update(ManOverboard.Position(latitude: 10, longitude: -30, at: Date()))
-        let gate = HapticGate(
-            clock: { 0 }, isSafetyActive: { manOverboard.isActive }, player: { log.append("haptic.\($0)") })
-        let result = SessionController.pressManOverboard(
-            manOverboard, cues: speaker, haptics: gate, releaseHeldFixes: nil, record: { _ in log.append("mark") })
-        defer { manOverboard.clear() }
-        guard case .marked = result else { return XCTFail("the press should mark: \(result)") }
-        XCTAssertTrue(recorder.safetyLatched)
-        XCTAssertFalse(synthesizer.speaking, "speech stops at once")
-        // The session goes only after, on the main actor's next turn.
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(log, ["mark", "haptic.manOverboard", "deactivate"])
-    }
-
-    func testTheLatchLeavesOtherCuesAndAllowsRecordsAgainNextRecording() {
+    /// Review of #304 at 55b3d8f: the watch spoke "New personal best" when a cue was on. Its
+    /// alert is a haptic and a banner now, never speech, with every spoken cue on.
+    func testAWatchRecordAlertIsAHapticAndABannerAndNeverSpoken() throws {
         let synthesizer = FakeSynthesizer()
         let speaker = CueSpeaker(synthesizer: synthesizer, session: FakeSession(), blockers: { _ in .none })
-        XCTAssertTrue(speaker.speak("Lap 2."))
-        speaker.silenceRecordCues()
-        XCTAssertTrue(synthesizer.speaking, "only a record's sentence stops")
-        synthesizer.onEvent?(.word)
-        XCTAssertTrue(synthesizer.speaking)
-        XCTAssertFalse(speaker.speak("New personal best.", isRecord: true))
-        XCTAssertTrue(speaker.speak("Lap 3."))
-        speaker.allowRecordCues()
-        XCTAssertTrue(speaker.speak("New personal best.", isRecord: true))
-        XCTAssertEqual(synthesizer.spoken, ["Lap 2.", "Lap 3.", "New personal best."])
+        let log = Log()
+        let recorder = liveRecorder(turnaroundMinutes: nil, records: [.longestTime: 9.5], log: log, speaker: speaker)
+        for fix in circle(0...30) { recorder.ingestForTesting(fix) }
+        let event = try XCTUnwrap(recorder.personalRecordAlert)
+        XCTAssertEqual(event.alert.kinds, [.longestTime])
+        XCTAssertEqual(log.haptics, [.personalRecord])
+        let banner = LiveBanner.personalRecord(event, display: .standard(for: .sailing))
+        XCTAssertEqual(banner.text, "New personal best · Longest session")
+        XCTAssertNil(banner.note)
+        XCTAssertEqual(synthesizer.spoken, [], "never spoken")
+    }
+
+    /// Review of #304 at 55b3d8f: an iPhone recording played the live record alert (haptic,
+    /// banner and speech). It plays nothing live now; the record is still in what the
+    /// session saves for its summary.
+    func testAnIPhoneRecordingPlaysNoLiveRecordAlertAndKeepsTheRecordForItsSummary() throws {
+        XCTAssertFalse(SessionRecorder.playsLiveRecordAlerts, "these tests run on the iPhone")
+        let log = Log()
+        var settings = SportSettings.standard(for: .sailing)
+        settings.spokenCues.onLap = true
+        let recorder = SessionRecorder()
+        // As `startRecording` does on the iPhone: no `liveRecordAlerts` argument.
+        recorder.startForTesting(
+            sport: .sailing, settings: settings, records: { [.longestTime: 9.5] }, haptic: { log.haptics.append($0) })
+        for fix in circle(0...30) { recorder.ingestForTesting(fix) }
+        XCTAssertNil(recorder.personalRecordAlert, "no banner")
+        XCTAssertEqual(log.haptics, [], "no haptic")
+        XCTAssertNil(recorder.recordAlerts, "nothing to judge, so nothing spoken")
+        // The session summary: its values beat the record all the same.
+        let final = try XCTUnwrap(recorder.metrics)
+        let summary = PersonalRecordSession(
+            sessionId: Self.id(9), sport: .sailing, startedAt: Date().timeIntervalSince1970, metrics: final)
+        XCTAssertGreaterThan(try XCTUnwrap(summary.values[.longestTime]), 9.5)
     }
 
     /// The app's sources, from this file's path: Tests/iOS/ → apps/apple.
@@ -723,9 +592,8 @@ final class PersonalRecordsAppTests: XCTestCase {
     }
 
     func testEverySafetyEventLatchesTheRecording() throws {
-        // A man-overboard press, marked or refused at the mark limit; a watch mark the iPhone
-        // adopts (`WatchWorkoutMirror`) and "Turn back" (`checkTurnaround`) call
-        // `SafetyEvents.fire()` the same way; an anchor alarm due or sounding latches too.
+        // A man-overboard press, marked or refused at the mark limit; "Turn back"
+        // (`checkTurnaround`) calls `SafetyEvents.fire()` the same way.
         let beaten = metrics(elapsed: 200, movingTime: 200)
 
         let pressed = try makeRecorder(.sailing, records: { [.longestTime: 100] })
@@ -746,17 +614,9 @@ final class PersonalRecordsAppTests: XCTestCase {
         refused.judgeAlerts(beaten)
         XCTAssertTrue(refused.safetyLatched, "a refused press reached the alert stage")
         while full.isActive { full.clear() }
-
-        var alarming = true
-        let saved = SafetyEvents.isAnchorActive
-        SafetyEvents.isAnchorActive = { alarming }
-        defer { SafetyEvents.isAnchorActive = saved }
-        let anchored = try makeRecorder(.sailing, records: { [.longestTime: 100] })
-        anchored.judgeAlerts(metrics(elapsed: 150, movingTime: 90))
-        alarming = false
-        anchored.judgeAlerts(beaten)
-        XCTAssertTrue(anchored.safetyLatched, "never cleared within the recording")
-        XCTAssertNil(anchored.personalRecordAlert)
+        refused.judgeAlerts(metrics(elapsed: 300, movingTime: 300))
+        XCTAssertTrue(refused.safetyLatched, "never cleared within the recording")
+        XCTAssertNil(refused.personalRecordAlert)
     }
 
     func testAManOverboardPressSilencesARecordOnTheFixesItReleases() throws {

@@ -191,9 +191,8 @@ final class HapticGateTests: XCTestCase {
 
     /// Review of #304: the record alert played a second tap 350 ms after the first, from a
     /// task that only asked the gate again. A man-overboard haptic 100 ms after the first tap,
-    /// cleared by the time the task resumed after the guard window, let it play; and the
-    /// gate knows nothing of the iPhone's AlarmKit anchor alarm coming due in between. The
-    /// record alert is one routine haptic now: nothing plays after the one the gate allowed.
+    /// cleared by the time the task resumed after the guard window, let it play. The record
+    /// alert is one routine haptic now: nothing plays after the one the gate allowed.
     func testAPersonalRecordPlaysOnceAndNothingFollowsAManOverboardHaptic() async throws {
         let gate = makeGate()
         XCTAssertTrue(gate.play(.personalRecord))
@@ -203,15 +202,6 @@ final class HapticGateTests: XCTestCase {
         now += HapticGate.guardWindow + 1
         try await Task.sleep(for: .seconds(1))
         XCTAssertEqual(played, [.personalRecord, .manOverboard])
-    }
-
-    func testAPersonalRecordIsOneHapticSoNoAlarmBetweenTapsCanBeFollowed() async throws {
-        let gate = makeGate()
-        XCTAssertTrue(gate.play(.personalRecord))
-        // The anchor alarm comes due through AlarmKit, which the gate never sees.
-        now += 0.2
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertEqual(played, [.personalRecord])
     }
 
     // MARK: Every haptic goes through the gate

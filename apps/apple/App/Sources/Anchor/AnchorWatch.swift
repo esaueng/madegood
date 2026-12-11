@@ -76,18 +76,10 @@ final class AnchorWatch: NSObject {
     private var scheduleTask: Task<Void, Never>?
     private var driftRetry: Task<Void, Never>?
     private var evidenceStartedAt = ContinuousClock.now
-    private var saved: SavedWatch? {
-        // A drift alarm coming due is a safety event (`SafetyEvents`); so are scheduling it,
-        // its Stop and a failure to schedule it (`driftAlarmStopped`, `scheduleDriftAlarm`).
-        didSet { if saved?.alertPending == true, oldValue?.alertPending != true { SafetyEvents.fire() } }
-    }
+    private var saved: SavedWatch?
     private var driftRevision = 0
 
-    /// Arming it is a safety event (`SafetyEvents`): an iPhone recording plays no record
-    /// alert while its own anchor watch is armed (`silencesRecordAlerts`).
-    private(set) var watch: AnchorAlarm? {
-        didSet { if watch != nil, oldValue == nil { SafetyEvents.fire() } }
-    }
+    private(set) var watch: AnchorAlarm?
     private(set) var position: Position?
     private var assessed: Assessed?
 
@@ -115,36 +107,12 @@ final class AnchorWatch: NSObject {
 
     var isViewing: Bool { viewerCount > 0 }
     var isAlarming: Bool { saved?.alertPending == true || (watch != nil && driftSounding) }
-    private(set) var driftSounding = false {
-        didSet { if driftSounding, !oldValue { SafetyEvents.fire() } }
-    }
+    private(set) var driftSounding = false
     var gpsLossSounding: Bool { gpsWatchdog.hasSoundingAlarm }
     var canStopDrift: Bool { driftSounding || (DemoFeed.isEnabled && isAlarming) }
     var hasSoundingAlarm: Bool { driftSounding || gpsLossSounding }
     /// Any anchor alarm, drift or GPS loss, is due or sounding: spoken cues stay quiet.
     var ownsAudio: Bool { isAlarming || hasSoundingAlarm }
-    /// Armed, or any anchor alarm (drift or GPS backup) still scheduled, due or sounding, as
-    /// after a disarm too close to due to cancel it: an iPhone recording plays no record
-    /// alert now (`SafetyEvents.isAnchorActive`). Armed counts in itself, because its alarms
-    /// can ring before this app hears of them. The scheduled alarms are read from AlarmKit
-    /// on a disarm and on every AlarmKit change (`refreshScheduledAlarms`), not on each
-    /// recorder update.
-    var silencesRecordAlerts: Bool { watch != nil || ownsAudio || hasScheduledAlarm }
-    /// Any anchor alarm, drift or GPS backup, scheduled or sounding in AlarmKit when last read.
-    private var hasScheduledAlarm = false
-
-    /// Reads whether any anchor alarm is scheduled or sounding; when AlarmKit can't be read,
-    /// the last state the app knew counts.
-    private func refreshScheduledAlarms() {
-        let drift: Bool
-        if let snapshot = try? system.snapshot() {
-            drift = !snapshot.pending.isEmpty || !snapshot.sounding.isEmpty
-        } else {
-            drift = wantsDriftAlarm || driftSounding
-        }
-        let scheduled = drift || gpsWatchdog.hasScheduledAlarm
-        if scheduled != hasScheduledAlarm { hasScheduledAlarm = scheduled }
-    }
     private var wantsDriftAlarm: Bool { saved?.alertPending == true || saved?.snooze != nil }
 
     init(
@@ -196,7 +164,6 @@ final class AnchorWatch: NSObject {
                 await gpsWatchdog.observeAlarmChanges { snapshot in
                     self?.rememberSounding(snapshot.sounding.intersection(Self.soundSlots))
                     self?.reconcileSound()
-                    self?.refreshScheduledAlarms()
                 }
             }
             Task { [weak self] in
@@ -215,7 +182,6 @@ final class AnchorWatch: NSObject {
         }
         updateLocationDemand()
         reconcileSound()
-        refreshScheduledAlarms()
     }
 
     func becameActive() {
@@ -238,9 +204,6 @@ final class AnchorWatch: NSObject {
 
     func reconcileAfterSystemStop(id: UUID) async {
         if Self.soundSlots.contains(id) {
-            // The user stopped the drift alarm (the Lock Screen too): it rang, whether or not
-            // this app saw it sounding, and even after a disarm (`SafetyEvents`).
-            SafetyEvents.fire()
             rememberSounding([id])
             reconcileSound()
             await scheduleTask?.value
@@ -287,12 +250,6 @@ final class AnchorWatch: NSObject {
 
         // Location and the screen can change while the system's permission sheet is open.
         guard !Task.isCancelled, isViewing, position?.isUsable == true, !locationBlocked else { return }
-        begin(configured, at: anchor, radius: radius)
-    }
-
-    /// Arms `configured` once permissions and the position are settled (`arm`); internal for
-    /// tests.
-    func begin(_ configured: AnchorAlarm, at anchor: AnchorAlarm.Point, radius: Double) {
         evidenceStartedAt = .now
         saved = SavedWatch(point: anchor, radius: radius)
         watch = configured
@@ -318,11 +275,7 @@ final class AnchorWatch: NSObject {
         reconcileSound()
     }
 
-    /// The drift alarm rang and was stopped, by the user in the app or from the alarm, or
-    /// seen gone after ringing: a safety event (`SafetyEvents`) even if no snapshot ever
-    /// showed it sounding.
     private func driftAlarmStopped() {
-        SafetyEvents.fire()
         driftRevision += 1
         let now = clock().uptime
         saved?.alertPending = false
@@ -340,9 +293,6 @@ final class AnchorWatch: NSObject {
         persist()
         reconcileSound()
         if !DemoFeed.isEnabled { gpsWatchdog.stop() }
-        // An alarm too close to due to cancel is left to ring: records stay silent until
-        // AlarmKit reports it gone.
-        refreshScheduledAlarms()
         updateLocationDemand()
     }
 
@@ -501,20 +451,7 @@ final class AnchorWatch: NSObject {
         var late = false
         for (other, deadline) in snapshot.pending where other != id {
             guard canCancelPendingAnchorAlarm(deadline: deadline, now: clock().wallTime) else { continue }
-            let result: AnchorCancelResult
-            do {
-                result = try system.cancelPending(other)
-            } catch {
-                // The alarm's state is unknown: it may be ringing (`SafetyEvents`).
-                SafetyEvents.fire()
-                throw error
-            }
-            // It may have started ringing, even with the watch disarmed (`SafetyEvents`): a
-            // safety event now, before the next cancel can throw.
-            if result == .cancelledLate {
-                SafetyEvents.fire()
-                late = true
-            }
+            if try system.cancelPending(other) == .cancelledLate { late = true }
         }
         return late
     }
@@ -531,11 +468,8 @@ final class AnchorWatch: NSObject {
         Task { [weak self] in self?.reconcileSound() }
     }
 
-    /// Only while the drift alarm is due or snoozed (`wantsDriftAlarm`): scheduled to ring,
-    /// a safety event (`SafetyEvents`).
     private func scheduleDriftAlarm(id: UUID, deadline: Date) {
         guard driftRetry == nil else { return }
-        SafetyEvents.fire()
         let revision = driftRevision
         scheduleTask = Task {
             defer {
@@ -562,10 +496,7 @@ final class AnchorWatch: NSObject {
         }
     }
 
-    /// The drift alarm is wanted but could not be scheduled: the haptic stands in for it, a
-    /// safety event (`SafetyEvents`) all the same.
     private func signalSoundFailure() {
-        SafetyEvents.fire()
         alarmError = true
         if UIApplication.shared.applicationState == .active {
             Haptics.play(.anchorAlarm)

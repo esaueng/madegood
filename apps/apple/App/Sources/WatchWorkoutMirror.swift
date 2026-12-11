@@ -110,7 +110,6 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
             sequence: accepted.sequence)
         {
             Haptics.play(.manOverboard)
-            SafetyEvents.fire()
         }
     }
 

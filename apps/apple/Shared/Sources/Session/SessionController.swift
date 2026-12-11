@@ -168,10 +168,8 @@ final class SessionController {
         // and its haptic never wait on the audio session or get cut off (`HapticGate`).
         let result = haptics.holdingRoutine {
             cues.holdingCues {
-                // A safety event, refused or not, once speech has stopped and before the
-                // held fixes are released: they can carry a record the recording must no
-                // longer announce (`SafetyEvents`). Latching never touches the audio
-                // session, so the mark and its haptic never wait on it.
+                // A safety event, refused or not, before the held fixes are released: they
+                // can carry a record the recording must no longer announce (`SafetyEvents`).
                 SafetyEvents.fire()
                 // Fixes held for the motion analysis (`FixHold`) are newer than the latest
                 // position; a press at the mark limit marks nothing and leaves them.

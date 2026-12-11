@@ -143,6 +143,6 @@ struct PersonalRecordAlertSection: View {
             case .windsurfing: "a speed record or your longest or farthest session"
             case .sailing, .motorboating: "your longest or farthest session"
             }
-        return "Two taps and a banner when you beat \(records). Spoken too when a cue is on. Personal bests from your iPhone's History, not certified."
+        return "On Apple Watch, a tap and a banner when you beat \(records). Not spoken, and silent for the rest of the session after man overboard or Turn back. Personal bests from your iPhone's History, not certified."
     }
 }

@@ -4,10 +4,8 @@ import Foundation
 /// once to every recorder listening, so a recording's safety latch
 /// (`SessionRecorder.safetyLatched`) sets the moment one fires, and still sees one that came
 /// and went between two fixes or ticks: a man-overboard press (marked, waiting for a fix, or
-/// refused at the mark limit), a watch mark the iPhone adopts or refuses, a "Turn back" from
-/// the turnaround alert, and on the iPhone arming the anchor watch and every anchor alarm
-/// (drift or GPS loss) coming due, scheduled, sounding or stopped. docs/metrics.md "New
-/// record alert".
+/// refused at the mark limit) and a "Turn back" from the turnaround alert. The latch silences
+/// the watch's live record alerts (docs/metrics.md "New record alert").
 @MainActor
 enum SafetyEvents {
     /// Listens for safety events as they fire.
@@ -23,11 +21,6 @@ enum SafetyEvents {
     /// How many have fired on this device since launch. Only ever grows.
     private(set) static var count = 0
     private static var listeners: [Weak] = []
-
-    /// This device's anchor watch, armed or with an alarm due or sounding now: installed at
-    /// launch on the iPhone (`AnchorWatch.silencesRecordAlerts`). The watch has no anchor
-    /// watch.
-    static var isAnchorActive: @MainActor () -> Bool = { false }
 
     static func fire() {
         count &+= 1

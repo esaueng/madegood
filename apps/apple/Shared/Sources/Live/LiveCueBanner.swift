@@ -88,17 +88,15 @@ extension LiveBanner {
             accessibilityIdentifier: "cue.targetBanner", announces: true)
     }
 
-    /// "New personal best · 500 m", with the record's value for VoiceOver. Never announced:
-    /// an announcement can't be taken back once posted, so it could be read over a safety
-    /// alert that started after it. The banner stays an element VoiceOver reaches, and the
-    /// record is in the summary.
+    /// "New personal best · 500 m", with the record's value for VoiceOver: the watch's live
+    /// record alert, with its haptic and never spoken. Never announced either: an
+    /// announcement can't be taken back once posted, so it could be read over a safety alert
+    /// that started after it. The banner stays an element VoiceOver reaches, and the record
+    /// is in the summary.
     static func personalRecord(_ event: SessionRecorder.PersonalRecordAlertEvent, display: LiveDisplay) -> LiveBanner {
-        let note = event.cue.mutedNote
-        return LiveBanner(
+        LiveBanner(
             id: "record.\(event.id)", kind: .personalRecord, text: event.alert.bannerText, systemImage: "trophy.fill",
-            note: note,
-            accessibilityLabel: [event.alert.accessibilityText(display: display), note].compactMap { $0 }
-                .joined(separator: ". "),
+            note: nil, accessibilityLabel: event.alert.accessibilityText(display: display),
             accessibilityIdentifier: "personalRecord.banner", announces: false)
     }
 
@@ -203,7 +201,7 @@ final class LiveBannerModel {
         guard slot.offer(banner, at: .now) else { return }
         announcement?.cancel()
         announcement = nil
-        guard banner.announces, banner.kind != .personalRecord else { return }
+        guard banner.announces else { return }
         announcement = Task { [weak self, delay] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled, slot.banner == banner else { return }

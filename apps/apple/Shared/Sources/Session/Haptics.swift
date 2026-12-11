@@ -37,9 +37,9 @@ enum Haptics {
         case runEnd
         /// A windsurfing run ended with a new best: distinct from `runEnd`.
         case runBest
-        /// A live best beat a personal record (all-time): one success haptic, played once
-        /// through the gate like every routine one, with nothing deferred that could follow a
-        /// safety haptic or alarm.
+        /// A live best beat a personal record (all-time), on the watch: one success haptic,
+        /// played once through the gate like every routine one, with nothing deferred that
+        /// could follow a safety haptic. The iPhone never plays it.
         case personalRecord
         /// The press did nothing it could confirm.
         case failure

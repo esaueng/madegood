@@ -3,8 +3,8 @@ import Foundation
 // Personal records (docs/metrics.md "Personal records"): each sport's best values over the
 // sessions in History, from the same analysis session detail shows. They are personal
 // bests, not certified records. The iPhone computes them from its library and sends their
-// values to the watch; during a session both devices compare the live running bests with
-// them (`PersonalRecordWatch`).
+// values to the watch; during a watch session the watch compares the live running bests
+// with them (`PersonalRecordWatch`).
 
 /// What a record measures. Raw values are a contract with the watch (the records snapshot
 /// in the application context); never change an existing one.

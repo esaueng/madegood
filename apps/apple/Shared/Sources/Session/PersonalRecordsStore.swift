@@ -1,12 +1,12 @@
 import Foundation
 import WaterKit
 
-/// The personal records a live session on this device compares with (docs/metrics.md
-/// "Personal records"). The iPhone computes them from its library (`replace(with:)` after
-/// History finishes analyzing) and sends their values to the watch in its application
-/// context (`receive(_:)` on the watch). Each device also remembers the sessions it recorded
-/// itself until the iPhone's records include them, so a record set on the watch an hour ago
-/// still counts before the recording has reached the phone.
+/// The personal records: on the iPhone, computed from its library (`replace(with:)` after
+/// History finishes analyzing) and sent to the watch in its application context; on the
+/// watch, the copy a live session compares with (`receive(_:)`, docs/metrics.md "New record
+/// alert"). The watch also remembers the sessions it recorded itself until the iPhone's
+/// records include them, so a record set on the watch an hour ago still counts before the
+/// recording has reached the phone.
 ///
 /// Device-local and never synced as settings. A demo or test launch (any `-demo` argument)
 /// keeps everything in memory, so UI tests and demo libraries never touch the real records.
@@ -86,11 +86,11 @@ final class PersonalRecordsStore {
     }
 }
 
-/// One recording's new-record alert (docs/metrics.md "Personal records"): feed it every
-/// engine snapshot while the recording's safety latch is clear. A record beaten plays one
-/// haptic and returns the alert for a banner, and the sentence is spoken through the
-/// session's cues when they are on. Once any safety event fires the recorder stops feeding
-/// it for the rest of the recording (`SessionRecorder.judgeAlerts`).
+/// One watch recording's new-record alert (docs/metrics.md "New record alert"): feed it
+/// every engine snapshot while the recording's safety latch is clear. A record beaten plays
+/// one haptic and returns the alert for a banner; it is never spoken. Once any safety event
+/// fires the recorder stops feeding it for the rest of the recording
+/// (`SessionRecorder.judgeAlerts`). The iPhone never makes one.
 @MainActor
 struct SessionRecordAlerts {
     private var watch: PersonalRecordWatch
@@ -111,16 +111,13 @@ struct SessionRecordAlerts {
         playHaptic = haptic
     }
 
-    /// The alert to show, with what became of its sentence (`notSpoken` with cues off), when
-    /// `metrics` settled past a record and it may play now. The recorder calls it only while
-    /// its safety latch is clear (`SessionRecorder.judgeAlerts`).
-    mutating func update(_ metrics: LiveMetrics, cues: inout SessionCues?) -> (
-        alert: PersonalRecordAlert, cue: CueOutcome
-    )? {
+    /// The alert to show, when `metrics` settled past a record and it may play now; its
+    /// haptic has played. The recorder calls it only while its safety latch is clear
+    /// (`SessionRecorder.judgeAlerts`).
+    mutating func update(_ metrics: LiveMetrics) -> PersonalRecordAlert? {
         watch.replaceRecords(records())
         guard let alert = watch.update(metrics) else { return nil }
         playHaptic(.personalRecord)
-        let cue = cues?.personalRecord(alert, metrics: metrics) ?? .notSpoken
-        return (alert, cue)
+        return alert
     }
 }

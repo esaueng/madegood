@@ -457,60 +457,6 @@ import Testing
         let result11 = watch.update(live)
         #expect(result11 == nil)
     }
-
-    // MARK: Words
-
-    @Test func theCueSaysNewPersonalBestNeverASessionBestsWords() {
-        let one = PersonalRecordAlert(kinds: [.paddle500m], values: [.paddle500m: 125.4])
-        #expect(
-            SpokenCue.personalRecord(one, sport: .kayak, speedUnit: .kilometresPerHour, distanceUnit: .metric)
-                == "New personal best. 500 meters in 2 minutes 5 seconds.")
-        let knot = 1852.0 / 3600
-        let two = PersonalRecordAlert(
-            kinds: [.speed2s, .speed10s], values: [.speed2s: 27.2 * knot, .speed10s: 24.4 * knot])
-        let text = SpokenCue.personalRecord(two, sport: .windsurfing, speedUnit: .knots, distanceUnit: .nauticalMiles)
-        #expect(text == "New personal bests. Two second speed, 27.2 knots. Ten second speed, 24.4 knots.")
-        #expect(!text.contains("New top speed") && !text.contains("New ten second best"))
-        let many = PersonalRecordAlert(
-            kinds: [.speed2s, .speed10s, .speed100m, .speed500m, .alpha500],
-            values: [.speed2s: 10, .speed10s: 9, .speed100m: 9, .speed500m: 8, .alpha500: 7])
-        #expect(
-            SpokenCue.personalRecord(many, sport: .windsurfing, speedUnit: .knots, distanceUnit: .nauticalMiles)
-                .hasSuffix("And 2 more."))
-        let longest = PersonalRecordAlert(kinds: [.longestTime], values: [.longestTime: 3_900])
-        #expect(
-            SpokenCue.personalRecord(longest, sport: .sailing, speedUnit: .knots, distanceUnit: .nauticalMiles)
-                == "New personal best. Longest session, 1 hour 5 minutes.")
-        #expect(
-            SpokenCue.text(
-                for: .personalRecord(one), sport: .kayak, values: SpokenCueValues(distance: 0),
-                speedUnit: .kilometresPerHour, distanceUnit: .metric)
-                == "New personal best. 500 meters in 2 minutes 5 seconds.")
-    }
-
-    @Test func clockWords() {
-        #expect(SpokenCue.clock(58) == "58 seconds")
-        #expect(SpokenCue.clock(60) == "1 minute")
-        #expect(SpokenCue.clock(121) == "2 minutes 1 second")
-        #expect(SpokenCue.clock(3_600) == "1 hour")
-        #expect(SpokenCue.clock(3_725) == "1 hour 2 minutes 5 seconds")
-        #expect(SpokenCue.clock(.nan) == "0 seconds")
-    }
-
-    @Test func theRecordCueSpeaksWhenAnyCueIsOnAndRespectsTheGate() {
-        let alert = PersonalRecordAlert(kinds: [.longestTime], values: [.longestTime: 100])
-        var off = SpokenCueGate(settings: .off)
-        let silent = off.shouldSpeak(.personalRecord(alert), at: 0)
-        #expect(!silent)
-        var on = SpokenCueGate(settings: SpokenCueSettings(onLap: true))
-        let first = on.shouldSpeak(.personalRecord(alert), at: 0, paused: true)
-        #expect(first)
-        // Within the gap of another cue: dropped.
-        let soon = on.shouldSpeak(.personalRecord(alert), at: 5)
-        #expect(!soon)
-        let blocked = on.shouldSpeak(.personalRecord(alert), at: 20, blockers: SpokenCueBlockers(manOverboard: true))
-        #expect(!blocked)
-    }
 }
 
 extension LiveMetrics {

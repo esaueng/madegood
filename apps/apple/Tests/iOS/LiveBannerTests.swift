@@ -92,23 +92,21 @@ final class LiveBannerTests: XCTestCase {
 
     /// Review of #304 at f0b0959 (LiveCueBanner.swift:206/279): the delayed record
     /// announcement checked a copy of the safety latch SwiftUI updates later, so it could
-    /// post after a safety event. A record banner now posts no announcement at all, spoken or
-    /// not; it stays an accessible element (its label), and a routine banner is still
-    /// announced, politely (low priority).
+    /// post after a safety event. A record banner posts no announcement at all; it stays an
+    /// accessible element (its label), and a routine banner is still announced, politely
+    /// (low priority).
     func testARecordBannerPostsNoAnnouncementAndARoutineOneDoes() async throws {
         var posted: [LiveBanner.ID] = []
         let model = LiveBannerModel(delay: .milliseconds(50)) { posted.append($0.id) }
         let alert = PersonalRecordAlert(kinds: [.speed2s], values: [.speed2s: 10])
-        for cue in [CueOutcome.muted(.waterLock), .notSpoken, .spoken] {
-            let record = LiveBanner.personalRecord(.init(id: 1, alert: alert, cue: cue), display: knots)
-            XCTAssertFalse(record.announces)
-            XCTAssertFalse(record.accessibilityLabel.isEmpty, "VoiceOver can still reach the banner")
-            model.offer(record)
-            XCTAssertEqual(model.banner, record)
-            try await Task.sleep(for: .milliseconds(300))
-            XCTAssertEqual(posted, [], "a record banner is never announced")
-            model.dismiss(record.id)
-        }
+        let record = LiveBanner.personalRecord(.init(id: 1, alert: alert), display: knots)
+        XCTAssertFalse(record.announces)
+        XCTAssertTrue(record.accessibilityLabel.hasPrefix("New personal best. 2 s, "), "VoiceOver can still reach it")
+        model.offer(record)
+        XCTAssertEqual(model.banner, record)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(posted, [], "a record banner is never announced")
+        model.dismiss(record.id)
         let muted = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
         model.offer(muted)
         try await Task.sleep(for: .milliseconds(300))
@@ -134,9 +132,7 @@ final class LiveBannerTests: XCTestCase {
         var posted: [LiveBanner.ID] = []
         let model = LiveBannerModel(delay: .milliseconds(100)) { posted.append($0.id) }
         let record = LiveBanner.personalRecord(
-            .init(
-                id: 1, alert: PersonalRecordAlert(kinds: [.speed2s], values: [.speed2s: 10]), cue: .muted(.waterLock)),
-            display: knots)
+            .init(id: 1, alert: PersonalRecordAlert(kinds: [.speed2s], values: [.speed2s: 10])), display: knots)
         model.offer(record)
         XCTAssertEqual(model.banner, record)
         // Within the announcement delay, a safety event latches the recording.
