@@ -13,8 +13,10 @@ watch=00000000-0000-0000-0000-000000000002
 
 # The fake keeps its state in files under $FAKE: state, list-failures (how many
 # coming `simctl list` calls fail), boot-aborts (how many coming boots end
-# Shutdown, as on the runner), app-hangs (any content: installs and lookups hang)
-# and lookup-hangs (how many coming app lookups hang).
+# Shutdown, as on the runner), app-hangs (any content: installs and lookups hang),
+# lookup-hangs (how many coming app lookups hang), pairs-garbage and pairs-empty (how
+# many coming pair listings print valid JSON followed by garbage, or nothing, and
+# succeed) and pairs-two (any content: the watch is in two active pairs).
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 set -u
@@ -27,8 +29,14 @@ case "$1" in
   list)
     if take list-failures; then echo "CoreSimulatorService connection interrupted" >&2; exit 1; fi
     if [[ "${2:-}" == pairs ]]; then
-      printf '{"pairs":{"P":{"watch":{"udid":"%s"},"phone":{"udid":"%s"},"state":"(active, connected)"}}}\n' \
-        "$FAKE_WATCH" "$FAKE_UDID"
+      take pairs-empty && exit 0
+      pair='"watch":{"udid":"%s"},"phone":{"udid":"%s"},"state":"(active, connected)"'
+      if [[ -s "$FAKE/pairs-two" ]]; then
+        printf "{\"pairs\":{\"P\":{$pair},\"Q\":{$pair}}}\\n" "$FAKE_WATCH" "$FAKE_UDID" "$FAKE_WATCH" "$FAKE_UDID"
+      else
+        printf "{\"pairs\":{\"P\":{$pair}}}\\n" "$FAKE_WATCH" "$FAKE_UDID"
+      fi
+      if take pairs-garbage; then echo "garbage"; fi
     elif [[ "${3:-}" == --json ]]; then
       printf '{"devices":{"rt":[{"udid":"%s","name":"Fake iPhone","state":"%s"}]}}\n' "$FAKE_UDID" "$(cat "$FAKE/state")"
     else
@@ -114,12 +122,29 @@ fi
 
 fake Booted list-failures 2
 run 0 "the companion lookup retries a failing pair listing" \
-  "test \"\$(sim_companion $watch)\" = $udid"
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
 fake Booted list-failures 99
 run fail "a pair listing that keeps failing is an error, not \"no companion\"" sim_companion "$watch"
 expect_output "::error::Could not list simulator pairs" "pair listing fails"
+fake Booted
 run 0 "a watch with no active pair has no companion" \
-  "test -z \"\$(sim_companion 00000000-0000-0000-0000-00000000ffff)\""
+  "phone=\$(sim_companion 00000000-0000-0000-0000-00000000ffff); test -z \"\$phone\""
+fake Booted pairs-garbage 1
+run 0 "a listing with garbage after its JSON is retried and gives exactly one UDID" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+expect_output "Listing simulator pairs failed" "pair listing has garbage"
+fake Booted pairs-garbage 3
+run fail "a listing that always has garbage after its JSON is an error" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing always has garbage"
+fake Booted pairs-empty 1
+run 0 "an empty pair listing is retried, not read as \"no companion\"" \
+  "phone=\$(sim_companion $watch); test \"\$phone\" = $udid"
+expect_output "Listing simulator pairs failed" "pair listing is empty"
+fake Booted pairs-empty 3
+run fail "a pair listing that stays empty is an error, not \"no companion\"" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing stays empty"
+fake Booted pairs-two 1
+run fail "a watch in two active pairs is an error" sim_companion "$watch"
 
 fake Booted lookup-hangs 2
 start=$SECONDS

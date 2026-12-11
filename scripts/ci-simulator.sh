@@ -112,18 +112,33 @@ sim_retry() {
   return "$status"
 }
 
-# The iPhone in an active pair with watch $1, or nothing if it has none. Fails with
-# an ::error:: if simctl can't list the pairs, rather than reading that as "no pair".
+# The iPhone in an active pair with watch $1, or nothing if it has none. "No
+# companion" is decided only from a listing that is one whole, valid JSON document
+# whose .pairs object has no active pair for this watch. Anything else is a failed
+# listing, retried with fresh output each attempt, and an ::error:: once retries run
+# out: simctl failing or hanging, printing nothing, printing JSON with anything after
+# it, or listing more than one active iPhone (or a malformed UDID) for the watch.
 sim_companion() {
-  local watch=$1 attempt pairs
+  local watch=$1 attempt listing phone
   for ((attempt = 1; attempt <= SIM_RETRY_ATTEMPTS; attempt++)); do
-    if pairs=$(sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list pairs --json) \
-      && jq -r --arg watch "$watch" '
-        first(.pairs[] | select(.watch.udid == $watch and (.state | startswith("(active,"))) | .phone.udid) // empty
-      ' <<<"$pairs"; then
+    listing=""
+    phone=""
+    if listing=$(sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list pairs --json) \
+      && [[ -n "${listing//[[:space:]]/}" ]] \
+      && phone=$(jq -r -s --arg watch "$watch" '
+        if length == 1 and (.[0] | type) == "object" and (.[0].pairs | type) == "object" then
+          [.[0].pairs[] | select(.watch.udid == $watch and ((.state // "") | startswith("(active,"))) | .phone.udid]
+          | if length > 1 then error("more than one active iPhone for the watch")
+            elif all(.[]; type == "string" and test("^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$")) then .[0] // ""
+            else error("a malformed iPhone UDID") end
+        else error("not a simctl pair listing") end
+      ' <<<"$listing"); then
+      if [[ -n "$phone" ]]; then
+        printf '%s\n' "$phone"
+      fi
       return 0
     fi
-    echo "::warning::Listing simulator pairs failed (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying" >&2
+    echo "::warning::Listing simulator pairs failed or gave an unusable listing (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying" >&2
     sleep "$((SIM_BACKOFF_SECONDS * attempt))"
   done
   echo "::error::Could not list simulator pairs after $SIM_RETRY_ATTEMPTS attempts" >&2

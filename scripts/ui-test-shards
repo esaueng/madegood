@@ -227,55 +227,192 @@ def plan(classes, shard_count=SHARD_COUNT):
 # --- ci.yml's UI test matrix ---------------------------------------------------------
 
 
-RUBY_YAML = "require 'yaml'; require 'json'; puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))"
+# The UI job's matrix may use only these keys, spelled exactly so (GitHub matches
+# matrix keys ignoring case, so a key spelled any other way is an error, not ignored).
+MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "shard", "artifact")
+REQUIRED_MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "artifact")
+PLATFORMS = ("iOS", "watchOS")
+
+# Reads ci.yml with Ruby's standard YAML library (Psych) through its node API, so the
+# checks see each value as written in the file, not as Psych would convert it: GitHub
+# reads `shard: 0b101` as the string "0b101" where Psych would make it 5. Prints
+# {"errors": [...], "entries": [...]}; exits non-zero only when the YAML doesn't parse.
+RUBY_MATRIX = r"""
+require "psych"
+require "json"
+
+JOB = ARGV.fetch(0)
+KEYS = ARGV.fetch(1).split(",")
+REQUIRED = ARGV.fetch(2).split(",")
+PLATFORMS = ARGV.fetch(3).split(",")
+SHARD = /\A[1-9][0-9]*\z/
+PLAIN = Psych::Nodes::Scalar::PLAIN
+Bad = Class.new(StandardError)
+
+def kind(node)
+  node.class.name.split("::").last.downcase
+end
+
+def at(node)
+  node.respond_to?(:start_line) ? " (line #{node.start_line + 1})" : ""
+end
+
+# The keys of a mapping, in order, as [name, key node, value node]. A key must be an
+# untagged scalar; a plain << (a merge key) or a key repeated in any spelling of
+# case is an error, because GitHub would read the mapping differently from us.
+def pairs(node, path, errors)
+  seen = {}
+  node.children.each_slice(2).map do |key, value|
+    unless key.is_a?(Psych::Nodes::Scalar) && key.tag.nil?
+      errors << "#{path} has a key that is not a plain string#{at(key)}"
+      next
+    end
+    name = key.value
+    errors << "#{path} uses a merge key (<<)#{at(key)}" if name == "<<"
+    folded = name.downcase
+    if seen.key?(folded)
+      errors << "#{path} has the key #{name.inspect} more than once (keys are compared ignoring case)#{at(key)}"
+    end
+    seen[folded] = true
+    [name, key, value]
+  end.compact
+end
+
+def mapping(node, path)
+  raise Bad, "#{path} is not a mapping#{at(node)}" unless node.is_a?(Psych::Nodes::Mapping)
+  node
+end
+
+def child(node, path, name, errors)
+  found = pairs(mapping(node, path), path, errors).select { |key, _, _| key == name }
+  raise Bad, "#{path} has no #{name}#{at(node)}" if found.empty?
+  found.first[2]
+end
+
+# Anywhere in the UI job: no aliases, no merge keys, no repeated keys.
+def walk_job(node, path, errors)
+  case node
+  when Psych::Nodes::Alias
+    errors << "#{path} uses an alias (*#{node.anchor})#{at(node)}"
+  when Psych::Nodes::Mapping
+    pairs(node, path, errors).each { |name, _, value| walk_job(value, "#{path}.#{name}", errors) }
+  when Psych::Nodes::Sequence
+    node.children.each_with_index { |item, i| walk_job(item, "#{path}[#{i}]", errors) }
+  end
+end
+
+# Anywhere in the matrix: no anchors, no tags, no ${{ }} expressions.
+def walk_matrix(node, path, errors)
+  return if node.is_a?(Psych::Nodes::Alias) # walk_job reports it
+  errors << "#{path} sets an anchor (&#{node.anchor})#{at(node)}" if node.respond_to?(:anchor) && node.anchor
+  errors << "#{path} has an explicit tag (#{node.tag})#{at(node)}" if node.respond_to?(:tag) && node.tag
+  case node
+  when Psych::Nodes::Scalar
+    errors << "#{path} uses a ${{ }} expression#{at(node)}" if node.value.include?("${{")
+  when Psych::Nodes::Mapping
+    node.children.each_slice(2) do |key, value|
+      name = key.is_a?(Psych::Nodes::Scalar) ? key.value : "?"
+      walk_matrix(key, "#{path} key #{name.inspect}", errors)
+      walk_matrix(value, "#{path}.#{name}", errors)
+    end
+  when Psych::Nodes::Sequence
+    node.children.each_with_index { |item, i| walk_matrix(item, "#{path}[#{i}]", errors) }
+  end
+end
+
+def entry(node, path, errors)
+  unless node.is_a?(Psych::Nodes::Mapping)
+    errors << "#{path} is a #{kind(node)}, not a mapping of matrix keys#{at(node)}"
+    return nil
+  end
+  values = {}
+  pairs(node, path, []).each do |name, key, value|
+    unless KEYS.include?(name)
+      errors << "#{path} has the key #{name.inspect}; matrix entries may use only #{KEYS.join(', ')}, spelled exactly so#{at(key)}"
+      next
+    end
+    unless value.is_a?(Psych::Nodes::Scalar)
+      errors << "#{path}.#{name} is a #{kind(value)}, not a single value#{at(value)}"
+      next
+    end
+    values[name] = value
+  end
+  REQUIRED.each { |name| errors << "#{path} has no #{name}#{at(node)}" unless values.key?(name) }
+  platform = values["platform"]
+  if platform && !PLATFORMS.include?(platform.value)
+    errors << "#{path}.platform is #{platform.value.inspect}; it must be exactly one of #{PLATFORMS.join(', ')}#{at(platform)}"
+  end
+  result = {}
+  values.each do |name, value|
+    if name == "shard"
+      # The raw source text, not a converted value: only a plain, untagged, unquoted
+      # decimal number means the same to GitHub (a string) and to `classes <n>`.
+      if value.style == PLAIN && value.tag.nil? && SHARD.match?(value.value)
+        result[name] = Integer(value.value, 10)
+      else
+        written = value.style == PLAIN ? value.value : "a quoted or block value #{value.value.inspect}"
+        errors << "#{path}.shard is #{written}; it must be a whole number from 1 written in plain digits, without quotes, tags or other notation#{at(value)}"
+      end
+    else
+      result[name] = value.value
+    end
+  end
+  result
+end
+
+errors = []
+entries = []
+begin
+  stream = Psych.parse_stream(STDIN.read)
+  raise Bad, "ci.yml must hold exactly one YAML document; it has #{stream.children.length}" unless stream.children.length == 1
+  root = stream.children.first.root
+  jobs = child(root, "the document", "jobs", errors)
+  job_path = "jobs.#{JOB}"
+  matches = pairs(mapping(jobs, "jobs"), "jobs", errors).select { |name, _, _| name.downcase == JOB.downcase }
+  raise Bad, "ci.yml has no job named #{JOB}" if matches.empty?
+  raise Bad, "ci.yml has jobs named #{matches.map(&:first).join(' and ')}; job names are compared ignoring case" if matches.length > 1
+  raise Bad, "ci.yml has no job named #{JOB} (only #{matches.first.first})" unless matches.first.first == JOB
+  job = mapping(matches.first[2], job_path)
+  walk_job(job, job_path, errors)
+  strategy = child(job, job_path, "strategy", [])
+  matrix = child(strategy, "#{job_path}.strategy", "matrix", [])
+  matrix_path = "#{job_path}.strategy.matrix"
+  walk_matrix(matrix, matrix_path, errors)
+  names = pairs(mapping(matrix, matrix_path), matrix_path, []).map(&:first)
+  errors << "#{matrix_path} has exclude; list each run under include instead" if names.include?("exclude")
+  others = names - ["include", "exclude"]
+  errors << "#{matrix_path} may have only include; it also has #{others.join(', ')}" unless others.empty?
+  include_node = child(matrix, matrix_path, "include", [])
+  unless include_node.is_a?(Psych::Nodes::Sequence) && !include_node.children.empty?
+    raise Bad, "#{matrix_path}.include is not a non-empty list#{at(include_node)}"
+  end
+  include_node.children.each_with_index do |item, i|
+    result = entry(item, "#{matrix_path}.include[#{i}]", errors)
+    entries << result if result
+  end
+rescue Bad => error
+  errors << error.message
+end
+puts JSON.generate({ "errors" => errors.uniq, "entries" => entries })
+"""
 
 
-def parse_yaml(text):
-    """Parse YAML with Ruby's standard library (Psych), which ships with Ruby on the
-    GitHub images; Python has no YAML parser built in."""
+def matrix_entries(workflow_text, job=JOB):
+    """The `strategy.matrix.include` entries of `job`, after a strict schema check:
+    only `include` (no base axes, no exclude), entries with only MATRIX_KEYS spelled
+    exactly, plain-digit shards, and no aliases, anchors, merge keys, tags, ${{ }}
+    expressions, or keys repeated in any case. Anything else raises ConfigError."""
+    args = ["ruby", "-e", RUBY_MATRIX, job, ",".join(MATRIX_KEYS), ",".join(REQUIRED_MATRIX_KEYS), ",".join(PLATFORMS)]
     try:
-        result = subprocess.run(["ruby", "-e", RUBY_YAML], input=text, capture_output=True, text=True, timeout=60)
+        result = subprocess.run(args, input=workflow_text, capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
         raise ConfigError("checking ci.yml's matrix needs ruby (for its standard YAML library)") from None
     if result.returncode != 0:
         raise ConfigError(f"can't parse ci.yml: {result.stderr.strip()}")
-    return json.loads(result.stdout)
-
-
-def matrix_entries(workflow_text, job=JOB):
-    """The `strategy.matrix.include` entries of `job`, from a real YAML parse (so
-    block scalars, flow style, anchors and aliases are read as GitHub reads them).
-    Any shape other than a matrix of only `include` entries raises ConfigError."""
-    document = parse_yaml(workflow_text)
-
-    def mapping(value, where):
-        if not isinstance(value, dict):
-            raise ConfigError(f"{where} in ci.yml is not a mapping")
-        return value
-
-    jobs = mapping(mapping(document, "the document").get("jobs"), "jobs")
-    if job not in jobs:
-        raise ConfigError(f"ci.yml has no job named {job}")
-    strategy = mapping(mapping(jobs[job], job).get("strategy"), f"{job}.strategy")
-    matrix = mapping(strategy.get("matrix"), f"{job}.strategy.matrix")
-    if set(matrix) != {"include"}:
-        raise ConfigError(f"{job}.strategy.matrix must have only include; it has {sorted(matrix)}")
-    entries = matrix["include"]
-    if not isinstance(entries, list) or not entries:
-        raise ConfigError(f"{job}.strategy.matrix.include is not a non-empty list")
-    for entry in entries:
-        mapping(entry, f"an entry of {job}.strategy.matrix.include")
-        if any(isinstance(value, (dict, list)) for value in entry.values()):
-            raise ConfigError(f"a {job} matrix entry has a nested value: {entry}")
-    return entries
-
-
-def numeric(value):
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    return int(value) if isinstance(value, str) and value.isdigit() else None
+    parsed = json.loads(result.stdout)
+    if parsed["errors"]:
+        raise ConfigError("ci.yml's UI test matrix breaks its schema:\n  " + "\n  ".join(parsed["errors"]))
+    return parsed["entries"]
 
 
 def matrix_problems(entries, shard_count=SHARD_COUNT):
@@ -286,8 +423,8 @@ def matrix_problems(entries, shard_count=SHARD_COUNT):
             if "shard" in entry:
                 found.append(f"matrix entry {label} ({entry.get('platform')}) sets shard {entry['shard']}; only iOS entries run shards")
             continue
-        number = numeric(entry.get("shard"))
-        if number is None:
+        number = entry.get("shard")
+        if not isinstance(number, int) or isinstance(number, bool):
             found.append(f"iOS matrix entry {label} has no numeric shard")
             continue
         numbers.append(number)
@@ -411,6 +548,7 @@ def matrix_yaml(*entries):
     lines = []
     for suite, platform, shard in entries:
         lines += [f"          - suite: {suite}", "            # a comment", f"            platform: {platform}"]
+        lines += ["            simulator-prefix: Device", f"            artifact: {suite.replace(' ', '-')}"]
         if shard is not None:
             lines.append(f"            shard: {shard}")
     return MATRIX.format(entries="\n".join(lines))
@@ -435,15 +573,20 @@ jobs:
         include:
           - suite: iPhone 1
             platform: iOS
+            simulator-prefix: iPhone
+            artifact: iPhone-1
             shard: 1
           - suite: Watch
             platform: watchOS
+            simulator-prefix: Apple Watch
+            artifact: Watch
 """
 
 ANCHORS = """\
 x-iphone: &iphone
   platform: iOS
   simulator-prefix: iPhone
+  artifact: iPhone
 jobs:
   apple-ui-tests:
     strategy:
@@ -457,13 +600,16 @@ jobs:
             shard: 2
           - suite: Watch
             platform: watchOS
+            simulator-prefix: Apple Watch
+            artifact: Watch
 """
 
-FLOW = """\
+FLOW_ENTRY = "simulator-prefix: Device, artifact: a"
+FLOW = f"""\
 jobs:
   apple-ui-tests:
-    strategy: {matrix: {include: [{suite: iPhone 1, platform: iOS, shard: 1},
-      {suite: iPhone 2, platform: "iOS", shard: 2}, {suite: Watch, platform: watchOS}]}}
+    strategy: {{matrix: {{include: [{{suite: iPhone 1, platform: iOS, shard: 1, {FLOW_ENTRY}}},
+      {{suite: iPhone 2, platform: "iOS", shard: 2, {FLOW_ENTRY}}}, {{suite: Watch, platform: watchOS, {FLOW_ENTRY}}}]}}}}
 """
 
 SOURCES = {
@@ -532,18 +678,64 @@ def self_test():
     yaml_cases = {
         # Text in a block scalar that looks like the strategy must not be read as it.
         "a strategy copied into a block scalar": (BLOCK_SCALAR, ["no iOS matrix entry runs shard(s) [2]"]),
-        "entries built from anchors, aliases and merge keys": (ANCHORS, []),
         "flow-style entries": (FLOW, []),
         "flow-style entries missing a shard": (
-            FLOW.replace(", shard: 2}", "}"), ["has no numeric shard", "no iOS matrix entry runs shard(s) [2]"]),
+            FLOW.replace(", shard: 2,", ","), ["has no numeric shard", "no iOS matrix entry runs shard(s) [2]"]),
     }
     for label, (text, expected) in yaml_cases.items():
         found = matrix_problems(matrix_entries(text), 2)
         expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
-    other_keys = MATRIX.format(entries="          - suite: a").replace("        include:", "        shard: [1, 2]\n        include:")
-    expect("a matrix with other keys is an error", raises(matrix_entries, other_keys) is not None)
-    expect("a workflow without the job is an error", raises(matrix_entries, "jobs:\n  other: {}\n") is not None)
-    expect("YAML that doesn't parse is an error", raises(matrix_entries, "jobs: [unclosed\n") is not None)
+
+    # The schema: anything GitHub could read differently from this checker is an error.
+    valid = matrix_yaml(("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("Watch", "watchOS", None))
+    shard_two = "            shard: 2\n"
+    assert valid.count(shard_two) == 1 and valid.count("            platform: iOS\n") == 2
+    sixth = "          - {Platform: iOS, Shard: 5, suite: iPhone 5, simulator-prefix: Device, artifact: a}\n"
+    flow_sixth = FLOW.replace("]}}", ", {Platform: iOS, Shard: 5, suite: iPhone 5, " + FLOW_ENTRY + "}]}}")
+    schema_cases = {
+        # Psych reads 0b101 as 5; GitHub keeps the string "0b101", and `classes 0b101` fails.
+        "a shard written 0b10": (valid.replace(shard_two, "            shard: 0b10\n"), "shard is 0b10"),
+        "a shard written 0x2": (valid.replace(shard_two, "            shard: 0x2\n"), "shard is 0x2"),
+        "a shard written 2.0": (valid.replace(shard_two, "            shard: 2.0\n"), "shard is 2.0"),
+        "a shard written 02": (valid.replace(shard_two, "            shard: 02\n"), "shard is 02"),
+        "a shard written 1_0": (valid.replace(shard_two, "            shard: 1_0\n"), "shard is 1_0"),
+        "a quoted shard": (valid.replace(shard_two, '            shard: "2"\n'), "quoted"),
+        "a single-quoted shard": (valid.replace(shard_two, "            shard: '2'\n"), "quoted"),
+        "a tagged shard": (valid.replace(shard_two, "            shard: !!int 2\n"), "explicit tag"),
+        "a non-specific tag on a shard": (valid.replace(shard_two, "            shard: ! 2\n"), "explicit tag"),
+        "an empty shard": (valid.replace(shard_two, "            shard:\n"), "shard is ;"),
+        # GitHub matches matrix keys ignoring case, so Shard is a shard this checker must not miss.
+        "a sixth entry in flow style with capitalized keys": (valid.replace("    steps:", sixth.rstrip("\n") + "\n    steps:"), 'the key "Platform"'),
+        "a flow-style matrix with a capitalized sixth entry": (flow_sixth, 'the key "Shard"'),
+        "a key differing only in case": (valid.replace(shard_two, "            Shard: 2\n"), 'the key "Shard"'),
+        "an unknown key": (valid.replace(shard_two, shard_two + "            os: latest\n"), 'the key "os"'),
+        "a platform in another case": (valid.replace("            platform: iOS\n", "            platform: IOS\n", 1), 'platform is "IOS"'),
+        "an entry without an artifact": (valid.replace("            artifact: Watch\n", ""), "has no artifact"),
+        "a nested value": (valid.replace(shard_two, "            shard: [2]\n"), "not a single value"),
+        "a ${{ }} value": (valid.replace("suite: Watch", "suite: ${{ github.ref }}"), "expression"),
+        "an include from an expression": (
+            MATRIX.format(entries="          ${{ fromJSON(needs.x.outputs.m) }}").replace("include:\n  ", "include:"),
+            "expression"),
+        "a matrix from an expression": (
+            valid.replace("      matrix:\n        include:", "      matrix: ${{ fromJSON(x) }}\n      other:\n        include:"),
+            "not a mapping"),
+        "an exclude": (valid.replace("    steps:", "        exclude:\n          - suite: Watch\n    steps:"), "has exclude"),
+        "a base axis": (valid.replace("        include:", "        shard: [1, 2]\n        include:"), "may have only include"),
+        "a key repeated in an entry": (valid.replace(shard_two, shard_two + shard_two), '"shard" more than once'),
+        "a key repeated elsewhere in the job": (
+            valid.replace("      fail-fast: false\n", "      fail-fast: false\n      Fail-Fast: true\n"), '"Fail-Fast" more than once'),
+        "the job twice in different case": (valid.replace("  other:", "  Apple-UI-Tests:\n    runs-on: x\n  other:"), "compared ignoring case"),
+        "entries built from anchors, aliases and merge keys": (ANCHORS, "alias"),
+        "an anchor in the matrix": (valid.replace("          - suite: Watch", "          - &w\n            suite: Watch"), "anchor"),
+        "a merge key in the job": (valid.replace("    strategy:", "    <<: {}\n    strategy:"), "merge key"),
+        "two YAML documents": (valid + "---\n" + valid, "exactly one YAML document"),
+        "a workflow without the job": ("jobs:\n  other: {}\n", "no job named"),
+        "YAML that doesn't parse": ("jobs: [unclosed\n", "can't parse"),
+    }
+    expect("the schema accepts the valid fixture", raises(matrix_entries, valid) is None, raises(matrix_entries, valid))
+    for label, (text, expected) in schema_cases.items():
+        error = raises(matrix_entries, text)
+        expect(f"{label} is an error", error is not None and expected in error, error)
 
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder)
