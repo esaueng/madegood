@@ -20,6 +20,9 @@ SIM_BOOT_TIMEOUT=${SIM_BOOT_TIMEOUT:-300}
 SIM_RETRY_ATTEMPTS=${SIM_RETRY_ATTEMPTS:-4}
 # Seconds for any other simctl call (list, boot, shutdown, install, lookups).
 SIM_COMMAND_TIMEOUT=${SIM_COMMAND_TIMEOUT:-180}
+# Seconds for one poll of sim_wait_for_app, and the pause between polls.
+SIM_POLL_TIMEOUT=${SIM_POLL_TIMEOUT:-20}
+SIM_POLL_INTERVAL=${SIM_POLL_INTERVAL:-1}
 # Seconds to wait before re-reading the state after a boot, and the step of the
 # growing pause between attempts. Tests set them to 0.
 SIM_SETTLE_SECONDS=${SIM_SETTLE_SECONDS:-5}
@@ -107,4 +110,35 @@ sim_retry() {
   done
   echo "::error::'$*' failed $SIM_RETRY_ATTEMPTS times on $(sim_name "$udid") ($udid), which is $(sim_state "$udid"); last exit code $status"
   return "$status"
+}
+
+# The iPhone in an active pair with watch $1, or nothing if it has none. Fails with
+# an ::error:: if simctl can't list the pairs, rather than reading that as "no pair".
+sim_companion() {
+  local watch=$1 attempt pairs
+  for ((attempt = 1; attempt <= SIM_RETRY_ATTEMPTS; attempt++)); do
+    if pairs=$(sim_with_timeout "$SIM_COMMAND_TIMEOUT" xcrun simctl list pairs --json) \
+      && jq -r --arg watch "$watch" '
+        first(.pairs[] | select(.watch.udid == $watch and (.state | startswith("(active,"))) | .phone.udid) // empty
+      ' <<<"$pairs"; then
+      return 0
+    fi
+    echo "::warning::Listing simulator pairs failed (attempt $attempt of $SIM_RETRY_ATTEMPTS); retrying" >&2
+    sleep "$((SIM_BACKOFF_SECONDS * attempt))"
+  done
+  echo "::error::Could not list simulator pairs after $SIM_RETRY_ATTEMPTS attempts" >&2
+  return 1
+}
+
+# Poll up to $2 times for app $3 to be installed on device $1, each poll under
+# SIM_POLL_TIMEOUT, so a hung lookup is retried rather than ending the wait.
+sim_wait_for_app() {
+  local udid=$1 polls=$2 bundle=$3 poll
+  for ((poll = 1; poll <= polls; poll++)); do
+    if sim_with_timeout "$SIM_POLL_TIMEOUT" xcrun simctl get_app_container "$udid" "$bundle" app >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep "$SIM_POLL_INTERVAL"
+  done
+  return 1
 }

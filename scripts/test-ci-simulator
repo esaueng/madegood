@@ -9,10 +9,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 udid=00000000-0000-0000-0000-000000000001
+watch=00000000-0000-0000-0000-000000000002
 
 # The fake keeps its state in files under $FAKE: state, list-failures (how many
 # coming `simctl list` calls fail), boot-aborts (how many coming boots end
-# Shutdown, as on the runner) and install-hangs (any content: installs hang).
+# Shutdown, as on the runner), app-hangs (any content: installs and lookups hang)
+# and lookup-hangs (how many coming app lookups hang).
 cat > "$work/bin/xcrun" <<'FAKE'
 #!/usr/bin/env bash
 set -u
@@ -24,7 +26,10 @@ shift
 case "$1" in
   list)
     if take list-failures; then echo "CoreSimulatorService connection interrupted" >&2; exit 1; fi
-    if [[ "${3:-}" == --json ]]; then
+    if [[ "${2:-}" == pairs ]]; then
+      printf '{"pairs":{"P":{"watch":{"udid":"%s"},"phone":{"udid":"%s"},"state":"(active, connected)"}}}\n' \
+        "$FAKE_WATCH" "$FAKE_UDID"
+    elif [[ "${3:-}" == --json ]]; then
       printf '{"devices":{"rt":[{"udid":"%s","name":"Fake iPhone","state":"%s"}]}}\n' "$FAKE_UDID" "$(cat "$FAKE/state")"
     else
       echo "== Devices =="
@@ -33,7 +38,7 @@ case "$1" in
   bootstatus) [[ "$(cat "$FAKE/state")" == Shutdown ]] && boot; exit 0 ;;
   shutdown) echo Shutdown > "$FAKE/state" ;;
   install|get_app_container)
-    [[ -s "$FAKE/install-hangs" ]] && sleep 30
+    if [[ -s "$FAKE/app-hangs" ]] || { [[ "$1" == get_app_container ]] && take lookup-hangs; }; then sleep 30; fi
     if [[ "$(cat "$FAKE/state")" != Booted ]]; then
       echo "Unable to lookup in current state: $(cat "$FAKE/state")" >&2
       exit 149
@@ -50,7 +55,7 @@ show() { while IFS= read -r line; do printf '    %s\n' "$line"; done <<< "$1"; }
 run() {
   local expected=$1 label=$2 status=0 output
   shift 2
-  output=$(PATH="$work/bin:$PATH" FAKE="$work/fake" FAKE_UDID="$udid" \
+  output=$(PATH="$work/bin:$PATH" FAKE="$work/fake" FAKE_UDID="$udid" FAKE_WATCH="$watch" \
     SIM_SETTLE_SECONDS=0 SIM_BACKOFF_SECONDS=0 SIM_BOOT_ATTEMPTS=3 SIM_RETRY_ATTEMPTS=3 \
     bash -euo pipefail -c "source '$here/ci-simulator.sh'; $*" 2>&1) || status=$?
   if [[ "$expected" == 0 && "$status" == 0 ]] || [[ "$expected" == fail && "$status" != 0 ]]; then
@@ -97,13 +102,34 @@ run 0 "an install on a Shutdown device boots it and retries" \
 expect_state Booted "install on Shutdown"
 expect_output "failed with exit code 149" "install on Shutdown"
 
-fake Booted install-hangs yes
+fake Booted app-hangs yes
 start=$SECONDS
 run fail "a hung install is cut off by the deadline and fails" \
   SIM_COMMAND_TIMEOUT=1 sim_retry "$udid" xcrun simctl install "$udid" App.app
 expect_output "::error::'xcrun simctl install $udid App.app' failed 3 times" "hung install"
 if ((SECONDS - start > 20)); then
   echo "FAIL: hung install: took $((SECONDS - start)) s"
+  failures=$((failures + 1))
+fi
+
+fake Booted list-failures 2
+run 0 "the companion lookup retries a failing pair listing" \
+  "test \"\$(sim_companion $watch)\" = $udid"
+fake Booted list-failures 99
+run fail "a pair listing that keeps failing is an error, not \"no companion\"" sim_companion "$watch"
+expect_output "::error::Could not list simulator pairs" "pair listing fails"
+run 0 "a watch with no active pair has no companion" \
+  "test -z \"\$(sim_companion 00000000-0000-0000-0000-00000000ffff)\""
+
+fake Booted lookup-hangs 2
+start=$SECONDS
+run 0 "a hung app lookup is cut off and polled again" \
+  SIM_POLL_TIMEOUT=1 sim_wait_for_app "$watch" 5 app.example.watchkitapp
+fake Booted app-hangs yes
+run fail "app lookups that always hang end the wait within its bound" \
+  SIM_POLL_TIMEOUT=1 sim_wait_for_app "$watch" 3 app.example.watchkitapp
+if ((SECONDS - start > 40)); then
+  echo "FAIL: hung lookups: took $((SECONDS - start)) s"
   failures=$((failures + 1))
 fi
 

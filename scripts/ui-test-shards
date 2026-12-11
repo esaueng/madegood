@@ -17,18 +17,21 @@ Usage:
   scripts/ui-test-shards classes <n>     Print shard n's classes (1-based), one per line.
   scripts/ui-test-shards check           Fail unless every class is in exactly one shard
                                          and the iPhone entries of ci.yml's UI test
-                                         matrix run shards 1...SHARD_COUNT.
+                                         matrix run shards 1...SHARD_COUNT. Reads
+                                         ci.yml with Ruby's standard YAML library.
   scripts/ui-test-shards verify-enumerated <tests.json>
                                          Also fail unless every class in the built bundle
                                          (xcodebuild -enumerate-tests JSON) is in a shard.
   scripts/ui-test-shards self-test       Check the checks against synthetic cases.
 
-`classes` runs the same check first, so a broken plan fails the job instead of
-silently skipping tests.
+`classes` and `verify-enumerated` run the same check first, without the matrix part
+(the ubuntu UI test shards job checks the matrix), so a broken plan fails the job
+instead of silently skipping tests.
 """
 
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -224,68 +227,55 @@ def plan(classes, shard_count=SHARD_COUNT):
 # --- ci.yml's UI test matrix ---------------------------------------------------------
 
 
-def indent(line):
-    return len(line) - len(line.lstrip(" "))
+RUBY_YAML = "require 'yaml'; require 'json'; puts JSON.generate(YAML.safe_load(STDIN.read, aliases: true))"
 
 
-def content(line):
-    return line.strip() and not line.strip().startswith("#")
+def parse_yaml(text):
+    """Parse YAML with Ruby's standard library (Psych), which ships with Ruby on the
+    GitHub images; Python has no YAML parser built in."""
+    try:
+        result = subprocess.run(["ruby", "-e", RUBY_YAML], input=text, capture_output=True, text=True, timeout=60)
+    except FileNotFoundError:
+        raise ConfigError("checking ci.yml's matrix needs ruby (for its standard YAML library)") from None
+    if result.returncode != 0:
+        raise ConfigError(f"can't parse ci.yml: {result.stderr.strip()}")
+    return json.loads(result.stdout)
 
 
 def matrix_entries(workflow_text, job=JOB):
-    """The `strategy.matrix.include` entries of `job`, as dicts of strings.
+    """The `strategy.matrix.include` entries of `job`, from a real YAML parse (so
+    block scalars, flow style, anchors and aliases are read as GitHub reads them).
+    Any shape other than a matrix of only `include` entries raises ConfigError."""
+    document = parse_yaml(workflow_text)
 
-    A structural read of that one block, for the plain block style ci.yml uses;
-    anything else raises ConfigError rather than being misread.
-    """
-    lines = workflow_text.splitlines()
-    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"  %s:\s*(#.*)?" % re.escape(job), line)]
-    if len(starts) != 1:
-        raise ConfigError(f"ci.yml has {len(starts)} jobs named {job}; expected one")
-    end = next((i for i in range(starts[0] + 1, len(lines)) if content(lines[i]) and indent(lines[i]) <= 2), len(lines))
-    block = lines[starts[0] + 1:end]
+    def mapping(value, where):
+        if not isinstance(value, dict):
+            raise ConfigError(f"{where} in ci.yml is not a mapping")
+        return value
 
-    def child(key, after, parent_indent):
-        for i in range(after, len(block)):
-            if not content(block[i]):
-                continue
-            if indent(block[i]) <= parent_indent:
-                break
-            if re.fullmatch(r"\s*%s:\s*(#.*)?" % key, block[i]):
-                return i
-        raise ConfigError(f"can't find {key}: in the {job} job")
-
-    strategy = child("strategy", 0, 2)
-    matrix = child("matrix", strategy + 1, indent(block[strategy]))
-    include = child("include", matrix + 1, indent(block[matrix]))
-    siblings = [line for line in block[matrix + 1:include] if content(line)]
-    if siblings:
-        raise ConfigError(f"the {job} matrix has keys besides include: {siblings[0].strip()}")
-    entries, item_indent = [], None
-    for line in block[include + 1:]:
-        if not content(line):
-            continue
-        if indent(line) <= indent(block[include]):
-            if indent(line) > indent(block[matrix]):
-                raise ConfigError(f"the {job} matrix has keys besides include: {line.strip()}")
-            break
-        text = line.strip()
-        if text.startswith("- "):
-            item_indent = indent(line)
-            entries.append({})
-            text = text[2:]
-        elif not entries or indent(line) != item_indent + 2:
-            raise ConfigError(f"can't read this line of the {job} matrix: {line.strip()}")
-        pair = re.fullmatch(r"([\w-]+):\s*([^\s#{\[|>&*!][^#]*?)\s*(#.*)?", text)
-        if not pair:
-            raise ConfigError(f"can't read this line of the {job} matrix: {line.strip()}")
-        key, value = pair.group(1), pair.group(2).strip("'\"")
-        if key in entries[-1]:
-            raise ConfigError(f"a {job} matrix entry sets {key} twice")
-        entries[-1][key] = value
-    if not entries:
-        raise ConfigError(f"the {job} matrix has no entries")
+    jobs = mapping(mapping(document, "the document").get("jobs"), "jobs")
+    if job not in jobs:
+        raise ConfigError(f"ci.yml has no job named {job}")
+    strategy = mapping(mapping(jobs[job], job).get("strategy"), f"{job}.strategy")
+    matrix = mapping(strategy.get("matrix"), f"{job}.strategy.matrix")
+    if set(matrix) != {"include"}:
+        raise ConfigError(f"{job}.strategy.matrix must have only include; it has {sorted(matrix)}")
+    entries = matrix["include"]
+    if not isinstance(entries, list) or not entries:
+        raise ConfigError(f"{job}.strategy.matrix.include is not a non-empty list")
+    for entry in entries:
+        mapping(entry, f"an entry of {job}.strategy.matrix.include")
+        if any(isinstance(value, (dict, list)) for value in entry.values()):
+            raise ConfigError(f"a {job} matrix entry has a nested value: {entry}")
     return entries
+
+
+def numeric(value):
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return int(value) if isinstance(value, str) and value.isdigit() else None
 
 
 def matrix_problems(entries, shard_count=SHARD_COUNT):
@@ -296,10 +286,11 @@ def matrix_problems(entries, shard_count=SHARD_COUNT):
             if "shard" in entry:
                 found.append(f"matrix entry {label} ({entry.get('platform')}) sets shard {entry['shard']}; only iOS entries run shards")
             continue
-        if not entry.get("shard", "").isdigit():
+        number = numeric(entry.get("shard"))
+        if number is None:
             found.append(f"iOS matrix entry {label} has no numeric shard")
             continue
-        numbers.append(int(entry["shard"]))
+        numbers.append(number)
     repeated = sorted({n for n in numbers if numbers.count(n) > 1})
     missing = sorted(set(range(1, shard_count + 1)) - set(numbers))
     extra = sorted(set(numbers) - set(range(1, shard_count + 1)))
@@ -323,7 +314,7 @@ def placements(shards):
     return placed
 
 
-def problems(classes, shards, entries, timings=TIMINGS):
+def problems(classes, shards, entries=None, timings=TIMINGS):
     """Every way the plan could skip or repeat a class, as messages."""
     found = []
     placed = placements(shards)
@@ -346,7 +337,8 @@ def problems(classes, shards, entries, timings=TIMINGS):
     for index, shard in enumerate(shards, start=1):
         if not shard:
             found.append(f"shard {index} has no classes")
-    found += matrix_problems(entries, len(shards))
+    if entries is not None:
+        found += matrix_problems(entries, len(shards))
     return found
 
 
@@ -388,10 +380,12 @@ def report(found):
     return not found
 
 
-def check():
+def check(matrix=True):
+    """The plan's checks; with matrix, also ci.yml's matrix (needs ruby, so the
+    ubuntu UI test shards job runs it and the macOS UI jobs leave it out)."""
     classes = discover()
     shards, _ = plan(classes)
-    entries = matrix_entries(WORKFLOW.read_text(encoding="utf-8"))
+    entries = matrix_entries(WORKFLOW.read_text(encoding="utf-8")) if matrix else None
     return report(problems(classes, shards, entries))
 
 
@@ -421,6 +415,56 @@ def matrix_yaml(*entries):
             lines.append(f"            shard: {shard}")
     return MATRIX.format(entries="\n".join(lines))
 
+
+BLOCK_SCALAR = """\
+jobs:
+  apple-ui-tests:
+    env:
+      NOTES: |
+        strategy:
+          matrix:
+            include:
+              - suite: iPhone 1
+                platform: iOS
+                shard: 1
+              - suite: iPhone 2
+                platform: iOS
+                shard: 2
+    strategy:
+      matrix:
+        include:
+          - suite: iPhone 1
+            platform: iOS
+            shard: 1
+          - suite: Watch
+            platform: watchOS
+"""
+
+ANCHORS = """\
+x-iphone: &iphone
+  platform: iOS
+  simulator-prefix: iPhone
+jobs:
+  apple-ui-tests:
+    strategy:
+      matrix:
+        include:
+          - <<: *iphone
+            suite: iPhone 1
+            shard: 1
+          - <<: *iphone
+            suite: iPhone 2
+            shard: 2
+          - suite: Watch
+            platform: watchOS
+"""
+
+FLOW = """\
+jobs:
+  apple-ui-tests:
+    strategy: {matrix: {include: [{suite: iPhone 1, platform: iOS, shard: 1},
+      {suite: iPhone 2, platform: "iOS", shard: 2}, {suite: Watch, platform: watchOS}]}}
+"""
 
 SOURCES = {
     "Project.swift": 'let p = Project(targets: [\n  .target(\n    name: "MadeGoodUITests",\n'
@@ -485,10 +529,21 @@ def self_test():
         parsed = entries if entries is two else matrix_entries(matrix_yaml(*entries))
         found = matrix_problems(parsed, 2)
         expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
-    flow = matrix_yaml(("iPhone 1", "iOS", 1)).replace("          - suite: iPhone 1", "          - { suite: iPhone 1 }")
-    expect("an unreadable matrix is an error", raises(matrix_entries, flow) is not None)
+    yaml_cases = {
+        # Text in a block scalar that looks like the strategy must not be read as it.
+        "a strategy copied into a block scalar": (BLOCK_SCALAR, ["no iOS matrix entry runs shard(s) [2]"]),
+        "entries built from anchors, aliases and merge keys": (ANCHORS, []),
+        "flow-style entries": (FLOW, []),
+        "flow-style entries missing a shard": (
+            FLOW.replace(", shard: 2}", "}"), ["has no numeric shard", "no iOS matrix entry runs shard(s) [2]"]),
+    }
+    for label, (text, expected) in yaml_cases.items():
+        found = matrix_problems(matrix_entries(text), 2)
+        expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
     other_keys = MATRIX.format(entries="          - suite: a").replace("        include:", "        shard: [1, 2]\n        include:")
     expect("a matrix with other keys is an error", raises(matrix_entries, other_keys) is not None)
+    expect("a workflow without the job is an error", raises(matrix_entries, "jobs:\n  other: {}\n") is not None)
+    expect("YAML that doesn't parse is an error", raises(matrix_entries, "jobs: [unclosed\n") is not None)
 
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder)
@@ -536,13 +591,13 @@ def main(argv):
             if not 1 <= index <= SHARD_COUNT:
                 print(f"Shard {index} is outside 1...{SHARD_COUNT}", file=sys.stderr)
                 return 2
-            if not check():
+            if not check(matrix=False):
                 return 1
             shards, _ = plan(discover())
             print("\n".join(shards[index - 1]))
             return 0
         if command == "verify-enumerated" and len(argv) == 3:
-            if not check():
+            if not check(matrix=False):
                 return 1
             classes = discover()
             shards, _ = plan(classes)

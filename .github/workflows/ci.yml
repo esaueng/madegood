@@ -335,8 +335,7 @@ jobs:
           source ../../scripts/ci-simulator.sh
           companion=""
           if [[ "$PLATFORM" == watchOS ]]; then
-            companion=$(xcrun simctl list pairs --json | jq -r --arg watch "$SIMULATOR_UDID" '
-              first(.pairs[] | select(.watch.udid == $watch and (.state | startswith("(active,"))) | .phone.udid) // empty')
+            companion=$(sim_companion "$SIMULATOR_UDID")
             if [[ -n "$companion" ]]; then
               sim_ensure_booted "$companion"
             else
@@ -366,13 +365,11 @@ jobs:
             "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/MadeGood.app"
           sim_retry "$COMPANION_UDID" xcrun simctl get_app_container "$COMPANION_UDID" app.madegood app >/dev/null
           # The embedded watch app is copied asynchronously. Give pair sync a chance
-          # to finish before XCTest installs and opens the same bundle.
-          for _ in {1..30}; do
-            if xcrun simctl get_app_container "$SIMULATOR_UDID" app.madegood.watchkitapp app >/dev/null 2>&1; then
-              exit 0
-            fi
-            sleep 1
-          done
+          # to finish before XCTest installs and opens the same bundle: up to 30 polls,
+          # each cut off after 20 seconds, so at most about 10 minutes.
+          if sim_wait_for_app "$SIMULATOR_UDID" 30 app.madegood.watchkitapp; then
+            exit 0
+          fi
           echo "::warning::The watch app has not synced from the companion; XCTest will install it"
 
       # The demo recordings use a synthetic route and need no GPS or Health permissions.
@@ -489,7 +486,8 @@ jobs:
 
   # Fails if an iPhone UI test class is in no shard or in two, so a new suite can't
   # be skipped by the UI test jobs, which only run after merge. Also checks the UI
-  # jobs' simulator helpers against a fake simctl.
+  # jobs' simulator helpers against a fake simctl. `plan` reads ci.yml's matrix with
+  # Ruby's standard YAML library, which the ubuntu image includes.
   ui-test-shards:
     name: UI test shards
     needs: changes
