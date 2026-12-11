@@ -353,6 +353,9 @@ extension XCTestCase {
                 }
                 let frame = element.frame
                 defer { last = frame }
+                // An empty frame (zero or null) is "contained" by any rect, so two in a row
+                // would pass without the element ever being laid out on screen.
+                guard !frame.isEmpty, !window.isEmpty else { return false }
                 return window.contains(frame) && frame == last
             }, object: nil)
         XCTAssertEqual(
