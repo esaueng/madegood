@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Exercise actual Git ranges in a disposable repository, independent of checkout depth.
+set -euo pipefail
+filter=$(cd "$(dirname "$0")" && pwd)/ci-changes.sh
+repo=$(mktemp -d)
+trap 'rm -rf "$repo"' EXIT
+cd "$repo"
+git init -q
+if ! git var GIT_AUTHOR_IDENT >/dev/null 2>&1; then
+  export GIT_AUTHOR_NAME='CI fixture' GIT_AUTHOR_EMAIL='ci@example.invalid'
+  export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+fi
+
+snapshot() {
+  mkdir -p "$(dirname "$1")"
+  touch "$1"
+  git add -A
+  git commit -qs -m "CI range fixture" || exit 1
+  git rev-parse HEAD
+}
+
+check() {
+  local event=$1 base=$2 head=$3 expected=$4 actual area value
+  actual=$(EVENT="$event" PUSH_BEFORE="$base" PUSH_HEAD="$head" PR_BASE="$base" PR_HEAD="$head" \
+    MQ_BASE="$base" MQ_HEAD="$head" "$filter")
+  for area in waterkit apple web biome ui; do
+    value=false
+    if [[ " $expected " == *" $area "* ]]; then value=true; fi
+    if ! grep -Fxq "$area=$value" <<< "$actual"; then
+      echo "$event $base..$head expected $area=$value, got $actual" >&2
+      exit 1
+    fi
+  done
+}
+
+all='waterkit apple web biome ui'
+start=$(snapshot README.md)
+docs=$(snapshot docs/plan.md)
+web=$(snapshot 'web/a file.ts')
+app=$(snapshot apps/apple/App/View.swift)
+check push "$start" "$docs" ''
+check push "$docs" "$web" 'web biome'
+check push "$web" "$app" apple
+check push "$start" "$app" 'apple web biome'
+git switch -q --detach "$docs"
+tests=$(snapshot packages/WaterKit/Tests/Test.swift)
+check pull_request "$app" "$tests" waterkit
+check merge_group "$docs" "$tests" waterkit
+check push "$app" "$tests" 'waterkit apple web biome'
+src=$(snapshot packages/WaterKit/Sources/Metric.swift)
+check push "$tests" "$src" 'waterkit apple'
+mv packages/WaterKit/Sources/Metric.swift docs/Metric.md
+move=$(snapshot docs/Metric.md)
+check push "$src" "$move" 'waterkit apple'
+ui=$(snapshot apps/apple/UITests/iOS/Flow.swift)
+check push "$move" "$ui" 'apple ui'
+matrix=$(snapshot .github/workflows/ui-tests.yml)
+check pull_request "$ui" "$matrix" 'biome ui'
+ci=$(snapshot .github/workflows/ci.yml)
+check pull_request "$matrix" "$ci" "$all"
+check push missing "$docs" "$all"
+check workflow_dispatch '' '' "$all"
+echo 'CI change detection passed'

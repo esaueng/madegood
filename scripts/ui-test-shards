@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Split the iPhone UI test classes into CI shards of about equal run time.
 
-CI runs each shard as its own job (`apple-ui-tests` in .github/workflows/ci.yml), so
+CI runs each shard as its own job (`apple-ui-tests` in .github/workflows/ui-tests.yml), so
 each one stays well under the job's timeout. The plan is deterministic: classes are
 weighed by their measured run time on the hosted runner and placed, heaviest first,
 into the lightest shard. A class that is not in TIMINGS yet (a new suite) is weighed
@@ -16,9 +16,9 @@ Usage:
   scripts/ui-test-shards plan            Print every shard, its classes and estimate.
   scripts/ui-test-shards classes <n>     Print shard n's classes (1-based), one per line.
   scripts/ui-test-shards check           Fail unless every class is in exactly one shard
-                                         and the iPhone entries of ci.yml's UI test
+                                         and the iPhone entries of ui-tests.yml's UI test
                                          matrix run shards 1...SHARD_COUNT. Reads
-                                         ci.yml with Ruby's standard YAML library.
+                                         ui-tests.yml with Ruby's standard YAML library.
   scripts/ui-test-shards verify-enumerated <tests.json>
                                          Also fail unless every class in the built bundle
                                          (xcodebuild -enumerate-tests JSON) is in a shard.
@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APPLE = ROOT / "apps/apple"
 PROJECT = APPLE / "Project.swift"
-WORKFLOW = ROOT / ".github/workflows/ci.yml"
+WORKFLOW = ROOT / ".github/workflows/ui-tests.yml"
 TARGET = "MadeGoodUITests"
 JOB = "apple-ui-tests"
 
@@ -102,7 +102,7 @@ SECONDS_PER_UNTIMED_TEST = 90
 
 
 class ConfigError(Exception):
-    """Project.swift, ci.yml or an enumeration is in a form this script can't read."""
+    """Project.swift, ui-tests.yml or an enumeration is in a form this script can't read."""
 
 
 # --- Which Swift files the test target compiles ------------------------------------
@@ -224,7 +224,7 @@ def plan(classes, shard_count=SHARD_COUNT):
     return [sorted(shard) for shard in shards], loads
 
 
-# --- ci.yml's UI test matrix ---------------------------------------------------------
+# --- ui-tests.yml's UI test matrix ---------------------------------------------------------
 
 
 # The UI job's matrix may use only these keys, spelled exactly so (GitHub matches
@@ -233,7 +233,7 @@ MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "shard", "artifact")
 REQUIRED_MATRIX_KEYS = ("suite", "platform", "simulator-prefix", "artifact")
 PLATFORMS = ("iOS", "watchOS")
 
-# Reads ci.yml with Ruby's standard YAML library (Psych) through its node API, so the
+# Reads ui-tests.yml with Ruby's standard YAML library (Psych) through its node API, so the
 # checks see each value as written in the file, not as Psych would convert it: GitHub
 # reads `shard: 0b101` as the string "0b101" where Psych would make it 5. Prints
 # {"errors": [...], "entries": [...]}; exits non-zero only when the YAML doesn't parse.
@@ -364,14 +364,14 @@ errors = []
 entries = []
 begin
   stream = Psych.parse_stream(STDIN.read)
-  raise Bad, "ci.yml must hold exactly one YAML document; it has #{stream.children.length}" unless stream.children.length == 1
+  raise Bad, "ui-tests.yml must hold exactly one YAML document; it has #{stream.children.length}" unless stream.children.length == 1
   root = stream.children.first.root
   jobs = child(root, "the document", "jobs", errors)
   job_path = "jobs.#{JOB}"
   matches = pairs(mapping(jobs, "jobs"), "jobs", errors).select { |name, _, _| name.downcase == JOB.downcase }
-  raise Bad, "ci.yml has no job named #{JOB}" if matches.empty?
-  raise Bad, "ci.yml has jobs named #{matches.map(&:first).join(' and ')}; job names are compared ignoring case" if matches.length > 1
-  raise Bad, "ci.yml has no job named #{JOB} (only #{matches.first.first})" unless matches.first.first == JOB
+  raise Bad, "ui-tests.yml has no job named #{JOB}" if matches.empty?
+  raise Bad, "ui-tests.yml has jobs named #{matches.map(&:first).join(' and ')}; job names are compared ignoring case" if matches.length > 1
+  raise Bad, "ui-tests.yml has no job named #{JOB} (only #{matches.first.first})" unless matches.first.first == JOB
   job = mapping(matches.first[2], job_path)
   walk_job(job, job_path, errors)
   strategy = child(job, job_path, "strategy", [])
@@ -406,12 +406,12 @@ def matrix_entries(workflow_text, job=JOB):
     try:
         result = subprocess.run(args, input=workflow_text, capture_output=True, text=True, timeout=60)
     except FileNotFoundError:
-        raise ConfigError("checking ci.yml's matrix needs ruby (for its standard YAML library)") from None
+        raise ConfigError("checking ui-tests.yml's matrix needs ruby (for its standard YAML library)") from None
     if result.returncode != 0:
-        raise ConfigError(f"can't parse ci.yml: {result.stderr.strip()}")
+        raise ConfigError(f"can't parse ui-tests.yml: {result.stderr.strip()}")
     parsed = json.loads(result.stdout)
     if parsed["errors"]:
-        raise ConfigError("ci.yml's UI test matrix breaks its schema:\n  " + "\n  ".join(parsed["errors"]))
+        raise ConfigError("ui-tests.yml's UI test matrix breaks its schema:\n  " + "\n  ".join(parsed["errors"]))
     return parsed["entries"]
 
 
@@ -518,7 +518,7 @@ def report(found):
 
 
 def check(matrix=True):
-    """The plan's checks; with matrix, also ci.yml's matrix (needs ruby, so the
+    """The plan's checks; with matrix, also ui-tests.yml's matrix (needs ruby, so the
     ubuntu UI test shards job runs it and the macOS UI jobs leave it out)."""
     classes = discover()
     shards, _ = plan(classes)
