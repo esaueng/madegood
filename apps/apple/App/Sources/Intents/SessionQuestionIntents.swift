@@ -138,7 +138,7 @@ enum SessionAnswers {
 struct SessionTotalsIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Session Totals"
     static let description = IntentDescription(
-        "Totals the distance, sessions and moving time for a sport over a period, from History on this iPhone.")
+        "Totals the distance, sessions and moving time for a sport over a period, from your History.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @Parameter(title: "Activity", description: "Leave empty for every sport.")
