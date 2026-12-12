@@ -153,7 +153,7 @@ struct SettingsView: View {
 extension SettingsView {
     private var recordStatus: String {
         if startHeader == .lastOuting { return "Last Outing works without location" }
-        return weather.isEnabled ? "Using local weather" : "Turn on to use " + startHeader.title
+        return weather.isEnabled ? startHeader.title + " on Record" : "Turn on to show " + startHeader.title + " on Record"
     }
 
     private var previewSports: [Sport] {
@@ -193,16 +193,19 @@ extension SettingsView {
                     HStack {
                         Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
-                        let active = weather.isEnabled || startHeader == .lastOuting
-                        let status = active ? startHeader.title + " on Record" : startHeader.title + " saved · Off"
-                        HStack(spacing: 4) {
-                            Image(systemName: active ? "checkmark.circle.fill" : "eye.slash")
-                            Text(status)
+                        Button {
+                            showingPreview.toggle()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(showingPreview ? "Hide preview" : "Show preview")
+                                Image(systemName: showingPreview ? "chevron.up" : "chevron.down")
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
                         }
-                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.caption)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(status)
-                            .accessibilityIdentifier("settings.headerStatus")
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier(showingPreview ? "settings.hidePreview" : "settings.showPreview")
                     }
                     .padding(.horizontal, 20)
                     picker
@@ -224,7 +227,7 @@ extension SettingsView {
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    picker.preview
+                    if showingPreview { picker.preview }
                 }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))

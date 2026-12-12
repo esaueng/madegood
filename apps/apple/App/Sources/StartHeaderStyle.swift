@@ -69,13 +69,12 @@ struct StartHeaderPicker: View {
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                if expanded {
-                    Text(style == .lastOuting ? "Route preview" : "Sample")
+            if style != .lastOuting {
+                HStack(spacing: 8) {
+                    Text("Sample weather")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.caption)
-                }
-                if expanded && style != .lastOuting {
+                    Spacer(minLength: 0)
                     Picker("Sample weather", selection: $warning) {
                         Text("Breeze").tag(false)
                         Text("Warning").tag(true)
@@ -85,33 +84,15 @@ struct StartHeaderPicker: View {
                     .accessibilityIdentifier("settings.sampleWeather")
                     .frame(maxWidth: 188)
                 }
-                Spacer(minLength: 0)
-                Button {
-                    expanded.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(expanded ? "Hide" : "Show preview")
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(expanded ? "Hide preview" : "Show preview")
-                .accessibilityIdentifier(expanded ? "settings.hidePreview" : "settings.showPreview")
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 8)
-            if expanded {
-                sample
-                    .allowsHitTesting(false)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Sample " + style.title + " header")
-                    .accessibilityValue(warning && style != .lastOuting ? "Sample weather warning. " + style.detail : style.detail)
-                    .accessibilityIdentifier("settings.preview." + style.rawValue)
-            }
+            sample
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Sample " + style.title + " header")
+                .accessibilityValue(warning && style != .lastOuting ? "Sample weather warning. " + style.detail : style.detail)
+                .accessibilityIdentifier("settings.preview." + style.rawValue)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: style)
     }
 
@@ -143,7 +124,7 @@ struct StartHeaderPicker: View {
                 HistoryRouteBanner(route: .example, height: 76)
                     .tint(Theme.brightPetrol)
                     .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
-                    .background(Theme.brightPetrol.opacity(0.14))
+                    .background(Theme.brightPetrol.opacity(0.28))
                     .background(Theme.card)
             case .minimal:
                 VStack(spacing: 4) {
@@ -182,8 +163,7 @@ struct StartHeaderPicker: View {
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
             .foregroundStyle(selected ? Color.accentColor : Color.primary)
-            .background(selected ? Color.accentColor.opacity(active ? 0.24 : 0.12) : Theme.card,
-                        in: .rect(cornerRadius: 15))
+            .background(Theme.card, in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
