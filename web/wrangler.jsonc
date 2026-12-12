@@ -18,6 +18,9 @@
   // Invocation telemetry can include URLs containing share credentials and handles.
   "observability": { "enabled": false },
   "logpush": false,
+  // Since wrangler 4.171 source maps upload by default only with observability on; keep
+  // uploading them so production stack traces (wrangler tail) stay source-mapped.
+  "upload_source_maps": true,
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
