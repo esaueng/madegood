@@ -56,6 +56,7 @@ struct StartHeaderPicker: View {
         time: 0, temperature: 17, code: 2, windSpeed: 5, windGust: 9, windFrom: 245,
         hours: [.init(time: 0, code: 2), .init(time: 3600, code: 95)])
 
+    private var sampleWeather: WeatherNow { warning ? Self.approachingStorm : Self.breeze }
     private var isActive: Bool { conditionsEnabled || style == .lastOuting }
 
     var body: some View {
@@ -65,14 +66,14 @@ struct StartHeaderPicker: View {
                 choice(option)
             }
         }
-        .padding(.horizontal, 3)
+        .padding(.bottom, 10)
     }
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
             if style != .lastOuting {
                 HStack(spacing: 8) {
-                    Text("Sample weather")
+                    Text("Conditions")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.caption)
                     Spacer(minLength: 0)
@@ -116,7 +117,17 @@ struct StartHeaderPicker: View {
                     isExample: true, showsDisclosure: false)
             }
         } else {
-            ConditionsCard(weather: warning ? Self.approachingStorm : Self.breeze, sports: sports, style: style, markWidth: 0)
+            ConditionsCard(weather: sampleWeather, sports: sports, style: style, markWidth: 58)
+                .overlay(alignment: .bottomTrailing) {
+                    Text("Sample")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Theme.pearl)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Theme.deepSea, in: .capsule)
+                        .padding(.trailing, ConditionsCard.markInset)
+                        .padding(.bottom, 11)
+                }
         }
     }
 
@@ -126,12 +137,12 @@ struct StartHeaderPicker: View {
         ZStack {
             switch option {
             case .horizon:
-                WeatherScene(weather: Self.breeze, outlook: WaterOutlook(Self.breeze), still: true)
+                WeatherScene(weather: sampleWeather, outlook: WaterOutlook(sampleWeather), still: true)
                     .frame(width: 204, height: 120)
                     .scaleEffect(1.0 / 3).frame(width: 68, height: 40)
             case .wind:
                 Theme.petrol
-                WindDial(bearing: Self.breeze.windFrom)
+                WindDial(bearing: sampleWeather.windFrom)
                     .foregroundStyle(Theme.pearl)
                     .scaleEffect(0.41)
                     .frame(width: 40, height: 40)
@@ -146,15 +157,15 @@ struct StartHeaderPicker: View {
                     HStack(spacing: 4) {
                         Image(systemName: "wind").font(.caption2)
                         let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
-                        Text(WeatherText(Self.breeze, speedUnit: UserSettings.display(for: sport).speed).windSpeed)
+                        Text(WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed).windSpeed)
                             .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .frame(maxWidth: .infinity, minHeight: 18)
                     .foregroundStyle(Theme.pearl)
                     .background(Theme.petrol, in: .rect(cornerRadius: 5))
                     HStack(spacing: 4) {
-                        Image(systemName: "sun.max.fill")
-                        Text(WeatherText(Self.breeze, speedUnit: .knots).temperature)
+                        Image(systemName: warning ? "cloud.bolt.fill" : "sun.max.fill")
+                        Text(WeatherText(sampleWeather, speedUnit: .knots).temperature)
                     }
                     .font(.caption2.bold())
                     .foregroundStyle(Theme.caption)
@@ -179,7 +190,7 @@ struct StartHeaderPicker: View {
                 Text(option.title).font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.78)
             }
-            .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
+            .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 12)
             .frame(maxWidth: .infinity)
             .foregroundStyle(selected ? Color.accentColor : Color.primary)
             .background(Theme.card, in: .rect(cornerRadius: 15))
@@ -188,15 +199,16 @@ struct StartHeaderPicker: View {
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
                                   lineWidth: selected ? 2.5 : 1)
             }
-            .overlay(alignment: .topLeading) {
-                if selected && isActive {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.pearl)
-                        .frame(width: 19, height: 19)
-                        .background(Theme.petrol, in: .circle)
-                        .overlay { Circle().stroke(Theme.canvas, lineWidth: 1.5) }
-                        .offset(x: -2, y: -3)
+            .overlay(alignment: .bottom) {
+                if selected {
+                    Text(isActive ? "On Record" : "Preview only")
+                        .font(.caption2.weight(.bold))
+                        .lineLimit(1).minimumScaleFactor(0.85)
+                        .foregroundStyle(isActive ? Theme.pearl : Theme.caption)
+                        .padding(.horizontal, 5).padding(.vertical, 3)
+                        .background(isActive ? Theme.petrol : Theme.card, in: .capsule)
+                        .overlay { Capsule().strokeBorder(Color.accentColor, lineWidth: 1) }
+                        .offset(y: 9)
                         .accessibilityHidden(true)
                 }
             }
