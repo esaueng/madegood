@@ -50,11 +50,11 @@ final class PhoneLogbookUITests: XCTestCase {
         // A changed chip answers again: all sports, then a count.
         chip("sport", in: app).tap()
         app.buttons["All sports"].tap()
-        XCTAssertTrue(chip("sport", in: app).waitForLabel("All sports"))
+        waitForLabel(chip("sport", in: app), "All sports")
         XCTAssertEqual(app.buttons.matching(identifier: "logbook.session").count, 3)
         chip("measure", in: app).tap()
         app.buttons["Count"].tap()
-        XCTAssertTrue(chip("measure", in: app).waitForLabel("number of sessions"))
+        waitForLabel(chip("measure", in: app), "number of sessions")
         XCTAssertTrue(
             element("logbook.answer", in: app).label.hasPrefix("3 sessions"), element("logbook.answer", in: app).label)
         attachScreenshot("logbook count")
@@ -66,7 +66,7 @@ final class PhoneLogbookUITests: XCTestCase {
         XCTAssertEqual(
             app.navigationBars["Sailing"].buttons["BackButton"].label, "Logbook", "on top of the answer")
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
-        XCTAssertTrue(chip("measure", in: app).waitForLabel("number of sessions"))
+        waitForLabel(chip("measure", in: app), "number of sessions")
         XCTAssertEqual(chip("sport", in: app).label, "All sports")
     }
 

@@ -24,11 +24,14 @@ final class PhoneOffWaterTrimUITests: XCTestCase {
         propose.tap()
         // The cut's preview opens below the suggestion; the list under the map is short.
         let accept = app.buttons["trim.suggestion.accept"]
-        scrollTo(accept, in: app)
         let before = element("trim.preview.Before cut", in: app)
         let after = element("trim.preview.After cut", in: app)
+        // Check each lazy row before scrolling on to the button below both.
+        scrollTo(before, in: app)
         XCTAssertTrue(before.label.contains("4:30"))
+        scrollTo(after, in: app)
         XCTAssertTrue(after.label.contains("3:23"))
+        scrollTo(accept, in: app)
         XCTAssertFalse(app.sliders["trim.cut.0.start"].exists)
         let save = app.buttons["trim.save"]
         XCTAssertFalse(save.isEnabled)
