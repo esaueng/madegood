@@ -42,6 +42,7 @@ try {
     return resvg.render().asPng();
   };
 
+  const brandCard = png(card.brandCardSvg());
   if (process.argv.includes("--icons")) {
     const { WAVE, iconArtwork, iconGradient } = await server.ssrLoadModule("/src/shared/brand.ts");
     const svg = (art, size) =>
@@ -51,28 +52,37 @@ ${art}
     const icon = (rounded, size) =>
       svg(`<defs>${iconGradient}</defs>\n${iconArtwork(rounded)}`, size);
     const apple = path.resolve(web, "../apps/apple");
+    // Apple applies the mask. Strip the alpha channel even from fully opaque pixels.
+    const opaque = (size) => {
+      const input = png(icon(false, size));
+      const args = ["-", "-alpha", "off", "-strip", "PNG24:-"];
+      try {
+        return execFileSync(process.env.MAGICK ?? "magick", args, { input });
+      } catch (error) {
+        if (process.env.MAGICK || error.code !== "ENOENT") throw error;
+        return execFileSync("convert", args, { input }); // ImageMagick 6
+      }
+    };
+    const appIcon = opaque(1024);
+    const touchIcon = opaque(180);
+
     await writeFile(path.join(web, "../assets/icon.svg"), icon(true, 1024));
     await writeFile(path.join(web, "public/favicon.svg"), icon(true, 1024));
     await writeFile(path.join(web, "../assets/app-icon.svg"), icon(false, 1024));
+    // Inline complications use the intrinsic size. Larger views scale the vector.
     await writeFile(
       path.join(apple, "Shared/Resources/Brand.xcassets/logo.wave.imageset/logo.wave.svg"),
-      svg(`<path fill="#000" d="${WAVE}"/>`, 1024),
+      svg(`<path fill="#000" d="${WAVE}"/>`, 18),
     );
-    // Apple applies the mask. Strip the alpha channel even from fully opaque pixels.
-    const opaque = (size) =>
-      execFileSync(process.env.MAGICK ?? "magick", ["-", "-alpha", "off", "-strip", "PNG24:-"], {
-        input: png(icon(false, size)),
-      });
-    const appIcon = opaque(1024);
     for (const target of ["App", "Watch"]) {
       await writeFile(
         path.join(apple, target, "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"),
         appIcon,
       );
     }
-    await writeFile(path.join(web, "public/apple-touch-icon.png"), opaque(180));
+    await writeFile(path.join(web, "public/apple-touch-icon.png"), touchIcon);
   }
-  await writeFile(path.join(web, "public/og-default.png"), png(card.brandCardSvg()));
+  await writeFile(path.join(web, "public/og-default.png"), brandCard);
   console.log("public/og-default.png");
 
   const out = process.argv.slice(2).find((arg) => arg !== "--icons");

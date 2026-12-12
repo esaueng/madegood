@@ -111,7 +111,7 @@ async function processedSession(fixes = lineFixes(), zonesVersion = 0, encode = 
     .returning();
   if (!session) throw new Error("missing test session");
   const fingerprint = await ogFingerprint(session, "nautical", zonesVersion);
-  return { id, prefix, trackKey, fingerprint, owner, path: imagePath(id, fingerprint) };
+  return { session, id, prefix, trackKey, fingerprint, owner, path: imagePath(id, fingerprint) };
 }
 
 const imagePath = (id: string, fingerprint: string) => `/s/${id}/og.png?v=${fingerprint}`;
@@ -358,6 +358,32 @@ describe("route geometry", () => {
 });
 
 describe("Open Graph route images", () => {
+  it("refreshes a pre-redesign URL only while its session still matches", async () => {
+    const { session, owner, fingerprint, path } = await processedSession();
+    const previous = await ogFingerprint(session, "nautical", 0, 2);
+    const oldPath = imagePath(session.id, previous);
+    expect(oldPath).not.toBe(path);
+    // Simulate a cache entry written before deployment. New renders only populate v3.
+    await caches.default.put(
+      new URL(oldPath, ORIGIN).href,
+      new Response("old artwork", { headers: { "cache-control": "public, max-age=300" } }),
+    );
+    const response = await get(oldPath, { "if-none-match": `"${previous}"` });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("etag")).toBe(`"${fingerprint}"`);
+    const bytes = await response.arrayBuffer();
+    expect(pngSize(new Uint8Array(bytes))).toEqual({ width: CARD_WIDTH, height: CARD_HEIGHT });
+    expect(bytes).toEqual(await (await get(path)).arrayBuffer());
+    expect(await (await cachedImage(oldPath))?.text()).toBe("old artwork");
+
+    const db = drizzle(env.DB);
+    await db.update(users).set({ units: "metric" }).where(eq(users.id, owner.user.id));
+    await expectBrand(await get(oldPath));
+    await db.update(users).set({ units: "nautical" }).where(eq(users.id, owner.user.id));
+    await db.update(sessions).set({ visibility: "private" }).where(eq(sessions.id, session.id));
+    await expectBrand(await get(oldPath));
+  });
+
   it("renders inline, uses the edge cache on a hit, and leaves only the source track in R2", async () => {
     const { path, prefix, trackKey, fingerprint } = await processedSession();
     const etag = `"${fingerprint}"`;
