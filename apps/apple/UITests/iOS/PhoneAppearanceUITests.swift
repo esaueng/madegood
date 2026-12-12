@@ -92,7 +92,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let editor = app.buttons["settings.startScreen"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.label.contains("Local Conditions off"), editor.label)
+        XCTAssertTrue(editor.label.contains("Off on Record"), editor.label)
         attachScreenshot(appearance + " overview")
         editor.tap()
         let weather = app.switches["settings.localWeather"]
@@ -185,7 +185,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.label.contains("Minimal · Local Conditions off"), editor.label)
+        XCTAssertTrue(editor.label.contains("Minimal · Off on Record"), editor.label)
         attachScreenshot(appearance + " minimal off overview")
         scrollTo(element("settings.manOverboardFooter", in: app), in: app)
         attachScreenshot(appearance + " safety")

@@ -21,19 +21,24 @@ final class DesignReviewTests: XCTestCase {
     }
 
     func testMinimalOverviewKeepsInkInsideTheStrip() throws {
+        try checkMinimalStrip(width: 68)
+        try checkMinimalStrip(width: 84)
+    }
+
+    private func checkMinimalStrip(width: Int) throws {
         let thumbnail = StartHeaderThumbnail(option: .minimal, sports: [.sailing], outing: nil, warning: false)
-            .frame(width: 68)
+            .frame(width: CGFloat(width))
         let renderer = ImageRenderer(content: thumbnail)
         renderer.scale = 1
         let image = try XCTUnwrap(renderer.cgImage)
-        let context = try XCTUnwrap(CGContext(data: nil, width: 68, height: 40, bitsPerComponent: 8,
-            bytesPerRow: 68, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 68, height: 40))
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 40, bitsPerComponent: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 40))
         let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
         // Pearl glyphs on petrol should leave both ends of the strip clear.
-        let ink = (0..<68).filter { x in (12..<28).contains { y in pixels[y * 68 + x] > 150 } }
+        let ink = (0..<width).filter { x in (12..<28).contains { y in pixels[y * width + x] > 150 } }
         XCTAssertFalse(ink.isEmpty)
-        XCTAssertTrue(ink.allSatisfy { (6..<62).contains($0) }, "Reading touches the edge: \(ink)")
+        XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
     func testLiveRecordingPaletteContrast() {

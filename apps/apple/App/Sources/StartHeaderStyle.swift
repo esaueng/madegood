@@ -172,11 +172,13 @@ struct StartHeaderPicker: View {
         } label: {
             VStack(spacing: 6) {
                 StartHeaderThumbnail(option: option, sports: sports, outing: outing, warning: warning, height: 60)
-                    .saturation(selected && !isActive ? 0.25 : 1)
                 HStack(spacing: 4) {
                     Text(option.title).font(.subheadline.weight(.semibold))
                     if selected {
                         Image(systemName: "checkmark.circle.fill").font(.caption)
+                        if !isActive {
+                            Text("Off").font(.caption.weight(.semibold)).foregroundStyle(Theme.caption)
+                        }
                     }
                 }
                 .lineLimit(1).minimumScaleFactor(0.78)
@@ -254,7 +256,7 @@ struct StartHeaderThumbnail: View {
                         }
                     }
                 }
-                .font(.system(size: height > 40 ? 13 : 9, weight: .semibold))
+                .font(.system(size: height > 40 ? 13 : 10, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: 23)

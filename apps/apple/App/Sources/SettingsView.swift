@@ -186,11 +186,10 @@ extension SettingsView {
                     HStack(spacing: 12) {
                         StartHeaderThumbnail(option: startHeader, sports: previewSports,
                             outing: SessionLibrary.lastOuting(in: library.items), warning: false)
-                            .frame(width: 68)
-                            .saturation(active ? 1 : 0.25)
+                            .frame(width: startHeader == .minimal ? 84 : 68)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Start screen").font(.headline)
-                            Text(startHeader.title + (active ? " · On Record" : " · Local Conditions off"))
+                            Text(startHeader.title + (active ? " · On Record" : " · Off on Record"))
                                 .font(.subheadline).foregroundStyle(Theme.caption)
                         }
                         Spacer()
