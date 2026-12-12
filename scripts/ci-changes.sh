@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Prints which CI areas a change touches, as GitHub Actions outputs:
-#   waterkit=true|false  apple=true|false  web=true|false
-# Reads the event from env (set by .github/workflows/ci.yml). Pushes to main, manual
-# runs, and anything whose range can't be resolved run everything.
+# Output the affected CI areas. Unknown ranges and manual CI runs check everything.
 set -euo pipefail
 
-all() { printf 'waterkit=true\napple=true\nweb=true\n'; exit 0; }
+all() { printf 'waterkit=true\napple=true\nweb=true\nbiome=true\nui=true\n'; exit 0; }
 
 case "${EVENT:-}" in
   pull_request) base="${PR_BASE:-}"; head="${PR_HEAD:-}" ;;
   merge_group) base="${MQ_BASE:-}"; head="${MQ_HEAD:-}" ;;
+  push) base="${PUSH_BEFORE:-}"; head="${PUSH_HEAD:-}" ;;
   *) all ;;
 esac
 if [ -z "$base" ] || [ -z "$head" ] \
@@ -18,18 +16,39 @@ if [ -z "$base" ] || [ -z "$head" ] \
   all
 fi
 
-# --no-renames lists both sides of a move, so moving a file out of an area still
-# triggers that area's checks.
-files=$(git diff --name-only --no-renames "$base...$head")
-echo "Changed files:" >&2
-printf '  %s\n' $files >&2
+# Compare the delivered trees on push (including multi-commit and forced updates).
+# For branches, ignore unrelated changes on the base since the fork.
+if [ "$EVENT" != push ]; then
+  base=$(git merge-base "$base" "$head") || all
+fi
+# NUL-delimited paths keep spaces, quotes and newlines literal. Count both sides
+# of moves. Check the diff's exit status before consuming any paths.
+paths=$(mktemp)
+trap 'rm -f "$paths"' EXIT
+git diff --name-only -z --no-renames "$base" "$head" > "$paths" || all
 
-matches() { printf '%s\n' "$files" | grep -Eq "$1" && echo true || echo false; }
+waterkit=false apple=false web=false biome=false ui=false
+while IFS= read -r -d '' file; do
+  case "$file" in
+    .github/workflows/ci.yml|scripts/ci-changes.sh|scripts/test-ci-changes) all ;;
+  esac
+  case "$file" in
+    packages/WaterKit/*|fixtures/*|scripts/anonymize-track|scripts/fetch-fixtures|scripts/fixture-manifest.json|scripts/label-strokes) waterkit=true ;;
+  esac
+  case "$file" in
+    apps/apple/*|packages/WaterKit/Package.swift|packages/WaterKit/Sources/*|.mise.toml|scripts/pick-simulator) apple=true ;;
+  esac
+  case "$file" in
+    apps/apple/UITests/*|apps/apple/Project.swift|.github/workflows/ui-tests.yml|scripts/ui-test-shards|scripts/ci-simulator.sh|scripts/test-ci-simulator) ui=true ;;
+  esac
+  case "$file" in
+    web/*|openapi/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|biome.json|.nvmrc|scripts/generate-openapi) web=true ;;
+  esac
+  # Skip only known exclusions from biome.json. New directories default to linted.
+  case "$file" in
+    apps/apple/*|packages/*|fixtures/*|*.md|*.svg|openapi/openapi.json|*.gen.ts|web/migrations/meta/*) ;;
+    *) biome=true ;;
+  esac
+done < "$paths"
 
-# Changing CI itself runs everything.
-if [ "$(matches '^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$')" = true ]; then all; fi
-
-echo "waterkit=$(matches '^(packages/WaterKit/|fixtures/|scripts/(anonymize-track|fetch-fixtures|fixture-manifest\.json|label-strokes)$)')"
-# WaterKit tests and fixtures don't affect the apps; its package and sources do.
-echo "apple=$(matches '^(apps/apple/|packages/WaterKit/(Package\.swift$|Sources/)|\.mise\.toml$|scripts/(pick-simulator|ui-test-shards|ci-simulator\.sh|test-ci-simulator)$)')"
-echo "web=$(matches '^(web/|openapi/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|biome\.json$|\.nvmrc$)')"
+printf 'waterkit=%s\napple=%s\nweb=%s\nbiome=%s\nui=%s\n' "$waterkit" "$apple" "$web" "$biome" "$ui"

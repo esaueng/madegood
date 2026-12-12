@@ -75,11 +75,12 @@ because its files don't exist yet, say so rather than inventing a replacement.
 `.github/workflows/ci.yml` runs only the jobs whose files changed (see
 `scripts/ci-changes.sh`) and ends in one `CI` job that passes when every job that ran
 passed. Require `CI` (plus `DCO sign-off`) on `main`, not the individual jobs, which are
-skipped when their area is untouched. Changing `ci.yml` or the script runs everything.
-Pull requests skip the slow macOS jobs (WaterKit tests on macOS and the iOS + watchOS UI
-tests); they run on pushes to `main` and on manual runs (Actions > CI > Run workflow on
-your branch). The UI tests never gate `CI`, so check them after merging UI changes.
-A new push to a pull request cancels its older run; runs on `main` are never cancelled.
+skipped when their area is untouched. Changing `ci.yml` or its change detector runs all
+core areas. On pushes to `main`, CI compares the before and after trees and adds
+macOS WaterKit tests for WaterKit changes. Actions > CI > Run workflow checks all
+core areas including macOS WaterKit. Run the simulator UI suites separately with
+Actions > Apple UI tests > Run workflow on the branch you want to check. They
+never gate `CI`.
 The iPhone UI tests run in shards of about equal run time: `scripts/ui-test-shards plan`
 shows them, new test classes join one automatically, and the `UI test shards` job fails
 if a class is in no shard or in two; each iPhone UI job also checks the classes in the
