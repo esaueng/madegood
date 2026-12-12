@@ -77,3 +77,58 @@ final class PhoneAppearanceUITests: XCTestCase {
         return brightness < 128
     }
 }
+
+final class PhoneStartHeaderUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testHeaderMenuPersistsAndSettingsUpdatesRecord() {
+        let args = ["-demoWeather", "stormComing"]
+        var app = launchDemoApp(extraArguments: args)
+        let card = element("weather.card", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        XCTAssertEqual(card.value as? String, "Horizon")
+        card.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Wind"].waitForExistence(timeout: 5))
+        app.buttons["Wind"].tap()
+        waitForStyle("Wind", in: app)
+        attachScreenshot("wind header")
+
+        app.terminate()
+        app = launchDemoApp(extraArguments: args, resetSettings: false)
+        waitForStyle("Wind", in: app)
+        app.tabBars.buttons["Settings"].tap()
+        let picker = app.buttons["settings.startHeader"]
+        scrollTo(picker, in: app)
+        picker.tap()
+        XCTAssertTrue(app.buttons["Minimal"].waitForExistence(timeout: 5))
+        app.buttons["Minimal"].tap()
+        app.tabBars.buttons["Record"].tap()
+        waitForStyle("Minimal", in: app)
+        XCTAssertTrue(element("weather.card", in: app).label.contains("Thunder likely"))
+        attachScreenshot("minimal header with warning")
+    }
+
+    func testLastOutingOpensHistoryWithoutEnablingWeather() {
+        let app = launchDemoHistory()
+        let title = element("start.header", in: app)
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        title.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["Last Outing"].waitForExistence(timeout: 5))
+        app.buttons["Last Outing"].tap()
+        let outing = app.buttons["start.lastOuting"]
+        XCTAssertTrue(outing.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["weather.enable"].exists)
+        attachScreenshot("last outing header")
+        outing.tap()
+        XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 20))
+    }
+
+    private func waitForStyle(_ style: String, in app: XCUIApplication) {
+        let card = element("weather.card", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", style), object: card)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+    }
+}

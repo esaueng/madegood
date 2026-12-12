@@ -50,6 +50,16 @@ struct WeatherText {
         return symbol ? "\(value) \(speedUnit.symbol)" : value
     }
 
+    /// Direction is where wind originates, clockwise from true north. Calm has no bearing.
+    var windBearing: Double? { outlook.wind == .calm ? nil : weather.windFrom }
+
+    var windSpeed: String { windBearing == nil ? "Calm" : speed(weather.windSpeed) }
+
+    var gustSpeed: String? {
+        guard let peak = weather.windGust, peak > weather.windSpeed else { return nil }
+        return speed(peak)
+    }
+
     /// "12 kn SW · gusts 18"
     var wind: String {
         let base = outlook.wind == .calm ? "Calm" : "\(speed(weather.windSpeed)) \(Self.compass(weather.windFrom))"
