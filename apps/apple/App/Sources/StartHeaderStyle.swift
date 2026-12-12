@@ -64,7 +64,8 @@ struct StartHeaderPicker: View {
     }
 
     var body: some View {
-        ScrollView {
+        // Match Record's system margins, which grow on wider iPhones.
+        List {
             VStack(alignment: .leading, spacing: 14) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
                                          count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
@@ -95,9 +96,15 @@ struct StartHeaderPicker: View {
                 Divider()
                 preview
             }
-            .padding(.horizontal, 16)
+            // Keep the tile outlines clear of the grouped row's rounded mask.
             .padding(.vertical, 12)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
+        .listStyle(.insetGrouped)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle("Start screen")
         .navigationBarTitleDisplayMode(.inline)

@@ -158,7 +158,9 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         start.tap()
         XCTAssertTrue(element("launch.distance", in: app).waitForExistence(timeout: 20))
         waitForValue(element("launch.bearing", in: app), "270 degrees true", contains: true)
-        waitForValue(element("launch.timeHome", in: app), "minute", contains: true)
+        // The estimate can update after the bearing. Allow a delayed simulator
+        // snapshot before measuring, then check visibility independently below.
+        waitForValue(element("launch.timeHome", in: app), "minute", contains: true, timeout: 60)
         var heights: [String: CGFloat] = [:]
         for id in Self.valueIDs { heights[id] = element(id, in: app).frame.height }
         if checkClearOfControls {
