@@ -189,7 +189,7 @@ extension SettingsView {
                 VStack(spacing: 8) {
                     let picker = StartHeaderPicker(
                         style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled,
-                        outing: startHeader == .lastOuting ? SessionLibrary.lastOuting(in: library.items) : nil,
+                        outing: SessionLibrary.lastOuting(in: library.items),
                         expanded: $showingPreview, warning: $warningPreview)
                     HStack {
                         Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -223,11 +223,12 @@ extension SettingsView {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Theme.card, in: .rect(cornerRadius: 18))
                     .accessibilityIdentifier("settings.localWeather")
-                    Text("Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast.")
+                    Text(WeatherCard.locationDisclosure)
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     picker
+                        .padding(.bottom, showingPreview ? 0 : 14)
                     if showingPreview { picker.preview }
                 }
             }

@@ -33,6 +33,9 @@ final class DesignReviewTests: XCTestCase {
 
     func testSettingsCaptionsOnCardsAndCanvas() {
         for dark in [false, true] {
+            XCTAssertGreaterThanOrEqual(contrast(Theme.canvas, Theme.weatherAction, dark: dark), 4.5)
+        }
+        for dark in [false, true] {
             for surface in [Theme.card, Theme.canvas] {
                 XCTAssertGreaterThanOrEqual(contrast(Theme.caption, surface, dark: dark), 4.5)
             }

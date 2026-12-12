@@ -75,6 +75,8 @@ struct WeatherCard: View {
         }
     }
 
+    static let locationDisclosure = "Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast."
+
     private var offer: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
@@ -87,24 +89,30 @@ struct WeatherCard: View {
                     Text("Show the " + style.title + " header")
                         .accessibilityIdentifier("weather.offerStyle")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.caption)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
+            Text(Self.locationDisclosure)
+                .font(.footnote)
+                .foregroundStyle(Theme.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("weather.locationDisclosure")
             HStack(spacing: 12) {
                 Button { weather.setEnabled(false) } label: {
                     Text("Not now").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
                 }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.caption)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
                 Button { weather.setEnabled(true) } label: {
-                    Text("Show").frame(maxWidth: .infinity)
+                    Text("Show").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
                 }
                     .controlSize(.large)
                     .font(.subheadline.weight(.bold))
                     .buttonStyle(.glassProminent)
+                    .tint(Theme.weatherAction)
                     .accessibilityIdentifier("weather.enable")
             }
         }

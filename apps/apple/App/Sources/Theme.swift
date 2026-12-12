@@ -18,6 +18,7 @@ extension Theme {
 extension Theme {
     /// Pearl and deep water behind grouped content. Keep cards separate from the canvas.
     static let canvas = dynamic(light: 0xF4F5F2, dark: 0x031723)
+    static let weatherAction = dynamic(light: 0x0B5470, dark: 0x4AAED4)
     static let card = dynamic(light: 0xFFFFFF, dark: 0x08202F)
 
     /// Small explanatory text on either grouped surface.

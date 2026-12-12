@@ -90,7 +90,7 @@ struct StartHeaderPicker: View {
             sample
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(outing == nil ? "Sample " + style.title + " header" : "Last Outing preview")
+                .accessibilityLabel(style != .lastOuting || outing == nil ? "Sample " + style.title + " header" : "Last Outing preview")
                 .accessibilityValue(previewDetail)
                 .accessibilityIdentifier("settings.preview." + style.rawValue)
         }
@@ -98,7 +98,7 @@ struct StartHeaderPicker: View {
     }
 
     private var previewDetail: String {
-        if let outing {
+        if style == .lastOuting, let outing {
             let card = OutingCard(item: outing, showsDisclosure: false)
             return [card.title, card.date?.formatted(date: .abbreviated, time: .omitted), card.metrics]
                 .compactMap { $0 }.joined(separator: ". ")
@@ -136,7 +136,7 @@ struct StartHeaderPicker: View {
                     .scaleEffect(0.41)
                     .frame(width: 40, height: 40)
             case .lastOuting:
-                HistoryRouteBanner(route: .example, height: 76)
+                HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: 76)
                     .tint(Theme.brightPetrol)
                     .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
                     .background(Theme.brightPetrol.opacity(0.28))
@@ -189,7 +189,7 @@ struct StartHeaderPicker: View {
                                   lineWidth: selected ? 2.5 : 1)
             }
             .overlay(alignment: .topLeading) {
-                if selected {
+                if selected && isActive {
                     Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.pearl)
