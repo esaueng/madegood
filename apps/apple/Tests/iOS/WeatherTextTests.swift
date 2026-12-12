@@ -22,6 +22,14 @@ final class WeatherTextTests: XCTestCase {
         XCTAssertEqual(text.gustSpeed, "18 kn")
     }
 
+    func testWindHeaderAnnouncesSmallGustOmittedFromCompactLine() {
+        let weather = WeatherNow(time: 0, temperature: 20, code: 1, windSpeed: 6.5, windGust: 7.8, windFrom: 225)
+        let text = WeatherText(weather, speedUnit: .knots)
+        XCTAssertEqual(text.wind, "13 kn SW")
+        XCTAssertTrue(text.accessibilityLabel(for: .wind).contains("Wind from SW. 13 kn. Gusts 15 kn"))
+        XCTAssertTrue(text.accessibilityLabel(for: .minimal).contains(text.wind))
+    }
+
     func testCalmHeaderOmitsBearingAndUnavailableGust() {
         let weather = WeatherNow(time: 0, temperature: 20, code: 1, windSpeed: 0, windFrom: 90)
         let text = WeatherText(weather, speedUnit: .knots)

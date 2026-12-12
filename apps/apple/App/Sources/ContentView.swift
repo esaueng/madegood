@@ -333,7 +333,7 @@ private struct StartView: View {
             if header == .lastOuting || weather.isEnabled {
                 Group {
                     if header == .lastOuting {
-                        LastOutingHeader(item: library.items.first)
+                        LastOutingHeader(item: SessionLibrary.lastOuting(in: library.items))
                     } else {
                         WeatherCard(weather: weather, sports: sports, style: header)
                     }

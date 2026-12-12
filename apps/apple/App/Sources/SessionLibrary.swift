@@ -434,6 +434,12 @@ final class SessionLibrary {
         }
     }
 
+    /// The library is newest first. Skip pending transfers and unfinished recordings,
+    /// but allow a finished outing to appear while its summary is being analyzed.
+    static func lastOuting(in items: [Item]) -> Item? {
+        items.first { $0.entry.meta?.endedAt != nil }
+    }
+
     /// Totals over the given items with summaries.
     static func totals(_ items: [Item]) -> (count: Int, distance: Double, movingTime: Double) {
         let summaries = items.compactMap(\.summary)

@@ -132,8 +132,17 @@ struct WeatherText {
         return "by \(date.formatted(date: .omitted, time: .shortened))"
     }
 
-    var accessibilityLabel: String {
-        var parts = [headline, temperature, wind]
+    func accessibilityLabel(for style: StartHeaderStyle) -> String {
+        var parts = [headline, temperature]
+        if style == .wind {
+            // The dial shows every reported gust above the mean, even when the
+            // compact wind line omits it. Keep the spoken values in the same units.
+            if let windBearing { parts.append("Wind from \(Self.compass(windBearing))") }
+            parts.append(windSpeed)
+            if let gustSpeed { parts.append("Gusts \(gustSpeed)") }
+        } else {
+            parts.append(wind)
+        }
         if let warning { parts.append(warning) }
         return parts.joined(separator: ". ")
     }

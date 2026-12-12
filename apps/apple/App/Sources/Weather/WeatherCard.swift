@@ -263,7 +263,7 @@ private struct ConditionsCard: View {
             Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text.accessibilityLabel + ". " + ratingsLabel(text.outlook))
+        .accessibilityLabel(text.accessibilityLabel(for: style) + ". " + ratingsLabel(text.outlook))
         .accessibilityValue(style.title)
         .accessibilityHint("Not a marine forecast.")
         .accessibilityIdentifier("weather.card")
