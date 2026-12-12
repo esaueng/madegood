@@ -92,7 +92,10 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let weather = app.switches["settings.localWeather"]
         XCTAssertTrue(weather.waitForExistence(timeout: 10))
-        XCTAssertFalse(element("settings.preview.horizon", in: app).exists)
+        let initial = element("settings.preview.horizon", in: app)
+        XCTAssertTrue(initial.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(initial.frame.maxY, app.tabBars.firstMatch.frame.minY)
+        XCTAssertTrue(app.buttons["settings.hidePreview"].isHittable)
         attachScreenshot(appearance + " overview")
         let toggleY = weather.frame.midY
         for style in ["horizon", "wind", "lastOuting", "minimal"] {

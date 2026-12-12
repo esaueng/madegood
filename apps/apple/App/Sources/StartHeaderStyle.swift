@@ -42,6 +42,7 @@ struct StartHeaderPicker: View {
     let sports: [Sport]
     let conditionsEnabled: Bool
     @Binding var expanded: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,7 +72,7 @@ struct StartHeaderPicker: View {
                 expanded.toggle()
             } label: {
                 HStack(spacing: 5) {
-                    Text(expanded ? (style == .lastOuting ? "Example route" : "Example weather") : style.title)
+                    Text(style == .lastOuting ? "Example route" : "Example weather")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Spacer()
@@ -164,19 +165,31 @@ struct StartHeaderPicker: View {
 
     private func choice(_ option: StartHeaderStyle) -> some View {
         let selected = style == option
+        let active = selected && isActive
+        let ink = scheme == .dark ? Theme.deepSea : Theme.pearl
+        let fill = scheme == .dark ? Theme.brightPetrol : Theme.petrol
         return Button {
             style = option
             expanded = true
         } label: {
             VStack(spacing: 4) {
                 thumbnail(option)
+                    .overlay(alignment: .topLeading) {
+                        if active {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.caption.bold())
+                                .foregroundStyle(Theme.deepSea, Theme.pearl)
+                                .padding(2)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 Text(option.title).font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.78)
             }
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
-            .foregroundStyle(selected && isActive ? Theme.pearl : Color.accentColor)
-            .background(selected && isActive ? Theme.petrol : Theme.card, in: .rect(cornerRadius: 15))
+            .foregroundStyle(active ? ink : Color.accentColor)
+            .background(active ? fill : Theme.card, in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),

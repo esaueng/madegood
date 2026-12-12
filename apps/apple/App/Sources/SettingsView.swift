@@ -15,7 +15,7 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
-    @State private var showingPreview = false
+    @State private var showingPreview = true
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
