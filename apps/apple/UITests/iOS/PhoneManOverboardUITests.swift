@@ -34,14 +34,14 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "1")
         let footer = element("settings.manOverboardFooter", in: app)
         scrollFullyIntoView(footer, in: app)
-        XCTAssertTrue(footer.label.contains("Shown for sailing and motorboating until you change it."), footer.label)
+        XCTAssertTrue(footer.label.contains("The button starts on for sailing and motorboating."), footer.label)
         XCTAssertTrue(
-            footer.label.contains("Touch and hold to mark. On Apple Watch, MOB is always on the controls page."),
+            footer.label.contains("Hold the button to mark a position. Always available in Watch controls."),
             footer.label)
         attachScreenshot("safety footer")
         // Any change applies to every sport from then on.
         turnOnForAllSports(toggle, in: app)
-        XCTAssertFalse(footer.label.contains("until you change it"), footer.label)
+        XCTAssertFalse(footer.label.contains("The button starts on for sailing and motorboating."), footer.label)
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("control.mob", in: app).waitForExistence(timeout: 5))
 

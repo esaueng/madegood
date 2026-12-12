@@ -8,6 +8,10 @@ final class WeatherTextTests: XCTestCase {
         let weather = WeatherNow(time: 0, temperature: 20, code: 1, windSpeed: 6.5, windGust: 9.5, windFrom: 225)
         let text = WeatherText(weather, speedUnit: .knots)
         XCTAssertEqual(text.headline, "Good sailing breeze")
+        if Locale.current.language.languageCode == .english {
+            XCTAssertTrue(text.temperature.contains("°C") || text.temperature.contains("°F"), text.temperature)
+        }
+        XCTAssertTrue(text.accessibilityLabel(for: .minimal).contains(text.temperature))
         XCTAssertEqual(text.wind, "13 kn SW · gusts 18")
         XCTAssertEqual(WeatherText.compass(350), "N")
         XCTAssertEqual(WeatherText.compass(-90), "W")

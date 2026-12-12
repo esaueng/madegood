@@ -20,6 +20,27 @@ final class DesignReviewTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
+    func testMinimalOverviewKeepsInkInsideTheStrip() throws {
+        try checkMinimalStrip(width: 68)
+        try checkMinimalStrip(width: 84)
+    }
+
+    private func checkMinimalStrip(width: Int) throws {
+        let thumbnail = StartHeaderThumbnail(option: .minimal, sports: [.sailing], outing: nil, warning: false)
+            .frame(width: CGFloat(width))
+        let renderer = ImageRenderer(content: thumbnail)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 40, bitsPerComponent: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: 40))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        // Pearl glyphs on petrol should leave both ends of the strip clear.
+        let ink = (0..<width).filter { x in (12..<28).contains { y in pixels[y * width + x] > 150 } }
+        XCTAssertFalse(ink.isEmpty)
+        XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
+    }
+
     func testLiveRecordingPaletteContrast() {
         XCTAssertGreaterThanOrEqual(contrast(Theme.deepSea, Theme.coral, dark: true), 4.5)
         for background in [Theme.deepSea, Theme.petrol] {
@@ -29,6 +50,17 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(Theme.Target.onTarget, Theme.canvas, dark: true), 4.5)
         XCTAssertGreaterThanOrEqual(contrast(Theme.Target.low, Theme.canvas, dark: true), 3)
         XCTAssertGreaterThanOrEqual(contrast(Theme.Target.highLine, Theme.canvas, dark: true), 3)
+    }
+
+    func testSettingsCaptionsOnCardsAndCanvas() {
+        for dark in [false, true] {
+            XCTAssertGreaterThanOrEqual(contrast(Theme.canvas, Theme.weatherAction, dark: dark), 4.5)
+        }
+        for dark in [false, true] {
+            for surface in [Theme.card, Theme.canvas] {
+                XCTAssertGreaterThanOrEqual(contrast(Theme.caption, surface, dark: dark), 4.5)
+            }
+        }
     }
 
     /// #3: the MOB card's white text holds 4.5:1 in Light and Dark; system red did not.

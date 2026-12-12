@@ -1,9 +1,9 @@
 import SwiftUI
 import WaterKit
 
-/// One row per sport, each opening that sport's settings (the same form as on the watch),
-/// then app-wide items.
+/// Customize Record, adjust individual sports, and manage safety, sync and data.
 struct SettingsView: View {
+    let library: SessionLibrary
     #if MADEGOOD_VOYAGES
         @Environment(PrivateVoyageSync.self) private var voyageSync: PrivateVoyageSync?
     #endif
@@ -24,68 +24,51 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             ThemedList {
+                appearanceSection
+                sportsSection
                 Section {
-                    ForEach(Sport.allCases, id: \.self) { sport in
-                        NavigationLink(value: sport) {
-                            SportRow(sport: sport, settings: store[sport])
-                        }
-                        .accessibilityIdentifier("settings.sport.\(sport.rawValue)")
-                    }
-                    if store.startOrder != nil {
-                        Button("Order Start Screen by Recent Use", systemImage: "clock.arrow.circlepath") {
-                            store.useRecentStartOrder()
-                        }
-                        .accessibilityIdentifier("settings.recentOrder")
-                    }
-                } header: {
-                    Text("Sports")
-                } footer: {
-                    Text(
-                        "Units, first screen, countdown, alerts and cues, and Health for each sport. Changes reach your watch. "
-                            + "Touch and hold a sport on the start screen to drag it into your own order.")
-                }
-
-                Section {
-                    NavigationLink("Heart Rate Zones") {
+                    NavigationLink {
                         HeartRateZoneSettingsView()
+                    } label: {
+                        Label("Heart Rate Zones", systemImage: "heart")
                     }
-                } footer: {
-                    Text("Maximum heart rate and zone thresholds apply to every sport and sync to your watch.")
-                }
-
-                Section {
+                    // On until changed, for sailing and motorboating (the footer says so);
+                    // any change applies to every sport from then on.
                     Toggle(
-                        "Local Conditions",
-                        isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })
-                    )
-                    .accessibilityIdentifier("settings.localWeather")
+                        isOn: Binding(get: { manOverboardChoice ?? true }, set: { manOverboardChoice = $0 })
+                    ) {
+                        Label("Man Overboard Button", systemImage: "lifepreserver")
+                    }
+                    .accessibilityIdentifier("settings.showManOverboardButton")
                 } header: {
-                    Text("Weather")
+                    Text("Health & Safety")
                 } footer: {
-                    Text(
-                        "Wind and weather where you are, rated for your sports, on the start screen. Your position "
-                            + "is rounded to about 11 km and sent to Apple Weather. A guide only, not a marine forecast."
-                    )
+                    VStack(alignment: .leading, spacing: 3) {
+                        if manOverboardChoice == nil {
+                            Text("The button starts on for sailing and motorboating.")
+                        }
+                        Text("Hold the button to mark a position. Always available in Watch controls.")
+                    }
+                    .foregroundStyle(Theme.caption)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.manOverboardFooter")
                 }
 
                 // Only where the on-device model can run: no setting to explain away otherwise.
                 if LogbookQuestions.showsSetting(LogbookModels.shared.availability) {
                     Section {
-                        Toggle("Ask Your Logbook", isOn: $logbookQuestions)
+                        Toggle(isOn: $logbookQuestions) { Label("Ask Your Logbook", systemImage: "text.bubble") }
                             .accessibilityIdentifier("settings.logbookQuestions")
                     } header: {
                         Text("On-Device AI")
                     } footer: {
-                        Text(
-                            "Ask History questions in your own words, such as “How far did I paddle this month?” "
-                                + "Apple’s on-device model reads only the question, and this iPhone works out the "
-                                + "answer from your sessions. Nothing is sent anywhere.")
+                        Text("Ask about your sessions. Only your question goes to the on-device model. Nothing leaves this iPhone.")
                     }
                 }
 
                 if SessionDebriefGate.showsSetting(DebriefModels.shared.availability) {
                     Section {
-                        Toggle("Session Debrief", isOn: $debriefEnabled)
+                        Toggle(isOn: $debriefEnabled) { Label("Session Debrief", systemImage: "text.alignleft") }
                             .accessibilityIdentifier("settings.sessionDebrief")
                     } header: {
                         // Under Ask Your Logbook's "On-Device AI" header when that shows.
@@ -93,64 +76,9 @@ struct SettingsView: View {
                             Text("On-Device AI")
                         }
                     } footer: {
-                        Text(
-                            "A few sentences about each session. Apple’s on-device model picks what to point out, on this iPhone; MadeGood writes the sentences. "
-                                + "It reads the session’s computed numbers: times, distances, speeds, laps, planing and "
-                                + "strokes. It never reads your route, positions, dates, notes or heart "
-                                + "rate, and nothing is sent anywhere."
-                        )
-                        .accessibilityIdentifier("settings.sessionDebriefFooter")
+                        Text("Only session stats are used. No routes, positions, dates, notes or heart rate. Nothing leaves this iPhone.")
+                            .accessibilityIdentifier("settings.sessionDebriefFooter")
                     }
-                }
-
-                Section {
-                    Picker("Appearance", selection: $appearance) {
-                        ForEach(Appearance.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.large)
-                    .accessibilityIdentifier("settings.appearance")
-                    // The control is its own pill; no list card around it.
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    StartHeaderPicker(style: $startHeader)
-                        .pickerStyle(.menu)
-                        .accessibilityIdentifier("settings.startHeader")
-                } header: {
-                    Text("Appearance")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("System follows your iPhone. The watch app is always dark.")
-                        Text(startHeader.detail)
-                        if startHeader != .lastOuting && !weather.isEnabled {
-                            Text("Turn on Local Conditions under Weather to see this header.")
-                        }
-                        Text("You can also press and hold the MadeGood title on Record to switch headers.")
-                    }
-                }
-
-                Section {
-                    // On until changed, for sailing and motorboating (the footer says so);
-                    // any change applies to every sport from then on.
-                    Toggle(
-                        "Show Man Overboard (MOB) Button",
-                        isOn: Binding(get: { manOverboardChoice ?? true }, set: { manOverboardChoice = $0 })
-                    )
-                    .accessibilityIdentifier("settings.showManOverboardButton")
-                } header: {
-                    Text("Safety")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        if manOverboardChoice == nil {
-                            Text("Shown for sailing and motorboating until you change it.")
-                        }
-                        Text("Touch and hold to mark. On Apple Watch, MOB is always on the controls page.")
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("settings.manOverboardFooter")
                 }
 
                 SessionSyncSection()
@@ -172,15 +100,14 @@ struct SettingsView: View {
                     .disabled(exportingAll)
                     .accessibilityIdentifier("settings.exportAll")
                     if let exportMessage {
-                        Text(exportMessage).foregroundStyle(.secondary)
+                        Text(exportMessage).foregroundStyle(Theme.caption)
                             .accessibilityIdentifier("settings.exportAllMessage")
                     }
                 } header: {
                     Text("Your Data")
                 } footer: {
-                    Text(
-                        "A ZIP file of every recording on this iPhone, each as Share Raw Recording sends it: the raw sensor files in the current format. Exports contain precise locations and times. To download what is in your MadeGood account, use Settings on the website."
-                    )
+                    Text("ZIP includes precise locations and times. Export account data on the website.")
+                        .foregroundStyle(Theme.caption)
                 }
 
                 #if MADEGOOD_VOYAGES
@@ -190,9 +117,13 @@ struct SettingsView: View {
                 #endif
 
                 Section("About") {
-                    LabeledContent("Version", value: AppInfo.version)
+                    LabeledContent {
+                        Text(AppInfo.version)
+                    } label: {
+                        Label("Version", systemImage: "info.circle")
+                    }
                     Link(destination: URL(string: "https://github.com/esaueng/madegood")!) {
-                        Label("Source code", systemImage: "chevron.left.forwardslash.chevron.right")
+                        Label("Source Code", systemImage: "curlybraces")
                     }
                     if let privacy = AppInfo.privacyPolicyURL {
                         Link(destination: privacy) {
@@ -202,9 +133,10 @@ struct SettingsView: View {
                     }
                     Label("Routes and charts are not for navigation.", systemImage: "exclamationmark.triangle")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.caption)
                 }
             }
+            .headerProminence(.increased)
             .navigationTitle("Settings")
             .sheet(item: $exportedAll) { file in
                 ShareSheet(url: file.url) { ExportFiles.discard(file.url) }
@@ -217,6 +149,93 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+    private var previewSports: [Sport] {
+        store.startList(extraUse: library.latestBySport.mapValues { $0.startedAt.timeIntervalSince1970 })
+    }
+
+    private var appearanceSection: some View {
+        Section {
+            VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Appearance").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Image(systemName: "applewatch")
+                            Text("Watch stays dark")
+                        }
+                        .font(.caption).foregroundStyle(Theme.caption)
+                    }
+                    .padding(.horizontal, 20)
+                    Picker("Appearance", selection: $appearance) {
+                        ForEach(Appearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.large)
+                    .accessibilityHint("System follows your iPhone. Apple Watch stays dark.")
+                    .accessibilityIdentifier("settings.appearance")
+                }
+
+                let active = weather.isEnabled || startHeader == .lastOuting
+                NavigationLink {
+                    StartHeaderPicker(sports: previewSports, outing: SessionLibrary.lastOuting(in: library.items))
+                } label: {
+                    HStack(spacing: 12) {
+                        StartHeaderThumbnail(option: startHeader, sports: previewSports,
+                            outing: SessionLibrary.lastOuting(in: library.items), warning: false)
+                            .frame(width: startHeader == .minimal ? 84 : 68)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Start screen").font(.headline)
+                            Text(startHeader.title + (active ? " · On Record" : " · Off on Record"))
+                                .font(.subheadline).foregroundStyle(Theme.caption)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.caption)
+                    }
+                    .padding(14)
+                    .background(Theme.card, in: .rect(cornerRadius: 18))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityHint("Preview and choose a layout, or change Local Conditions.")
+                .accessibilityIdentifier("settings.startScreen")
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    private var sportsSection: some View {
+        Section {
+            ForEach(Sport.allCases, id: \.self) { sport in
+                NavigationLink(value: sport) {
+                    SportRow(sport: sport, settings: store[sport])
+                }
+                .accessibilityIdentifier("settings.sport." + sport.rawValue)
+            }
+            if store.startOrder != nil {
+                Button("Order by Recent Use", systemImage: "clock.arrow.circlepath") {
+                    store.useRecentStartOrder()
+                }
+                .accessibilityIdentifier("settings.recentOrder")
+            }
+        } header: {
+            HStack {
+                Text("Sports")
+                Spacer()
+                Label("Syncs to Watch", systemImage: "applewatch").font(.caption)
+                    .foregroundStyle(Theme.caption)
+            }
+        } footer: {
+            Text("Hold and drag a sport on Record to reorder it.")
+                .foregroundStyle(Theme.caption)
+        }
+    }
+
     private func exportAll() {
         exportingAll = true
         exportAllProgress = 0
@@ -252,17 +271,21 @@ private struct SportRow: View {
     let settings: SportSettings
 
     var body: some View {
-        HStack(spacing: 12) {
-            SportBadge(sport: sport, diameter: 36, dimmed: settings.isHidden)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(sport.displayName)
-                    .foregroundStyle(settings.isHidden ? .secondary : .primary)
-                Text(summary)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+        HStack(spacing: 10) {
+            SportBadge(sport: sport, diameter: 28, dimmed: settings.isHidden)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text(sport.displayName).fixedSize()
+                    Spacer(minLength: 6)
+                    Text(summary).font(.subheadline).foregroundStyle(Theme.caption).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(sport.displayName)
+                    Text(summary).font(.footnote).foregroundStyle(Theme.caption)
+                }
             }
         }
+        .foregroundStyle(settings.isHidden ? .secondary : .primary)
         .accessibilityElement(children: .combine)
     }
 

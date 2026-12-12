@@ -84,6 +84,7 @@ final class PhoneSportCardsUITests: XCTestCase {
 
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["settings.sport.canoe"]
+        scrollTo(row, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let visible = app.switches["sportSettings.visible"]
@@ -145,6 +146,7 @@ final class PhoneSportOrderUITests: XCTestCase {
         // Settings puts it back to most recent first.
         app.tabBars.buttons["Settings"].tap()
         let recent = app.buttons["settings.recentOrder"]
+        scrollTo(recent, in: app)
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         recent.tap()
         XCTAssertTrue(recent.waitForNonExistence(timeout: 5))
@@ -187,8 +189,15 @@ final class PhoneWeatherUITests: XCTestCase {
         XCTAssertTrue(notNow.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["weather.enable"].exists)
         attachScreenshot("weather offer")
-        notNow.tap()
+        notNow.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)).tap()
         XCTAssertTrue(notNow.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["weather.card"].exists)
+        app.tabBars.buttons["Settings"].tap()
+        app.buttons["settings.startScreen"].tap()
+        let weather = app.switches["settings.localWeather"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 5))
+        XCTAssertEqual(weather.value as? String, "0")
+        app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(app.buttons["sport.sailing"].exists)
     }
 }

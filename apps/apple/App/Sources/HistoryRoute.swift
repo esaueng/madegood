@@ -10,6 +10,17 @@ struct HistoryRoute: Hashable, Sendable {
 
     let spans: [[Point]]
 
+    /// A fictional shoreline loop in canvas coordinates, with no geographic data.
+    static let example = HistoryRoute(spans: [[
+        Point(x: -0.74, y: 0.22), Point(x: -0.55, y: 0.05), Point(x: -0.37, y: 0.10),
+        Point(x: -0.12, y: -0.27), Point(x: 0.11, y: -0.32), Point(x: 0.26, y: -0.46),
+        Point(x: 0.72, y: -0.24), Point(x: 0.84, y: -0.06), Point(x: 0.72, y: 0.18),
+        Point(x: 0.41, y: 0.26), Point(x: 0.23, y: 0.16), Point(x: 0.05, y: 0.25),
+        Point(x: -0.12, y: 0.22), Point(x: -0.41, y: 0.42), Point(x: -0.74, y: 0.22),
+    ]])
+
+    private init(spans: [[Point]]) { self.spans = spans }
+
     init?(fixSpans: [ArraySlice<GPSFix>]) {
         let visibleSpans = fixSpans.filter { !$0.isEmpty }
         let pointsPerSpan = max(2, 64 / max(1, visibleSpans.count))

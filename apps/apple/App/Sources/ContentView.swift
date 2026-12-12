@@ -124,7 +124,7 @@ struct ContentView: View {
                 HistoryView(library: library)
             }
             Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
-                SettingsView()
+                SettingsView(library: library)
             }
         }
     }
@@ -288,6 +288,17 @@ extension RecordView {
     }
 }
 
+extension SessionLibrary {
+    /// The newest session of each sport in the history (recorded here or on the watch).
+    var latestBySport: [Sport: SessionLibrary.Summary] {
+        items.compactMap(\.summary).reduce(into: [:]) { result, summary in
+            if (result[summary.sport]?.startedAt ?? .distantPast) < summary.startedAt {
+                result[summary.sport] = summary
+            }
+        }
+    }
+}
+
 /// Sport cards like the watch's: tap one to start (through its countdown), or its gear
 /// for that sport's settings. Most recently used first until the user drags them into
 /// their own order. Local conditions sit above them once turned on.
@@ -310,17 +321,8 @@ private struct StartView: View {
     /// The sport just hidden by a swipe, while its Undo toast shows.
     @State private var hiddenSport: Sport?
 
-    /// The newest session of each sport in the history (recorded here or on the watch).
-    private var latest: [Sport: SessionLibrary.Summary] {
-        library.items.compactMap(\.summary).reduce(into: [:]) { result, summary in
-            if (result[summary.sport]?.startedAt ?? .distantPast) < summary.startedAt {
-                result[summary.sport] = summary
-            }
-        }
-    }
-
     var body: some View {
-        let latest = latest
+        let latest = library.latestBySport
         let sports = store.startList(extraUse: latest.mapValues { $0.startedAt.timeIntervalSince1970 })
         List {
             StartHeader()
@@ -395,7 +397,7 @@ private struct StartView: View {
 
             // The one-time offer sits under the sports so it never pushes them down.
             if header != .lastOuting && weather.choice == nil {
-                WeatherCard(weather: weather, sports: sports)
+                WeatherCard(weather: weather, sports: sports, style: header)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)

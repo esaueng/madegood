@@ -123,16 +123,17 @@ struct SessionSyncSection: View {
             if let sync {
                 content(sync)
             } else {
-                Text("Account sync isn’t set up in this build.")
-                    .foregroundStyle(.secondary)
+                Label("This version saves recordings on this iPhone without account sync.", systemImage: "icloud.slash")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.caption)
                     .accessibilityIdentifier("sessionSync.unavailable")
             }
         } header: {
             Text("Account")
         } footer: {
-            Text(
-                "When sync is on, sessions recorded while you are signed in upload to your MadeGood account. Signing out turns sync off. Recordings stay on this iPhone."
-            )
+            if sync != nil {
+                Text("Sync uploads new sessions while signed in. Signing out stops sync and keeps recordings on this iPhone.")
+            }
         }
         .disabled(busy)
         .alert("Delete your MadeGood account?", isPresented: $confirmingDeletion) {

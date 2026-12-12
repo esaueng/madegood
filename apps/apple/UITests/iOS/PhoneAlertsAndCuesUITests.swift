@@ -16,6 +16,7 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         ])
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["settings.sport.kayak"]
+        scrollTo(row, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         // The distance alert cue cannot fire without a distance alert, so it is not "cues".
         XCTAssertTrue(row.label.contains("targets"), row.label)
@@ -94,6 +95,7 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         ])
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["settings.sport.kayak"]
+        scrollTo(row, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let alertsAndCues = app.buttons["sportSettings.alertsAndCues"]

@@ -10,7 +10,6 @@ struct WeatherCard: View {
     var style: StartHeaderStyle = .horizon
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
@@ -36,6 +35,15 @@ struct WeatherCard: View {
                     ConditionsCard(
                         weather: now, sports: sports, style: style,
                         markWidth: attribution.map(AppleWeatherAttributionLink.width(of:)) ?? 0)
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
+                        .contextMenu {
+                            StartHeaderMenu()
+                            Divider()
+                            Button("Refresh", systemImage: "arrow.clockwise") {
+                                Task { await LocalWeather.shared.refresh(force: true) }
+                            }
+                            Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
+                        }
                         // Inside the card, so it scrolls with the weather it credits. Outside the
                         // card's accessibility element, so VoiceOver still reaches the link.
                         .overlay(alignment: .bottomTrailing) {
@@ -67,38 +75,45 @@ struct WeatherCard: View {
         }
     }
 
-    /// One row; at accessibility text sizes the words go above the buttons.
+    static let locationDisclosure = "Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast."
+
     private var offer: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
-        let layout =
-            stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Image(systemName: "sun.haze.fill")
-                    .symbolRenderingMode(.multicolor)
+                Image(systemName: "cloud.sun")
                     .font(.title2)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Conditions where you are")
+                    Text("Local Conditions")
                         .font(.subheadline.weight(.semibold))
-                    Text("Wind and weather for your sports")
+                    Text("Turn on to show " + style.title + " on Record")
+                        .accessibilityIdentifier("weather.offerStyle")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.caption)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if !stacked { Spacer(minLength: 4) }
+            Text(Self.locationDisclosure)
+                .font(.footnote)
+                .foregroundStyle(Theme.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("weather.locationDisclosure")
             HStack(spacing: 12) {
-                Button("Not now") { weather.setEnabled(false) }
+                Button { weather.setEnabled(false) } label: {
+                    Text("Not now").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.caption)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
-                Button("Show") { weather.setEnabled(true) }
+                Button { weather.setEnabled(true) } label: {
+                    Text("Turn On").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
+                }
+                    .controlSize(.large)
                     .font(.subheadline.weight(.bold))
                     .buttonStyle(.glassProminent)
+                    .tint(Theme.weatherAction)
                     .accessibilityIdentifier("weather.enable")
             }
-            .fixedSize()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -138,7 +153,7 @@ struct WeatherCard: View {
 
 /// One compact card: the scene behind the temperature, headline and wind, with either a
 /// warning about the next hours or a rating per kind of craft along the bottom.
-private struct ConditionsCard: View {
+struct ConditionsCard: View {
     let weather: WeatherNow
     let sports: [Sport]
     let style: StartHeaderStyle
@@ -253,15 +268,6 @@ private struct ConditionsCard: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
-        .contentShape(.contextMenuPreview, shape)
-        .contextMenu {
-            StartHeaderMenu()
-            Divider()
-            Button("Refresh", systemImage: "arrow.clockwise") {
-                Task { await LocalWeather.shared.refresh(force: true) }
-            }
-            Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text.accessibilityLabel(for: style) + ". " + ratingsLabel(text.outlook))
         .accessibilityValue(style.title)
@@ -281,7 +287,12 @@ private struct ConditionsCard: View {
     }
 
     private func windLine(_ text: WeatherText) -> some View {
-        Label(text.wind, systemImage: "wind")
+        // A List's automatic Label style can reserve the entire proposed width
+        // inside ViewThatFits, leaving the wind text with a zero-width column.
+        HStack(spacing: 6) {
+            Image(systemName: "wind")
+            Text(text.wind)
+        }
             .font(.footnote.weight(.semibold))
             .monospacedDigit()
             .accessibilityIdentifier("weather.wind")
@@ -322,7 +333,7 @@ private struct ConditionsCard: View {
 }
 
 /// North stays at the top. The coral tip points toward the wind's source, not the phone's heading.
-private struct WindDial: View {
+struct WindDial: View {
     let bearing: Double?
 
     var body: some View {
