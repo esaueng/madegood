@@ -63,9 +63,12 @@ final class PhoneAlertsAndCuesUITests: XCTestCase {
         XCTAssertEqual(to.value as? String, "3.89 kn")
         attachScreenshot("targets")
 
-        // Setting a distance alert enables the cue and clears the note.
+        // Setting a distance alert enables the cue and clears the note. The alert is the
+        // form's first row: scrolled down to the targets, the lazy form has dropped it. Coming
+        // back from above, it first shows under the floating navigation bar, so clear it.
         let distanceAlert = app.buttons["sportSettings.distanceAlert"]
-        scrollTo(distanceAlert, in: app)
+        scrollTo(distanceAlert, in: app, unloaded: .above)
+        scrollFullyIntoView(distanceAlert, in: app)
         distanceAlert.tap()
         let every = app.buttons["Every 1 km"].firstMatch
         XCTAssertTrue(every.waitForExistence(timeout: 10))
