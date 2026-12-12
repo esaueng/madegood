@@ -80,13 +80,12 @@ struct WeatherCard: View {
     private var offer: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                Image(systemName: "sun.haze.fill")
-                    .symbolRenderingMode(.multicolor)
+                Image(systemName: "cloud.sun")
                     .font(.title2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Local Conditions")
                         .font(.subheadline.weight(.semibold))
-                    Text("Show the " + style.title + " header")
+                    Text("Turn on to show " + style.title + " on Record")
                         .accessibilityIdentifier("weather.offerStyle")
                         .font(.caption)
                         .foregroundStyle(Theme.caption)

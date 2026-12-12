@@ -144,7 +144,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         }
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(element("weather.offerStyle", in: app).label, "Show the Minimal header")
+        XCTAssertEqual(element("weather.offerStyle", in: app).label, "Turn on to show Minimal on Record")
         let disclosure = element("weather.locationDisclosure", in: app)
         XCTAssertEqual(app.buttons["weather.enable"].label, "Turn On")
         XCTAssertTrue(disclosure.label.contains("Apple Weather"))
@@ -184,6 +184,9 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertFalse(element("weather.card", in: app).exists)
         app.tabBars.buttons["Settings"].tap()
         app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.label.contains("Minimal · Local Conditions off"), editor.label)
+        attachScreenshot(appearance + " minimal off overview")
         scrollTo(element("settings.manOverboardFooter", in: app), in: app)
         attachScreenshot(appearance + " safety")
         scrollTo(element("settings.privacyPolicy", in: app), in: app)

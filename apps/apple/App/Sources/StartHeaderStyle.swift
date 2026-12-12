@@ -172,6 +172,7 @@ struct StartHeaderPicker: View {
         } label: {
             VStack(spacing: 6) {
                 StartHeaderThumbnail(option: option, sports: sports, outing: outing, warning: warning, height: 60)
+                    .saturation(selected && !isActive ? 0.25 : 1)
                 HStack(spacing: 4) {
                     Text(option.title).font(.subheadline.weight(.semibold))
                     if selected {
@@ -237,13 +238,23 @@ struct StartHeaderThumbnail: View {
             case .minimal:
                 let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
                 let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)
-                HStack(spacing: 3) {
-                    // The overview has only 68 pt. Keep the reading and its unit together.
-                    if height > 40 { Text(text.temperature) }
-                    Image(systemName: "wind")
-                    Text(text.windSpeed)
+                // Keep both readings, even with longer speed units in the compact row.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: height > 40 ? 3 : 2) {
+                        Text(text.temperature)
+                        Image(systemName: "wind")
+                        Text(text.windSpeed)
+                    }
+                    .fixedSize()
+                    VStack(spacing: 1) {
+                        Text(text.temperature)
+                        HStack(spacing: 2) {
+                            Image(systemName: "wind")
+                            Text(text.windSpeed)
+                        }
+                    }
                 }
-                .font(.system(size: height > 40 ? 13 : 10, weight: .semibold))
+                .font(.system(size: height > 40 ? 13 : 9, weight: .semibold))
                 .lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.horizontal, 6)
                 .frame(maxWidth: .infinity, minHeight: 23)
