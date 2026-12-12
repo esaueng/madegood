@@ -44,6 +44,8 @@ struct StartHeaderPicker: View {
     @Binding var expanded: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private static let breeze = WeatherNow(
         time: 0, temperature: 21, code: 0, windSpeed: 6.5, windGust: 9.5, windFrom: 235,
         cloudCover: 0, visibility: 24_000, isDay: true, hours: [])
@@ -65,43 +67,46 @@ struct StartHeaderPicker: View {
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(style == .lastOuting ? "Example route" : "Example weather")
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Button {
-                    expanded = false
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Hide preview")
-                        Image(systemName: "chevron.up")
-                    }
-                    .font(.footnote.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .contentShape(.rect)
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Text(expanded ? (style == .lastOuting ? "Example route" : "Example weather") : style.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(expanded ? "Hide preview" : "Show preview")
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("settings.hidePreview")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 20)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
             }
-            .padding(.horizontal, 16)
-            sample
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Sample " + style.title + " header")
-                .accessibilityValue(style.detail)
-                .accessibilityIdentifier("settings.preview." + style.rawValue)
-            if style == .minimal {
-                Text("Example with a warning")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.caption)
-                    .padding(.leading, 20)
-                ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
-                    markWidth: 0, isSample: true)
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier(expanded ? "settings.hidePreview" : "settings.showPreview")
+            if expanded {
+                sample
+                    .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Example of a weather warning in the compact strip")
-                    .accessibilityIdentifier("settings.warningExample")
+                    .accessibilityLabel("Sample " + style.title + " header")
+                    .accessibilityValue(style.detail)
+                    .accessibilityIdentifier("settings.preview." + style.rawValue)
+                if style == .minimal {
+                    Text("Example with a warning")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.caption)
+                        .padding(.leading, 20)
+                    ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
+                        markWidth: 0, isSample: true)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Example of a weather warning in the compact strip")
+                        .accessibilityIdentifier("settings.warningExample")
+                }
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expanded)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: style)
     }
 
     @ViewBuilder private var sample: some View {
@@ -132,17 +137,19 @@ struct StartHeaderPicker: View {
                 HistoryRouteBanner(route: .example, height: 76)
                     .tint(Theme.brightPetrol)
                     .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
-                    .background(Theme.brightPetrol.opacity(0.24))
+                    .background(Theme.brightPetrol.opacity(0.14))
                     .background(Theme.card)
             case .minimal:
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
                         Image(systemName: "wind").font(.caption2)
-                        Capsule().frame(width: 23, height: 3)
+                        let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
+                        Text(WeatherText(Self.breeze, speedUnit: UserSettings.display(for: sport).speed).windSpeed)
+                            .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .frame(maxWidth: .infinity, minHeight: 18)
                     .foregroundStyle(Theme.pearl)
-                    .background(Theme.deepSea, in: .rect(cornerRadius: 5))
+                    .background(Theme.petrol, in: .rect(cornerRadius: 5))
                     RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
                 }
                 .padding(.horizontal, 3)

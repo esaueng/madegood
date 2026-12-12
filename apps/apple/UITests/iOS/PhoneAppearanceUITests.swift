@@ -132,6 +132,12 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(element("settings.preview.minimal", in: app).waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.header.minimal"].isSelected)
         attachScreenshot(appearance + " collapsed")
+        let reopen = app.buttons["settings.showPreview"]
+        XCTAssertTrue(reopen.isHittable)
+        reopen.tap()
+        XCTAssertTrue(element("settings.preview.minimal", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(weather.value as? String, "1")
+        app.buttons["settings.hidePreview"].tap()
         app.tabBars.buttons["Record"].tap()
         waitForStyle("Minimal", in: app)
         app.tabBars.buttons["Settings"].tap()

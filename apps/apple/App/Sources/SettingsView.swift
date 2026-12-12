@@ -218,14 +218,12 @@ extension SettingsView {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Theme.card, in: .rect(cornerRadius: 18))
                     .accessibilityIdentifier("settings.localWeather")
-                    picker
-                    if showingPreview {
-                        picker.preview
-                    }
-                    Text("Local Conditions shares location rounded to ~11 km with Apple Weather. Not a marine forecast.")
+                    Text("Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast.")
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    picker
+                    picker.preview
                 }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
