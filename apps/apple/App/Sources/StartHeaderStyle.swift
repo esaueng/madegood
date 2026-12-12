@@ -42,7 +42,6 @@ struct StartHeaderPicker: View {
     let sports: [Sport]
     let conditionsEnabled: Bool
     @Binding var expanded: Bool
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,9 +71,11 @@ struct StartHeaderPicker: View {
                 expanded.toggle()
             } label: {
                 HStack(spacing: 5) {
-                    Text(style == .lastOuting ? "Example route" : "Example weather")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+                    Image(systemName: isActive ? "checkmark.circle.fill" : "eye.fill")
+                        .foregroundStyle(Theme.caption)
+                    Text(isActive ? "Sample · On Record" : "Preview only")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.caption)
                     Spacer()
                     Text(expanded ? "Hide preview" : "Show preview")
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
@@ -94,10 +95,6 @@ struct StartHeaderPicker: View {
                     .accessibilityValue(style.detail)
                     .accessibilityIdentifier("settings.preview." + style.rawValue)
                 if style == .minimal {
-                    Text("Example with a warning")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Theme.caption)
-                        .padding(.leading, 20)
                     ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
                         markWidth: 0)
                         .accessibilityElement(children: .ignore)
@@ -154,7 +151,7 @@ struct StartHeaderPicker: View {
                     RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
                 }
                 .padding(.horizontal, 3)
-                .background(Theme.card, in: .rect(cornerRadius: 5))
+
             }
         }
         .frame(maxWidth: .infinity).frame(height: 40)
@@ -166,34 +163,36 @@ struct StartHeaderPicker: View {
     private func choice(_ option: StartHeaderStyle) -> some View {
         let selected = style == option
         let active = selected && isActive
-        let ink = scheme == .dark ? Theme.deepSea : Theme.pearl
-        let fill = scheme == .dark ? Theme.brightPetrol : Theme.petrol
         return Button {
             style = option
             expanded = true
         } label: {
             VStack(spacing: 4) {
                 thumbnail(option)
-                    .overlay(alignment: option == .minimal ? .bottomLeading : .topLeading) {
-                        if active {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Theme.deepSea, Theme.pearl)
-                                .padding(2)
-                                .accessibilityHidden(true)
-                        }
-                    }
                 Text(option.title).font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.78)
             }
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
-            .foregroundStyle(active ? ink : Color.accentColor)
-            .background(active ? fill : (selected ? Color.accentColor.opacity(0.18) : Theme.card), in: .rect(cornerRadius: 15))
+            .foregroundStyle(selected ? Color.primary : Color.accentColor)
+            .background(selected ? Color.accentColor.opacity(active ? 0.24 : 0.12) : Theme.card,
+                        in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
                                   lineWidth: selected ? 2.5 : 1)
+            }
+            .overlay(alignment: .topLeading) {
+                if selected {
+                    Image(systemName: active ? "checkmark" : "eye.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.pearl)
+                        .frame(width: 19, height: 19)
+                        .background(Theme.petrol, in: .circle)
+                        .overlay { Circle().stroke(Theme.canvas, lineWidth: 1.5) }
+                        .offset(x: -2, y: -3)
+                        .accessibilityHidden(true)
+                }
             }
             .contentShape(.rect)
         }

@@ -204,6 +204,7 @@ extension SettingsView {
                             .accessibilityIdentifier("settings.headerStatus")
                     }
                     .padding(.horizontal, 20)
+                    picker
                     Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -222,7 +223,6 @@ extension SettingsView {
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    picker
                     picker.preview
                 }
             }
