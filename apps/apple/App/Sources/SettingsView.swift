@@ -15,8 +15,6 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
-    @State private var showingPreview = true
-    @State private var warningPreview = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -151,11 +149,6 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
-    private var recordStatus: String {
-        if startHeader == .lastOuting { return "Last Outing works without location" }
-        return weather.isEnabled ? startHeader.title + " on Record" : "Turn on to show " + startHeader.title + " on Record"
-    }
-
     private var previewSports: [Sport] {
         store.startList(extraUse: library.latestBySport.mapValues { $0.startedAt.timeIntervalSince1970 })
     }
@@ -186,50 +179,30 @@ extension SettingsView {
                     .accessibilityIdentifier("settings.appearance")
                 }
 
-                VStack(spacing: 8) {
-                    let picker = StartHeaderPicker(
-                        style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled,
-                        outing: SessionLibrary.lastOuting(in: library.items),
-                        expanded: $showingPreview, warning: $warningPreview)
-                    HStack {
-                        Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                let active = weather.isEnabled || startHeader == .lastOuting
+                NavigationLink {
+                    StartHeaderPicker(sports: previewSports, outing: SessionLibrary.lastOuting(in: library.items))
+                } label: {
+                    HStack(spacing: 12) {
+                        StartHeaderThumbnail(option: startHeader, sports: previewSports,
+                            outing: SessionLibrary.lastOuting(in: library.items), warning: false)
+                            .frame(width: 68)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Start screen").font(.headline)
+                            Text(startHeader.title + (active ? " · On Record" : " · Weather off"))
+                                .font(.subheadline).foregroundStyle(Theme.caption)
+                        }
                         Spacer()
-                        Button {
-                            showingPreview.toggle()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(showingPreview ? "Hide preview" : "Show preview")
-                                Image(systemName: showingPreview ? "chevron.up" : "chevron.down")
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .frame(minHeight: 44)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier(showingPreview ? "settings.hidePreview" : "settings.showPreview")
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(Theme.caption)
                     }
-                    .padding(.horizontal, 20)
-                    picker
-                    if showingPreview { picker.preview }
-                    Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
-                        Label {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Local Conditions")
-                                Text(recordStatus)
-                                    .font(.caption).foregroundStyle(Theme.caption)
-                            }
-                        } icon: {
-                            Image(systemName: "cloud.sun")
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(14)
                     .background(Theme.card, in: .rect(cornerRadius: 18))
-                    .accessibilityIdentifier("settings.localWeather")
-                    Text(WeatherCard.locationDisclosure)
-                        .font(.footnote).foregroundStyle(Theme.caption)
-                        .padding(.horizontal, 20)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityHint("Preview and choose a layout, or change Local Conditions.")
+                .accessibilityIdentifier("settings.startScreen")
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .listRowBackground(Color.clear)

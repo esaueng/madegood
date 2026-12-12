@@ -90,13 +90,16 @@ final class PhoneStartHeaderUITests: XCTestCase {
         let app = launchDemoHistory(extraArguments: ["-app.appearance", appearance])
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
         app.tabBars.buttons["Settings"].tap()
+        let editor = app.buttons["settings.startScreen"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        attachScreenshot(appearance + " overview")
+        editor.tap()
         let weather = app.switches["settings.localWeather"]
         XCTAssertTrue(weather.waitForExistence(timeout: 10))
         let initial = element("settings.preview.horizon", in: app)
         XCTAssertTrue(initial.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(initial.frame.maxY, app.tabBars.firstMatch.frame.minY)
-        XCTAssertTrue(app.buttons["settings.hidePreview"].isHittable)
-        attachScreenshot(appearance + " overview")
+        XCTAssertTrue(app.navigationBars.buttons.firstMatch.isHittable)
         let toggleY = weather.frame.midY
         for style in ["horizon", "wind", "lastOuting", "minimal"] {
             let button = app.buttons["settings.header." + style]
@@ -108,7 +111,10 @@ final class PhoneStartHeaderUITests: XCTestCase {
             XCTAssertTrue(button.isSelected)
             XCTAssertEqual(weather.value as? String, "0")
             XCTAssertLessThanOrEqual(button.frame.maxY, preview.frame.minY)
-            XCTAssertLessThanOrEqual(preview.frame.maxY, weather.frame.minY)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+            XCTAssertLessThanOrEqual(button.frame.maxY, weather.frame.minY)
+            XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
             XCTAssertLessThanOrEqual(weather.frame.maxY, app.tabBars.firstMatch.frame.minY)
             let offline = style == "lastOuting"
             let hint = offline ? "Last Outing works without location" : "Turn on to show " + button.label + " on Record"
@@ -153,16 +159,16 @@ final class PhoneStartHeaderUITests: XCTestCase {
         let minimal = app.buttons["settings.header.minimal"]
         XCTAssertEqual(minimal.value as? String, "On Record")
         attachScreenshot(appearance + " enabled")
-        app.buttons["settings.hidePreview"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(element("settings.preview.minimal", in: app).waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["settings.header.minimal"].isSelected)
-        attachScreenshot(appearance + " collapsed")
-        let reopen = app.buttons["settings.showPreview"]
-        XCTAssertTrue(reopen.isHittable)
-        reopen.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.label.contains("Minimal"), editor.label)
+        attachScreenshot(appearance + " updated overview")
+        editor.tap()
+        XCTAssertTrue(minimal.waitForExistence(timeout: 5))
+        XCTAssertTrue(minimal.isSelected)
         XCTAssertTrue(element("settings.preview.minimal", in: app).waitForExistence(timeout: 5))
         XCTAssertEqual(weather.value as? String, "1")
-        app.buttons["settings.hidePreview"].tap()
         app.tabBars.buttons["Record"].tap()
         waitForStyle("Minimal", in: app)
         attachScreenshot(appearance + " minimal on Record")
@@ -175,6 +181,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(element("start.header", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(element("weather.card", in: app).exists)
         app.tabBars.buttons["Settings"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
         scrollTo(element("settings.manOverboardFooter", in: app), in: app)
         attachScreenshot(appearance + " safety")
         scrollTo(element("settings.privacyPolicy", in: app), in: app)
@@ -198,6 +205,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app = launchDemoApp(extraArguments: args, resetSettings: false)
         waitForStyle("Wind", in: app)
         app.tabBars.buttons["Settings"].tap()
+        app.buttons["settings.startScreen"].tap()
         let minimal = app.buttons["settings.header.minimal"]
         XCTAssertTrue(minimal.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings.header.wind"].isSelected)
@@ -223,6 +231,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         // Record exposes the List row, including its 4 pt top and bottom insets.
         let recordedCard = outing.frame.insetBy(dx: 0, dy: 4)
         app.tabBars.buttons["Settings"].tap()
+        app.buttons["settings.startScreen"].tap()
         let sample = element("settings.preview.lastOuting", in: app)
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
         XCTAssertEqual(sample.label, "Last Outing preview")

@@ -193,6 +193,7 @@ final class PhoneWeatherUITests: XCTestCase {
         XCTAssertTrue(notNow.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["weather.card"].exists)
         app.tabBars.buttons["Settings"].tap()
+        app.buttons["settings.startScreen"].tap()
         let weather = app.switches["settings.localWeather"]
         XCTAssertTrue(weather.waitForExistence(timeout: 5))
         XCTAssertEqual(weather.value as? String, "0")

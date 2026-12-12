@@ -44,7 +44,7 @@ final class PhoneSessionDebriefUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.tabBars.buttons["Settings"].tap()
         let toggle = app.switches["settings.sessionDebrief"]
-        XCTAssertTrue(app.switches["settings.localWeather"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.startScreen"].waitForExistence(timeout: 5))
         scrollTo(toggle, in: app)
         XCTAssertEqual(toggle.value as? String, "1")
     }
@@ -54,7 +54,7 @@ final class PhoneSessionDebriefUITests: XCTestCase {
         let app = launchDemoHistory(extraArguments: ["-demoOmitMapKit", "-demoDebrief"])
         app.tabBars.buttons["Settings"].tap()
         let toggle = app.switches["settings.sessionDebrief"]
-        XCTAssertTrue(app.switches["settings.localWeather"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.startScreen"].waitForExistence(timeout: 5))
         scrollTo(toggle, in: app)
         XCTAssertEqual(toggle.value as? String, "0", "the debrief is off until the user turns it on")
         XCTAssertTrue(app.staticTexts["settings.sessionDebriefFooter"].exists)
@@ -74,7 +74,7 @@ final class PhoneSessionDebriefUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.tabBars.buttons["Settings"].tap()
         // Load the rows after Health & Safety where the on-device features would appear.
-        XCTAssertTrue(app.switches["settings.localWeather"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.startScreen"].waitForExistence(timeout: 5))
         scrollTo(element("settings.exportAll", in: app), in: app)
         XCTAssertFalse(app.switches["settings.sessionDebrief"].exists)
         XCTAssertFalse(app.staticTexts["settings.sessionDebriefFooter"].exists)

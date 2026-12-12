@@ -38,37 +38,72 @@ enum StartHeaderStyle: String, CaseIterable, Identifiable {
 /// Read-only preview. Weather is simulated. Last Outing uses the same local, trimmed
 /// session as Record, with an example for people who have not recorded yet.
 struct StartHeaderPicker: View {
-    @Binding var style: StartHeaderStyle
+    @AppStorage(UserSettings.Key.startHeader) private var style: StartHeaderStyle = .horizon
     let sports: [Sport]
-    let conditionsEnabled: Bool
+    @State private var weather = LocalWeather.shared
     let outing: SessionLibrary.Item?
-    @Binding var expanded: Bool
-    @Binding var warning: Bool
+    @State private var warning = false
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let breeze = WeatherNow(
+    fileprivate static let breeze = WeatherNow(
         time: 0, temperature: 21, code: 0, windSpeed: 6.5, windGust: 9.5, windFrom: 235,
         cloudCover: 0, visibility: 24_000, isDay: true, hours: [])
 
-    private static let approachingStorm = WeatherNow(
+    fileprivate static let approachingStorm = WeatherNow(
         time: 0, temperature: 17, code: 2, windSpeed: 5, windGust: 9, windFrom: 245,
         hours: [.init(time: 0, code: 2), .init(time: 3600, code: 95)])
 
     private var sampleWeather: WeatherNow { warning ? Self.approachingStorm : Self.breeze }
-    private var isActive: Bool { conditionsEnabled || style == .lastOuting }
+    private var isActive: Bool { weather.isEnabled || style == .lastOuting }
 
-    var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6),
-                                 count: typeSize > .large ? 2 : 4), spacing: 6) {
-            ForEach(StartHeaderStyle.allCases) { option in
-                choice(option)
-            }
-        }
+    private var recordStatus: String {
+        if style == .lastOuting { return "Last Outing works without location" }
+        return weather.isEnabled ? style.title + " on Record" : "Turn on to show " + style.title + " on Record"
     }
 
-    var preview: some View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                         count: typeSize.isAccessibilitySize ? 1 : 2), spacing: 10) {
+                    ForEach(StartHeaderStyle.allCases) { option in
+                        choice(option)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Local Conditions")
+                                Text(recordStatus)
+                                    .font(.caption).foregroundStyle(Theme.caption)
+                            }
+                        } icon: {
+                            Image(systemName: "cloud.sun")
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Theme.card, in: .rect(cornerRadius: 18))
+                    .accessibilityIdentifier("settings.localWeather")
+                    Text(WeatherCard.locationDisclosure)
+                        .font(.footnote).foregroundStyle(Theme.caption)
+                        .padding(.horizontal, 16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Divider()
+                preview
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+        }
+        .background(Theme.canvas)
+        .navigationTitle("Start screen")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
             sample
                 .allowsHitTesting(false)
@@ -91,11 +126,9 @@ struct StartHeaderPicker: View {
                     .accessibilityIdentifier("settings.sampleWeather")
                     .frame(maxWidth: 188)
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
             }
         }
-        // Keep the consent switch stationary as the sample changes at default text size.
-        .frame(minHeight: 188)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: style)
     }
 
@@ -132,74 +165,29 @@ struct StartHeaderPicker: View {
         }
     }
 
-    /// Use the distinctive element of each layout at thumbnail size. Text and
-    /// ratings belong in the full-size sample, where they remain readable.
-    private func thumbnail(_ option: StartHeaderStyle) -> some View {
-        ZStack {
-            switch option {
-            case .horizon:
-                WeatherScene(weather: sampleWeather, outlook: WaterOutlook(sampleWeather), still: true)
-                    .frame(width: 204, height: 120)
-                    .scaleEffect(1.0 / 3).frame(width: 68, height: 40)
-            case .wind:
-                Theme.petrol
-                WindDial(bearing: sampleWeather.windFrom)
-                    .foregroundStyle(Theme.pearl)
-                    .scaleEffect(0.41)
-                    .frame(width: 40, height: 40)
-            case .lastOuting:
-                HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: 60)
-                    .frame(width: 102).scaleEffect(0.66).frame(width: 67, height: 40)
-                    .background(Theme.card)
-            case .minimal:
-                let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
-                let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)
-                HStack(spacing: 3) {
-                    Text(text.temperature)
-                    Image(systemName: "wind")
-                    Text(text.windSpeed)
-                }
-                .font(.system(size: 10, weight: .semibold))
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, minHeight: 23)
-                .foregroundStyle(Theme.pearl)
-                .background(Theme.petrol, in: .rect(cornerRadius: 5))
-            }
-        }
-        .frame(maxWidth: .infinity).frame(height: 40)
-        .clipShape(.rect(cornerRadius: 9))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
     private func choice(_ option: StartHeaderStyle) -> some View {
         let selected = style == option
         return Button {
             style = option
-            expanded = true
         } label: {
-            VStack(spacing: 3) {
-                thumbnail(option)
-                Text(option.title).font(.caption.weight(.semibold))
-                    .lineLimit(1).minimumScaleFactor(0.78)
-                if selected {
-                    Text(isActive ? "On Record" : "Saved · Off")
-                        .font(.caption2.bold())
-                        .foregroundStyle(Theme.caption)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                StartHeaderThumbnail(option: option, sports: sports, outing: outing, warning: warning, height: 60)
+                HStack(spacing: 4) {
+                    Text(option.title).font(.subheadline.weight(.semibold))
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill").font(.caption)
+                    }
                 }
+                .lineLimit(1).minimumScaleFactor(0.78)
             }
-            .padding(.horizontal, 5).padding(.vertical, 5)
-            .frame(minHeight: 87)
+            .padding(8)
             .frame(maxWidth: .infinity)
             .foregroundStyle(selected ? Color.accentColor : Color.primary)
             .background(Theme.card, in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
-                                  style: StrokeStyle(lineWidth: selected ? 2.5 : 1, dash: selected && !isActive ? [5, 3] : []))
+                                  lineWidth: selected ? 2.5 : 1)
             }
             .contentShape(.rect)
         }
@@ -210,6 +198,63 @@ struct StartHeaderPicker: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.header." + option.rawValue)
     }
+}
+
+struct StartHeaderThumbnail: View {
+    let option: StartHeaderStyle
+    let sports: [Sport]
+    let outing: SessionLibrary.Item?
+    let warning: Bool
+    var height: CGFloat = 40
+    private var sampleWeather: WeatherNow {
+        warning ? StartHeaderPicker.approachingStorm : StartHeaderPicker.breeze
+    }
+
+    /// Use the distinctive element of each layout at thumbnail size. Text and
+    /// ratings belong in the full-size sample, where they remain readable.
+    var body: some View {
+        ZStack {
+            switch option {
+            case .horizon:
+                GeometryReader { proxy in
+                    WeatherScene(weather: sampleWeather, outlook: WaterOutlook(sampleWeather), still: true)
+                        .frame(width: proxy.size.width * 3, height: proxy.size.height * 3)
+                        .scaleEffect(1.0 / 3, anchor: .topLeading)
+                }
+            case .wind:
+                Theme.petrol
+                WindDial(bearing: sampleWeather.windFrom)
+                    .foregroundStyle(Theme.pearl)
+                    .scaleEffect(height / 98)
+                    .frame(width: height, height: height)
+            case .lastOuting:
+                GeometryReader { proxy in
+                    HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: height * 1.5)
+                        .frame(width: proxy.size.width * 1.5)
+                        .scaleEffect(2.0 / 3, anchor: .topLeading)
+                }
+                .background(Theme.card)
+            case .minimal:
+                let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
+                let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)
+                HStack(spacing: 3) {
+                    Text(text.temperature)
+                    Image(systemName: "wind")
+                    Text(text.windSpeed)
+                }
+                .font(.system(size: height > 40 ? 13 : 10, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 23)
+                .foregroundStyle(Theme.pearl)
+                .background(Theme.petrol, in: .rect(cornerRadius: 5))
+            }
+        }
+        .frame(maxWidth: .infinity).frame(height: height)
+        .clipShape(.rect(cornerRadius: 9))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
 }
 
 struct StartHeaderMenu: View {
