@@ -179,9 +179,12 @@ extension XCTestCase {
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
         }
         if reachable() { return }
-        attachDiagnostics("scrollTo \(element.identifier)", app: app)
+        // Reading a missing element's identifier or description raises "No matches found",
+        // which would replace this failure and skip the diagnostics.
+        let name = element.exists ? element.identifier : "missing element"
+        attachDiagnostics("scrollTo \(name)", app: app)
         XCTFail(
-            "\(element) never became fully visible and hittable; frame \(frame().map { "\($0)" } ?? "none") in window \(window.frame)",
+            "\(name) never became fully visible and hittable; frame \(frame().map { "\($0)" } ?? "none") in window \(window.frame)",
             file: file, line: line)
     }
 
