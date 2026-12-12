@@ -35,12 +35,13 @@ enum StartHeaderStyle: String, CaseIterable, Identifiable {
     }
 }
 
-/// A read-only sample using the same renderers as Record. Never asks for a location
-/// or loads a personal route, even when the user has opted into weather.
+/// Read-only preview. Weather is simulated. Last Outing uses the same local, trimmed
+/// session as Record, with an example for people who have not recorded yet.
 struct StartHeaderPicker: View {
     @Binding var style: StartHeaderStyle
     let sports: [Sport]
     let conditionsEnabled: Bool
+    let outing: SessionLibrary.Item?
     @Binding var expanded: Bool
     @Binding var warning: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -89,17 +90,31 @@ struct StartHeaderPicker: View {
             sample
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Sample " + style.title + " header")
-                .accessibilityValue(warning && style != .lastOuting ? "Sample weather warning. " + style.detail : style.detail)
+                .accessibilityLabel(outing == nil ? "Sample " + style.title + " header" : "Last Outing preview")
+                .accessibilityValue(previewDetail)
                 .accessibilityIdentifier("settings.preview." + style.rawValue)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: style)
     }
 
+    private var previewDetail: String {
+        if let outing {
+            let card = OutingCard(item: outing, showsDisclosure: false)
+            return [card.title, card.date?.formatted(date: .abbreviated, time: .omitted), card.metrics]
+                .compactMap { $0 }.joined(separator: ". ")
+        }
+        return warning && style != .lastOuting ? "Sample weather warning. " + style.detail : style.detail
+    }
+
     @ViewBuilder private var sample: some View {
         if style == .lastOuting {
-            OutingCard(route: .example, date: Date(timeIntervalSinceReferenceDate: 14_256_000), title: "Sailing",
-                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.elapsed(2880), isExample: true)
+            if let outing {
+                OutingCard(item: outing, showsDisclosure: false)
+            } else {
+                OutingCard(route: .example, date: nil, title: "Sailing",
+                    metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.elapsed(2880),
+                    isExample: true, showsDisclosure: false)
+            }
         } else {
             ConditionsCard(weather: warning ? Self.approachingStorm : Self.breeze, sports: sports, style: style, markWidth: 0)
         }
@@ -137,7 +152,12 @@ struct StartHeaderPicker: View {
                     .frame(maxWidth: .infinity, minHeight: 18)
                     .foregroundStyle(Theme.pearl)
                     .background(Theme.petrol, in: .rect(cornerRadius: 5))
-                    RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
+                    HStack(spacing: 4) {
+                        Image(systemName: "sun.max.fill")
+                        Text(WeatherText(Self.breeze, speedUnit: .knots).temperature)
+                    }
+                    .font(.caption2.bold())
+                    .foregroundStyle(Theme.caption)
                 }
                 .padding(.horizontal, 3)
             }
@@ -150,7 +170,6 @@ struct StartHeaderPicker: View {
 
     private func choice(_ option: StartHeaderStyle) -> some View {
         let selected = style == option
-        let active = selected && isActive
         return Button {
             style = option
             expanded = true
@@ -171,7 +190,7 @@ struct StartHeaderPicker: View {
             }
             .overlay(alignment: .topLeading) {
                 if selected {
-                    Image(systemName: active ? "checkmark" : "eye.fill")
+                    Image(systemName: "checkmark")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Theme.pearl)
                         .frame(width: 19, height: 19)
@@ -214,13 +233,8 @@ struct LastOutingHeader: View {
         Group {
             if let item {
                 NavigationLink(value: item) {
-                    OutingCard(
-                        route: item.summary?.historyRoute, date: item.entry.startedAt, title: item.title,
-                        metrics: item.summary.map { summary in
-                            let distance = UserSettings.display(for: summary.sport).distance(summary.metrics.distance)
-                            return "\(distance) · \(Formatting.elapsed(summary.totalTime))"
-                        })
-                    .contentShape(.rect)
+                    OutingCard(item: item, showsDisclosure: true)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .navigationLinkIndicatorVisibility(.hidden)
@@ -245,6 +259,7 @@ private struct OutingCard: View {
     let title: String
     let metrics: String?
     var isExample = false
+    let showsDisclosure: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -266,7 +281,7 @@ private struct OutingCard: View {
                         Text(date, format: .dateTime.month().day()).font(.caption)
                     }
                     Spacer()
-                    if !isExample { Image(systemName: "chevron.right").font(.caption.bold()) }
+                    if showsDisclosure { Image(systemName: "chevron.right").font(.caption.bold()) }
                 }
                 .foregroundStyle(.secondary)
                 Text(title).font(.headline).lineLimit(2)
@@ -279,6 +294,18 @@ private struct OutingCard: View {
             .padding(14)
         }
         .background(Theme.card, in: .rect(cornerRadius: 20))
-        .clipShape(.rect(cornerRadius: 20))
+        .clipShape(.rect(cornerRadius: 20, style: .continuous))
+    }
+}
+
+private extension OutingCard {
+    init(item: SessionLibrary.Item, showsDisclosure: Bool) {
+        self.init(
+            route: item.summary?.historyRoute, date: item.entry.startedAt, title: item.title,
+            metrics: item.summary.map { summary in
+                let distance = UserSettings.display(for: summary.sport).distance(summary.metrics.distance)
+                return "\(distance) · \(Formatting.elapsed(summary.totalTime))"
+            },
+            showsDisclosure: showsDisclosure)
     }
 }

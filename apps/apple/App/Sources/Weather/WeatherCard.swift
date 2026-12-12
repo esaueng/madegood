@@ -10,7 +10,6 @@ struct WeatherCard: View {
     var style: StartHeaderStyle = .horizon
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Group {
@@ -76,12 +75,8 @@ struct WeatherCard: View {
         }
     }
 
-    /// One row; at accessibility text sizes the words go above the buttons.
     private var offer: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
-        let layout =
-            stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "sun.haze.fill")
                     .symbolRenderingMode(.multicolor)
@@ -96,19 +91,22 @@ struct WeatherCard: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
-            if !stacked { Spacer(minLength: 4) }
             HStack(spacing: 12) {
-                Button("Not now") { weather.setEnabled(false) }
+                Button { weather.setEnabled(false) } label: {
+                    Text("Not now").frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
-                Button("Show") { weather.setEnabled(true) }
+                Button { weather.setEnabled(true) } label: {
+                    Text("Show").frame(maxWidth: .infinity)
+                }
+                    .controlSize(.large)
                     .font(.subheadline.weight(.bold))
                     .buttonStyle(.glassProminent)
                     .accessibilityIdentifier("weather.enable")
             }
-            .fixedSize()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

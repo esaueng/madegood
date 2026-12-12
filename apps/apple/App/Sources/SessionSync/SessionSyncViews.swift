@@ -124,7 +124,7 @@ struct SessionSyncSection: View {
                 content(sync)
             } else {
                 LabeledContent {
-                    Text("Unavailable").foregroundStyle(Theme.caption)
+                    Text("Not configured").foregroundStyle(Theme.caption)
                 } label: {
                     Label("Account Sync", systemImage: "icloud")
                 }

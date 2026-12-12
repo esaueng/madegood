@@ -87,7 +87,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
     func testHeaderGalleryDark() { checkGallery("dark") }
 
     private func checkGallery(_ appearance: String) {
-        let app = launchDemoApp(extraArguments: ["-app.appearance", appearance])
+        let app = launchDemoHistory(extraArguments: ["-app.appearance", appearance])
         XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
         app.tabBars.buttons["Settings"].tap()
         let weather = app.switches["settings.localWeather"]
@@ -104,7 +104,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
             button.tap()
             let preview = element("settings.preview." + style, in: app)
             XCTAssertTrue(preview.waitForExistence(timeout: 5))
-            XCTAssertEqual(preview.label, "Sample " + button.label + " header")
+            XCTAssertEqual(preview.label, style == "lastOuting" ? "Last Outing preview" : "Sample " + button.label + " header")
             XCTAssertTrue(button.isSelected)
             XCTAssertEqual(weather.value as? String, "0")
             XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
@@ -216,6 +216,11 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let sample = element("settings.preview.lastOuting", in: app)
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        XCTAssertEqual(sample.label, "Last Outing preview")
+        let detail = sample.value as? String ?? ""
+        XCTAssertTrue(detail.contains("Sailing"), detail)
+        XCTAssertTrue(detail.contains("48:00"), detail)
+        attachScreenshot("saved outing preview")
         XCTAssertEqual(sample.frame.width, recordedCard.width, accuracy: 2)
         XCTAssertEqual(sample.frame.height, recordedCard.height, accuracy: 2)
         app.tabBars.buttons["Record"].tap()

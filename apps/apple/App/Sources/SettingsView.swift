@@ -47,9 +47,9 @@ struct SettingsView: View {
                 } footer: {
                     VStack(alignment: .leading, spacing: 3) {
                         if manOverboardChoice == nil {
-                            Text("Defaults to sailing and motorboating.")
+                            Text("The button starts on for sailing and motorboating.")
                         }
-                        Text("Hold to mark a position. Always available in Watch controls.")
+                        Text("Hold the button to mark a position. Always available in Watch controls.")
                     }
                     .foregroundStyle(Theme.caption)
                     .accessibilityElement(children: .combine)
@@ -189,6 +189,7 @@ extension SettingsView {
                 VStack(spacing: 8) {
                     let picker = StartHeaderPicker(
                         style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled,
+                        outing: startHeader == .lastOuting ? SessionLibrary.lastOuting(in: library.items) : nil,
                         expanded: $showingPreview, warning: $warningPreview)
                     HStack {
                         Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
@@ -208,7 +209,6 @@ extension SettingsView {
                         .accessibilityIdentifier(showingPreview ? "settings.hidePreview" : "settings.showPreview")
                     }
                     .padding(.horizontal, 20)
-                    picker
                     Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -227,6 +227,7 @@ extension SettingsView {
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    picker
                     if showingPreview { picker.preview }
                 }
             }
