@@ -26,15 +26,26 @@ import WaterKit
 @MainActor
 @Observable
 final class CueSpeaker {
-    static let shared = CueSpeaker(
-        synthesizer: SystemCueSynthesizer(), session: SystemCueAudioSession(),
-        blockers: { speaker in
-            SpokenCueBlockers(
-                countdown: SessionController.shared.countdown != nil,
-                manOverboard: ManOverboard.shared.isActive,
-                anchorAlarm: speaker.isAnchorAlarmSounding(),
-                speakerUnavailable: SystemCueAudioSession.speakerUnavailable)
-        })
+    static let shared = makeShared()
+
+    private static func makeShared() -> CueSpeaker {
+        #if DEBUG && os(iOS) && targetEnvironment(simulator)
+            if DemoFeed.isEnabled, ProcessInfo.processInfo.arguments.contains("-demoSilentCues") {
+                let audio = DemoCueAudio()
+                return CueSpeaker(synthesizer: audio, session: audio, blockers: blockersForSession)
+            }
+        #endif
+        return CueSpeaker(
+            synthesizer: SystemCueSynthesizer(), session: SystemCueAudioSession(), blockers: blockersForSession)
+    }
+
+    private static func blockersForSession(_ speaker: CueSpeaker) -> SpokenCueBlockers {
+        SpokenCueBlockers(
+            countdown: SessionController.shared.countdown != nil,
+            manOverboard: ManOverboard.shared.isActive,
+            anchorAlarm: speaker.isAnchorAlarmSounding(),
+            speakerUnavailable: SystemCueAudioSession.speakerUnavailable)
+    }
 
     /// App-specific owners of the audio, checked before each cue and at each word: the
     /// iPhone's anchor alarm (set at launch, since `AnchorWatch` is iPhone-only).
@@ -259,6 +270,20 @@ protocol CueAudioSession: AnyObject {
     func activate() -> Bool
     func deactivate()
 }
+
+#if DEBUG && os(iOS) && targetEnvironment(simulator)
+    /// Banner tests exercise cue generation and delivery without blocking the
+    /// simulator's main thread on first-use audio and speech services.
+    @MainActor
+    final class DemoCueAudio: CueSynthesizer, CueAudioSession {
+        var onEvent: ((CueSynthesizerEvent) -> Void)?
+        var isSpeaking: Bool { false }
+        func speak(_ text: String) { onEvent?(.ended) }
+        func stopNow() {}
+        func activate() -> Bool { true }
+        func deactivate() {}
+    }
+#endif
 
 /// `AVSpeechSynthesizer` with the cue voice.
 @MainActor

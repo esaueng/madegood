@@ -8,6 +8,19 @@ import XCTest
 /// "Spoken cues"), against a fake synthesizer and audio session.
 @MainActor
 final class CueSpeakerTests: XCTestCase {
+    #if DEBUG && targetEnvironment(simulator)
+        func testSilentDemoFinishesCuesAndHonorsBlockers() {
+            let audio = DemoCueAudio()
+            let speaker = CueSpeaker(synthesizer: audio, session: audio) { [unowned self] _ in blockers }
+            XCTAssertTrue(speaker.speak("Run one"))
+            XCTAssertFalse(speaker.holdsSession)
+            XCTAssertTrue(speaker.speak("Turn back", priority: .safety))
+            XCTAssertFalse(speaker.holdsSession)
+            blockers.manOverboard = true
+            XCTAssertFalse(speaker.speak("Run two"))
+        }
+    #endif
+
     private final class FakeSynthesizer: CueSynthesizer {
         var queue: [String] = []
         var spoken: [String] = []

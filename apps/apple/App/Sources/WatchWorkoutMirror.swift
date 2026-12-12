@@ -125,6 +125,9 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
     }
 
     #if DEBUG
+        // Let UI tests send the second snapshot only after observing the first.
+        private(set) var demoHeadingBack: (() -> Void)?
+
         func seedDemoIfRequested() {
             guard DemoFeed.isEnabled, ProcessInfo.processInfo.arguments.contains("-demoWatchMirror"),
                 lastConfirmed == nil
@@ -135,7 +138,7 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
             readings.speed = 5
             readings.pauseState = .manuallyPaused
             // `-demoWatchTurnaround`: the watch has fired its turnaround alert, and the user
-            // taps "Heading back" on the watch 6 s later, while the phone's banner is up.
+            // taps "Heading back" after 6 s or on demand with `-demoManualHeadingBack`.
             let turnaround = ProcessInfo.processInfo.arguments.contains("-demoWatchTurnaround")
             if turnaround {
                 readings.turnaroundAlerts = 1
@@ -174,14 +177,22 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
             if turnaround {
                 var headedBack = readings
                 headedBack.turnaroundHeadedBack = true
-                Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(6))
+                let send = { [weak self] in
+                    self?.demoHeadingBack = nil
                     withExtendedLifetime(source) {
                         self?.receive(
                             WorkoutMirrorSnapshot(
                                 sessionID: sessionID, sequence: 2, sport: .canoe, sentAt: .now, readings: headedBack,
                                 manOverboard: nil, manOverboardMarks: [], manOverboardCleared: []),
                             from: connection)
+                    }
+                }
+                if ProcessInfo.processInfo.arguments.contains("-demoManualHeadingBack") {
+                    demoHeadingBack = send
+                } else {
+                    Task {
+                        try? await Task.sleep(for: .seconds(6))
+                        send()
                     }
                 }
             }
