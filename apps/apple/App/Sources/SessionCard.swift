@@ -25,7 +25,7 @@ struct SessionCard: View {
             }
             .padding(14)
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Theme.card)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .contentShape(.rect(cornerRadius: 20, style: .continuous))
     }
@@ -167,7 +167,7 @@ struct RecentSessionCard: View {
         }
         // Never wider than most of the row, however large the text.
         .containerRelativeFrame(.horizontal, alignment: .leading) { available, _ in min(width, available * 0.85) }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Theme.card)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .contentShape(.rect(cornerRadius: 18, style: .continuous))
         .overlay(alignment: .topTrailing) {

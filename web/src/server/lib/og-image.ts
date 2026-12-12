@@ -12,7 +12,7 @@ import { parseGzippedJson, TrackTooLarge } from "./track";
 // in the edge cache and again after reading or rendering a card.
 
 /** Bump when the card's design or route projection changes. */
-export const OG_RENDER_VERSION = 2;
+export const OG_RENDER_VERSION = 3;
 
 type OgSession = Pick<
   Session,

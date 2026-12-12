@@ -61,6 +61,8 @@ struct RecordsView: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
         .navigationTitle("Personal records")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { library.reload() }

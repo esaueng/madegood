@@ -109,6 +109,8 @@ struct HistoryView: View {
                 }
             }
             .listSectionSpacing(8)
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
             .navigationTitle("History")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -367,7 +369,7 @@ private struct HistorySummaryCard: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
         }
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(Theme.card)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(HistoryTotals.line(items: items, display: display))
@@ -405,7 +407,7 @@ struct FilterPill: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .background(
-            isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
+            isActive ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Theme.card),
             in: .capsule
         )
         .contentShape(.capsule)

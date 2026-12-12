@@ -2,10 +2,12 @@
 // Draws the Open Graph cards (src/server/og/card.ts) in Node with the same renderer and
 // fonts as the Worker.
 //
-//   node scripts/render-og.mjs            writes public/og-default.png (the brand card)
+//   node scripts/render-og.mjs            writes the brand card
+//   node scripts/render-og.mjs --icons    also updates all icons (requires ImageMagick)
 //   node scripts/render-og.mjs <dir>      also writes sample route cards into <dir>
 //
 // Samples use synthetic tracks near 0,0 only (AGENTS.md: never real coordinates).
+import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { initWasm, Resvg } from "@resvg/resvg-wasm";
@@ -15,6 +17,7 @@ const web = path.resolve(import.meta.dirname, "..");
 const server = await createServer({
   root: web,
   configFile: false,
+  optimizeDeps: { noDiscovery: true },
   logLevel: "error",
   server: { middlewareMode: true, hmr: false },
   appType: "custom",
@@ -39,10 +42,40 @@ try {
     return resvg.render().asPng();
   };
 
+  if (process.argv.includes("--icons")) {
+    const { WAVE, iconArtwork, iconGradient } = await server.ssrLoadModule("/src/shared/brand.ts");
+    const svg = (art, size) =>
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 100 100">
+${art}
+</svg>\n`;
+    const icon = (rounded, size) =>
+      svg(`<defs>${iconGradient}</defs>\n${iconArtwork(rounded)}`, size);
+    const apple = path.resolve(web, "../apps/apple");
+    await writeFile(path.join(web, "../assets/icon.svg"), icon(true, 1024));
+    await writeFile(path.join(web, "public/favicon.svg"), icon(true, 1024));
+    await writeFile(path.join(web, "../assets/app-icon.svg"), icon(false, 1024));
+    await writeFile(
+      path.join(apple, "Shared/Resources/Brand.xcassets/logo.wave.imageset/logo.wave.svg"),
+      svg(`<path fill="#000" d="${WAVE}"/>`, 1024),
+    );
+    // Apple applies the mask. Strip the alpha channel even from fully opaque pixels.
+    const opaque = (size) =>
+      execFileSync(process.env.MAGICK ?? "magick", ["-", "-alpha", "off", "-strip", "PNG24:-"], {
+        input: png(icon(false, size)),
+      });
+    const appIcon = opaque(1024);
+    for (const target of ["App", "Watch"]) {
+      await writeFile(
+        path.join(apple, target, "Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png"),
+        appIcon,
+      );
+    }
+    await writeFile(path.join(web, "public/apple-touch-icon.png"), opaque(180));
+  }
   await writeFile(path.join(web, "public/og-default.png"), png(card.brandCardSvg()));
   console.log("public/og-default.png");
 
-  const out = process.argv[2];
+  const out = process.argv.slice(2).find((arg) => arg !== "--icons");
   if (out) {
     for (const sample of samples()) {
       const shared = privacy.shareTrack(sample.track, sample.zones ?? [], null);

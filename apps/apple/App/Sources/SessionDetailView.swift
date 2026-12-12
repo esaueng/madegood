@@ -440,7 +440,7 @@ struct SessionDetailView: View {
                     // A new source (a saved or removed trim) starts a fresh camera on its route.
                     .id(analysis.source)
                 } else {
-                    Color(.systemGroupedBackground).ignoresSafeArea()
+                    Theme.canvas.ignoresSafeArea()
                 }
             }
         }
