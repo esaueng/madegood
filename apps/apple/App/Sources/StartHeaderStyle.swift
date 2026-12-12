@@ -63,6 +63,7 @@ struct StartHeaderPicker: View {
                 choice(option)
             }
         }
+        .padding(.horizontal, 3)
     }
 
     var preview: some View {
@@ -151,7 +152,6 @@ struct StartHeaderPicker: View {
                     RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
                 }
                 .padding(.horizontal, 3)
-
             }
         }
         .frame(maxWidth: .infinity).frame(height: 40)
