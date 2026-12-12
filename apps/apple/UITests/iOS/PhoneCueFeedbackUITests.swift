@@ -18,7 +18,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             let app = launchDemoApp(
                 extraArguments: [
                     "-demoOmitMapKit", "-app.appearance", "light",
-                    "-demoRuns", "-settings.runCallouts.windsurfing", "1",
+                    "-demoRuns", "-demoSilentCues", "-settings.runCallouts.windsurfing", "1",
                 ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
             let start = app.buttons["sport.windsurfing"]
             XCTAssertTrue(start.waitForExistence(timeout: 15))

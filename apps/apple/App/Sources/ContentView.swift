@@ -501,6 +501,15 @@ private struct StartView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .navigationDestination(for: SessionLibrary.Item.self) { item in
             SessionDetailView(item: item, library: library)
+                #if DEBUG
+                    .overlay {
+                        if DemoFeed.isEnabled, ProcessInfo.processInfo.arguments.contains("-demoWatchOnDetail") {
+                            Button("Simulate Watch session") { WatchWorkoutMirror.shared.seedDemoIfRequested() }
+                                .buttonStyle(.borderedProminent)
+                                .accessibilityIdentifier("demo.startWatch")
+                        }
+                    }
+                #endif
         }
         .sheet(item: $settingsSport) { sport in
             NavigationStack {
@@ -921,6 +930,13 @@ private struct LiveView: View {
                     .background(Theme.canvas)
                     .overlay(alignment: .top) { Divider() }
             }
+            #if DEBUG
+                if watchWorkout != nil, let send = WatchWorkoutMirror.shared.demoHeadingBack {
+                    Button("Simulate Heading back on Watch", action: send)
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("demo.watchHeadingBack")
+                }
+            #endif
         }
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle(sport.displayName)

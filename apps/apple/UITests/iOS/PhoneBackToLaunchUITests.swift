@@ -101,15 +101,22 @@ final class PhoneBackToLaunchUITests: XCTestCase {
     /// 30 s timer runs out.
     func testHeadingBackOnTheWatchClosesThePhoneBanner() {
         let app = launchDemoApp(extraArguments: [
-            "-app.appearance", "light", "-demoWatchMirror", "-demoWatchTurnaround",
+            "-app.appearance", "light", "-demoWatchMirror", "-demoWatchTurnaround", "-demoManualHeadingBack",
         ])
         XCTAssertTrue(element("status.watchWorkout", in: app).waitForExistence(timeout: 15))
         let banner = element("turnaround.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 15))
         let shownAt = Date()
+        waitForRest(banner, in: app)
         attachScreenshot("turn back from the watch")
-        // The watch's "Heading back" comes 6 s after the alert; the timer would close the
-        // banner only at 30 s.
+        // Send the Watch snapshot while the banner is visible. The phone's own
+        // Heading back action must not be involved. Auto-dismiss takes 30 s.
+        let send = app.buttons["demo.watchHeadingBack"]
+        XCTAssertGreaterThan(send.frame.minY, banner.frame.maxY)
+        XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(banner.exists)
+        send.tap()
+        XCTAssertTrue(send.waitForNonExistence(timeout: 5))
         XCTAssertTrue(banner.waitForNonExistence(timeout: 15), "the banner outlived the watch's Heading back")
         XCTAssertLessThan(Date().timeIntervalSince(shownAt), 20)
         XCTAssertFalse(banner.waitForExistence(timeout: 3), "a banner after Heading back")
@@ -117,7 +124,9 @@ final class PhoneBackToLaunchUITests: XCTestCase {
 
     /// The demo kayak with a 1 min turnaround budget, recording.
     private func startTurnaroundDemo() -> XCUIApplication {
-        let app = launchDemoApp(extraArguments: ["-app.appearance", "light", "-settings.turnaround.kayak", "1"])
+        let app = launchDemoApp(extraArguments: [
+            "-app.appearance", "light", "-settings.turnaround.kayak", "1", "-demoSilentCues", "-demoOmitMapKit",
+        ])
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         scrollFullyIntoView(start, in: app, column: 0.5)

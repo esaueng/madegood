@@ -151,13 +151,15 @@ final class PhoneSessionUITests: XCTestCase {
     /// A watch session that starts while a session is open on Record takes the tab: the
     /// open session doesn't stay on top of it (review of the Save → detail change).
     func testWatchSessionReplacesAnOpenSession() {
-        let app = launchDemoHistory(extraArguments: ["-demoWatchMirror", "-demoWatchMirrorAfter", "15"])
+        let app = launchDemoHistory(extraArguments: ["-demoWatchMirror", "-demoWatchOnDetail", "-demoOmitMapKit"])
         let recent = app.buttons.matching(identifier: "recent.session").firstMatch
         XCTAssertTrue(recent.waitForExistence(timeout: 15))
         scrollTo(recent, in: app)
         recent.tap()
         XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 10))
         let watchStatus = element("status.watchWorkout", in: app)
+        XCTAssertFalse(watchStatus.exists)
+        app.buttons["demo.startWatch"].tap()
         // Without the fix, the open session stays on top and the watch session never shows.
         XCTAssertTrue(watchStatus.waitForExistence(timeout: 30), "the open session hid the watch session")
         XCTAssertTrue(element("session.panel", in: app).waitForNonExistence(timeout: 5), "the open session stayed")
