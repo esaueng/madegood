@@ -526,13 +526,18 @@ private struct StartView: View {
     }
 }
 
-/// The logo and a two-tone wordmark over today's date, in place of a plain large title.
+/// The logo and wordmark over today's date, in place of a plain large title.
 private struct StartHeader: View {
     var body: some View {
         HStack(spacing: 10) {
-            LogoMark(size: 36)
+            Image("logo.wave")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 40, height: 40)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                (Text("Made").foregroundStyle(.primary) + Text("Good").foregroundStyle(Color.accentColor))
+                Text("MadeGood")
                     .font(.title2.weight(.bold))
                     .fontDesign(.rounded)
                     .lineLimit(1)
@@ -558,6 +563,7 @@ private struct StartBackground: View {
             colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.04), .clear],
             startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.55)
         )
+        .background(Theme.canvas)
         .ignoresSafeArea()
     }
 }
@@ -736,7 +742,7 @@ private struct PhoneCountdownView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.center)
-            .background(Color(.systemGroupedBackground))
+            .background(Theme.canvas)
         }
         .navigationTitle("Countdown")
         .navigationBarTitleDisplayMode(.inline)
@@ -893,7 +899,7 @@ private struct LiveView: View {
             .padding()
         }
         // Grouped, as History and the session panel are, so the metric cards stand out.
-        .background(Color(.systemGroupedBackground))
+        .background(Theme.canvas)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let recorder {
                 LiveControls(
@@ -1098,7 +1104,7 @@ private struct LiveView: View {
                 }
                 .padding(14)
                 .background(
-                    Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous)
+                    Theme.card, in: .rect(cornerRadius: 20, style: .continuous)
                 )
                 .padding(.top, 12)
             }
@@ -1177,7 +1183,7 @@ private struct LiveView: View {
             }
         }
         .padding(14)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     /// Windsurfing: the speedsurfing categories (docs/metrics.md), two to a row.
@@ -1207,7 +1213,7 @@ private struct LiveView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.speedBests")
     }
@@ -1246,7 +1252,7 @@ private struct LiveView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.sailing")
     }

@@ -7,6 +7,14 @@
 // Text is limited to the sport names, digits and unit labels below (never the user's
 // title), so the Latin subsets in og/fonts always have every glyph.
 
+import {
+  iconArtwork,
+  iconGradient,
+  PEARL,
+  DEEP_SEA as PETROL_DEEP,
+  WAVE,
+} from "../../shared/brand";
+
 export const CARD_WIDTH = 1200;
 export const CARD_HEIGHT = 630;
 
@@ -50,19 +58,12 @@ export function formatDistance(meters: number, units: Units): { value: string; u
 
 // ---- Palette (the petrol-blue brand of #83, assets/icon.svg) -------------------------
 
-const PETROL_LIGHT = "#2387A6";
 const PETROL = "#0B5470";
-const PETROL_DEEP = "#04243A";
 const BRIGHT_PETROL = "#4AAED4";
-const PEARL = "#F4F5F2";
 const MIST = "#9CC7D8"; // unit labels: pearl mixed into the background, still AA on it
 
 const DISPLAY_FONT = "Inter Display";
 const TEXT_FONT = "Inter";
-
-/** The icon's swell glyph (assets/icon.svg), in its 1024-unit box. */
-const SWELL =
-  "M-111 770C-99 767 -57 767 -35 753C-13 739 3 714 21 685C38 655 52 620 70 576C87 531 104 464 125 419C146 374 168 335 195 305C222 276 255 248 286 243C316 238 349 253 376 275C403 297 425 337 446 374C467 410 486 465 502 494C517 522 525 546 536 546C548 546 554 521 571 494C589 467 618 412 641 385C664 357 687 342 711 330C734 318 755 309 780 314C806 318 841 329 864 357C887 385 901 434 920 480C938 526 959 595 975 633C991 671 1002 689 1017 709C1032 729 1045 743 1066 753C1087 763 1130 767 1142 770L1142 770C1124 770 1062 770 1031 770C1000 769 975 770 954 764C934 758 923 750 908 733C893 715 880 689 864 660C848 632 829 592 811 562C792 532 771 497 752 480C733 463 715 460 697 461C678 462 662 471 644 488C626 505 607 539 588 562C569 585 551 629 532 625C513 621 493 566 474 537C455 509 438 475 418 456C398 436 378 414 355 423C333 431 302 476 281 507C261 539 247 578 230 610C213 642 198 674 181 699C164 723 147 744 128 756C110 768 110 767 70 770C30 772 -81 770 -111 770Z";
 
 const escapeXml = (text: string) =>
   text.replace(
@@ -72,14 +73,8 @@ const escapeXml = (text: string) =>
 
 /** The app icon at `size` px with its top-left corner at (x, y). */
 function logoMark(x: number, y: number, size: number): string {
-  const s = size / 1024;
-  return `<g transform="translate(${x} ${y}) scale(${s})">
-  <clipPath id="logo-clip"><rect width="1024" height="1024" rx="228"/></clipPath>
-  <g clip-path="url(#logo-clip)">
-    <rect width="1024" height="1024" fill="url(#logo-bg)"/>
-    <path d="${SWELL}" fill="url(#logo-glyph)"/>
-  </g>
-  <rect width="1024" height="1024" rx="228" fill="none" stroke="${PEARL}" stroke-opacity="0.18" stroke-width="${1.5 / s}"/>
+  return `<g transform="translate(${x} ${y}) scale(${size / 100})">
+  ${iconArtwork(true)}
 </g>`;
 }
 
@@ -95,16 +90,7 @@ function backdrop(glow: { cx: number; cy: number; r: number }, grid = true): str
     <stop offset="0" stop-color="#C7EEFF" stop-opacity="0.20"/>
     <stop offset="1" stop-color="#C7EEFF" stop-opacity="0"/>
   </radialGradient>
-  <linearGradient id="logo-bg" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="${PETROL_LIGHT}"/>
-    <stop offset="0.55" stop-color="${PETROL}"/>
-    <stop offset="1" stop-color="${PETROL_DEEP}"/>
-  </linearGradient>
-  <linearGradient id="logo-glyph" x1="0" y1="0.24" x2="0" y2="0.75">
-    <stop offset="0" stop-color="#FFFFFF"/>
-    <stop offset="0.5" stop-color="${PEARL}"/>
-    <stop offset="1" stop-color="#DCDCD2"/>
-  </linearGradient>
+  ${iconGradient}
   <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
     <path d="M48 0H0V48" fill="none" stroke="${PEARL}" stroke-opacity="0.07" stroke-width="1"/>
   </pattern>
@@ -370,11 +356,11 @@ export const BRAND_CARD_ALT = "MadeGood: open-source tracking for time on the wa
 
 /** The card for sessions without a route image, and for the site itself. */
 export function brandCardSvg(): string {
-  const swellScale = 1.6;
+  const swellScale = 16;
   return `${svgOpen}
 ${backdrop({ cx: CARD_WIDTH / 2, cy: 120, r: 640 }, false)}
-<g transform="translate(${CARD_WIDTH / 2 - (1024 * swellScale) / 2} ${CARD_HEIGHT - 770 * swellScale + 150}) scale(${swellScale})">
-  <path d="${SWELL}" fill="${PEARL}" fill-opacity="0.035"/>
+<g transform="translate(${CARD_WIDTH / 2 - (100 * swellScale) / 2} ${CARD_HEIGHT - 72 * swellScale + 150}) scale(${swellScale})">
+  <path d="${WAVE}" fill="${PEARL}" fill-opacity="0.035"/>
 </g>
 ${logoMark(CARD_WIDTH / 2 - 72, 128, 144)}
 <text x="${CARD_WIDTH / 2}" y="388" text-anchor="middle" font-family="${DISPLAY_FONT}" font-weight="600" font-size="84" fill="${PEARL}">MadeGood</text>

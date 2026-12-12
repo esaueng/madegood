@@ -2,29 +2,27 @@
 @import "tw-animate-css";
 
 /*
- * Night Water: the iPhone app's colors on the web (Theme.swift, Brand.swift). The names are
+ * Breaking Crest: the iPhone app's colors on the web (Theme.swift, Brand.swift). The names are
  * shadcn's; `--metric-*` match Theme.Metric, and `--map-*` are for drawn maps and thumbnails.
  *
  * Theme: <html data-theme="light|dark"> when the person picked one (lib/theme.ts and the
  * pre-paint script in index.html); without the attribute the system setting decides.
- * Contrast (light / dark): body 16.0 / 17.7, muted on card 6.9 / 7.7, primary text 8.3 / 6.3,
- * metric captions on cards at least 5.2 / 6.5, destructive 6.6 / 7.9. The ring keeps 3:1
- * against the background and cards (WCAG 1.4.11).
+ * Keep text legible on both the canvas and cards, with a distinct focus ring.
  */
 :root {
   color-scheme: light;
   --radius: 0.75rem;
-  --background: #f2f5f7;
-  --foreground: #0d1b26;
+  --background: #f4f5f2;
+  --foreground: #04243a;
   --card: #ffffff;
-  --card-foreground: #0d1b26;
+  --card-foreground: #04243a;
   --popover: #ffffff;
-  --popover-foreground: #0d1b26;
+  --popover-foreground: #04243a;
   --primary: #0b5470;
   --primary-foreground: #ffffff;
-  --secondary: #eef2f5;
-  --secondary-foreground: #0d1b26;
-  --muted: #eef2f5;
+  --secondary: #e8f0f2;
+  --secondary-foreground: #04243a;
+  --muted: #e8f0f2;
   --muted-foreground: #4c5c69;
   /* A soft accent fill; text on it uses --accent-foreground, which is also the link color. */
   --accent: #e0eef4;
@@ -36,47 +34,47 @@
   --destructive-soft: #fdecea;
   --grid: #e3e9ee;
   /* The sticky top bar and panels floating over a map. */
-  --glass: rgb(242 245 247 / 0.86);
+  --glass: rgb(244 245 242 / 0.86);
   --panel: rgb(255 255 255 / 0.94);
-  --shadow-card: 0 1px 2px rgb(13 27 38 / 0.06), 0 8px 24px rgb(13 27 38 / 0.06);
+  --shadow-card: 0 1px 2px rgb(4 36 58 / 0.06), 0 8px 24px rgb(4 36 58 / 0.06);
   --metric-distance: #0b5470;
   --metric-time: #0e7a70;
   --metric-speed: #b5482a;
   --metric-heart: #c4303a;
-  --map-water: #cfe2ec;
+  --map-water: #c2e2eb;
   --map-land: #edefe7;
   --map-shore: #c3cab8;
   /* "Not for navigation" pills and strips over a map. */
   --nfn-bg: rgb(255 255 255 / 0.92);
-  --nfn-fg: #0d1b26;
+  --nfn-fg: #04243a;
 }
 
 /* One block of dark values, used by both the system setting and an explicit choice. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --background: #05090d;
-    --foreground: #edf2f6;
-    --card: #10171f;
-    --card-foreground: #edf2f6;
-    --popover: #10171f;
-    --popover-foreground: #edf2f6;
+    --background: #031723;
+    --foreground: #f4f5f2;
+    --card: #08202f;
+    --card-foreground: #f4f5f2;
+    --popover: #08202f;
+    --popover-foreground: #f4f5f2;
     --primary: #4aaed4;
     --primary-foreground: #04243a;
-    --secondary: #18222c;
-    --secondary-foreground: #edf2f6;
-    --muted: #18222c;
+    --secondary: #103245;
+    --secondary-foreground: #f4f5f2;
+    --muted: #103245;
     --muted-foreground: #9bacba;
     --accent: rgb(74 174 212 / 0.16);
     --accent-foreground: #6cc3e4;
-    --border: #243241;
-    --input: #243241;
+    --border: #244559;
+    --input: #244559;
     --ring: #8fd3f0;
     --destructive: #ff8a80;
     --destructive-soft: rgb(255 138 128 / 0.12);
     --grid: rgb(255 255 255 / 0.08);
-    --glass: rgb(5 9 13 / 0.82);
-    --panel: rgb(16 23 31 / 0.95);
+    --glass: rgb(3 23 35 / 0.82);
+    --panel: rgb(8 32 47 / 0.95);
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.35);
     --metric-distance: #4aaed4;
     --metric-time: #3cc2b1;
@@ -85,35 +83,35 @@
     --map-water: #0a2130;
     --map-land: #1b2830;
     --map-shore: #2b3c48;
-    --nfn-bg: rgb(5 9 13 / 0.78);
-    --nfn-fg: #edf2f6;
+    --nfn-bg: rgb(3 23 35 / 0.78);
+    --nfn-fg: #f4f5f2;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --background: #05090d;
-  --foreground: #edf2f6;
-  --card: #10171f;
-  --card-foreground: #edf2f6;
-  --popover: #10171f;
-  --popover-foreground: #edf2f6;
+  --background: #031723;
+  --foreground: #f4f5f2;
+  --card: #08202f;
+  --card-foreground: #f4f5f2;
+  --popover: #08202f;
+  --popover-foreground: #f4f5f2;
   --primary: #4aaed4;
   --primary-foreground: #04243a;
-  --secondary: #18222c;
-  --secondary-foreground: #edf2f6;
-  --muted: #18222c;
+  --secondary: #103245;
+  --secondary-foreground: #f4f5f2;
+  --muted: #103245;
   --muted-foreground: #9bacba;
   --accent: rgb(74 174 212 / 0.16);
   --accent-foreground: #6cc3e4;
-  --border: #243241;
-  --input: #243241;
+  --border: #244559;
+  --input: #244559;
   --ring: #8fd3f0;
   --destructive: #ff8a80;
   --destructive-soft: rgb(255 138 128 / 0.12);
   --grid: rgb(255 255 255 / 0.08);
-  --glass: rgb(5 9 13 / 0.82);
-  --panel: rgb(16 23 31 / 0.95);
+  --glass: rgb(3 23 35 / 0.82);
+  --panel: rgb(8 32 47 / 0.95);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 32px rgb(0 0 0 / 0.35);
   --metric-distance: #4aaed4;
   --metric-time: #3cc2b1;
@@ -122,8 +120,8 @@
   --map-water: #0a2130;
   --map-land: #1b2830;
   --map-shore: #2b3c48;
-  --nfn-bg: rgb(5 9 13 / 0.78);
-  --nfn-fg: #edf2f6;
+  --nfn-bg: rgb(3 23 35 / 0.78);
+  --nfn-fg: #f4f5f2;
 }
 
 /* `dark:` follows the same rule as the tokens: an explicit choice, else the system setting. */

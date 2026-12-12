@@ -75,6 +75,8 @@ struct StatisticsView: View {
             }
         }
         .listSectionSpacing(8)
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
         .navigationTitle("Statistics")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { library.reload() }
@@ -138,7 +140,7 @@ private struct StatisticsChart: View {
             .accessibilityIdentifier("statistics.chart.\(title)")
         }
         .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 20, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     private var titleText: some View {

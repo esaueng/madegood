@@ -194,6 +194,8 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
             .navigationTitle("Settings")
             .sheet(item: $exportedAll) { file in
                 ShareSheet(url: file.url) { ExportFiles.discard(file.url) }

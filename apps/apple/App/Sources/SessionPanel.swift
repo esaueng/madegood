@@ -78,7 +78,7 @@ struct SessionPanel<Header: View, Content: View>: View {
         .frame(maxWidth: .infinity)
         .background {
             UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-                .fill(Color(.systemGroupedBackground))
+                .fill(Theme.canvas)
                 .shadow(color: .black.opacity(0.25), radius: 12, y: -2)
                 .ignoresSafeArea(edges: .bottom)
         }

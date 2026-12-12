@@ -179,9 +179,9 @@ private struct SportCard: View {
             Button(action: start) {
                 HStack(spacing: 8) {
                     SportIcon(sport: sport, size: 22)
-                        .foregroundStyle(Theme.pearl)
+                        .foregroundStyle(Theme.deepSea)
                         .frame(width: 30, height: 30)
-                        .background(Theme.brightPetrol.opacity(isLuminanceReduced ? 0.4 : 1), in: .circle)
+                        .background(Theme.coral.opacity(isLuminanceReduced ? 0.65 : 1), in: .circle)
                     VStack(alignment: .leading, spacing: 1) {
                         title
                         subtitle
@@ -211,7 +211,8 @@ private struct SportCard: View {
             .accessibilityIdentifier("sportSettings.open.\(sport.rawValue)")
         }
         .background(
-            Theme.petrol.opacity(isLuminanceReduced ? 0.25 : 0.55),
+            LinearGradient(colors: [Theme.petrol, Theme.deepSea], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .opacity(isLuminanceReduced ? 0.35 : 0.85),
             in: .rect(cornerRadius: 22, style: .continuous)
         )
         .preference(key: TitleScaleKey.self, value: fittingScale)

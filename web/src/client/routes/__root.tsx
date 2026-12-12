@@ -16,6 +16,7 @@ import { useMe, useSignOut } from "@/lib/auth";
 import { LOGO_LINK, MAIN_LAYOUT, NAV_LINK, SITE_CONTAINER, TOP_BAR_HEIGHT } from "@/lib/layout";
 import { isNotFound, pageMeta } from "@/lib/page-meta";
 import { cn } from "@/lib/utils";
+import { WAVE } from "../../shared/brand";
 
 export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()({
   component: RootLayout,
@@ -91,12 +92,20 @@ function Account() {
   );
 }
 
+function BrandMark({ className }: { className: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 100 100" className={cn("fill-primary", className)}>
+      <path d={WAVE} />
+    </svg>
+  );
+}
+
 function TopBar() {
   return (
     <header className="sticky top-0 z-40 border-b bg-glass backdrop-blur-lg backdrop-saturate-150">
       <div className={cn(SITE_CONTAINER, TOP_BAR_HEIGHT, "flex items-center gap-1.5 sm:gap-3")}>
         <Link to="/" className={LOGO_LINK}>
-          <img src="/favicon.svg" alt="" className="size-8 rounded-[9px]" />
+          <BrandMark className="size-8" />
           {/* The nav needs the room on phones; the logo keeps its accessible name. */}
           <span className="max-sm:sr-only">MadeGood</span>
         </Link>
@@ -156,7 +165,7 @@ function Footer() {
       <div className={cn(SITE_CONTAINER, "grid gap-8 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]")}>
         <div className="grid content-start gap-2.5 sm:col-span-2 lg:col-span-1">
           <p className="flex items-center gap-2.5 font-bold text-foreground">
-            <img src="/favicon.svg" alt="" className="size-6 rounded-md" /> MadeGood
+            <BrandMark className="size-6" /> MadeGood
           </p>
           <p className="max-w-prose">
             Open-source tracking for time on the water. MadeGood is not for navigation. Its maps,

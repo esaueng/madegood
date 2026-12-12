@@ -16,6 +16,10 @@ extension Theme {
 }
 
 extension Theme {
+    /// Pearl and deep water behind grouped content. Keep cards separate from the canvas.
+    static let canvas = dynamic(light: 0xF4F5F2, dark: 0x031723)
+    static let card = dynamic(light: 0xFFFFFF, dark: 0x08202F)
+
     /// Track colors from slow to fast.
     static let speedScale: [Color] = [
         Color(red: 0.16, green: 0.45, blue: 0.70),

@@ -39,7 +39,7 @@ private struct ComplicationView: View {
     var body: some View {
         switch family {
         case .accessoryInline:
-            Label("MadeGood", systemImage: "water.waves")
+            Label("MadeGood", image: "logo.wave")
         case .accessoryRectangular:
             HStack(spacing: 6) {
                 WaveMark().frame(width: 28, height: 28)
@@ -58,29 +58,12 @@ private struct ComplicationView: View {
     }
 }
 
-/// The logo's twin-swell M (assets/icon.svg), simplified for small sizes.
 private struct WaveMark: View {
     var body: some View {
-        Canvas { context, size in
-            let w = size.width
-            let h = size.height
-            var path = Path()
-            path.move(to: CGPoint(x: 0, y: h * 0.8))
-            path.addCurve(
-                to: CGPoint(x: w * 0.3, y: h * 0.2), control1: CGPoint(x: w * 0.12, y: h * 0.8),
-                control2: CGPoint(x: w * 0.18, y: h * 0.2))
-            path.addCurve(
-                to: CGPoint(x: w * 0.52, y: h * 0.62), control1: CGPoint(x: w * 0.4, y: h * 0.2),
-                control2: CGPoint(x: w * 0.48, y: h * 0.62))
-            path.addCurve(
-                to: CGPoint(x: w * 0.74, y: h * 0.3), control1: CGPoint(x: w * 0.56, y: h * 0.62),
-                control2: CGPoint(x: w * 0.64, y: h * 0.3))
-            path.addCurve(
-                to: CGPoint(x: w, y: h * 0.8), control1: CGPoint(x: w * 0.86, y: h * 0.3),
-                control2: CGPoint(x: w * 0.9, y: h * 0.8))
-            context.stroke(path, with: .foreground, style: StrokeStyle(lineWidth: max(2, w * 0.12), lineCap: .round))
-        }
-        .widgetAccentable()
-        .accessibilityLabel("MadeGood")
+        Image("logo.wave")
+            .resizable()
+            .scaledToFit()
+            .widgetAccentable()
+            .accessibilityLabel("MadeGood")
     }
 }

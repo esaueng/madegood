@@ -165,7 +165,8 @@ let project = Project(
             infoPlist: plist(versionKeys, [
                 "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
             ]),
-            sources: ["WatchWidgets/Sources/**"]
+            sources: ["WatchWidgets/Sources/**"],
+            resources: ["Shared/Resources/Brand.xcassets"]
         ),
         .target(
             name: "MadeGoodTests",

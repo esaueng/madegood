@@ -12,7 +12,7 @@ import { parseGzippedJson, TrackTooLarge } from "./track";
 // in the edge cache and again after reading or rendering a card.
 
 /** Bump when the card's design or route projection changes. */
-export const OG_RENDER_VERSION = 2;
+export const OG_RENDER_VERSION = 3;
 
 type OgSession = Pick<
   Session,
@@ -47,12 +47,13 @@ export async function ogFingerprint(
   s: OgSession,
   units: Units,
   zonesVersion: number,
+  renderVersion = OG_RENDER_VERSION,
 ): Promise<string> {
   // The owner and session ID are part of it: zones versions are per account, so a session
   // ID reused by another account after deletion (same track bytes, same zones version)
   // must never match an image or ETag drawn for the previous owner's zones.
   const input = JSON.stringify([
-    OG_RENDER_VERSION,
+    renderVersion,
     s.userId,
     s.id,
     s.trackKey,
@@ -207,7 +208,17 @@ export async function ogImage(
   if (!state || !ogEligible(state.session, state.zonesVersion)) return null;
   const fingerprint = await ogFingerprint(state.session, state.units, state.zonesVersion);
   const url = new URL(request.url);
-  if (url.searchParams.get("v") !== fingerprint) return null;
+  // Crawlers can retain a v2 URL across the logo change. Match only against today's
+  // eligible session and zones, then use the current cache key, renderer and ETag.
+  const requested = url.searchParams.get("v");
+  if (requested !== fingerprint) {
+    if (
+      !requested ||
+      requested !== (await ogFingerprint(state.session, state.units, state.zonesVersion, 2))
+    ) {
+      return null;
+    }
+  }
 
   const etag = `"${fingerprint}"`;
   const validators = request.headers
