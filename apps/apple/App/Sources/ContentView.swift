@@ -304,6 +304,8 @@ private struct StartView: View {
     @State private var manOverboard = ManOverboard.shared
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
+    @AppStorage(UserSettings.Key.startHeader) private var header: StartHeaderStyle = .horizon
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var settingsSport: Sport?
     /// The sport just hidden by a swipe, while its Undo toast shows.
     @State private var hiddenSport: Sport?
@@ -322,15 +324,24 @@ private struct StartView: View {
         let sports = store.startList(extraUse: latest.mapValues { $0.startedAt.timeIntervalSince1970 })
         List {
             StartHeader()
+                .contentShape(.rect)
+                .contextMenu { StartHeaderMenu() }
                 .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 0))
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
-            if weather.isEnabled {
-                WeatherCard(weather: weather, sports: sports)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+            if header == .lastOuting || weather.isEnabled {
+                Group {
+                    if header == .lastOuting {
+                        LastOutingHeader(item: SessionLibrary.lastOuting(in: library.items))
+                    } else {
+                        WeatherCard(weather: weather, sports: sports, style: header)
+                    }
+                }
+                .transition(.opacity)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
 
             if let lastConfirmed = WatchWorkoutMirror.shared.lastConfirmed {
@@ -382,7 +393,7 @@ private struct StartView: View {
             }
 
             // The one-time offer sits under the sports so it never pushes them down.
-            if weather.choice == nil {
+            if header != .lastOuting && weather.choice == nil {
                 WeatherCard(weather: weather, sports: sports)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     .listRowSeparator(.hidden)
@@ -453,7 +464,10 @@ private struct StartView: View {
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
-        .refreshable { if weather.isEnabled { await weather.refresh(force: true) } }
+        .refreshable {
+            if header != .lastOuting && weather.isEnabled { await weather.refresh(force: true) }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: header)
         .listSectionSpacing(12)
         // The cards and Recent are about one screen tall: when they fit, don't let the
         // list rubber-band; when they don't, it scrolls just the overflow.
@@ -581,7 +595,7 @@ private struct PhoneSportCard: View {
         HStack(spacing: 0) {
             Button(action: start) {
                 HStack(spacing: 12) {
-                    SportBadge(sport: sport, diameter: 52)
+                    SportBadge(sport: sport, diameter: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sport.displayName)
                             .font(.headline)
@@ -629,13 +643,8 @@ private struct PhoneSportCard: View {
         }
         .background {
             let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [Color.accentColor.opacity(0.16), Color.accentColor.opacity(0.07)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                )
-                .overlay(shape.strokeBorder(Color.accentColor.opacity(0.14), lineWidth: 1))
+            shape.fill(Theme.card)
+                .overlay(shape.strokeBorder(Color.accentColor.opacity(0.1), lineWidth: 1))
         }
     }
 }

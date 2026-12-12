@@ -9,6 +9,7 @@ struct SettingsView: View {
     #endif
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
+    @AppStorage(UserSettings.Key.startHeader) private var startHeader: StartHeaderStyle = .horizon
     @AppStorage(UserSettings.Key.appearance) private var appearance: Appearance = .system
     /// Absent until the user changes it: then the button shows for the boat sports only.
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
@@ -115,10 +116,20 @@ struct SettingsView: View {
                     // The control is its own pill; no list card around it.
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
+                    StartHeaderPicker(style: $startHeader)
+                        .pickerStyle(.menu)
+                        .accessibilityIdentifier("settings.startHeader")
                 } header: {
                     Text("Appearance")
                 } footer: {
-                    Text("System follows your iPhone. The watch app is always dark.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("System follows your iPhone. The watch app is always dark.")
+                        Text(startHeader.detail)
+                        if startHeader != .lastOuting && !weather.isEnabled {
+                            Text("Turn on Local Conditions under Weather to see this header.")
+                        }
+                        Text("You can also press and hold the MadeGood title on Record to switch headers.")
+                    }
                 }
 
                 Section {

@@ -50,6 +50,16 @@ struct WeatherText {
         return symbol ? "\(value) \(speedUnit.symbol)" : value
     }
 
+    /// Direction is where wind originates, clockwise from true north. Calm has no bearing.
+    var windBearing: Double? { outlook.wind == .calm ? nil : weather.windFrom }
+
+    var windSpeed: String { windBearing == nil ? "Calm" : speed(weather.windSpeed) }
+
+    var gustSpeed: String? {
+        guard let peak = weather.windGust, peak > weather.windSpeed else { return nil }
+        return speed(peak)
+    }
+
     /// "12 kn SW · gusts 18"
     var wind: String {
         let base = outlook.wind == .calm ? "Calm" : "\(speed(weather.windSpeed)) \(Self.compass(weather.windFrom))"
@@ -122,8 +132,17 @@ struct WeatherText {
         return "by \(date.formatted(date: .omitted, time: .shortened))"
     }
 
-    var accessibilityLabel: String {
-        var parts = [headline, temperature, wind]
+    func accessibilityLabel(for style: StartHeaderStyle) -> String {
+        var parts = [headline, temperature]
+        if style == .wind {
+            // The dial shows every reported gust above the mean, even when the
+            // compact wind line omits it. Keep the spoken values in the same units.
+            if let windBearing { parts.append("Wind from \(Self.compass(windBearing))") }
+            parts.append(windSpeed)
+            if let gustSpeed { parts.append("Gusts \(gustSpeed)") }
+        } else {
+            parts.append(wind)
+        }
         if let warning { parts.append(warning) }
         return parts.joined(separator: ". ")
     }

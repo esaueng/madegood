@@ -7,6 +7,7 @@ struct WeatherCard: View {
     let weather: LocalWeather
     /// The start screen's sports, in order: they pick the wind unit and the ratings shown.
     let sports: [Sport]
+    var style: StartHeaderStyle = .horizon
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -33,7 +34,7 @@ struct WeatherCard: View {
                 if let now = weather.current {
                     let attribution = AppleWeatherAttribution.available
                     ConditionsCard(
-                        weather: now, sports: sports,
+                        weather: now, sports: sports, style: style,
                         markWidth: attribution.map(AppleWeatherAttributionLink.width(of:)) ?? 0)
                         // Inside the card, so it scrolls with the weather it credits. Outside the
                         // card's accessibility element, so VoiceOver still reaches the link.
@@ -140,6 +141,7 @@ struct WeatherCard: View {
 private struct ConditionsCard: View {
     let weather: WeatherNow
     let sports: [Sport]
+    let style: StartHeaderStyle
     /// The width of the Apple Weather mark in the bottom-right corner (0 when none), which
     /// the ratings stop short of.
     let markWidth: CGFloat
@@ -162,80 +164,127 @@ private struct ConditionsCard: View {
     var body: some View {
         let text = WeatherText(weather, speedUnit: speedUnit)
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        ZStack(alignment: .topLeading) {
-            WeatherScene(weather: weather, outlook: text.outlook)
-            // Keeps the words readable over a bright sky.
-            LinearGradient(
-                colors: [.black.opacity(0.34), .black.opacity(0.08), .clear], startPoint: .leading,
-                endPoint: UnitPoint(x: 0.72, y: 0.5)
-            )
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            switch style {
+            case .horizon:
+                VStack(alignment: .leading, spacing: 2) {
                     Text(text.temperature)
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .accessibilityIdentifier("weather.temperature")
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(text.headline)
-                            .font(.subheadline.weight(.bold))
-                            .fontDesign(.rounded)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .accessibilityIdentifier("weather.headline")
-                        Text(text.wind)
-                            .font(.footnote.weight(.semibold))
+                    headline(text)
+                    windLine(text)
+                }
+                .padding(.trailing, 76)
+                .frame(minHeight: 78, alignment: .topLeading)
+            case .wind:
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let bearing = text.windBearing {
+                            Text("Wind from \(WeatherText.compass(bearing))")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Text(text.windSpeed)
+                            .font(.title.bold()).fontDesign(.rounded)
                             .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .opacity(0.9)
-                            .accessibilityIdentifier("weather.wind")
+                        if let peak = text.gustSpeed {
+                            Text("Gusts \(peak)").font(.footnote.weight(.medium))
+                        }
+                        headline(text)
+                    }
+                    Spacer(minLength: 0)
+                    WindDial(bearing: text.windBearing)
+                }
+            case .minimal:
+                VStack(alignment: .leading, spacing: 4) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            Text(text.temperature).bold()
+                            windLine(text)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) {
+                            Text(text.temperature).bold()
+                            windLine(text)
+                        }
+                    }
+                    if text.outlook.sky == .fog || text.outlook.mood == .tooWindy || text.outlook.sky == .thunderstorm {
+                        headline(text)
                     }
                 }
+                .padding(.trailing, markWidth > 0 && !needsFooter(text) ? markWidth + 8 : 0)
+            case .lastOuting:
+                EmptyView() // LastOutingHeader replaces this view on Record.
             }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in width * 0.68 }
-            // The ratings (or a warning) along the bottom may run past the words' column,
-            // up to the Apple Weather mark.
-            Group {
-                if let warning = text.warning {
-                    Label(warning, systemImage: text.warningSymbol)
-                        .font(.caption.weight(.bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(red: 0.95, green: 0.55, blue: 0.2).opacity(0.85), in: .capsule)
-                        .accessibilityIdentifier("weather.warning")
-                } else {
-                    HStack(spacing: 5) { chips(text.outlook) }
+            if needsFooter(text) {
+                Group {
+                    if let warning = text.warning {
+                        Label(warning, systemImage: text.warningSymbol)
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.55), in: .rect(cornerRadius: 10))
+                            .accessibilityIdentifier("weather.warning")
+                    } else {
+                        HStack(spacing: 5) { chips(text.outlook) }
+                    }
                 }
+                .padding(.trailing, markWidth > 0 ? markWidth + 8 : 0)
             }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-            .padding(.leading, 12)
-            .padding(.trailing, Self.markInset + (markWidth > 0 ? markWidth + 8 : 0))
-            .padding(.bottom, 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }
-        .frame(height: 112)
-        // A fixed-height picture: its words stop growing at xxLarge (VoiceOver reads them all).
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+        .padding(.horizontal, Self.markInset)
+        .padding(.vertical, 12)
+        .background {
+            if style == .horizon {
+                WeatherScene(weather: weather, outlook: text.outlook)
+                    .overlay {
+                        LinearGradient(
+                            colors: [.black.opacity(0.48), .black.opacity(0.28), .clear],
+                            startPoint: .leading, endPoint: .trailing)
+                    }
+            } else {
+                LinearGradient(colors: [Theme.petrol, Theme.deepSea], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        }
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
         .contentShape(.contextMenuPreview, shape)
         .contextMenu {
+            StartHeaderMenu()
+            Divider()
             Button("Refresh", systemImage: "arrow.clockwise") {
                 Task { await LocalWeather.shared.refresh(force: true) }
             }
             Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text.accessibilityLabel + ". " + ratingsLabel(text.outlook))
+        .accessibilityLabel(text.accessibilityLabel(for: style) + ". " + ratingsLabel(text.outlook))
+        .accessibilityValue(style.title)
         .accessibilityHint("Not a marine forecast.")
         .accessibilityIdentifier("weather.card")
+    }
+
+    private func needsFooter(_ text: WeatherText) -> Bool {
+        style != .minimal || text.warning != nil || text.outlook.ratings.values.contains(.stayAshore)
+    }
+
+    private func headline(_ text: WeatherText) -> some View {
+        Text(text.headline)
+            .font(.subheadline.weight(.bold))
+            .fontDesign(.rounded)
+            .accessibilityIdentifier("weather.headline")
+    }
+
+    private func windLine(_ text: WeatherText) -> some View {
+        Label(text.wind, systemImage: "wind")
+            .font(.footnote.weight(.semibold))
+            .monospacedDigit()
+            .accessibilityIdentifier("weather.wind")
     }
 
     /// One small capsule per craft on the start screen: its icon and the rating.
@@ -269,5 +318,46 @@ private struct ConditionsCard: View {
         crafts.map { craft in
             "\(WeatherText.craftName(craft)): \(WeatherText.ratingWord(outlook.ratings[craft] ?? .fair))"
         }.joined(separator: ", ")
+    }
+}
+
+/// North stays at the top. The coral tip points toward the wind's source, not the phone's heading.
+private struct WindDial: View {
+    let bearing: Double?
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.white.opacity(0.25), lineWidth: 1).padding(14)
+            ForEach(0..<36, id: \.self) { tick in
+                Rectangle()
+                    .fill(.white.opacity(tick.isMultiple(of: 3) ? 0.85 : 0.35))
+                    .frame(width: 1, height: tick.isMultiple(of: 3) ? 5 : 2)
+                    .frame(height: 64, alignment: .top)
+                    .rotationEffect(.degrees(Double(tick) * 10))
+            }
+            VStack { Text("N"); Spacer(); Text("S") }
+            HStack { Text("W"); Spacer(); Text("E") }
+            if let bearing {
+                ZStack {
+                    Image(systemName: "arrowtriangle.up.fill")
+                        .resizable()
+                        .foregroundStyle(Theme.coral)
+                        .frame(width: 15, height: 26)
+                        .offset(y: -12)
+                    Image(systemName: "arrowtriangle.down.fill")
+                        .resizable()
+                        .foregroundStyle(Theme.pearl)
+                        .frame(width: 15, height: 26)
+                        .offset(y: 12)
+                    Circle().fill(Theme.deepSea).frame(width: 7, height: 7)
+                }
+                .rotationEffect(.degrees(bearing))
+            } else {
+                Circle().fill(Theme.pearl).frame(width: 8, height: 8)
+            }
+        }
+        .font(.system(size: 10, weight: .bold))
+        .frame(width: 92, height: 92)
+        .accessibilityHidden(true)
     }
 }

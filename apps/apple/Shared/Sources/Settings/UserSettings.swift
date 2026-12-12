@@ -19,6 +19,8 @@ enum UserSettings {
         static let legacyPhoneSport = "recorder.sport"
         /// iPhone only, device-local: System, Light or Dark (`Appearance`).
         static let appearance = "app.appearance"
+        /// Device-local layout of the iPhone Record screen.
+        static let startHeader = "app.startHeader"
         /// iPhone only, device-local: whether Record shows the man-overboard button. Absent
         /// until the user changes it, when the button shows for the boat sports only
         /// (`showsManOverboardButton`).
@@ -208,7 +210,7 @@ enum UserSettings {
             guard ProcessInfo.processInfo.arguments.contains("-resetSettings") else { return }
             var keys =
                 SettingsSync.storedKeys + [
-                    SettingsSync.Key.highestSeen, Key.appearance, Key.showManOverboardButton, Key.startOrder,
+                    SettingsSync.Key.highestSeen, Key.appearance, Key.startHeader, Key.showManOverboardButton, Key.startOrder,
                     Key.localWeather, Key.lastWeather, Key.logbookQuestions, Key.sessionDebrief,
                 ]
             for sport in Sport.allCases {

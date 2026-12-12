@@ -82,6 +82,18 @@ final class LastSessionAfterDeleteTests: XCTestCase {
         XCTAssertEqual(SettingsStore.shared.lastSessions[.sailing]?.distance, 20)
     }
 
+    func testLastOutingSkipsPendingWatchTransferAndUnfinishedRecording() throws {
+        let saved = try recording(.sailing, startedAt: 0)
+        var unfinished = try recording(.kayak, startedAt: 7_200)
+        unfinished.entry.meta?.endedAt = nil
+        let folder = try recording(.kayak, startedAt: 9_000).entry.folder
+        try RecordingStore.saveTransferManifest(nil, metaSize: nil, in: folder)
+        let receiving = SessionLibrary.Item(entry: RecordingStore.entry(in: folder))
+        XCTAssertNil(receiving.entry.meta)
+        XCTAssertNil(SessionLibrary.lastOuting(in: [receiving]))
+        XCTAssertEqual(SessionLibrary.lastOuting(in: [unfinished, receiving, saved])?.id, saved.id)
+    }
+
     func testStaleReceivingRowCannotDeleteAfterManifestOnlyCompletion() throws {
         let recorded = try recording(.kayak, startedAt: 0)
         let folder = recorded.entry.folder
