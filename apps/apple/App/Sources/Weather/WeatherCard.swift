@@ -89,7 +89,8 @@ struct WeatherCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Conditions where you are")
                         .font(.subheadline.weight(.semibold))
-                    Text("Wind and weather for your sports")
+                    Text("Show the " + style.title + " header")
+                        .accessibilityIdentifier("weather.offerStyle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

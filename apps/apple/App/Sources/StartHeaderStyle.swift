@@ -42,6 +42,7 @@ struct StartHeaderPicker: View {
     let sports: [Sport]
     let conditionsEnabled: Bool
     @Binding var expanded: Bool
+    @Binding var warning: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -68,40 +69,46 @@ struct StartHeaderPicker: View {
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                expanded.toggle()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: isActive ? "checkmark.circle.fill" : "eye.fill")
-                        .foregroundStyle(Theme.caption)
-                    Text(isActive ? "Sample · On Record" : "Preview only")
+            HStack(spacing: 8) {
+                if expanded {
+                    Text(style == .lastOuting ? "Route preview" : "Sample")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.caption)
-                    Spacer()
-                    Text(expanded ? "Hide preview" : "Show preview")
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
                 }
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 20)
-                .frame(minHeight: 44)
-                .contentShape(.rect)
+                if expanded && style != .lastOuting {
+                    Picker("Sample weather", selection: $warning) {
+                        Text("Breeze").tag(false)
+                        Text("Warning").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .accessibilityIdentifier("settings.sampleWeather")
+                    .frame(maxWidth: 188)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    expanded.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(expanded ? "Hide" : "Show preview")
+                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(expanded ? "Hide preview" : "Show preview")
+                .accessibilityIdentifier(expanded ? "settings.hidePreview" : "settings.showPreview")
             }
-            .buttonStyle(.borderless)
-            .accessibilityIdentifier(expanded ? "settings.hidePreview" : "settings.showPreview")
+            .padding(.horizontal, 8)
             if expanded {
                 sample
                     .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Sample " + style.title + " header")
-                    .accessibilityValue(style.detail)
+                    .accessibilityValue(warning && style != .lastOuting ? "Sample weather warning. " + style.detail : style.detail)
                     .accessibilityIdentifier("settings.preview." + style.rawValue)
-                if style == .minimal {
-                    ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
-                        markWidth: 0)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Example of a weather warning in the compact strip")
-                        .accessibilityIdentifier("settings.warningExample")
-                }
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expanded)
@@ -111,9 +118,9 @@ struct StartHeaderPicker: View {
     @ViewBuilder private var sample: some View {
         if style == .lastOuting {
             OutingCard(route: .example, date: Date(timeIntervalSinceReferenceDate: 14_256_000), title: "Sailing",
-                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.elapsed(2880))
+                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.elapsed(2880), isExample: true)
         } else {
-            ConditionsCard(weather: Self.breeze, sports: sports, style: style, markWidth: 0)
+            ConditionsCard(weather: warning ? Self.approachingStorm : Self.breeze, sports: sports, style: style, markWidth: 0)
         }
     }
 
@@ -174,7 +181,7 @@ struct StartHeaderPicker: View {
             }
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
-            .foregroundStyle(selected ? Color.primary : Color.accentColor)
+            .foregroundStyle(selected ? Color.accentColor : Color.primary)
             .background(selected ? Color.accentColor.opacity(active ? 0.24 : 0.12) : Theme.card,
                         in: .rect(cornerRadius: 15))
             .overlay {
@@ -257,6 +264,7 @@ private struct OutingCard: View {
     let date: Date?
     let title: String
     let metrics: String?
+    var isExample = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -273,12 +281,12 @@ private struct OutingCard: View {
             }
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("Last outing").font(.caption.weight(.semibold))
+                    Text(isExample ? "Sample outing" : "Last outing").font(.caption.weight(.semibold))
                     if let date {
                         Text(date, format: .dateTime.month().day()).font(.caption)
                     }
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption.bold())
+                    if !isExample { Image(systemName: "chevron.right").font(.caption.bold()) }
                 }
                 .foregroundStyle(.secondary)
                 Text(title).font(.headline).lineLimit(2)

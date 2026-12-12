@@ -110,7 +110,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
             XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
             let offline = style == "lastOuting"
             XCTAssertTrue(weather.label.contains(offline ? "Last Outing works without location" : "Turn on to use"), weather.label)
-            XCTAssertEqual(element("settings.headerStatus", in: app).label, offline ? "Last Outing on Record" : "No header on Record")
+            XCTAssertEqual(element("settings.headerStatus", in: app).label, offline ? "Last Outing on Record" : button.label + " saved · Off")
             XCTAssertEqual(button.value as? String, offline ? "On Record" : "Preview only")
             XCTAssertEqual(weather.frame.midY, toggleY, accuracy: 2, "The switch should stay in place")
             if style == "horizon" {
@@ -120,13 +120,22 @@ final class PhoneStartHeaderUITests: XCTestCase {
                 XCTAssertFalse(app.buttons["Refresh"].exists)
             }
             if style == "minimal" {
-                XCTAssertTrue(element("settings.warningExample", in: app).exists)
                 XCTAssertLessThan(preview.frame.height, 80, "The calm-weather strip should fit in one row")
             }
+            XCTAssertLessThanOrEqual(preview.frame.maxY, app.tabBars.firstMatch.frame.minY)
             attachScreenshot(appearance + " " + style)
+            if !offline {
+                let samples = app.segmentedControls["settings.sampleWeather"]
+                samples.buttons["Warning"].tap()
+                XCTAssertTrue((preview.value as? String)?.contains("Sample weather warning") == true)
+                XCTAssertEqual(weather.value as? String, "0")
+                attachScreenshot(appearance + " " + style + " warning")
+                samples.buttons["Breeze"].tap()
+            }
         }
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(element("weather.offerStyle", in: app).label, "Show the Minimal header")
         app.tabBars.buttons["Settings"].tap()
         scrollFullyIntoView(weather, in: app)
         setSwitch(weather, on: true, in: app)
@@ -150,7 +159,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         setSwitch(weather, on: false, in: app)
         XCTAssertTrue(minimal.isSelected)
         XCTAssertEqual(minimal.value as? String, "Preview only")
-        XCTAssertEqual(element("settings.headerStatus", in: app).label, "No header on Record")
+        XCTAssertEqual(element("settings.headerStatus", in: app).label, "Minimal saved · Off")
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("start.header", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(element("weather.card", in: app).exists)

@@ -16,6 +16,7 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
     @State private var showingPreview = true
+    @State private var warningPreview = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -188,12 +189,12 @@ extension SettingsView {
                 VStack(spacing: 8) {
                     let picker = StartHeaderPicker(
                         style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled,
-                        expanded: $showingPreview)
+                        expanded: $showingPreview, warning: $warningPreview)
                     HStack {
                         Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
                         let active = weather.isEnabled || startHeader == .lastOuting
-                        let status = active ? startHeader.title + " on Record" : "No header on Record"
+                        let status = active ? startHeader.title + " on Record" : startHeader.title + " saved · Off"
                         HStack(spacing: 4) {
                             Image(systemName: active ? "checkmark.circle.fill" : "eye.slash")
                             Text(status)
