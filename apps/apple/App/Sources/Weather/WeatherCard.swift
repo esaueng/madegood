@@ -84,7 +84,7 @@ struct WeatherCard: View {
                     .symbolRenderingMode(.multicolor)
                     .font(.title2)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Conditions where you are")
+                    Text("Local Conditions")
                         .font(.subheadline.weight(.semibold))
                     Text("Show the " + style.title + " header")
                         .accessibilityIdentifier("weather.offerStyle")

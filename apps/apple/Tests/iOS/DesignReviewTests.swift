@@ -20,6 +20,22 @@ final class DesignReviewTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
+    func testMinimalOverviewKeepsInkInsideTheStrip() throws {
+        let thumbnail = StartHeaderThumbnail(option: .minimal, sports: [.sailing], outing: nil, warning: false)
+            .frame(width: 68)
+        let renderer = ImageRenderer(content: thumbnail)
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 68, height: 40, bitsPerComponent: 8,
+            bytesPerRow: 68, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 68, height: 40))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        // Pearl glyphs on petrol should leave both ends of the strip clear.
+        let ink = (0..<68).filter { x in (12..<28).contains { y in pixels[y * 68 + x] > 150 } }
+        XCTAssertFalse(ink.isEmpty)
+        XCTAssertTrue(ink.allSatisfy { (6..<62).contains($0) }, "Reading touches the edge: \(ink)")
+    }
+
     func testLiveRecordingPaletteContrast() {
         XCTAssertGreaterThanOrEqual(contrast(Theme.deepSea, Theme.coral, dark: true), 4.5)
         for background in [Theme.deepSea, Theme.petrol] {

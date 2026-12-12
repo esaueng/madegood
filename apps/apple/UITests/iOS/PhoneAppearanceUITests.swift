@@ -92,6 +92,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let editor = app.buttons["settings.startScreen"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.label.contains("Local Conditions off"), editor.label)
         attachScreenshot(appearance + " overview")
         editor.tap()
         let weather = app.switches["settings.localWeather"]
@@ -163,6 +164,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(element("settings.preview.minimal", in: app).waitForNonExistence(timeout: 5))
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
         XCTAssertTrue(editor.label.contains("Minimal"), editor.label)
+        XCTAssertTrue(editor.label.contains("On Record"), editor.label)
         attachScreenshot(appearance + " updated overview")
         editor.tap()
         XCTAssertTrue(minimal.waitForExistence(timeout: 5))
