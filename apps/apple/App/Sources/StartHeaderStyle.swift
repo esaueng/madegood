@@ -41,6 +41,7 @@ struct StartHeaderPicker: View {
     @Binding var style: StartHeaderStyle
     let sports: [Sport]
     let conditionsEnabled: Bool
+    @Binding var expanded: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let breeze = WeatherNow(
@@ -64,11 +65,27 @@ struct StartHeaderPicker: View {
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(style == .lastOuting ? "Example route" : "Example weather")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.caption)
-                .padding(.leading, 20)
+            HStack {
+                Text(style == .lastOuting ? "Example route" : "Example weather")
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Button {
+                    expanded = false
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Hide preview")
+                        Image(systemName: "chevron.up")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("settings.hidePreview")
+            }
+            .padding(.horizontal, 16)
             sample
+                .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Sample " + style.title + " header")
                 .accessibilityValue(style.detail)
@@ -85,8 +102,6 @@ struct StartHeaderPicker: View {
                     .accessibilityIdentifier("settings.warningExample")
             }
         }
-        .frame(minHeight: 180, alignment: .top)
-        .allowsHitTesting(false)
     }
 
     @ViewBuilder private var sample: some View {
@@ -110,13 +125,15 @@ struct StartHeaderPicker: View {
             case .wind:
                 Theme.petrol
                 WindDial(bearing: Self.breeze.windFrom)
+                    .foregroundStyle(Theme.pearl)
                     .scaleEffect(0.41)
                     .frame(width: 40, height: 40)
             case .lastOuting:
                 HistoryRouteBanner(route: .example, height: 76)
                     .tint(Theme.brightPetrol)
                     .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
-                    .background(Theme.caption.opacity(0.15))
+                    .background(Theme.brightPetrol.opacity(0.24))
+                    .background(Theme.card)
             case .minimal:
                 VStack(spacing: 4) {
                     HStack(spacing: 4) {
@@ -125,10 +142,11 @@ struct StartHeaderPicker: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 18)
                     .foregroundStyle(Theme.pearl)
-                    .background(Theme.petrol, in: .rect(cornerRadius: 5))
+                    .background(Theme.deepSea, in: .rect(cornerRadius: 5))
                     RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
                 }
                 .padding(.horizontal, 3)
+                .background(Theme.card, in: .rect(cornerRadius: 5))
             }
         }
         .frame(maxWidth: .infinity).frame(height: 40)
@@ -141,6 +159,7 @@ struct StartHeaderPicker: View {
         let selected = style == option
         return Button {
             style = option
+            expanded = true
         } label: {
             VStack(spacing: 4) {
                 thumbnail(option)
@@ -149,19 +168,12 @@ struct StartHeaderPicker: View {
             }
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
-            .foregroundStyle(Color.accentColor)
-            .background(Theme.card, in: .rect(cornerRadius: 15))
+            .foregroundStyle(selected && isActive ? Theme.pearl : Color.accentColor)
+            .background(selected && isActive ? Theme.petrol : Theme.card, in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
                                   lineWidth: selected ? 2.5 : 1)
-            }
-            .overlay(alignment: .topLeading) {
-                if selected && isActive {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.footnote.bold()).foregroundStyle(Theme.pearl, Theme.petrol)
-                        .background(Theme.pearl, in: .circle).padding(5)
-                }
             }
             .contentShape(.rect)
         }

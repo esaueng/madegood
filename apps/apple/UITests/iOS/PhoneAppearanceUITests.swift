@@ -92,6 +92,8 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let weather = app.switches["settings.localWeather"]
         XCTAssertTrue(weather.waitForExistence(timeout: 10))
+        XCTAssertFalse(element("settings.preview.horizon", in: app).exists)
+        attachScreenshot(appearance + " overview")
         let toggleY = weather.frame.midY
         for style in ["horizon", "wind", "lastOuting", "minimal"] {
             let button = app.buttons["settings.header." + style]
@@ -104,7 +106,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
             XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
             let offline = style == "lastOuting"
             XCTAssertTrue(weather.label.contains(offline ? "Last Outing works without location" : "Turn on to use"), weather.label)
-            XCTAssertEqual(element("settings.headerStatus", in: app).label, offline ? "Last Outing on Record" : "Preview only")
+            XCTAssertEqual(element("settings.headerStatus", in: app).label, offline ? "Last Outing on Record" : "No header on Record")
             XCTAssertEqual(button.value as? String, offline ? "On Record" : "Preview only")
             XCTAssertEqual(weather.frame.midY, toggleY, accuracy: 2, "The switch should stay in place")
             if style == "horizon" {
@@ -126,6 +128,10 @@ final class PhoneStartHeaderUITests: XCTestCase {
         setSwitch(weather, on: true, in: app)
         XCTAssertEqual(element("settings.headerStatus", in: app).label, "Minimal on Record")
         attachScreenshot(appearance + " enabled")
+        app.buttons["settings.hidePreview"].tap()
+        XCTAssertTrue(element("settings.preview.minimal", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.header.minimal"].isSelected)
+        attachScreenshot(appearance + " collapsed")
         app.tabBars.buttons["Record"].tap()
         waitForStyle("Minimal", in: app)
         app.tabBars.buttons["Settings"].tap()

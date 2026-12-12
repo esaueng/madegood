@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
+    @State private var showingPreview = false
     @State private var exportingAll = false
     /// Progress of preparing Export All Recordings, 0 to 1.
     @State private var exportAllProgress = 0.0
@@ -162,8 +163,16 @@ extension SettingsView {
         Section {
             VStack(spacing: 14) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Appearance").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                        .padding(.leading, 20)
+                    HStack {
+                        Text("Appearance").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        HStack(spacing: 4) {
+                            Image(systemName: "applewatch")
+                            Text("Watch stays dark")
+                        }
+                        .font(.caption).foregroundStyle(Theme.caption)
+                    }
+                    .padding(.horizontal, 20)
                     Picker("Appearance", selection: $appearance) {
                         ForEach(Appearance.allCases) { option in
                             Text(option.title).tag(option)
@@ -178,14 +187,15 @@ extension SettingsView {
 
                 VStack(spacing: 8) {
                     let picker = StartHeaderPicker(
-                        style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled)
+                        style: $startHeader, sports: previewSports, conditionsEnabled: weather.isEnabled,
+                        expanded: $showingPreview)
                     HStack {
                         Text("Start screen").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                         Spacer()
                         let active = weather.isEnabled || startHeader == .lastOuting
-                        let status = active ? startHeader.title + " on Record" : "Preview only"
+                        let status = active ? startHeader.title + " on Record" : "No header on Record"
                         HStack(spacing: 4) {
-                            Image(systemName: active ? "checkmark.circle.fill" : "eye")
+                            Image(systemName: active ? "checkmark.circle.fill" : "eye.slash")
                             Text(status)
                         }
                             .font(.caption.weight(.semibold)).foregroundStyle(Theme.caption)
@@ -208,12 +218,14 @@ extension SettingsView {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Theme.card, in: .rect(cornerRadius: 18))
                     .accessibilityIdentifier("settings.localWeather")
-                    Text("When on, Apple Weather gets your location rounded to ~11 km. Not a marine forecast.")
+                    picker
+                    if showingPreview {
+                        picker.preview
+                    }
+                    Text("Local Conditions shares location rounded to ~11 km with Apple Weather. Not a marine forecast.")
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    picker
-                    picker.preview
                 }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
