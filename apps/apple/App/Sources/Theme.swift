@@ -162,3 +162,14 @@ struct StatTile: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+/// Match the cards on Record and History, including the gaps between groups.
+struct ThemedList<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        List { content.listRowBackground(Theme.card) }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
+    }
+}

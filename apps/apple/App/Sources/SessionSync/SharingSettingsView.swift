@@ -26,7 +26,7 @@ struct SharingSettingsView: View {
     @State private var message: String?
 
     var body: some View {
-        List {
+        ThemedList {
             Section {
                 Toggle("Allow Sharing", isOn: switchBinding)
                     .disabled(enabled == nil || changingSwitch)

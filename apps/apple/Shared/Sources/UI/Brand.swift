@@ -14,3 +14,20 @@ enum Theme {
 
     static let deepSea = Color(red: 0x04 / 255, green: 0x24 / 255, blue: 0x3A / 255)
 }
+
+/// Color the rows as well as the space between sections. A row may still
+/// supply its own background, for example a custom card or a transparent picker.
+struct ThemedForm<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        #if os(watchOS)
+        // Keep the system's rounded Watch rows and black background.
+        Form { content }
+        #else
+        Form { content.listRowBackground(Theme.card) }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
+        #endif
+    }
+}

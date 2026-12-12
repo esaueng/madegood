@@ -325,22 +325,24 @@ private struct CountdownTimerPage: View {
             let fraction =
                 countdown.timer.duration > 0 ? countdown.timer.remaining(at: now) / countdown.timer.duration : 0
             let isFinal = seconds <= 10
-            VStack(spacing: 6) {
+            VStack(spacing: 9) {
                 ZStack {
-                    Circle().stroke(Theme.Metric.time.opacity(0.25), lineWidth: 8)
+                    Circle().stroke(Theme.lagoon.opacity(0.35), lineWidth: 6)
                     Circle()
                         .trim(from: 0, to: min(1, max(0, fraction)))
                         .stroke(
-                            isFinal ? Theme.coral : Theme.Metric.time, style: StrokeStyle(lineWidth: 8, lineCap: .round)
+                            isFinal ? Theme.coral : Theme.brightPetrol, style: StrokeStyle(lineWidth: 6, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(countdown.sport.displayName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(Theme.pearl.opacity(0.85))
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : .primary)
+                            .font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(isFinal ? Theme.coral : Theme.pearl)
                             .minimumScaleFactor(0.5)
                             .lineLimit(1)
                             .accessibilityLabel("\(seconds) seconds to start")
@@ -349,6 +351,9 @@ private struct CountdownTimerPage: View {
                     .padding(.horizontal, 14)
                 }
                 // Small enough to leave the buttons their full height.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("countdown.dial")
+                .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: 110, maxHeight: 110)
                 // Tapped with wet fingers at the gun: at least 44 pt tall, full width.
                 HStack(spacing: 6) {
@@ -377,7 +382,9 @@ private struct CountdownTimerPage: View {
                     } label: {
                         Image(systemName: "play.fill").countdownButtonLabel()
                     }
-                    .tint(.green)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.coral)
+                    .foregroundStyle(Theme.deepSea)
                     .accessibilityLabel("Start now")
                     .accessibilityIdentifier("countdown.startNow")
                 }
@@ -1258,6 +1265,7 @@ private struct MapPage: View {
             }
             UserAnnotation()
         }
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         .accessibilityIdentifier("page.map")
         // Top left: the time is top right, the page dots right, and the map's Legal link
         // bottom left.

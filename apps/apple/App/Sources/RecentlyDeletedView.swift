@@ -12,7 +12,7 @@ struct RecentlyDeletedView: View {
     @State private var operationError: String?
 
     var body: some View {
-        List {
+        ThemedList {
             if !library.deleted.isEmpty {
                 Section {
                     ForEach(library.deleted) { item in

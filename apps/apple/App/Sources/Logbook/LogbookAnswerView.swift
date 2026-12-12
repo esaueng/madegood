@@ -27,7 +27,7 @@ struct LogbookAnswerView: View {
     }
 
     var body: some View {
-        List {
+        ThemedList {
             Section {
                 Text("“\(question.text)”")
                     .font(.title3.weight(.semibold))

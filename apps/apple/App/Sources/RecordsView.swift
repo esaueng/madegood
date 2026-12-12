@@ -19,7 +19,7 @@ struct RecordsView: View {
             uniquingKeysWith: { first, _ in first })
         let pending = library.items.filter { $0.summary == nil && $0.entry.meta != nil }.count
         let counted = sessions.filter { $0.sport == sport }.count
-        List {
+        ThemedList {
             Section {
                 // The pill keeps its own width at the row's leading edge, as in History.
                 HStack {
@@ -61,8 +61,6 @@ struct RecordsView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.canvas)
         .navigationTitle("Personal records")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { library.reload() }

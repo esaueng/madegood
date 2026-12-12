@@ -50,6 +50,14 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(time.waitForExistence(timeout: 10))
         attachScreenshot("countdown buttons")
         let screen = app.windows.firstMatch.frame
+        // The digits must also fit inside the circular dial on the 40 mm SE.
+        let dial = element("countdown.dial", in: app).frame
+        // Check the farthest corner of the digit area against the inside of the 6 pt stroke.
+        // Exclude the font's vertical leading from the text frame.
+        let digits = time.frame.insetBy(dx: 0, dy: time.frame.height * 0.12)
+        let dx = abs(digits.midX - dial.midX) + digits.width / 2
+        let dy = abs(digits.midY - dial.midY) + digits.height / 2
+        XCTAssertLessThan(hypot(dx, dy), min(dial.width, dial.height) / 2 - 3, "time \(time.frame) in \(dial)")
         for id in ["countdown.cancel", "countdown.sync", "countdown.startNow"] {
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout: 5), "\(id) missing")

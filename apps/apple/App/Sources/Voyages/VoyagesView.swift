@@ -9,7 +9,7 @@ struct VoyagesView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
+            ThemedList {
                 if let active = recorder.activeVoyage {
                     Section("Active leg") {
                         NavigationLink(value: active.id) {
@@ -89,7 +89,7 @@ private struct VoyageDetailView: View {
 
     var body: some View {
         if let voyage = recorder.voyages.first(where: { $0.id == id }) {
-            List {
+            ThemedList {
                 if recorder.activeVoyage?.id == id, let leg = recorder.activeLeg {
                     activeLeg(leg)
                 } else if recorder.activeLeg == nil {
@@ -186,7 +186,7 @@ private struct SavedVoyageLegView: View {
     @State private var loadError: String?
 
     var body: some View {
-        List {
+        ThemedList {
             Section {
                 legTime("Started", at: leg.startedAt)
                 if let end = leg.endedAt { legTime("Ended", at: end) }

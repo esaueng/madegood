@@ -187,7 +187,7 @@ struct LogbookPeriodSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 Picker("Kind", selection: $editor.fields.mode) {
                     ForEach(LogbookPeriodEditor.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

@@ -361,7 +361,7 @@ struct ManOverboardMap: View {
             Marker("MOB", systemImage: "figure.wave", coordinate: markCoordinate).tint(.red)
             UserAnnotation()
         }
-        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         .overlay(alignment: .bottomLeading) { NotForNavigationLabel() }
     }
 }

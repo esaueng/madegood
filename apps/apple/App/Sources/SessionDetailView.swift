@@ -96,7 +96,7 @@ struct SessionDetailView: View {
                     layout(analysis, scroll: scroll)
                 }
             } else if failed {
-                List {
+                ThemedList {
                     ContentUnavailableView(
                         "Can't read this recording", systemImage: "exclamationmark.triangle",
                         description: Text("It may still be arriving from the watch."))
@@ -576,7 +576,25 @@ struct SessionDetailView: View {
         let metrics = analysis.current.selection.replay.metrics
         let replayData = analysis.current.replayData
         let strokeIntervals = analysis.strokes?.strokeIntervals ?? []
-        List {
+        ThemedList {
+            // Lead with the completed outing. The low detent keeps playback within reach.
+            if panelDetent != .low {
+                Section {
+                    let layout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 12))
+                    layout {
+                        MetricValue(title: "Distance", value: display.distance(metrics.distance),
+                            color: Theme.Metric.distance, size: .medium, identifier: "session.summary.distance")
+                        MetricValue(title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
+                            color: Theme.Metric.time, size: .medium, identifier: "session.summary.moving")
+                        MetricValue(title: "Average", value: display.speed(metrics.averageSpeed),
+                            color: Theme.Metric.speed, size: .medium, identifier: "session.summary.average")
+                    }
+                }
+                .listSectionSpacing(10)
+            }
+
             if !current.details.notes.isEmpty {
                 Section("Notes") {
                     Text(current.details.notes)
@@ -832,7 +850,6 @@ struct SessionDetailView: View {
                 SessionSyncDetailRow(sessionID: analysis.session.meta.sessionId)
             }
         }
-        .scrollContentBackground(.hidden)
         .contentMargins(.top, 4, for: .scrollContent)
         .onChange(of: analysis.trim) { _, trim in
             if trim != nil {

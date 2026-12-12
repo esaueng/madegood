@@ -12,7 +12,7 @@ struct SportSettingsForm: View {
 
     var body: some View {
         let settings = store[sport]
-        Form {
+        ThemedForm {
             Section {
                 Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
                     Text("Automatic (\(SpeedUnit.automatic(for: sport).symbol))").tag(SpeedUnit?.none)
@@ -149,7 +149,7 @@ struct AlertsAndCuesForm: View {
 
     var body: some View {
         let distanceUnit = store[sport].resolvedDistanceUnit(for: sport)
-        Form {
+        ThemedForm {
             Section {
                 Picker("Distance alert", selection: store.binding(sport, \.distanceAlert)) {
                     Text("Off").tag(Double?.none)

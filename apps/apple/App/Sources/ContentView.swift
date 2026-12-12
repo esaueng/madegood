@@ -390,6 +390,7 @@ private struct StartView: View {
 
             if !store[.motorboating].isHidden {
                 Section { AnchorAlarmLink() }
+                    .listRowBackground(Theme.card)
             }
 
             // The one-time offer sits under the sports so it never pushes them down.
@@ -1612,7 +1613,7 @@ private struct LiveTrackMap: View {
             }
             UserAnnotation()
         }
-        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         // Every map with a route or a mark is labeled (AGENTS.md, "Labels").
         .overlay(alignment: .bottomLeading) { NotForNavigationLabel() }
     }

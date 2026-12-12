@@ -19,8 +19,7 @@ struct StatisticsView: View {
                 maxSpeed10s: summary.metrics.maxSpeed10s)
         }
         let pending = items.filter { $0.summary == nil && $0.entry.meta != nil }.count
-        // Mixed sports use History's unit (the kayak preference), as History's totals do.
-        let display = UserSettings.display(for: sport ?? .kayak)
+        let display = HistoryView.display(for: items, sport: sport)
         let buckets = Statistics.buckets(samples, period: period, now: DemoClock.now, calendar: calendar)
         List {
             Section {

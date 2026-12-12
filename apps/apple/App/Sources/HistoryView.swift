@@ -25,7 +25,7 @@ struct HistoryView: View {
     /// The units for totals over `items`: the filtered sport's, or else the units most of
     /// those sessions show on their own cards, so a month of one sailing session reads in
     /// nautical miles above its card. The totals card and each month header use this rule.
-    private func display(for items: [SessionLibrary.Item]) -> LiveDisplay {
+    static func display(for items: [SessionLibrary.Item], sport: Sport?) -> LiveDisplay {
         if let sport { return UserSettings.display(for: sport) }
         let sports = items.compactMap { $0.summary?.sport ?? $0.entry.meta?.sport }
         return Self.sharedDisplay(sports: sports, display: UserSettings.display(for:))
@@ -51,7 +51,7 @@ struct HistoryView: View {
 
     var body: some View {
         let shown = filteredItems(on: DemoClock.now)
-        let totalsDisplay = display(for: shown)
+        let totalsDisplay = Self.display(for: shown, sport: sport)
         NavigationStack(path: $path) {
             List {
                 Section {
@@ -90,7 +90,8 @@ struct HistoryView: View {
                                 }
                         }
                     } header: {
-                        MonthHeader(title: month.title, items: month.items, display: display(for: month.items))
+                        MonthHeader(title: month.title, items: month.items,
+                            display: Self.display(for: month.items, sport: sport))
                     }
                 }
                 if !library.deleted.isEmpty {
