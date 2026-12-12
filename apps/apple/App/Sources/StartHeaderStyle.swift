@@ -70,6 +70,12 @@ struct StartHeaderPicker: View {
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
+            sample
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(style != .lastOuting || outing == nil ? "Sample " + style.title + " header" : "Last Outing preview")
+                .accessibilityValue(previewDetail)
+                .accessibilityIdentifier("settings.preview." + style.rawValue)
             if style != .lastOuting {
                 HStack(spacing: 8) {
                     Text("Sample weather")
@@ -87,13 +93,9 @@ struct StartHeaderPicker: View {
                 }
                 .padding(.horizontal, 20)
             }
-            sample
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(style != .lastOuting || outing == nil ? "Sample " + style.title + " header" : "Last Outing preview")
-                .accessibilityValue(previewDetail)
-                .accessibilityIdentifier("settings.preview." + style.rawValue)
         }
+        // Keep the consent switch stationary as the sample changes at default text size.
+        .frame(minHeight: 188)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: style)
     }
 
@@ -148,8 +150,7 @@ struct StartHeaderPicker: View {
             case .lastOuting:
                 HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: 60)
                     .frame(width: 102).scaleEffect(0.66).frame(width: 67, height: 40)
-                    .background(Theme.pearl)
-                    .environment(\.colorScheme, .light)
+                    .background(Theme.card)
             case .minimal:
                 let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
                 let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)
@@ -182,7 +183,7 @@ struct StartHeaderPicker: View {
                 Text(option.title).font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.78)
                 if selected {
-                    Text(isActive ? "On Record" : "Saved")
+                    Text(isActive ? "On Record" : "Saved · Off")
                         .font(.caption2.bold())
                         .foregroundStyle(Theme.caption)
                         .lineLimit(1)
@@ -198,7 +199,7 @@ struct StartHeaderPicker: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
-                                  lineWidth: selected ? 2.5 : 1)
+                                  style: StrokeStyle(lineWidth: selected ? 2.5 : 1, dash: selected && !isActive ? [5, 3] : []))
             }
             .contentShape(.rect)
         }

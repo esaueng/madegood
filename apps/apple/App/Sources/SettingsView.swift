@@ -210,6 +210,7 @@ extension SettingsView {
                     }
                     .padding(.horizontal, 20)
                     picker
+                    if showingPreview { picker.preview }
                     Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -228,7 +229,6 @@ extension SettingsView {
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 20)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    if showingPreview { picker.preview }
                 }
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))

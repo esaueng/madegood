@@ -107,7 +107,9 @@ final class PhoneStartHeaderUITests: XCTestCase {
             XCTAssertEqual(preview.label, style == "lastOuting" ? "Last Outing preview" : "Sample " + button.label + " header")
             XCTAssertTrue(button.isSelected)
             XCTAssertEqual(weather.value as? String, "0")
-            XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
+            XCTAssertLessThanOrEqual(button.frame.maxY, preview.frame.minY)
+            XCTAssertLessThanOrEqual(preview.frame.maxY, weather.frame.minY)
+            XCTAssertLessThanOrEqual(weather.frame.maxY, app.tabBars.firstMatch.frame.minY)
             let offline = style == "lastOuting"
             let hint = offline ? "Last Outing works without location" : "Turn on to show " + button.label + " on Record"
             XCTAssertTrue(weather.label.contains(hint), weather.label)
@@ -137,6 +139,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
         XCTAssertEqual(element("weather.offerStyle", in: app).label, "Show the Minimal header")
         let disclosure = element("weather.locationDisclosure", in: app)
+        XCTAssertEqual(app.buttons["weather.enable"].label, "Turn On")
         XCTAssertTrue(disclosure.label.contains("Apple Weather"))
         XCTAssertTrue(disclosure.label.contains("~11 km"))
         XCTAssertTrue(disclosure.label.contains("Not a marine forecast"))

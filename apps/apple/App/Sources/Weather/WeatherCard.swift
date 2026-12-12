@@ -107,7 +107,7 @@ struct WeatherCard: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
                 Button { weather.setEnabled(true) } label: {
-                    Text("Show").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
+                    Text("Turn On").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
                 }
                     .controlSize(.large)
                     .font(.subheadline.weight(.bold))
