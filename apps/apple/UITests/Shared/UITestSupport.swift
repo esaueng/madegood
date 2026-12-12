@@ -1,5 +1,13 @@
 import XCTest
 
+/// Where `scrollTo` looks for an element that is not loaded yet (see its `unloaded`).
+enum UnloadedRow {
+    /// Further down the list: not reached yet. The default.
+    case below
+    /// Further up the list: scrolled past, so the lazy list dropped it.
+    case above
+}
+
 extension XCTestCase {
     /// Launches the app with the synthetic demo session (DemoFeed in the app), so tests
     /// need no GPS, Health or permission prompts and see the same numbers every run.
@@ -103,10 +111,12 @@ extension XCTestCase {
     /// up or down depending on where its frame is (a drag can overshoot on a small screen,
     /// like the 40 mm watch). `column` is where across the window the drags run (0...1):
     /// pass a side margin when an interactive map can sit mid-screen, or the drags pan the
-    /// map instead of scrolling.
+    /// map instead of scrolling. `unloaded` is where the element sits while it has no frame:
+    /// a lazy list (a `Form`) drops rows far off screen, so after scrolling down a long form
+    /// a row near its top no longer exists until scrolled back up to.
     func scrollTo(
         _ element: XCUIElement, in app: XCUIApplication, column: CGFloat = 0.5,
-        file: StaticString = #filePath, line: UInt = #line
+        unloaded: UnloadedRow = .below, file: StaticString = #filePath, line: UInt = #line
     ) {
         let window = app.windows.firstMatch
         // An element can exist before it has a usable frame (a lazy row still off screen, or
@@ -138,8 +148,9 @@ extension XCTestCase {
             let bounds = window.frame
             let current = frame()
             // How far the content has to move up (positive) or down (negative), in points.
-            // With no frame yet, the element is further down a lazy list.
-            var shift = bounds.height * 0.45
+            // With no frame yet, the element is further down a lazy list, or further up when
+            // the caller says so.
+            var shift = (unloaded == .below ? 1 : -1) * bounds.height * 0.45
             if let current {
                 if current.minY < bounds.minY {
                     shift = current.minY - bounds.minY - bounds.height * 0.1
