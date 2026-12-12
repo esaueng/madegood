@@ -83,6 +83,58 @@ final class PhoneStartHeaderUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testHeaderGalleryLight() { checkGallery("light") }
+    func testHeaderGalleryDark() { checkGallery("dark") }
+
+    private func checkGallery(_ appearance: String) {
+        let app = launchDemoApp(extraArguments: ["-app.appearance", appearance])
+        XCTAssertTrue(app.tabBars.buttons["Settings"].waitForExistence(timeout: 15))
+        app.tabBars.buttons["Settings"].tap()
+        let weather = app.switches["settings.localWeather"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 10))
+        let toggleY = weather.frame.midY
+        for style in ["horizon", "wind", "lastOuting", "minimal"] {
+            let button = app.buttons["settings.header." + style]
+            XCTAssertTrue(button.isHittable)
+            button.tap()
+            let preview = element("settings.preview." + style, in: app)
+            XCTAssertTrue(preview.waitForExistence(timeout: 5))
+            XCTAssertTrue(button.isSelected)
+            XCTAssertEqual(weather.value as? String, "0")
+            XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
+            let offline = style == "lastOuting"
+            XCTAssertTrue(weather.label.contains(offline ? "Last Outing works without location" : "Turn on to use"), weather.label)
+            XCTAssertEqual(element("settings.headerStatus", in: app).label, offline ? "Last Outing on Record" : "Preview only")
+            XCTAssertEqual(button.value as? String, offline ? "On Record" : "Preview only")
+            XCTAssertEqual(weather.frame.midY, toggleY, accuracy: 2, "The switch should stay in place")
+            if style == "horizon" {
+                let center = CGVector(dx: preview.frame.midX, dy: preview.frame.midY)
+                app.coordinate(withNormalizedOffset: .zero).withOffset(center).press(forDuration: 0.8)
+                XCTAssertFalse(app.buttons["Hide Conditions"].exists)
+                XCTAssertFalse(app.buttons["Refresh"].exists)
+            }
+            if style == "minimal" {
+                XCTAssertTrue(element("settings.warningExample", in: app).exists)
+                XCTAssertLessThan(preview.frame.height, 80, "The calm-weather strip should fit in one row")
+            }
+            attachScreenshot(appearance + " " + style)
+        }
+        app.tabBars.buttons["Record"].tap()
+        XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
+        app.tabBars.buttons["Settings"].tap()
+        scrollFullyIntoView(weather, in: app)
+        setSwitch(weather, on: true, in: app)
+        XCTAssertEqual(element("settings.headerStatus", in: app).label, "Minimal on Record")
+        attachScreenshot(appearance + " enabled")
+        app.tabBars.buttons["Record"].tap()
+        waitForStyle("Minimal", in: app)
+        app.tabBars.buttons["Settings"].tap()
+        scrollTo(element("settings.manOverboardFooter", in: app), in: app)
+        attachScreenshot(appearance + " safety")
+        scrollTo(element("settings.privacyPolicy", in: app), in: app)
+        attachScreenshot(appearance + " data")
+    }
+
     func testHeaderMenuPersistsAndSettingsUpdatesRecord() {
         let args = ["-demoWeather", "stormComing"]
         var app = launchDemoApp(extraArguments: args)
@@ -99,11 +151,11 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app = launchDemoApp(extraArguments: args, resetSettings: false)
         waitForStyle("Wind", in: app)
         app.tabBars.buttons["Settings"].tap()
-        let picker = app.buttons["settings.startHeader"]
-        scrollTo(picker, in: app)
-        picker.tap()
-        XCTAssertTrue(app.buttons["Minimal"].waitForExistence(timeout: 5))
-        app.buttons["Minimal"].tap()
+        let minimal = app.buttons["settings.header.minimal"]
+        XCTAssertTrue(minimal.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings.header.wind"].isSelected)
+        minimal.tap()
+        XCTAssertTrue(element("settings.preview.minimal", in: app).waitForExistence(timeout: 5))
         app.tabBars.buttons["Record"].tap()
         waitForStyle("Minimal", in: app)
         XCTAssertTrue(element("weather.card", in: app).label.contains("Thunder likely"))

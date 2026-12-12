@@ -187,6 +187,7 @@ final class HistorySettingsUITests: XCTestCase {
     private func setKayakAutoPause(_ on: Bool, _ app: XCUIApplication) {
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["settings.sport.kayak"]
+        scrollTo(row, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let toggle = app.switches["sportSettings.autoPause"]

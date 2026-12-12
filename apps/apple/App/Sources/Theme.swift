@@ -20,6 +20,9 @@ extension Theme {
     static let canvas = dynamic(light: 0xF4F5F2, dark: 0x031723)
     static let card = dynamic(light: 0xFFFFFF, dark: 0x08202F)
 
+    /// Small explanatory text on either grouped surface.
+    static let caption = dynamic(light: 0x456171, dark: 0xA4C1CE)
+
     /// Track colors from slow to fast.
     static let speedScale: [Color] = [
         Color(red: 0.16, green: 0.45, blue: 0.70),

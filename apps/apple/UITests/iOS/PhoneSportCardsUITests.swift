@@ -84,6 +84,7 @@ final class PhoneSportCardsUITests: XCTestCase {
 
         app.tabBars.buttons["Settings"].tap()
         let row = app.buttons["settings.sport.canoe"]
+        scrollTo(row, in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let visible = app.switches["sportSettings.visible"]
@@ -145,6 +146,7 @@ final class PhoneSportOrderUITests: XCTestCase {
         // Settings puts it back to most recent first.
         app.tabBars.buttons["Settings"].tap()
         let recent = app.buttons["settings.recentOrder"]
+        scrollTo(recent, in: app)
         XCTAssertTrue(recent.waitForExistence(timeout: 10))
         recent.tap()
         XCTAssertTrue(recent.waitForNonExistence(timeout: 5))

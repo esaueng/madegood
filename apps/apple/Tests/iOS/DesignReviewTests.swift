@@ -31,6 +31,14 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(contrast(Theme.Target.highLine, Theme.canvas, dark: true), 3)
     }
 
+    func testSettingsCaptionsOnCardsAndCanvas() {
+        for dark in [false, true] {
+            for surface in [Theme.card, Theme.canvas] {
+                XCTAssertGreaterThanOrEqual(contrast(Theme.caption, surface, dark: dark), 4.5)
+            }
+        }
+    }
+
     /// #3: the MOB card's white text holds 4.5:1 in Light and Dark; system red did not.
     func testManOverboardRedHoldsSmallTextContrast() {
         for dark in [false, true] {

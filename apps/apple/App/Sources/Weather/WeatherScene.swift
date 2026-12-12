@@ -15,12 +15,13 @@ import WaterKit
 struct WeatherScene: View {
     let weather: WeatherNow
     let outlook: WaterOutlook
+    var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: still || reduceMotion)) { context in
             let t =
-                reduceMotion ? 1.3 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600)
+                still || reduceMotion ? 1.3 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3_600)
             Canvas { canvas, size in
                 SceneDrawing(weather: weather, outlook: outlook, size: size, t: t).draw(in: &canvas)
             }

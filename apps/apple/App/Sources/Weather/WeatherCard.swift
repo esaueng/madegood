@@ -36,6 +36,15 @@ struct WeatherCard: View {
                     ConditionsCard(
                         weather: now, sports: sports, style: style,
                         markWidth: attribution.map(AppleWeatherAttributionLink.width(of:)) ?? 0)
+                        .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
+                        .contextMenu {
+                            StartHeaderMenu()
+                            Divider()
+                            Button("Refresh", systemImage: "arrow.clockwise") {
+                                Task { await LocalWeather.shared.refresh(force: true) }
+                            }
+                            Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
+                        }
                         // Inside the card, so it scrolls with the weather it credits. Outside the
                         // card's accessibility element, so VoiceOver still reaches the link.
                         .overlay(alignment: .bottomTrailing) {
@@ -138,13 +147,14 @@ struct WeatherCard: View {
 
 /// One compact card: the scene behind the temperature, headline and wind, with either a
 /// warning about the next hours or a rating per kind of craft along the bottom.
-private struct ConditionsCard: View {
+struct ConditionsCard: View {
     let weather: WeatherNow
     let sports: [Sport]
     let style: StartHeaderStyle
     /// The width of the Apple Weather mark in the bottom-right corner (0 when none), which
     /// the ratings stop short of.
     let markWidth: CGFloat
+    var isSample = false
 
     /// The mark's distance from the card's right edge.
     static let markInset: CGFloat = 12
@@ -168,7 +178,7 @@ private struct ConditionsCard: View {
             switch style {
             case .horizon:
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(text.temperature)
+                    Text(isSample ? text.temperatureWithUnit : text.temperature)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .accessibilityIdentifier("weather.temperature")
@@ -199,12 +209,12 @@ private struct ConditionsCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) {
-                            Text(text.temperature).bold()
+                            Text(isSample ? text.temperatureWithUnit : text.temperature).bold()
                             windLine(text)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         VStack(alignment: .leading) {
-                            Text(text.temperature).bold()
+                            Text(isSample ? text.temperatureWithUnit : text.temperature).bold()
                             windLine(text)
                         }
                     }
@@ -253,15 +263,6 @@ private struct ConditionsCard: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .clipShape(shape)
         .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
-        .contentShape(.contextMenuPreview, shape)
-        .contextMenu {
-            StartHeaderMenu()
-            Divider()
-            Button("Refresh", systemImage: "arrow.clockwise") {
-                Task { await LocalWeather.shared.refresh(force: true) }
-            }
-            Button("Hide Conditions", systemImage: "eye.slash") { LocalWeather.shared.setEnabled(false) }
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(text.accessibilityLabel(for: style) + ". " + ratingsLabel(text.outlook))
         .accessibilityValue(style.title)
@@ -281,7 +282,12 @@ private struct ConditionsCard: View {
     }
 
     private func windLine(_ text: WeatherText) -> some View {
-        Label(text.wind, systemImage: "wind")
+        // A List's automatic Label style can reserve the entire proposed width
+        // inside ViewThatFits, leaving the wind text with a zero-width column.
+        HStack(spacing: 6) {
+            Image(systemName: "wind")
+            Text(text.wind)
+        }
             .font(.footnote.weight(.semibold))
             .monospacedDigit()
             .accessibilityIdentifier("weather.wind")
@@ -297,7 +303,11 @@ private struct ConditionsCard: View {
             let rating = outlook.ratings[group[0]] ?? .fair
             HStack(spacing: 4) {
                 ForEach(group, id: \.self) { craft in
-                    SportIcon(sport: WeatherText.icon(for: craft, among: sports), size: 13)
+                    if isSample {
+                        Text(WeatherText.craftName(craft))
+                    } else {
+                        SportIcon(sport: WeatherText.icon(for: craft, among: sports), size: 13)
+                    }
                 }
                 Text(WeatherText.ratingWord(rating))
                     .foregroundStyle(WeatherText.ratingColor(rating))
@@ -322,7 +332,7 @@ private struct ConditionsCard: View {
 }
 
 /// North stays at the top. The coral tip points toward the wind's source, not the phone's heading.
-private struct WindDial: View {
+struct WindDial: View {
     let bearing: Double?
 
     var body: some View {

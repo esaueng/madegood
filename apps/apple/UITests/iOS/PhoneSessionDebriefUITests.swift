@@ -73,9 +73,9 @@ final class PhoneSessionDebriefUITests: XCTestCase {
 
         app.navigationBars.buttons.firstMatch.tap()
         app.tabBars.buttons["Settings"].tap()
-        // The setting would sit between Weather and Appearance.
+        // Load the rows after Health & Safety where the on-device features would appear.
         XCTAssertTrue(app.switches["settings.localWeather"].waitForExistence(timeout: 5))
-        scrollTo(element("settings.appearance", in: app), in: app)
+        scrollTo(element("settings.exportAll", in: app), in: app)
         XCTAssertFalse(app.switches["settings.sessionDebrief"].exists)
         XCTAssertFalse(app.staticTexts["settings.sessionDebriefFooter"].exists)
     }

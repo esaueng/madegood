@@ -35,15 +35,142 @@ enum StartHeaderStyle: String, CaseIterable, Identifiable {
     }
 }
 
+/// A read-only sample using the same renderers as Record. Never asks for a location
+/// or loads a personal route, even when the user has opted into weather.
 struct StartHeaderPicker: View {
     @Binding var style: StartHeaderStyle
+    let sports: [Sport]
+    let conditionsEnabled: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private static let breeze = WeatherNow(
+        time: 0, temperature: 21, code: 0, windSpeed: 6.5, windGust: 9.5, windFrom: 235,
+        cloudCover: 0, visibility: 24_000, isDay: true, hours: [])
+
+    private static let approachingStorm = WeatherNow(
+        time: 0, temperature: 17, code: 2, windSpeed: 5, windGust: 9, windFrom: 245,
+        hours: [.init(time: 0, code: 2), .init(time: 3600, code: 95)])
+
+    private var isActive: Bool { conditionsEnabled || style == .lastOuting }
 
     var body: some View {
-        Picker("Start screen header", selection: $style) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6),
+                                 count: typeSize > .large ? 2 : 4), spacing: 6) {
             ForEach(StartHeaderStyle.allCases) { option in
-                Label(option.title, systemImage: option.symbol).tag(option)
+                choice(option)
             }
         }
+    }
+
+    var preview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(style == .lastOuting ? "Example route" : "Example weather")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.caption)
+                .padding(.leading, 20)
+            sample
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Sample " + style.title + " header")
+                .accessibilityValue(style.detail)
+                .accessibilityIdentifier("settings.preview." + style.rawValue)
+            if style == .minimal {
+                Text("Example with a warning")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.caption)
+                    .padding(.leading, 20)
+                ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
+                    markWidth: 0, isSample: true)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Example of a weather warning in the compact strip")
+                    .accessibilityIdentifier("settings.warningExample")
+            }
+        }
+        .frame(minHeight: 180, alignment: .top)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private var sample: some View {
+        if style == .lastOuting {
+            OutingCard(route: .example, date: nil, title: "Morning sail",
+                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.duration(2880), isSample: true)
+        } else {
+            ConditionsCard(weather: Self.breeze, sports: sports, style: style, markWidth: 0, isSample: true)
+        }
+    }
+
+    /// Use the distinctive element of each layout at thumbnail size. Text and
+    /// ratings belong in the full-size sample, where they remain readable.
+    private func thumbnail(_ option: StartHeaderStyle) -> some View {
+        ZStack {
+            switch option {
+            case .horizon:
+                WeatherScene(weather: Self.breeze, outlook: WaterOutlook(Self.breeze), still: true)
+                    .frame(width: 204, height: 120)
+                    .scaleEffect(1.0 / 3).frame(width: 68, height: 40)
+            case .wind:
+                Theme.petrol
+                WindDial(bearing: Self.breeze.windFrom)
+                    .scaleEffect(0.41)
+                    .frame(width: 40, height: 40)
+            case .lastOuting:
+                HistoryRouteBanner(route: .example, height: 76)
+                    .tint(Theme.brightPetrol)
+                    .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
+                    .background(Theme.caption.opacity(0.15))
+            case .minimal:
+                VStack(spacing: 4) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "wind").font(.caption2)
+                        Capsule().frame(width: 23, height: 3)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 18)
+                    .foregroundStyle(Theme.pearl)
+                    .background(Theme.petrol, in: .rect(cornerRadius: 5))
+                    RoundedRectangle(cornerRadius: 4).fill(Theme.caption.opacity(0.32)).frame(height: 11)
+                }
+                .padding(.horizontal, 3)
+            }
+        }
+        .frame(maxWidth: .infinity).frame(height: 40)
+        .clipShape(.rect(cornerRadius: 9))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func choice(_ option: StartHeaderStyle) -> some View {
+        let selected = style == option
+        return Button {
+            style = option
+        } label: {
+            VStack(spacing: 4) {
+                thumbnail(option)
+                Text(option.title).font(.caption.weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.78)
+            }
+            .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(Color.accentColor)
+            .background(Theme.card, in: .rect(cornerRadius: 15))
+            .overlay {
+                RoundedRectangle(cornerRadius: 15)
+                    .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
+                                  lineWidth: selected ? 2.5 : 1)
+            }
+            .overlay(alignment: .topLeading) {
+                if selected && isActive {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.footnote.bold()).foregroundStyle(Theme.pearl, Theme.petrol)
+                        .background(Theme.pearl, in: .circle).padding(5)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.title)
+        .accessibilityValue(selected ? (isActive ? "On Record" : "Preview only") : "")
+        .accessibilityHint(option.detail + (option == .lastOuting ? " Works offline." : " Requires Local Conditions."))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("settings.header." + option.rawValue)
     }
 }
 
@@ -69,38 +196,12 @@ struct LastOutingHeader: View {
         Group {
             if let item {
                 NavigationLink(value: item) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let route = item.summary?.historyRoute {
-                            HistoryRouteBanner(route: route, height: 88)
-                                .overlay(alignment: .bottomTrailing) {
-                                    Text("Not for navigation")
-                                        .font(.caption2)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(.regularMaterial, in: .capsule)
-                                        .padding(6)
-                                }
-                        }
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Text("Last outing").font(.caption.weight(.semibold))
-                                if let date = item.entry.startedAt {
-                                    Text(date, format: .dateTime.month().day()).font(.caption)
-                                }
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption.bold())
-                            }
-                            .foregroundStyle(.secondary)
-                            Text(item.title).font(.headline).lineLimit(2)
-                            if let summary = item.summary {
-                                let distance = UserSettings.display(for: summary.sport).distance(summary.metrics.distance)
-                                Text("\(distance) · \(Formatting.elapsed(summary.totalTime))")
-                                    .font(.subheadline.weight(.medium))
-                                    .monospacedDigit()
-                            }
-                        }
-                        .padding(14)
-                    }
+                    OutingCard(
+                        route: item.summary?.historyRoute, date: item.entry.startedAt, title: item.title,
+                        metrics: item.summary.map { summary in
+                            let distance = UserSettings.display(for: summary.sport).distance(summary.metrics.distance)
+                            return "\(distance) · \(Formatting.elapsed(summary.totalTime))"
+                        })
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -116,5 +217,49 @@ struct LastOutingHeader: View {
         .background(Theme.card)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .contextMenu { StartHeaderMenu() }
+    }
+}
+
+private struct OutingCard: View {
+    let route: HistoryRoute?
+    let date: Date?
+    let title: String
+    let metrics: String?
+    var isSample = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let route {
+                HistoryRouteBanner(route: route, height: isSample ? 64 : 88)
+                    .overlay(alignment: .bottomTrailing) {
+                        Text("Not for navigation")
+                            .font(.caption2)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(.regularMaterial, in: .capsule)
+                            .padding(6)
+                    }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text("Last outing").font(.caption.weight(.semibold))
+                    if let date {
+                        Text(date, format: .dateTime.month().day()).font(.caption)
+                    }
+                    Spacer()
+                    if !isSample { Image(systemName: "chevron.right").font(.caption.bold()) }
+                }
+                .foregroundStyle(.secondary)
+                Text(title).font(.headline).lineLimit(2)
+                if let metrics {
+                    Text(metrics)
+                        .font(.subheadline.weight(.medium))
+                        .monospacedDigit()
+                }
+            }
+            .padding(14)
+        }
+        .background(Theme.card, in: .rect(cornerRadius: 20))
+        .clipShape(.rect(cornerRadius: 20))
     }
 }

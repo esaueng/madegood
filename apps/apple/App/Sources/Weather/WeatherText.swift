@@ -38,6 +38,12 @@ struct WeatherText {
         }
     }
 
+    var temperatureWithUnit: String {
+        Measurement(value: weather.temperature, unit: UnitTemperature.celsius)
+            .formatted(.measurement(width: .abbreviated, usage: .weather,
+                numberFormatStyle: .number.precision(.fractionLength(0))))
+    }
+
     var temperature: String {
         Measurement(value: weather.temperature, unit: UnitTemperature.celsius)
             .formatted(
