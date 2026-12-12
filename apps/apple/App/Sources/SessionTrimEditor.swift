@@ -180,7 +180,7 @@ struct SessionTrimEditor: View {
     }
 
     private func controls(replayData: SessionReplayView.Data, highlight: SessionReplayView.Highlight) -> some View {
-        List {
+        ThemedList {
             Section {
                 if preview.draft == draft {
                     comparison(original: analysis.original.selection, kept: preview.presentation.selection)

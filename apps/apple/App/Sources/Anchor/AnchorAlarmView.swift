@@ -16,7 +16,7 @@ struct AnchorAlarmView: View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let unit = UserSettings.display(for: .motorboating).distance
             let position = anchorWatch.position.flatMap { $0.isFresh ? $0 : nil }
-            List {
+            ThemedList {
                 Section {
                     status(position: position)
                     if anchorWatch.gpsLossSounding {
@@ -365,7 +365,7 @@ private struct AnchorCircleMap: View {
                     }
                 }
             }
-            .mapStyle(.standard(pointsOfInterest: .excludingAll))
+            .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { tap in
                     guard canAdjust, let coordinate = reader.convert(tap.location, from: .local),

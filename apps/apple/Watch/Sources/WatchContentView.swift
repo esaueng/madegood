@@ -165,11 +165,12 @@ private struct SportCard: View {
     let sport: Sport
     let detail: String?
     let countdownMinutes: Int
-    /// Shared by every card so the titles stay one size (see `TitleScaleKey`).
+    /// Shared starting size for the sport names (see `TitleScaleKey`).
     let titleScale: CGFloat
     let start: () -> Void
     let openSettings: () -> Void
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 17
     @State private var titleWidth: CGFloat = 0
     @State private var availableWidth: CGFloat = 0
@@ -177,7 +178,8 @@ private struct SportCard: View {
     var body: some View {
         HStack(spacing: 0) {
             Button(action: start) {
-                HStack(spacing: 8) {
+                // Leave room for Motorboating on the 40 mm case without shrinking the gear.
+                HStack(spacing: 4) {
                     SportIcon(sport: sport, size: 22)
                         .foregroundStyle(Theme.deepSea)
                         .frame(width: 30, height: 30)
@@ -188,7 +190,7 @@ private struct SportCard: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 8)
+                .padding(.leading, 6)
                 .padding(.vertical, 6)
                 .contentShape(.rect)
             }
@@ -221,9 +223,11 @@ private struct SportCard: View {
     private var title: some View {
         Text(sport.displayName)
             .font(.system(size: titleSize * titleScale, weight: .semibold))
-            // No per-card shrinking, so every title stays the shared size. A name that
-            // still doesn't fit at the smallest shared scale wraps instead.
-            .lineLimit(2)
+            // Allow for rounding at the shared size floor on 40 mm watches.
+            // Accessibility sizes can take a second line instead of shrinking.
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .allowsTightening(true)
+            .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.85)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { availableWidth = $0 }
             .background {
@@ -321,22 +325,24 @@ private struct CountdownTimerPage: View {
             let fraction =
                 countdown.timer.duration > 0 ? countdown.timer.remaining(at: now) / countdown.timer.duration : 0
             let isFinal = seconds <= 10
-            VStack(spacing: 6) {
+            VStack(spacing: 9) {
                 ZStack {
-                    Circle().stroke(Theme.Metric.time.opacity(0.25), lineWidth: 8)
+                    Circle().stroke(Theme.lagoon.opacity(0.35), lineWidth: 6)
                     Circle()
                         .trim(from: 0, to: min(1, max(0, fraction)))
                         .stroke(
-                            isFinal ? Theme.coral : Theme.Metric.time, style: StrokeStyle(lineWidth: 8, lineCap: .round)
+                            isFinal ? Theme.coral : Theme.brightPetrol, style: StrokeStyle(lineWidth: 6, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(countdown.sport.displayName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .foregroundStyle(Theme.pearl.opacity(0.85))
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : .primary)
+                            .font(.system(size: 32, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(isFinal ? Theme.coral : Theme.pearl)
                             .minimumScaleFactor(0.5)
                             .lineLimit(1)
                             .accessibilityLabel("\(seconds) seconds to start")
@@ -345,6 +351,9 @@ private struct CountdownTimerPage: View {
                     .padding(.horizontal, 14)
                 }
                 // Small enough to leave the buttons their full height.
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("countdown.dial")
+                .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: 110, maxHeight: 110)
                 // Tapped with wet fingers at the gun: at least 44 pt tall, full width.
                 HStack(spacing: 6) {
@@ -373,7 +382,9 @@ private struct CountdownTimerPage: View {
                     } label: {
                         Image(systemName: "play.fill").countdownButtonLabel()
                     }
-                    .tint(.green)
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.coral)
+                    .foregroundStyle(Theme.deepSea)
                     .accessibilityLabel("Start now")
                     .accessibilityIdentifier("countdown.startNow")
                 }
@@ -495,6 +506,17 @@ private struct SessionPages: View {
             MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark).tag(Page.map)
         }
         .tabViewStyle(.verticalPage)
+        .background {
+            if !isLuminanceReduced {
+                // Keep even the lightest stop dark enough for the Low target's indigo fill.
+                LinearGradient(
+                    colors: [Theme.lagoon.opacity(0.24), Theme.deepSea.opacity(0.8), .black],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                )
+                .background(.black)
+                .ignoresSafeArea()
+            }
+        }
         .overlay(alignment: .top) {
             VStack(spacing: 4) {
                 if let warning = startLine.warning {
@@ -892,8 +914,9 @@ extension Text {
     /// "20 h 59 min") wraps between words, and as a last resort shrinks, rather than lose
     /// its end.
     fileprivate func heroNumber(size: CGFloat, rowSize: CGFloat) -> some View {
-        let size = max(size, rowSize * 1.6)
         let floor = rowSize * 1.2
+        // Keep the first row in view while preserving the hierarchy at the largest sizes.
+        let size = max(floor, min(42, max(size, rowSize * 1.6)))
         return ViewThatFits(in: .horizontal) {
             heroLine(size)
             heroLine(max(floor, size * 0.85))
@@ -1242,6 +1265,7 @@ private struct MapPage: View {
             }
             UserAnnotation()
         }
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         .accessibilityIdentifier("page.map")
         // Top left: the time is top right, the page dots right, and the map's Legal link
         // bottom left.
@@ -1275,7 +1299,7 @@ private struct ControlsPage: View {
             GridRow {
                 ControlButton(
                     title: recorder.isPaused ? "Resume" : "Pause",
-                    symbol: recorder.isPaused ? "play.fill" : "pause.fill", tint: .yellow
+                    symbol: recorder.isPaused ? "play.fill" : "pause.fill", tint: Theme.coral, style: .session
                 ) {
                     if recorder.isPaused { recorder.resume() } else { recorder.pause() }
                     Haptics.play(recorder.isPaused ? .paused : .resumed)
@@ -1299,10 +1323,13 @@ private struct ControlsPage: View {
                     recorder.mark()
                     Haptics.play(.mark)
                 }
-                ControlButton(title: "End", symbol: "xmark", tint: .red) { confirmEnd = EndRequest(opener: endSpan) }
-                    .reportsOpenerSpan($endSpan)
+                ControlButton(title: "End", symbol: "stop.fill", tint: .primary, style: .quiet) {
+                    confirmEnd = EndRequest(opener: endSpan)
+                }
+                .reportsOpenerSpan($endSpan)
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         // Lap and the right-hand column would otherwise sit under the page dots.
         .clearOfPageIndicator()
         .watchConfirmation(item: $confirmEnd) { request in
@@ -1472,16 +1499,16 @@ private struct ControlButton: View {
     enum Style {
         /// Gray, with the symbol in its color: the everyday controls.
         case quiet
-        /// Tinted in its color: Pause and End, which change the session.
-        case tinted
-        /// Filled in its color, for the one button that must be found at a glance (MOB).
+        /// Outline Pause and Resume in coral so only MOB has a warm fill.
+        case session
+        /// Emergency red with white text for MOB.
         case prominent
     }
 
     let title: String
     let symbol: String
     let tint: Color
-    var style = Style.tinted
+    let style: Style
     let action: () -> Void
 
     var body: some View {
@@ -1497,7 +1524,10 @@ private struct ControlButton: View {
         .accessibilityIdentifier("control.\(title.lowercased())")
         switch style {
         case .quiet: button
-        case .tinted: button.tint(tint)
+        case .session:
+            button.tint(Theme.deepSea).buttonStyle(.borderedProminent)
+                .foregroundStyle(tint)
+                .overlay { Capsule().strokeBorder(tint, lineWidth: 1.5).allowsHitTesting(false) }
         case .prominent: button.tint(tint).buttonStyle(.borderedProminent)
         }
     }
@@ -1514,6 +1544,8 @@ private struct ControlButton: View {
 /// then the sport's own numbers, and whether the iPhone has the recording yet.
 private struct SummaryView: View {
     let summary: WatchContentView.Summary
+    @ScaledMetric(relativeTo: .largeTitle) private var distanceSize: CGFloat = 34
+    @ScaledMetric(relativeTo: .title3) private var rowSize = HeroNumber.rowSize
     @State private var onPhone = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1535,9 +1567,7 @@ private struct SummaryView: View {
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(Theme.Metric.distance)
                     Text(display.distance(metrics.distance))
-                        .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
-                        .minimumScaleFactor(0.6)
-                        .lineLimit(1)
+                        .heroNumber(size: distanceSize, rowSize: rowSize)
                         .accessibilityIdentifier("field.Distance")
                 }
 

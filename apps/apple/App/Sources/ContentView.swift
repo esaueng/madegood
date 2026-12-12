@@ -390,6 +390,7 @@ private struct StartView: View {
 
             if !store[.motorboating].isHidden {
                 Section { AnchorAlarmLink() }
+                    .listRowBackground(Theme.card)
             }
 
             // The one-time offer sits under the sports so it never pushes them down.
@@ -891,11 +892,6 @@ private struct LiveView: View {
                             .clipShape(.rect(cornerRadius: 16))
                     }
 
-                    if let error = recorder.lastError {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                    }
                     DisclosureGroup("Sensors") {
                         CountsGrid(counts: recorder.counts).frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -920,7 +916,8 @@ private struct LiveView: View {
                     .padding(.horizontal)
                     .padding(.top, 12)
                     .padding(.bottom, 8)
-                    .background(.background)
+                    .background(Theme.canvas)
+                    .overlay(alignment: .top) { Divider() }
             }
         }
         .toolbar(.hidden, for: .tabBar)
@@ -1063,7 +1060,7 @@ private struct LiveView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 4)
-            .background(.background.secondary, in: .capsule)
+            .background(Theme.card, in: .capsule)
             .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
             if let recorder { LiveCueStatus(recorder: recorder) }
             Spacer(minLength: 8)
@@ -1080,16 +1077,45 @@ private struct LiveView: View {
         let primaryID = "metric.\(heroScreen.rawValue)"
         let supporting = metrics.filter { $0.id != primaryID }
         return VStack(spacing: 16) {
-            if let primary = metrics.first(where: { $0.id == primaryID }) {
-                primaryMetric(primary)
+            VStack(spacing: 0) {
+                if let primary = metrics.first(where: { $0.id == primaryID }) {
+                    primaryMetric(primary)
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .foregroundStyle(Theme.pearl)
+                        .environment(\.colorScheme, .dark)
+                        .background(RecordingCrest())
+                }
+                supportingMetrics(Array(supporting.prefix(3)))
+                    .padding(14)
             }
-            supportingMetrics(Array(supporting.prefix(3)))
+            .background(Theme.card)
+            .clipShape(.rect(cornerRadius: 20, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Theme.lagoon.opacity(0.25), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
             // A safety aid: straight after the headline metrics, above the sport cards and
             // More metrics, so opening either never pushes it down.
             BackToLaunchCard(card: backToLaunch.card, display: display)
+            if let error = recorder?.lastError {
+                Label {
+                    Text(error).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.Launch.caution)
+                }
+                .font(.subheadline.weight(.medium))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .background(Theme.card, in: .rect(cornerRadius: 16))
+            }
             if sport.isPaddling {
                 // The paddling sport page (PLAN §6): strokes on their own card.
                 supportingMetrics(strokeMetrics(display: display, readings: readings))
+                    .padding(14)
+                    .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("card.strokes")
             }
@@ -1166,8 +1192,8 @@ private struct LiveView: View {
             metric.caption(badge: .prominent, alignment: .center).font(.headline)
             // Leave room for a supporting reading above the pinned controls on short screens.
             metric.reading(
-                numberFont: .system(size: min(primarySize, 96), weight: .bold, design: .rounded),
-                unitFont: .title2.weight(.semibold))
+                numberFont: .system(size: min(primarySize, 76), weight: .bold, design: .rounded),
+                unitFont: .title2.weight(.semibold), unitColor: Theme.pearl.opacity(0.85))
         }
         .frame(maxWidth: .infinity)
     }
@@ -1191,8 +1217,6 @@ private struct LiveView: View {
                 }
             }
         }
-        .padding(14)
-        .background(Theme.card, in: .rect(cornerRadius: 20, style: .continuous))
     }
 
     /// Windsurfing: the speedsurfing categories (docs/metrics.md), two to a row.
@@ -1293,6 +1317,31 @@ private struct LiveView: View {
     }
 }
 
+/// The crest stays along the lower edge, clear of the caption and target badge.
+private struct RecordingCrest: View {
+    var body: some View {
+        LinearGradient(colors: [Theme.deepSea, Theme.petrol], startPoint: .topLeading, endPoint: .bottomTrailing)
+            .overlay(alignment: .bottom) {
+                Canvas { context, size in
+                    let w = size.width
+                    for index in 0..<12 {
+                        let offset = CGFloat(index) * 2
+                        var wave = Path()
+                        wave.move(to: CGPoint(x: 0, y: 8 + offset))
+                        wave.addCurve(
+                            to: CGPoint(x: w, y: 24 - offset),
+                            control1: CGPoint(x: w * 0.32, y: 65 - offset),
+                            control2: CGPoint(x: w * 0.72, y: 6 + offset))
+                        context.stroke(wave, with: .color(Theme.pearl.opacity(0.16)), lineWidth: 0.6)
+                    }
+                }
+                .frame(height: 34)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+    }
+}
+
 /// A formatted live reading and its spoken label. Display units and rounding come from LiveDisplay.
 private struct LiveMetric: Identifiable {
     let id: String
@@ -1313,12 +1362,15 @@ private struct LiveMetric: Identifiable {
     func caption(badge: TargetBadge.Size, alignment: HorizontalAlignment = .leading) -> some View {
         let title = Text(title)
             .fontWeight(color == nil ? .regular : .semibold)
-            .foregroundStyle(color ?? .secondary)
+            .foregroundStyle(badge == .prominent ? Theme.pearl : (color ?? .secondary))
         return Group {
             if let target {
                 // The prominent badge stops growing at the first accessibility size, as the
-                // big number stops at 96 pt.
+                // big number stops at 76 pt.
                 let badgeView = TargetBadge(zone: target, size: badge)
+                    // Preserve the badge's tested contrast over the lighter end of the crest.
+                    .padding(badge == .prominent ? 2 : 0)
+                    .background(badge == .prominent ? Theme.canvas : .clear, in: .capsule)
                     .dynamicTypeSize(...(badge == .prominent ? DynamicTypeSize.accessibility1 : .accessibility5))
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {
@@ -1337,7 +1389,7 @@ private struct LiveMetric: Identifiable {
         .accessibilityHidden(true)
     }
 
-    func reading(numberFont: Font, unitFont: Font) -> some View {
+    func reading(numberFont: Font, unitFont: Font, unitColor: Color = .secondary) -> some View {
         // LiveDisplay renders a quantity with its unit after a space, except degrees.
         let parts = text.split(separator: " ", maxSplits: 1).map(String.init)
         let degrees = text.hasSuffix("°")
@@ -1352,7 +1404,7 @@ private struct LiveMetric: Identifiable {
             if let unit, !degrees {
                 Text(unit)
                     .font(unitFont)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(unitColor)
                     .fixedSize()
             }
         }
@@ -1403,10 +1455,13 @@ private struct LiveControls: View {
                 recording
             }
         }
+        // Leave space for readings above the pinned controls on compact phones.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .padding(.horizontal)
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .background(.background)
+        .background(Theme.canvas)
+        .overlay(alignment: .top) { Divider() }
         .animation(.snappy, value: recorder.metrics?.pauseState == .manuallyPaused)
     }
 
@@ -1465,6 +1520,9 @@ private struct LiveControls: View {
         }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
+        // Keep MOB the only warm filled control when it is present.
+        .tint(showManOverboardButton ? Theme.petrol : Theme.coral)
+        .foregroundStyle(showManOverboardButton ? Theme.pearl : Theme.deepSea)
         .accessibilityIdentifier("control.pause")
     }
 
@@ -1531,7 +1589,7 @@ private struct LiveControls: View {
             }
         }
         .padding(16)
-        .background(.background.secondary, in: .rect(cornerRadius: 24, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 24, style: .continuous))
     }
 }
 
@@ -1555,7 +1613,7 @@ private struct LiveTrackMap: View {
             }
             UserAnnotation()
         }
-        .mapStyle(.standard(pointsOfInterest: .excludingAll))
+        .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         // Every map with a route or a mark is labeled (AGENTS.md, "Labels").
         .overlay(alignment: .bottomLeading) { NotForNavigationLabel() }
     }

@@ -50,6 +50,14 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(time.waitForExistence(timeout: 10))
         attachScreenshot("countdown buttons")
         let screen = app.windows.firstMatch.frame
+        // The digits must also fit inside the circular dial on the 40 mm SE.
+        let dial = element("countdown.dial", in: app).frame
+        // Check the farthest corner of the digit area against the inside of the 6 pt stroke.
+        // Exclude the font's vertical leading from the text frame.
+        let digits = time.frame.insetBy(dx: 0, dy: time.frame.height * 0.12)
+        let dx = abs(digits.midX - dial.midX) + digits.width / 2
+        let dy = abs(digits.midY - dial.midY) + digits.height / 2
+        XCTAssertLessThan(hypot(dx, dy), min(dial.width, dial.height) / 2 - 3, "time \(time.frame) in \(dial)")
         for id in ["countdown.cancel", "countdown.sync", "countdown.startNow"] {
             let button = app.buttons[id]
             XCTAssertTrue(button.waitForExistence(timeout: 5), "\(id) missing")
@@ -78,6 +86,19 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(speed.waitForExistence(timeout: 15))
         waitForLabel(speed, "9.0 km/h")
         endWatchSession(app)
+    }
+
+    /// A trailing "g" used to wrap to its own line on the 40 mm SE.
+    func testMotorboatingFitsTheStandardSportRow() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ])
+        let motor = app.buttons["sport.motorboating"]
+        XCTAssertTrue(motor.waitForExistence(timeout: 15))
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.exists)
+        attachScreenshot("sport row heights")
+        XCTAssertEqual(motor.frame.height, sailing.frame.height, accuracy: 1)
     }
 
     /// A setting changed on the watch is used by the next session and survives leaving

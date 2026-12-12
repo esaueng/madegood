@@ -31,7 +31,7 @@ struct SessionDetailsEditor: View {
     var body: some View {
         let edited = SessionDetails(name: name, notes: notes, windFromDegreesTrue: original.windFromDegreesTrue)
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     TextField("Name", text: $name, prompt: Text(sport.displayName))
                         .focused($focus, equals: .name)

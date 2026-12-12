@@ -17,7 +17,7 @@
 
         var body: some View {
             NavigationStack {
-                Form {
+                ThemedForm {
                     if let message {
                         Section {
                             Label(message, systemImage: "info.circle")

@@ -38,10 +38,10 @@ final class PhoneStatisticsUITests: XCTestCase {
     func testStatisticsDark() {
         let app = launchDemoHistory(extraArguments: ["-app.appearance", "dark"])
         app.tabBars.buttons["History"].tap()
-        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· ")
+        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· 13.1\u{00A0}nm")
         app.buttons["history.statistics"].tap()
         XCTAssertTrue(element("statistics.chart.Distance", in: app).waitForExistence(timeout: 10))
-        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "total 24.2")).firstMatch
+        let total = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "total 13.1 nm")).firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 5), "all three sessions' distance")
         attachScreenshot("statistics dark")
     }

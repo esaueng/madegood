@@ -655,7 +655,7 @@ struct SessionReplayMap: View {
                     }
                 }
             }
-            .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+            .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
             .onChange(of: fitKey) {
                 withAnimation(.snappy) { position = fitted }
             }

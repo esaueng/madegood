@@ -391,7 +391,7 @@ private struct SessionWindEditor: View {
         let value = direction(from: input)
         let invalid = !input.isEmpty && value == nil
         NavigationStack {
-            Form {
+            ThemedForm {
                 Section {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("True wind from (degrees)")

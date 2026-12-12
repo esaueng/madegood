@@ -6,7 +6,7 @@ struct HeartRateZoneSettingsView: View {
 
     var body: some View {
         let zones = store.heartRateZones
-        Form {
+        ThemedForm {
             Section {
                 Stepper(
                     "Maximum: \(zones.maximum) bpm",

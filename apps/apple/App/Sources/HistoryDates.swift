@@ -64,7 +64,7 @@ struct HistoryDateRangePicker: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            ThemedForm {
                 DatePicker("From", selection: $start, displayedComponents: .date)
                 DatePicker("Through", selection: $end, displayedComponents: .date)
             }

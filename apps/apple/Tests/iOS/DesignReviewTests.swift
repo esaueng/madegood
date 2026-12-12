@@ -20,6 +20,17 @@ final class DesignReviewTests: XCTestCase {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
+    func testLiveRecordingPaletteContrast() {
+        XCTAssertGreaterThanOrEqual(contrast(Theme.deepSea, Theme.coral, dark: true), 4.5)
+        for background in [Theme.deepSea, Theme.petrol] {
+            XCTAssertGreaterThanOrEqual(contrast(Theme.pearl, background, dark: true), 4.5)
+        }
+        // The crest uses the dark canvas behind target badges in both appearances.
+        XCTAssertGreaterThanOrEqual(contrast(Theme.Target.onTarget, Theme.canvas, dark: true), 4.5)
+        XCTAssertGreaterThanOrEqual(contrast(Theme.Target.low, Theme.canvas, dark: true), 3)
+        XCTAssertGreaterThanOrEqual(contrast(Theme.Target.highLine, Theme.canvas, dark: true), 3)
+    }
+
     /// #3: the MOB card's white text holds 4.5:1 in Light and Dark; system red did not.
     func testManOverboardRedHoldsSmallTextContrast() {
         for dark in [false, true] {

@@ -50,11 +50,19 @@ final class PhoneScreensUITests: XCTestCase {
         scrollTo(sailing, in: app)
         sailing.tap()
         XCTAssertTrue(element("replay.map", in: app).waitForExistence(timeout: 20))
+        let elapsed = element("stat.Elapsed", in: app)
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        for metric in ["distance", "moving", "average"] {
+            let value = element("session.summary." + metric, in: app)
+            XCTAssertTrue(value.isHittable)
+            XCTAssertLessThan(value.frame.maxY, elapsed.frame.minY)
+        }
+        XCTAssertEqual(element("session.summary.moving", in: app).label, "48:00")
         sleep(2)  // map tiles
         attachScreenshot("\(appearance) detail top")
         scrollTo(element("chart.speed", in: app), in: app)
-        attachScreenshot("\(appearance) detail charts")
         scrollTo(app.staticTexts["stat.Distance"], in: app)
+        attachScreenshot("\(appearance) detail charts")
         scrollTo(app.buttons["replay.lap.1"], in: app)
         attachScreenshot("\(appearance) detail laps")
         app.navigationBars.buttons.firstMatch.tap()
