@@ -154,7 +154,6 @@ struct ConditionsCard: View {
     /// The width of the Apple Weather mark in the bottom-right corner (0 when none), which
     /// the ratings stop short of.
     let markWidth: CGFloat
-    var isSample = false
 
     /// The mark's distance from the card's right edge.
     static let markInset: CGFloat = 12
@@ -178,7 +177,7 @@ struct ConditionsCard: View {
             switch style {
             case .horizon:
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isSample ? text.temperatureWithUnit : text.temperature)
+                    Text(text.temperature)
                         .font(.system(size: 32, weight: .bold, design: .rounded))
                         .monospacedDigit()
                         .accessibilityIdentifier("weather.temperature")
@@ -209,12 +208,12 @@ struct ConditionsCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 10) {
-                            Text(isSample ? text.temperatureWithUnit : text.temperature).bold()
+                            Text(text.temperature).bold()
                             windLine(text)
                         }
                         .fixedSize(horizontal: true, vertical: false)
                         VStack(alignment: .leading) {
-                            Text(isSample ? text.temperatureWithUnit : text.temperature).bold()
+                            Text(text.temperature).bold()
                             windLine(text)
                         }
                     }
@@ -303,11 +302,7 @@ struct ConditionsCard: View {
             let rating = outlook.ratings[group[0]] ?? .fair
             HStack(spacing: 4) {
                 ForEach(group, id: \.self) { craft in
-                    if isSample {
-                        Text(WeatherText.craftName(craft))
-                    } else {
-                        SportIcon(sport: WeatherText.icon(for: craft, among: sports), size: 13)
-                    }
+                    SportIcon(sport: WeatherText.icon(for: craft, among: sports), size: 13)
                 }
                 Text(WeatherText.ratingWord(rating))
                     .foregroundStyle(WeatherText.ratingColor(rating))

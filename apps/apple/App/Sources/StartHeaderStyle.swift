@@ -99,7 +99,7 @@ struct StartHeaderPicker: View {
                         .foregroundStyle(Theme.caption)
                         .padding(.leading, 20)
                     ConditionsCard(weather: Self.approachingStorm, sports: sports, style: .minimal,
-                        markWidth: 0, isSample: true)
+                        markWidth: 0)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Example of a weather warning in the compact strip")
                         .accessibilityIdentifier("settings.warningExample")
@@ -112,10 +112,10 @@ struct StartHeaderPicker: View {
 
     @ViewBuilder private var sample: some View {
         if style == .lastOuting {
-            OutingCard(route: .example, date: nil, title: "Morning sail",
-                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.duration(2880), isSample: true)
+            OutingCard(route: .example, date: Date(timeIntervalSinceReferenceDate: 14_256_000), title: "Sailing",
+                metrics: UserSettings.display(for: .sailing).distance(8760) + " · " + Formatting.elapsed(2880))
         } else {
-            ConditionsCard(weather: Self.breeze, sports: sports, style: style, markWidth: 0, isSample: true)
+            ConditionsCard(weather: Self.breeze, sports: sports, style: style, markWidth: 0)
         }
     }
 
@@ -174,10 +174,10 @@ struct StartHeaderPicker: View {
         } label: {
             VStack(spacing: 4) {
                 thumbnail(option)
-                    .overlay(alignment: .topLeading) {
+                    .overlay(alignment: option == .minimal ? .bottomLeading : .topLeading) {
                         if active {
                             Image(systemName: "checkmark.circle.fill")
-                                .font(.caption.bold())
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(Theme.deepSea, Theme.pearl)
                                 .padding(2)
                                 .accessibilityHidden(true)
@@ -189,7 +189,7 @@ struct StartHeaderPicker: View {
             .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 8)
             .frame(maxWidth: .infinity)
             .foregroundStyle(active ? ink : Color.accentColor)
-            .background(active ? fill : Theme.card, in: .rect(cornerRadius: 15))
+            .background(active ? fill : (selected ? Color.accentColor.opacity(0.18) : Theme.card), in: .rect(cornerRadius: 15))
             .overlay {
                 RoundedRectangle(cornerRadius: 15)
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
@@ -237,6 +237,7 @@ struct LastOutingHeader: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("start.lastOuting")
             } else {
                 Label("Your last outing will appear here after you save a session.", systemImage: "map")
@@ -257,12 +258,11 @@ private struct OutingCard: View {
     let date: Date?
     let title: String
     let metrics: String?
-    var isSample = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let route {
-                HistoryRouteBanner(route: route, height: isSample ? 64 : 88)
+                HistoryRouteBanner(route: route, height: 88)
                     .overlay(alignment: .bottomTrailing) {
                         Text("Not for navigation")
                             .font(.caption2)
@@ -279,7 +279,7 @@ private struct OutingCard: View {
                         Text(date, format: .dateTime.month().day()).font(.caption)
                     }
                     Spacer()
-                    if !isSample { Image(systemName: "chevron.right").font(.caption.bold()) }
+                    Image(systemName: "chevron.right").font(.caption.bold())
                 }
                 .foregroundStyle(.secondary)
                 Text(title).font(.headline).lineLimit(2)

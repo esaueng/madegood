@@ -38,16 +38,10 @@ struct WeatherText {
         }
     }
 
-    var temperatureWithUnit: String {
+    var temperature: String {
         Measurement(value: weather.temperature, unit: UnitTemperature.celsius)
             .formatted(.measurement(width: .abbreviated, usage: .weather,
                 numberFormatStyle: .number.precision(.fractionLength(0))))
-    }
-
-    var temperature: String {
-        Measurement(value: weather.temperature, unit: UnitTemperature.celsius)
-            .formatted(
-                .measurement(width: .narrow, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0))))
     }
 
     /// Whole numbers: a model's wind is no better than that.

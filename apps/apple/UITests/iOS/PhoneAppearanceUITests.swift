@@ -104,6 +104,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
             button.tap()
             let preview = element("settings.preview." + style, in: app)
             XCTAssertTrue(preview.waitForExistence(timeout: 5))
+            XCTAssertEqual(preview.label, "Sample " + button.label + " header")
             XCTAssertTrue(button.isSelected)
             XCTAssertEqual(weather.value as? String, "0")
             XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
@@ -188,6 +189,14 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(outing.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["weather.enable"].exists)
         attachScreenshot("last outing header")
+        // Record exposes the List row, including its 4 pt top and bottom insets.
+        let recordedCard = outing.frame.insetBy(dx: 0, dy: 4)
+        app.tabBars.buttons["Settings"].tap()
+        let sample = element("settings.preview.lastOuting", in: app)
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        XCTAssertEqual(sample.frame.width, recordedCard.width, accuracy: 2)
+        XCTAssertEqual(sample.frame.height, recordedCard.height, accuracy: 2)
+        app.tabBars.buttons["Record"].tap()
         outing.tap()
         XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 20))
     }
