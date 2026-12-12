@@ -66,14 +66,13 @@ struct StartHeaderPicker: View {
                 choice(option)
             }
         }
-        .padding(.bottom, 10)
     }
 
     var preview: some View {
         VStack(alignment: .leading, spacing: 6) {
             if style != .lastOuting {
                 HStack(spacing: 8) {
-                    Text("Conditions")
+                    Text("Sample weather")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.caption)
                     Spacer(minLength: 0)
@@ -147,30 +146,23 @@ struct StartHeaderPicker: View {
                     .scaleEffect(0.41)
                     .frame(width: 40, height: 40)
             case .lastOuting:
-                HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: 76)
-                    .tint(Theme.brightPetrol)
-                    .frame(width: 116).scaleEffect(0.52).frame(width: 60, height: 40)
-                    .background(Theme.brightPetrol.opacity(0.28))
-                    .background(Theme.card)
+                HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: 60)
+                    .frame(width: 102).scaleEffect(0.66).frame(width: 67, height: 40)
+                    .background(Theme.pearl)
+                    .environment(\.colorScheme, .light)
             case .minimal:
-                VStack(spacing: 4) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wind").font(.caption2)
-                        let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
-                        Text(WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed).windSpeed)
-                            .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 18)
-                    .foregroundStyle(Theme.pearl)
-                    .background(Theme.petrol, in: .rect(cornerRadius: 5))
-                    HStack(spacing: 4) {
-                        Image(systemName: warning ? "cloud.bolt.fill" : "sun.max.fill")
-                        Text(WeatherText(sampleWeather, speedUnit: .knots).temperature)
-                    }
-                    .font(.caption2.bold())
-                    .foregroundStyle(Theme.caption)
+                let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
+                let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)
+                HStack(spacing: 3) {
+                    Text(text.temperature)
+                    Image(systemName: "wind")
+                    Text(text.windSpeed)
                 }
-                .padding(.horizontal, 3)
+                .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, minHeight: 23)
+                .foregroundStyle(Theme.pearl)
+                .background(Theme.petrol, in: .rect(cornerRadius: 5))
             }
         }
         .frame(maxWidth: .infinity).frame(height: 40)
@@ -185,12 +177,21 @@ struct StartHeaderPicker: View {
             style = option
             expanded = true
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 thumbnail(option)
                 Text(option.title).font(.caption.weight(.semibold))
                     .lineLimit(1).minimumScaleFactor(0.78)
+                if selected {
+                    Text(isActive ? "On Record" : "Saved")
+                        .font(.caption2.bold())
+                        .foregroundStyle(Theme.caption)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityHidden(true)
+                }
             }
-            .padding(.horizontal, 5).padding(.top, 6).padding(.bottom, 12)
+            .padding(.horizontal, 5).padding(.vertical, 5)
+            .frame(minHeight: 87)
             .frame(maxWidth: .infinity)
             .foregroundStyle(selected ? Color.accentColor : Color.primary)
             .background(Theme.card, in: .rect(cornerRadius: 15))
@@ -199,24 +200,11 @@ struct StartHeaderPicker: View {
                     .strokeBorder(selected ? Color.accentColor : Theme.caption.opacity(0.58),
                                   lineWidth: selected ? 2.5 : 1)
             }
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Text(isActive ? "On Record" : "Preview only")
-                        .font(.caption2.weight(.bold))
-                        .lineLimit(1).minimumScaleFactor(0.85)
-                        .foregroundStyle(isActive ? Theme.pearl : Theme.caption)
-                        .padding(.horizontal, 5).padding(.vertical, 3)
-                        .background(isActive ? Theme.petrol : Theme.card, in: .capsule)
-                        .overlay { Capsule().strokeBorder(Color.accentColor, lineWidth: 1) }
-                        .offset(y: 9)
-                        .accessibilityHidden(true)
-                }
-            }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title)
-        .accessibilityValue(selected ? (isActive ? "On Record" : "Preview only") : "")
+        .accessibilityValue(selected ? (isActive ? "On Record" : "Saved. Turn on Local Conditions to show on Record.") : "")
         .accessibilityHint(option.detail + (option == .lastOuting ? " Works offline." : " Requires Local Conditions."))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.header." + option.rawValue)

@@ -123,12 +123,10 @@ struct SessionSyncSection: View {
             if let sync {
                 content(sync)
             } else {
-                LabeledContent {
-                    Text("Not configured").foregroundStyle(Theme.caption)
-                } label: {
-                    Label("Account Sync", systemImage: "icloud")
-                }
-                .accessibilityIdentifier("sessionSync.unavailable")
+                Label("This version saves recordings on this iPhone without account sync.", systemImage: "icloud.slash")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.caption)
+                    .accessibilityIdentifier("sessionSync.unavailable")
             }
         } header: {
             Text("Account")

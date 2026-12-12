@@ -111,7 +111,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
             let offline = style == "lastOuting"
             let hint = offline ? "Last Outing works without location" : "Turn on to show " + button.label + " on Record"
             XCTAssertTrue(weather.label.contains(hint), weather.label)
-            XCTAssertEqual(button.value as? String, offline ? "On Record" : "Preview only")
+            XCTAssertEqual(button.value as? String, offline ? "On Record" : "Saved. Turn on Local Conditions to show on Record.")
             XCTAssertEqual(weather.frame.midY, toggleY, accuracy: 2, "The switch should stay in place")
             if style == "horizon" {
                 let center = CGVector(dx: preview.frame.midX, dy: preview.frame.midY)
@@ -166,7 +166,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         setSwitch(weather, on: false, in: app)
         XCTAssertTrue(minimal.isSelected)
-        XCTAssertEqual(minimal.value as? String, "Preview only")
+        XCTAssertEqual(minimal.value as? String, "Saved. Turn on Local Conditions to show on Record.")
         XCTAssertTrue(weather.label.contains("Turn on to show Minimal on Record"), weather.label)
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("start.header", in: app).waitForExistence(timeout: 5))
