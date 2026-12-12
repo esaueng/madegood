@@ -21,6 +21,18 @@ final class WatchPageLayoutUITests: XCTestCase {
         let lap = app.buttons["control.lap"]
         XCTAssertTrue(lap.waitForExistence(timeout: 10))
         attachScreenshot("controls")
+        let screen = app.windows.firstMatch.frame
+        var targets: [CGRect] = []
+        for action in ["pause", "lap", "mob", "lock", "mark", "end"] {
+            let button = app.buttons["control.\(action)"]
+            let frame = button.frame
+            XCTAssertTrue(screen.contains(frame), "\(action) \(frame) outside \(screen)")
+            XCTAssertGreaterThanOrEqual(frame.height, 44, action)
+            XCTAssertGreaterThanOrEqual(frame.width, 44, action)
+            XCTAssertFalse(targets.contains { $0.intersects(frame) }, "\(action) overlaps another control")
+            XCTAssertTrue(button.isHittable, action)
+            targets.append(frame)
+        }
         assertClearOfPageIndicator(lap, in: app)
         assertClearOfPageIndicator(app.buttons["control.end"], in: app)
 

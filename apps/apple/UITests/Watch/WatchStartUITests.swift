@@ -80,6 +80,19 @@ final class WatchStartUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// A trailing "g" used to wrap to its own line on the 40 mm SE.
+    func testMotorboatingFitsTheStandardSportRow() {
+        let app = launchDemoApp(extraArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
+        ])
+        let motor = app.buttons["sport.motorboating"]
+        XCTAssertTrue(motor.waitForExistence(timeout: 15))
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.exists)
+        attachScreenshot("sport row heights")
+        XCTAssertEqual(motor.frame.height, sailing.frame.height, accuracy: 1)
+    }
+
     /// A setting changed on the watch is used by the next session and survives leaving
     /// the screen; a hidden sport leaves the start screen.
     func testSportSettingsPersistAndHide() {

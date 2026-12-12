@@ -28,6 +28,13 @@ final class PhoneSessionUITests: XCTestCase {
         let distance = element("metric.distance", in: app)
         let heartRate = element("metric.heartRate", in: app)
         let lap = app.buttons["control.lap"]
+        let mark = app.buttons["control.mark"]
+        for button in [lap, mark, app.buttons["control.pause"]] {
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, button.identifier)
+            XCTAssertTrue(button.isHittable)
+        }
+        XCTAssertFalse(lap.frame.intersects(mark.frame))
+        XCTAssertLessThan(speed.frame.maxY, time.frame.minY)
         XCTAssertEqual(time.frame.minY, distance.frame.minY, accuracy: 2)
         XCTAssertEqual(time.frame.minY, heartRate.frame.minY, accuracy: 2)
         XCTAssertLessThan(heartRate.frame.maxY, lap.frame.minY)

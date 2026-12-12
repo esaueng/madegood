@@ -88,7 +88,9 @@ final class WatchSessionUITests: XCTestCase {
 
         let done = app.buttons["summary.done"]
         XCTAssertTrue(done.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["field.Distance"].exists)
+        let summaryDistance = app.staticTexts["field.Distance"]
+        XCTAssertTrue(summaryDistance.exists)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(summaryDistance.frame), "summary distance \(summaryDistance.frame)")
         XCTAssertEqual(app.staticTexts["field.Laps"].label, "2")
         XCTAssertGreaterThan(Int(app.staticTexts["field.Strokes"].label) ?? 0, 0)
         // Regression check from review: the demo once ran on a 5x clock, so the session
