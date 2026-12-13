@@ -72,6 +72,13 @@ struct SessionSyncStorage: Sendable {
         return sessions.values.sorted { $0.sessionId.uuidString < $1.sessionId.uuidString }
     }
 
+    /// The length of a recording's body (its container) from the sizes of its files, without
+    /// reading them; nil when it is not in History.
+    func recordingBodyLength(for session: UUID) throws -> Int? {
+        guard let folder = historyFolder(for: session) else { return nil }
+        return try RecordingContainer.packedLength(folder: folder)
+    }
+
     /// The content of a record as this device holds it, or nil when it has none to send (a
     /// recording that is not in History). Throws when it is there but can't be read now (so
     /// it is sent later, not dropped). Call under `lock`.

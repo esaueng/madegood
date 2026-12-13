@@ -515,16 +515,18 @@ actor SessionSync: SyncTransportDelegate {
                     stamp(.init(.sessionRecording, session.sessionId), tombstone: true, at: deletedAt.timeIntervalSince1970)
                 }
                 for session in sessions {
-                    // A recording sync hasn't seen is stamped when it ended, not now: it may
-                    // be one restored from a backup without the ledger, and a deletion of it
-                    // elsewhere (always after it ended) must win over that stamp, as it does
-                    // over any copy of it. A new recording still syncs: nothing elsewhere
-                    // holds it.
+                    // A recording sync hasn't seen is stamped when it ended (less the clock
+                    // drift SyncKit allows, as the recording device's clock may have been
+                    // fast), not now: it may be one restored from a backup without the
+                    // ledger, and a deletion of it elsewhere (always after it ended) must win
+                    // over that stamp, as it does over any copy of it. A new recording still
+                    // syncs: nothing elsewhere holds it.
                     if session.deletedAt == nil {
                         let id = SyncRecordID(.sessionRecording, session.sessionId)
                         if state.ledger.entry(for: id) == nil {
                             let ended = min(session.endedAt?.timeIntervalSince1970 ?? now, now)
-                            let revision = Int64(max(0, ended * 1000).rounded(.down))
+                            let revision = max(
+                                0, Int64(max(0, ended * 1000).rounded(.down)) - SyncClock.maximumDrift)
                             // `commit` takes the stamp as it is, where a local change would
                             // move it past the clock (to now).
                             state.ledger.commit(
@@ -699,7 +701,7 @@ actor SessionSync: SyncTransportDelegate {
         storage.lock.withLock {
             store.update { state in
                 for session in sessions {
-                    state.toPull.remove(session)
+                    state.endPull(session)
                     // Here, unknown to the ledger and not on the other side: this device's own.
                     for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
                     where state.ledger.entry(for: id) == nil && state.ledger.pending[id] == nil
@@ -857,7 +859,7 @@ actor SessionSync: SyncTransportDelegate {
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
                     // Whatever the change here (added, back from Recently Deleted, or already
                     // written before a crash): pulls are idempotent.
-                    if restoresSession { state.toPull.insert(session) }
+                    if restoresSession { state.startPull(session) }
                     // From a nearby device: iCloud may not have it yet. If it does, the save
                     // meets the same version there and stops.
                     if relay { state.pending.insert(record.id) }
@@ -1067,15 +1069,23 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     /// The names of restored sessions' trims and details, which a nearby exchange asks for
-    /// whatever the other side listed (as `pullRestored` fetches them from the zone).
-    func nearbyPulls(key: SyncKey) -> [String] {
-        guard nearbyIsCurrent(key) else { return [] }
-        var names: [String] = []
-        for session in store.state.toPull.sorted(by: { $0.uuidString < $1.uuidString }) {
+    /// whatever the other side listed (as `pullRestored` fetches them from the zone), each
+    /// with its session's pull generation: only an answer to a request sent during that pull
+    /// ends it.
+    func nearbyPulls(key: SyncKey) -> [String: Int] {
+        guard nearbyIsCurrent(key) else { return [:] }
+        // A pull from a state written before generations.
+        if store.state.toPull.contains(where: { store.state.pullGenerations[$0] == nil }) {
+            store.update { state in for session in state.toPull { state.startPull(session) } }
+        }
+        let state = store.state
+        var names: [String: Int] = [:]
+        for session in state.toPull {
+            guard let generation = state.pullGenerations[session] else { continue }
             for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
                 let name = key.opaqueName(for: id)
                 peerNames[name] = id
-                names.append(name)
+                names[name] = generation
             }
         }
         return names
@@ -1096,6 +1106,16 @@ actor SessionSync: SyncTransportDelegate {
     /// left out of later inventories).
     func sealForPeer(named name: String, key: SyncKey) -> SealedRecord? {
         guard nearbyIsCurrent(key), let id = peerNames[name] else { return nil }
+        // A recording's sealed length follows from its files' sizes: one too large isn't
+        // read into memory at all. (The check after sealing stays, for files that grew.)
+        if id.kind == .sessionRecording, let session = id.entity,
+            let entry = store.state.ledger.entry(for: id), !entry.isTombstone,
+            let length = storage.lock.withLock({ try? storage.recordingBodyLength(for: session) }),
+            Envelope.sealedLength(id: id, stamp: entry.stamp, bodyLength: length) > NearbyWire.maximumEnvelopeLength
+        {
+            tooLargeForNearby[id] = entry.stamp
+            return nil
+        }
         let (sealing, stamp) = seal(id, with: key)
         guard case .sealed(let sealed) = sealing else { return nil }
         guard sealed.envelope.count <= NearbyWire.maximumEnvelopeLength else {
@@ -1121,15 +1141,17 @@ actor SessionSync: SyncTransportDelegate {
 
     /// An exchange with a nearby device under `key` finished: everything this device asked
     /// for was answered and merged. With iCloud sync off, the answer for a restored session's
-    /// trim and details (`answered`, a record or absent) ends its pull, as the zone's does;
-    /// then the library is compared with the ledger.
-    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async {
+    /// trim and details ends its pull, as the zone's does, if both were asked for during this
+    /// pull (`answered`: name → the pull generation it was asked for in); then the library is
+    /// compared with the ledger.
+    func peerExchangeFinished(key: SyncKey, answered: [String: Int]) async {
         guard nearbyIsCurrent(key) else { return }
         let state = store.state
         if !state.isEnabled, !state.toPull.isEmpty {
             let done = state.toPull.filter { session in
-                [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
-                    .allSatisfy { answered.contains(key.opaqueName(for: $0)) }
+                guard let generation = state.pullGenerations[session] else { return false }
+                return [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
+                    .allSatisfy { answered[key.opaqueName(for: $0)] == generation }
             }
             if !done.isEmpty { completePulls(of: done) }
         }

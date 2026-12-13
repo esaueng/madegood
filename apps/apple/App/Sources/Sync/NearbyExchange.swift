@@ -10,12 +10,12 @@ protocol NearbyPeer: AnyObject, Sendable {
     func sealForPeer(named name: String, key: SyncKey) async -> SealedRecord?
     func peerConnected(key: SyncKey) async
     func receivedFromPeer(_ records: [TransportRecord], key: SyncKey) async
-    /// The names of records this device must ask for whatever the other side listed: the
-    /// trims and details of restored sessions it is pulling.
-    func nearbyPulls(key: SyncKey) async -> [String]
-    /// A round ended: everything asked for was answered. `answered`: the names the other
-    /// side answered in it, with a record or as absent.
-    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async
+    /// The names of records this device must ask for whatever the other side listed (the
+    /// trims and details of restored sessions it is pulling), each with its pull's generation.
+    func nearbyPulls(key: SyncKey) async -> [String: Int]
+    /// A round ended: everything asked for was answered. `answered`: the pull names the other
+    /// side answered in it (a record or absent), with the generation they were asked for in.
+    func peerExchangeFinished(key: SyncKey, answered: [String: Int]) async
 }
 
 extension SessionSync: NearbyPeer {}
@@ -54,6 +54,9 @@ actor NearbyExchange {
     /// What the other device holds, as far as this one knows: from its inventory and what
     /// it was sent.
     private var peerHolds: [String: SyncStamp] = [:]
+    /// How many of those names came from the other side's inventories (the rest are this
+    /// side's own, sent to it): the part bounded by `maximumPeerNames`.
+    private var learnedFromPeer = 0
     /// What this side listed, so a version is listed once per connection.
     private var listed: [String: SyncStamp] = [:]
     private var incomingInventory: [NearbyItem] = []
@@ -61,8 +64,11 @@ actor NearbyExchange {
     /// Requests sent and not yet answered with `served`, and the names they asked for.
     private var unanswered = 0
     private var asked: Set<String> = []
-    /// Names the other side answered (a record or absent) in this round.
-    private var answered: Set<String> = []
+    /// Pull names asked for and not answered yet, and those the other side answered (a
+    /// record or absent) in this round, with the pull generation they were asked for in. Only
+    /// these end a pull: an answer to a request sent before the session came back doesn't.
+    private var pullAsked: [String: Int] = [:]
+    private var pullAnswered: [String: Int] = [:]
     private var batch: [TransportRecord] = []
     private var batchBytes = 0
     private var toServe: [[String]] = []
@@ -171,14 +177,14 @@ actor NearbyExchange {
             }
         case .record(let name, let envelope):
             guard asked.remove(name) != nil else { throw NearbyProtocolError.unexpected }
-            answered.insert(name)
+            if let generation = pullAsked.removeValue(forKey: name) { pullAnswered[name] = generation }
             batch.append(TransportRecord(name: name, envelope: envelope))
             batchBytes += envelope.count
             counts.recordsReceived += 1
             if batch.count >= Self.batchCount || batchBytes >= Self.batchBytesLimit { await applyBatch() }
         case .absent(let name):
             guard asked.remove(name) != nil else { throw NearbyProtocolError.unexpected }
-            answered.insert(name)
+            if let generation = pullAsked.removeValue(forKey: name) { pullAnswered[name] = generation }
             counts.absent += 1
         case .served:
             guard unanswered > 0 else { throw NearbyProtocolError.unexpected }
@@ -200,7 +206,8 @@ actor NearbyExchange {
         incomingInventory = []
         // What the other side holds is kept for the connection: bounded, as one inventory is.
         let added = Set(items.lazy.map(\.name).filter { self.peerHolds[$0] == nil }).count
-        guard peerHolds.count + added <= maximumPeerNames else { throw NearbyProtocolError.oversized }
+        guard learnedFromPeer + added <= maximumPeerNames else { throw NearbyProtocolError.oversized }
+        learnedFromPeer += added
         for item in items where peerHolds[item.name].map({ $0 < item.stamp }) ?? true {
             peerHolds[item.name] = item.stamp
         }
@@ -230,13 +237,17 @@ actor NearbyExchange {
     }
 
     /// Everything asked for was answered. A restored session's trim and details are asked
-    /// for by name, as from the iCloud zone, unless this round answered them already: the
-    /// other side may have listed them before on this connection (it lists a version once),
-    /// so its inventory alone can't be relied on. Then the round ends.
+    /// for by name during its pull, as from the iCloud zone, unless already answered for
+    /// that pull: the other side may have listed them before on this connection (it lists a
+    /// version once), and an answer that came before the session did doesn't count. Then
+    /// the round ends.
     private func finishRound() async throws {
         let pulls = await working { await peer.nearbyPulls(key: key) }
-        let missing = Array(Set(pulls).subtracting(answered).subtracting(asked)).sorted()
-        guard missing.isEmpty else { return request(missing) }
+        let missing = pulls.filter { pullAnswered[$0.key] != $0.value && pullAsked[$0.key] != $0.value }
+        guard missing.isEmpty else {
+            pullAsked.merge(missing) { $1 }
+            return request(missing.keys.sorted())
+        }
         try await roundFinished()
     }
 
@@ -249,8 +260,9 @@ actor NearbyExchange {
     }
 
     private func roundFinished() async throws {
-        let answered = self.answered
-        self.answered = []
+        let answered = pullAnswered
+        pullAnswered = [:]
+        pullAsked = [:]
         await working { await peer.peerExchangeFinished(key: key, answered: answered) }
         counts.rounds += 1
         if !finishedOnce {

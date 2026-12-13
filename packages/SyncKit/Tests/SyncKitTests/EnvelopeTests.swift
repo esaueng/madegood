@@ -34,6 +34,19 @@ import Testing
         #expect(try Envelope.open(sealed.envelope, named: sealed.name, with: key) == original)
     }
 
+    /// The length known before sealing is the length sealing writes.
+    @Test(arguments: [0, 1, 1000, Envelope.chunkSize, Envelope.chunkSize + 1, 2 * Envelope.chunkSize + 7])
+    func sealedLengthIsKnownBeforeSealing(bodyLength: Int) throws {
+        let data = record(.data(Data(repeating: 9, count: bodyLength)), device: "device-é")
+        #expect(
+            try Envelope.seal(data, with: key).envelope.count
+                == Envelope.sealedLength(id: data.id, stamp: data.stamp, bodyLength: bodyLength))
+        let tombstone = record(.tombstone)
+        #expect(
+            try Envelope.seal(tombstone, with: key).envelope.count
+                == Envelope.sealedLength(id: tombstone.id, stamp: tombstone.stamp, bodyLength: 0))
+    }
+
     @Test func roundTripsATombstone() throws {
         let tombstone = record(.tombstone)
         let sealed = try Envelope.seal(tombstone, with: key)

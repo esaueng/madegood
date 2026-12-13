@@ -790,7 +790,7 @@ it has none), and the other answers each request with record frames (recordings 
 `absent` for any it has nothing of now or whose envelope is over the frame limit (it then
 leaves that version out of its inventories), then `served`. A device restoring a session
 also requests the session's trim and details by name in each round, whether listed or not,
-and ends the restore once both were answered. Received envelopes are opened and
+and ends the restore once both were answered by requests made since it began. Received envelopes are opened and
 merged exactly as from iCloud. After that, either side may send more inventory frames
 listing versions that changed since; a version is listed once per connection.
 

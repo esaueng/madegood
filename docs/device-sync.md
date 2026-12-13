@@ -46,10 +46,11 @@ iPhone app links `packages/SyncKit`.
   details that arrives for a session deleted here for good is neither written, kept nor
   stamped. Recordings that arrive from
   the watch or a finished phone session are found by a scan after each library reload.
-  The scan stamps a recording the ledger doesn't know at the time it ended, not now: it
-  may be one restored from a backup without the sync state, and a deletion of it on
-  another device (always after it ended) must win, while a new recording still syncs
-  because nothing elsewhere holds it. A
+  The scan stamps a recording the ledger doesn't know at the time it ended (now, if that
+  is later) less `SyncClock.maximumDrift` (one day), not now: it may be one restored from
+  a backup without the sync state, and a deletion of it on another device (always after it
+  ended, even if the recording device's clock ran up to a day fast) must win, while a new
+  recording still syncs because nothing elsewhere holds it. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
   when it was deleted elsewhere.
@@ -126,6 +127,9 @@ network, with or without iCloud. The wire format is "Nearby sync v1" in
   the peer listed: on a connection that stays open, the peer listed them once already and
   won't again. With iCloud off, a session's pull completes (`completePulls`) once the peer
   answered both names, with the record or as absent; with iCloud on, the zone still decides.
+  Each pull has a generation (`pullGenerations` in `state.json`), and only an answer to a
+  request made for the current one counts: an answer to a request sent before the session
+  was to pull again (its record discarded because the session was purged then) doesn't.
 - **Beside iCloud.** A device with both on relays: a record applied from a nearby peer
   is marked pending for iCloud (`WaitingRecord.relay` keeps that across `unapplied`
   retries), so a third iPhone with only iCloud gets it. The same version arriving the
@@ -152,8 +156,9 @@ network, with or without iCloud. The wire format is "Nearby sync v1" in
   (checked on macOS 27.2 with every TLS 1.3 suite and a PSK selection block), so TLS
   1.3 isn't possible with it today.
 - **Limits.** Frame sizes and list lengths are bounded (formats.md), and so is what a
-  connection remembers of the peer's records (250,000 names). A record too large for a
-  frame is answered as absent and left out of this device's inventories until relaunch,
+  connection remembers of the names the peer's inventories list (250,000; what this
+  device serves doesn't count). A record too large for a frame (a recording's sealed size
+  is known from its file sizes before anything is read) is answered as absent and left out of this device's inventories until relaunch,
   so the rest syncs and peers don't keep asking for it. A malformed,
   oversized or unexpected frame (a record nobody asked for, a second hello, another
   version) closes the connection; nothing a peer sends can crash the app. A connection

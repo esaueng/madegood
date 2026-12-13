@@ -50,6 +50,11 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// a session deleted here for good): their trim and details are fetched from the zone by
     /// name (`SessionSync.pullRestored`). Kept until that succeeds.
     var toPull: Set<UUID> = []
+    /// For each session in `toPull`, which pull it is (`startPull`): a nearby device's answer
+    /// ends a pull only if it was asked for during that pull, not before the session came
+    /// back.
+    var pullGenerations: [UUID: Int] = [:]
+    var nextPullGeneration = 0
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
@@ -105,6 +110,8 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         hasFetchedZone = try container.decodeIfPresent(Bool.self, forKey: .hasFetchedZone) ?? false
         unapplied = try container.decodeIfPresent([String: WaitingRecord].self, forKey: .unapplied) ?? [:]
         toPull = try container.decodeIfPresent(Set<UUID>.self, forKey: .toPull) ?? []
+        pullGenerations = try container.decodeIfPresent([UUID: Int].self, forKey: .pullGenerations) ?? [:]
+        nextPullGeneration = try container.decodeIfPresent(Int.self, forKey: .nextPullGeneration) ?? 0
         lastSynced = try container.decodeIfPresent(Date.self, forKey: .lastSynced)
         problem = try container.decodeIfPresent(SyncProblem.self, forKey: .problem)
         notice = try container.decodeIfPresent(SyncNotice.self, forKey: .notice)
@@ -120,7 +127,20 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         ledger.forget(id)
         pending.remove(id)
         unapplied = unapplied.filter { $0.value.id != id }
-        if let session = id.entity { toPull.remove(session) }
+        if let session = id.entity { endPull(session) }
+    }
+
+    /// The session came back: pull its trim and details. One already pulling keeps its pull.
+    mutating func startPull(_ session: UUID) {
+        toPull.insert(session)
+        guard pullGenerations[session] == nil else { return }
+        pullGenerations[session] = nextPullGeneration
+        nextPullGeneration += 1
+    }
+
+    mutating func endPull(_ session: UUID) {
+        toPull.remove(session)
+        pullGenerations[session] = nil
     }
 
     /// Forgets the zone: the next start resolves the key from scratch and sends every record
@@ -135,6 +155,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         unapplied = [:]
         // The whole zone is fetched again.
         toPull = []
+        pullGenerations = [:]
         ledger.discardUncommitted()
     }
 }
@@ -220,7 +241,7 @@ final class SyncStateStore: @unchecked Sendable {
             let recording = SyncRecordID(.sessionRecording, session)
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
-            state.toPull.insert(session)
+            state.startPull(session)
         }
         return true
     }

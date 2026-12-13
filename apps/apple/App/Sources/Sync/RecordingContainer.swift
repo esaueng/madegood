@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import WaterKit
 
 /// The body of a `session.recording` sync record: a recording folder's files packed into one
@@ -52,7 +53,29 @@ enum RecordingContainer {
     }
 
     static func pack(folder: URL) throws -> Data {
-        pack(try files(in: folder))
+        #if DEBUG
+            packed.withLock { $0[folder.lastPathComponent, default: 0] += 1 }
+        #endif
+        return pack(try files(in: folder))
+    }
+
+    #if DEBUG
+        /// How many times each folder (by name) was packed: tests check that a recording too
+        /// large to send isn't read.
+        static let packed = Mutex<[String: Int]>([:])
+    #endif
+
+    /// The length `pack(folder:)` would return, from the files' sizes on disk, without
+    /// reading them.
+    static func packedLength(folder: URL) throws -> Int {
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter(carries)
+        var length = magic.count + 1 + 2
+        for name in names {
+            let values = try folder.appendingPathComponent(name).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true else { continue }
+            length += 1 + name.utf8.count + 8 + (values.fileSize ?? 0)
+        }
+        return length
     }
 
     static func pack(_ files: [File]) -> Data {

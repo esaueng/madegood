@@ -573,6 +573,109 @@ final class NearbySyncTests: XCTestCase {
         XCTAssertTrue(b.store.state.toPull.isEmpty, "and only then ended the pull")
     }
 
+    // MARK: Re-check findings (#342)
+
+    /// B asks for A's details of a session B deleted for good; while A holds that answer,
+    /// A undoes the deletion. B drops the details (the session was gone when they came),
+    /// then gets the recording back: its pull asks again, and B ends with the details.
+    func testAnAnswerFromBeforeARestoreDoesNotEndItsPull() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "overlap")
+        try await syncNearby(a, b)
+        try await a.editDetails(session, name: "Kept name", notes: "")
+        try await syncNearby(a, b)
+        clock.advance(10)
+        _ = try await a.delete(session)
+        try await syncNearby(a, b)
+        try b.deleteForGood(session)
+
+        // A fresh connection: A lists the details, B (which forgot them) asks for them.
+        let detailsName = try XCTUnwrap(try a.opaqueName(for: .init(.sessionDetails, session)))
+        let holding = HoldingPeer(a.sync, holding: detailsName)
+        let live = try await LiveLink.open(a, b, idle: .seconds(30), serverPeer: holding)
+        await holding.waitUntilHeld()
+        clock.advance(10)
+        try await a.recover(session)
+        await live.server.localChange()
+        // B asks for the recording too, behind the held answer.
+        try await Task.sleep(for: .milliseconds(500))
+        holding.release()
+        await live.settle()
+        await live.close()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Kept name", "B pulled the details after the restore")
+        XCTAssertTrue(b.store.state.toPull.isEmpty)
+    }
+
+    /// The recording phone's clock was fast: the recording says it ended after it was
+    /// really deleted elsewhere. A copy restored without the ledger still loses to the
+    /// deletion.
+    func testARestoredRecordingFromAFastClockDoesNotOutliveADeletion() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let c = phone("C", keys: keychain)
+        _ = try await c.nearbyOn()
+        let session = UUID()
+        try c.addRecording(session, track: "fast clock", endedAt: clock.now.addingTimeInterval(3600))
+        let backup = try c.copyOfRecording(session)
+        clock.advance(10)
+        _ = try await c.delete(session)
+
+        clock.advance(10)
+        try a.receiveFromWatch(backup, session: session)
+        _ = try await a.nearbyOn()
+        _ = try await b.nearbyOn()
+        try await syncNearby(a, b)
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        clock.advance(10)
+        try await syncNearby(a, c)
+        XCTAssertNil(c.storage.historyFolder(for: session), "the deletion on C holds")
+        XCTAssertNil(a.storage.historyFolder(for: session), "A takes the deletion")
+    }
+
+    /// A recording too large for a frame is answered as absent from its files' sizes,
+    /// without packing (reading) it.
+    func testATooLargeRecordingIsNotReadIntoMemory() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let large = UUID()
+        try a.addRecording(large, track: "large")
+        let folder = try XCTUnwrap(a.storage.historyFolder(for: large))
+        let big = folder.appendingPathComponent("motion.ndjson")
+        XCTAssertTrue(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(NearbyWire.maximumEnvelopeLength) + 1)
+        try handle.close()
+        RecordingContainer.packed.withLock { $0[folder.lastPathComponent] = nil }
+
+        let result = try await syncNearby(a, b)
+        XCTAssertEqual(result.b.absent, 1)
+        XCTAssertNil(b.storage.historyFolder(for: large))
+        let packs = RecordingContainer.packed.withLock { $0[folder.lastPathComponent] }
+        XCTAssertNil(packs, "never packed")
+    }
+
+    /// Names this side sends count toward its own library, not the cap on what the other
+    /// side may name: two libraries each within the cap sync, though together they're over.
+    func testOwnRecordsDoNotCountTowardThePeerCap() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let mine = [UUID(), UUID()]
+        for session in mine { try a.addRecording(session, track: "A's") }
+        let theirs = UUID()
+        try b.addRecording(theirs, track: "B's")
+        let live = try await LiveLink.open(a, b, idle: .seconds(30), maximumPeerNames: 3)
+        await live.settle()
+        try await b.editDetails(theirs, name: "Named on B", notes: "")
+        await live.client.localChange()
+        await live.settle()
+        let closed = await live.server.isClosed
+        await live.close()
+        XCTAssertFalse(closed, "A kept the connection")
+        XCTAssertEqual(try a.details(theirs)?.name, "Named on B")
+        for session in mine { XCTAssertNotNil(b.storage.historyFolder(for: session)) }
+    }
+
     // MARK: App
 
     func testInfoPlistDeclaresLocalNetworkBonjourAndCamera() {
@@ -742,7 +845,10 @@ final class LiveLink: @unchecked Sendable {
         tasks = [Task { await server.run() }, Task { await client.run() }]
     }
 
-    static func open(_ a: Phone, _ b: Phone, idle: Duration) async throws -> LiveLink {
+    static func open(
+        _ a: Phone, _ b: Phone, idle: Duration, serverPeer: (any NearbyPeer)? = nil,
+        maximumPeerNames: Int = NearbyWire.maximumItems
+    ) async throws -> LiveLink {
         let activeA = await a.sync.activateNearby()
         let activeB = await b.sync.activateNearby()
         let keyA = try XCTUnwrap(activeA)
@@ -760,7 +866,9 @@ final class LiveLink: @unchecked Sendable {
         try await opened
         return LiveLink(
             listener: listener,
-            server: NearbyExchange(channel: serverChannel, key: keyA, peer: a.sync, idleTimeout: idle),
+            server: NearbyExchange(
+                channel: serverChannel, key: keyA, peer: serverPeer ?? a.sync, idleTimeout: idle,
+                maximumPeerNames: maximumPeerNames),
             client: NearbyExchange(channel: clientChannel, key: keyB, peer: b.sync, idleTimeout: idle))
     }
 
@@ -786,6 +894,51 @@ final class LiveLink: @unchecked Sendable {
         await client.close()
         for task in tasks { _ = await task.value }
         listener.stop()
+    }
+}
+
+/// A phone's sync as a nearby peer, except that it holds back sealing one record the first
+/// time until released, so a test can overlap requests.
+final class HoldingPeer: NearbyPeer, @unchecked Sendable {
+    let sync: SessionSync
+    let held: String
+    private let reached = AsyncStream<Void>.makeStream()
+    private let released = AsyncStream<Void>.makeStream()
+    private let lock = NSLock()
+    private var holding = true
+
+    init(_ sync: SessionSync, holding name: String) {
+        self.sync = sync
+        held = name
+    }
+
+    /// Returns once sealing the held record started.
+    func waitUntilHeld() async {
+        var iterator = reached.stream.makeAsyncIterator()
+        _ = await iterator.next()
+    }
+
+    func release() { released.continuation.yield() }
+
+    func nearbyInventory(key: SyncKey) async -> [String: SyncStamp]? { await sync.nearbyInventory(key: key) }
+    func orderForPeer(_ requested: [String], key: SyncKey) async -> [String] {
+        await sync.orderForPeer(requested, key: key)
+    }
+    func sealForPeer(named name: String, key: SyncKey) async -> SealedRecord? {
+        if name == held, lock.withLock({ () -> Bool in defer { holding = false }; return holding }) {
+            reached.continuation.yield()
+            var iterator = released.stream.makeAsyncIterator()
+            _ = await iterator.next()
+        }
+        return await sync.sealForPeer(named: name, key: key)
+    }
+    func peerConnected(key: SyncKey) async { await sync.peerConnected(key: key) }
+    func receivedFromPeer(_ records: [TransportRecord], key: SyncKey) async {
+        await sync.receivedFromPeer(records, key: key)
+    }
+    func nearbyPulls(key: SyncKey) async -> [String: Int] { await sync.nearbyPulls(key: key) }
+    func peerExchangeFinished(key: SyncKey, answered: [String: Int]) async {
+        await sync.peerExchangeFinished(key: key, answered: answered)
     }
 }
 
@@ -829,18 +982,30 @@ final class SpyPeer: NearbyPeer, @unchecked Sendable {
         await sync.receivedFromPeer(records, key: key)
     }
 
-    func nearbyPulls(key: SyncKey) async -> [String] {
+    func nearbyPulls(key: SyncKey) async -> [String: Int] {
         called()
         return await sync.nearbyPulls(key: key)
     }
 
-    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async {
+    func peerExchangeFinished(key: SyncKey, answered: [String: Int]) async {
         called()
         await sync.peerExchangeFinished(key: key, answered: answered)
     }
 }
 
 extension Phone {
+    /// A finished recording in History whose `meta.json` says it ended at `endedAt`.
+    func addRecording(_ session: UUID, track: String, endedAt: Date) throws {
+        let folder = storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let end = endedAt.timeIntervalSince1970
+        let meta = RawFormat.Meta(
+            sessionId: session, sport: .kayak, startedAt: end - 60, endedAt: end,
+            device: .init(kind: "phone", model: "iPhone0,0", os: "iOS 26.0"), app: .init(version: "0", build: "0"))
+        try RawFormat.encodeMeta(meta).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        try Data("{\"note\":\"\(track)\"}\n".utf8).write(to: folder.appendingPathComponent("gps.ndjson"))
+    }
+
     /// Turns nearby sync on and returns the key it runs with.
     func nearbyOn() async throws -> SyncKey {
         await sync.setNearbyEnabled(true)
