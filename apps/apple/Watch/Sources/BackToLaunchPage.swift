@@ -65,6 +65,7 @@ struct BackToLaunchPage: View {
                     HStack(spacing: 6) {
                         Button(action: alert.headingBack) {
                             Text(BackToLaunchText.headingBack)
+                                .lineLimit(2)
                                 .padding(.horizontal, 5)
                                 .frame(maxWidth: .infinity, minHeight: 44)
                                 .background(Theme.coral, in: .capsule)

@@ -955,6 +955,12 @@ private struct LiveView: View {
                     .padding(.horizontal)
                     .padding(.top, 4)
                     .background(Theme.canvas)
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(colors: [Theme.canvas, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 12)
+                            .offset(y: 12)
+                            .allowsHitTesting(false)
+                    }
             }
         }
         // Distance alerts, run callouts, target cues and muted cues from this phone's
@@ -1325,10 +1331,10 @@ private struct LiveView: View {
             }
             Text(
                 sailing.windFrom == nil
-                    ? "Wind appears after a tack, once both tacks have some time."
+                    ? "Sail both tacks to estimate wind."
                     : sailing.resolved
                         ? "Wind estimated from your tacks. Not for navigation."
-                        : "Wind axis from your legs; which side the wind is on is not known yet. Not for navigation."
+                        : "Wind axis only. Side unknown. Not for navigation."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -1605,6 +1611,8 @@ private struct LiveControls: View {
                 .frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(.borderedProminent)
+        .tint(Theme.petrol)
+        .foregroundStyle(Theme.pearl)
         .accessibilityIdentifier("control.pause")
         Button {
             confirmingSave = true

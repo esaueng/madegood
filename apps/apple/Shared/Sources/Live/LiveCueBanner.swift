@@ -32,6 +32,8 @@ struct LiveBanner: Equatable, Identifiable {
     var announces: Bool
     /// A layline banner's layline: it shows only while the readings still show it.
     var layline: Layline? = nil
+    /// Keep the measured speed intact when the run names cannot fit on Watch.
+    var runSpeed: String? = nil
 
     /// Whether it leaves with an animation: never a layline banner, which goes at once
     /// (`LiveBannerSlot.animates`).
@@ -98,7 +100,7 @@ extension LiveBanner {
             systemImage: isNewBest ? "trophy.fill" : "wind", note: note,
             accessibilityLabel: [SpokenCue.runs(event.callouts, speedUnit: display.speed), note].compactMap { $0 }
                 .joined(separator: " "),
-            accessibilityIdentifier: "cue.runBanner", announces: event.cue != .spoken)
+            accessibilityIdentifier: "cue.runBanner", announces: event.cue != .spoken, runSpeed: display.speed(top))
     }
 
     /// "Stroke rate high · 64 spm", "Speed low · 5.1 km/h" or "Stroke rate on target", with
@@ -387,8 +389,13 @@ extension EnvironmentValues {
 }
 
 extension LiveBanner {
+    var reading: DistanceAlertBanner {
+        DistanceAlertBanner(
+            text: text, systemImage: systemImage, note: note, identifier: accessibilityIdentifier, runSpeed: runSpeed)
+    }
+
     var card: some View {
-        DistanceAlertBanner(text: text, systemImage: systemImage, note: note, identifier: accessibilityIdentifier)
+        reading
             .accessibilityLabel(accessibilityLabel)
             .allowsHitTesting(false)
     }

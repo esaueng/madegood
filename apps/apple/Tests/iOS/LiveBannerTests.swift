@@ -60,6 +60,15 @@ final class LiveBannerTests: XCTestCase {
             LiveBanner.runs(
                 .init(id: 3, callouts: [callout(6, top: 12.9), callout(7, top: 12)], cue: .spoken), display: knots))
         XCTAssertEqual(two.text, "Runs 6 and 7 · 25.1 kn")
+        let record = try XCTUnwrap(LiveBanner.runs(
+            .init(id: 4, callouts: [callout(6, top: 12.9, best2s: true), callout(7, top: 12)], cue: .spoken),
+            display: knots))
+        XCTAssertEqual(record.text, "New best · Runs 6 and 7 · 25.1 kn")
+        XCTAssertEqual(record.reading.runSpeed, "25.1 kn")
+        XCTAssertEqual(record.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
+        XCTAssertEqual(best.reading.runWithoutPrefix, "Run 8 · 27.2 kn")
+        XCTAssertEqual(record.reading.stackedText, "New best\nRuns 6 and 7\n25.1 kn")
+        XCTAssertEqual(record.systemImage, "trophy.fill")
 
         XCTAssertNil(LiveBanner.runs(.init(id: 4, callouts: [], cue: .spoken), display: knots))
     }

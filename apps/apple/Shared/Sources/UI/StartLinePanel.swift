@@ -187,7 +187,7 @@ struct OCSBanner: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .font(.headline.bold())
+                    .font(compact ? .subheadline.bold() : .headline.bold())
                     .minimumScaleFactor(0.85)
                 if compact, case .over(let distance) = warning.check {
                     Text("\(display.lineDistance(distance)) over")

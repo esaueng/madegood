@@ -555,6 +555,22 @@ private struct SessionPages: View {
         hero = first == .map ? .speed : first
     }
 
+    // Inside each page so a vertical swipe starting on a warning still reaches the pager.
+    private func startWarnings(on location: Page) -> some View {
+        let showWarning = !manOverboard.isActive && !(location == .launch && turnBackBanner)
+        return VStack(spacing: 4) {
+            if showWarning, location != .metrics, let warning = startLine.warning {
+                OCSBanner(warning: warning, display: UserSettings.display(for: sport), compact: true) {
+                    startLine.dismissWarning()
+                }
+            }
+            if showWarning, let failed = startLine.failedAtStart {
+                PingFailedBanner(end: failed, compact: true) { startLine.dismissFailedAtStart() }
+            }
+        }
+        .clearOfPageIndicator()
+    }
+
     var body: some View {
         TabView(selection: $page) {
             if manOverboard.isActive {
@@ -563,18 +579,27 @@ private struct SessionPages: View {
             ControlsPage(recorder: recorder) { page = .manOverboard }.tag(Page.controls)
             MetricsPage(recorder: recorder, startedAt: startedAt, sport: sport, hero: hero,
                         startWarning: manOverboard.isActive ? nil : startLine.warning)
+                .overlay(alignment: .bottom) { startWarnings(on: .metrics) }
                 .tag(Page.metrics)
             if sport.isPaddling {
-                StrokesPage(recorder: recorder, startedAt: startedAt, sport: sport).tag(Page.strokes)
+                StrokesPage(recorder: recorder, startedAt: startedAt, sport: sport)
+                    .overlay(alignment: .bottom) { startWarnings(on: .strokes) }
+                    .tag(Page.strokes)
             }
             if UserSettings.profile(for: sport).tracksSpeedCategories {
-                SpeedPage(recorder: recorder, sport: sport).tag(Page.speed)
+                SpeedPage(recorder: recorder, sport: sport)
+                    .overlay(alignment: .bottom) { startWarnings(on: .speed) }
+                    .tag(Page.speed)
             }
             if UserSettings.profile(for: sport).tracksSailing {
-                SailingPage(recorder: recorder, sport: sport).tag(Page.sailing)
+                SailingPage(recorder: recorder, sport: sport)
+                    .overlay(alignment: .bottom) { startWarnings(on: .sailing) }
+                    .tag(Page.sailing)
             }
             if sport == .motorboating {
-                MotorboatPage(recorder: recorder, sport: sport).tag(Page.motorboat)
+                MotorboatPage(recorder: recorder, sport: sport)
+                    .overlay(alignment: .bottom) { startWarnings(on: .motorboat) }
+                    .tag(Page.motorboat)
             }
             // Before the map: the safety aid is one swipe nearer than the display-only map.
             BackToLaunchPage(
@@ -591,15 +616,31 @@ private struct SessionPages: View {
                         turnBackBanner = false
                     }) : nil
             )
+            .overlay(alignment: .bottom) { startWarnings(on: .launch) }
             .tag(Page.launch)
             // After back to launch, so the safety aid stays one swipe from the sailing page.
             if UserSettings.profile(for: sport).tracksSailing {
-                WindwardMarkPage(recorder: recorder, sport: sport).tag(Page.mark)
+                WindwardMarkPage(recorder: recorder, sport: sport)
+                    .overlay(alignment: .bottom) { startWarnings(on: .mark) }
+                    .tag(Page.mark)
             }
             // The map can be the first page, several swipes from Pause: a button goes
             // straight to the controls.
-            MapPage(points: recorder.trackPoints, manOverboard: manOverboard.mark) { page = .controls }
-                .tag(Page.map)
+            VStack(spacing: 0) {
+                // A failed ping can coincide with the start check. Reserve room for the
+                // map notice and Controls even when the warnings need to scroll.
+                let warnings = startWarnings(on: .map)
+                ViewThatFits(in: .vertical) {
+                    warnings.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { warnings }
+                }
+                MapPage(
+                    points: recorder.trackPoints, manOverboard: manOverboard.mark,
+                    showingWarning: !manOverboard.isActive && (startLine.warning != nil || startLine.failedAtStart != nil)
+                ) { page = .controls }
+                .frame(minHeight: 94)
+            }
+            .tag(Page.map)
         }
         .tabViewStyle(.verticalPage)
         .background {
@@ -612,21 +653,6 @@ private struct SessionPages: View {
                 .background(.black)
                 .ignoresSafeArea()
             }
-        }
-        .overlay(alignment: page == .map ? .center : .bottom) {
-            let showWarning = page != .controls && !manOverboard.isActive && !showingTurnaround
-            VStack(spacing: 4) {
-                if showWarning, page != .metrics, let warning = startLine.warning {
-                    OCSBanner(warning: warning, display: UserSettings.display(for: sport), compact: true) {
-                        startLine.dismissWarning()
-                    }
-                }
-                if showWarning, let failed = startLine.failedAtStart {
-                    PingFailedBanner(end: failed, compact: true) { startLine.dismissFailedAtStart() }
-                }
-            }
-            .clearOfPageIndicator()
-            .transition(.opacity)
         }
         .animation(.snappy, value: startLine.warning)
         .animation(.snappy, value: startLine.failedAtStart)
@@ -1508,6 +1534,7 @@ private struct MapPage: View {
     @Environment(\.inlineCue) private var cue
     let points: [SessionRecorder.TrackPoint]
     let manOverboard: ManOverboard.Mark?
+    let showingWarning: Bool
     let showControls: () -> Void
 
     var body: some View {
@@ -1540,6 +1567,10 @@ private struct MapPage: View {
             if coordinates.count < 2 { UserAnnotation() }
         }
         .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
+        // In the shorter viewport, let MapKit fit the track beside the Controls button.
+        .safeAreaInset(edge: .trailing, spacing: 0) {
+            if showingWarning { Color.clear.frame(width: 22).allowsHitTesting(false) }
+        }
         .accessibilityIdentifier("page.map")
         // Top left: the time is top right, the page dots right, and the map's Legal link
         // bottom left.

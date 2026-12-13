@@ -633,15 +633,42 @@ struct DistanceAlertBanner: View {
     /// A second, smaller line: "Cue muted: water lock".
     var note: String?
     var identifier = "distanceAlert.banner"
+    var runSpeed: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    // The trophy already identifies a personal best on a narrow Watch.
+    var runWithoutPrefix: String? {
+        guard runSpeed != nil, text.hasPrefix("New best · ") else { return nil }
+        return String(text.dropFirst("New best · ".count))
+    }
+
+    var stackedText: String { text.replacingOccurrences(of: " · ", with: "\n") }
 
     var body: some View {
         // Keep the cue and any muted-audio explanation together.
         Label {
             VStack(alignment: .leading, spacing: 0) {
-                Text(text)
-                    #if os(watchOS)
-                    .lineLimit(identifier == "cue.runBanner" ? 1 : 2)
-                    #endif
+                #if os(watchOS)
+                    if let runSpeed {
+                        ViewThatFits(in: .horizontal) {
+                            Text(text).fixedSize()
+                            if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
+                            Text("Run · \(runSpeed)").fixedSize()
+                            Text(runSpeed).lineLimit(1)
+                        }
+                    } else {
+                        Text(text)
+                    }
+                #else
+                    if text.contains(" · ") {
+                        ViewThatFits(in: .horizontal) {
+                            Text(text).fixedSize()
+                            Text(stackedText)
+                        }
+                    } else {
+                        Text(text)
+                    }
+                #endif
                 if let note { Text(note).font(.caption.weight(.semibold)) }
             }
         } icon: {
@@ -660,7 +687,7 @@ struct DistanceAlertBanner: View {
             .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
             .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
         #else
-            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .font((typeSize.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold).monospacedDigit())
             .foregroundStyle(.primary)
             .multilineTextAlignment(.trailing)
             .fixedSize(horizontal: false, vertical: true)

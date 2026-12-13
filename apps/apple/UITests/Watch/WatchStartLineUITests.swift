@@ -45,6 +45,7 @@ final class WatchStartLineUITests: XCTestCase {
         waitFor(distance, label: "[0-9]+ m to line", timeout: 15)
     }
 
+    @MainActor
     func testOverTheLineAtTheGunWarnsOCS() {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "40", "-demoOCS",
@@ -67,6 +68,15 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
         XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
         attachScreenshot("3 OCS")
+        goToPage(6, app)
+        let notice = element("map.notForNavigation", in: app)
+        waitForRest(notice, in: app)
+        XCTAssertLessThanOrEqual(banner.frame.maxY, notice.frame.minY)
+        let controls = app.buttons["map.controls"]
+        XCTAssertTrue(controls.isHittable)
+        XCTAssertFalse(controls.frame.intersects(notice.frame))
+        XCTAssertFalse(controls.frame.intersects(dismiss.frame))
+        attachScreenshot("OCS on map")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endWatchSession(app)
