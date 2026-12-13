@@ -225,13 +225,17 @@ final class PhoneSessionUITests: XCTestCase {
 
 extension XCTestCase {
     func waitForMetricValue(_ element: XCUIElement, _ value: String) {
+        waitForExactValue(element, value, timeout: 15)
+    }
+
+    func waitForExactValue(_ element: XCUIElement, _ value: String, timeout: TimeInterval) {
         let predicate = NSPredicate(format: "value == %@", value)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        let result = XCTWaiter().wait(for: [expectation], timeout: 15)
+        let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
         if result == .timedOut {
             // One slow accessibility query can consume the entire wait. Check the
             // final reading directly instead of fetching it only for the failure message.
-            XCTAssertEqual(element.value as? String, value, "Unexpected metric value for \(element)")
+            XCTAssertEqual(element.value as? String, value, "Unexpected value for \(element)")
         } else {
             XCTAssertEqual(result, .completed)
         }
