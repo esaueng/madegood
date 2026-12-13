@@ -98,6 +98,15 @@ public struct SyncKey: Sendable {
             .hexString
     }
 
+    /// Whether `name` has the form of an opaque name: 64 lowercase hex characters.
+    public static func isOpaqueName(_ name: String) -> Bool {
+        name.utf8.count == 64
+            && name.utf8.allSatisfy {
+                (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0)
+                    || (UInt8(ascii: "a")...UInt8(ascii: "f")).contains($0)
+            }
+    }
+
     /// The TLS 1.3 pre-shared key for nearby connections between devices with this key.
     public var nearbyPreSharedKey: Data { nearbyKey.data }
 

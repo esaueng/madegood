@@ -78,17 +78,46 @@ import Testing
     @Test func resolvingWhichKeyWins() throws {
         let mine = SyncKey.generate()
         let theirs = SyncKey.generate()
-        #expect(KeyCheck.resolve(available: [], zone: nil) == .generate)
-        #expect(KeyCheck.resolve(available: [mine], zone: nil) == .publish(mine.id))
-        #expect(KeyCheck.resolve(available: [mine], zone: KeyCheck(key: mine)) == .use(mine.id))
+        #expect(KeyCheck.resolve(available: [], zone: nil, pinned: nil) == .generate)
+        #expect(KeyCheck.resolve(available: [mine], zone: nil, pinned: nil) == .publish(mine.id))
+        #expect(KeyCheck.resolve(available: [mine], zone: KeyCheck(key: mine), pinned: nil) == .use(mine.id))
         // Two devices turned sync on at once and the other one's conditional save won.
-        #expect(KeyCheck.resolve(available: [mine], zone: KeyCheck(key: theirs)) == .waitForKey(theirs.id))
+        #expect(KeyCheck.resolve(available: [mine], zone: KeyCheck(key: theirs), pinned: nil) == .waitForKey(theirs.id))
         // The winner's key arrived through the iCloud Keychain beside ours.
-        #expect(KeyCheck.resolve(available: [mine, theirs], zone: KeyCheck(key: theirs)) == .use(theirs.id))
+        #expect(
+            KeyCheck.resolve(available: [mine, theirs], zone: KeyCheck(key: theirs), pinned: nil) == .use(theirs.id))
         // A check naming our key but not made with it.
         var forged = KeyCheck(key: mine).serialized
         forged[forged.count - 3] ^= 0x40
-        #expect(KeyCheck.resolve(available: [mine], zone: try KeyCheck(serialized: forged)) == .invalidCheck)
+        #expect(
+            KeyCheck.resolve(available: [mine], zone: try KeyCheck(serialized: forged), pinned: nil) == .invalidCheck)
+    }
+
+    /// Review of #338: the transport saw a losing contender's check (a failed conditional
+    /// save) and serves it later to a device that now holds both keys. The device stays on
+    /// the key it synced with.
+    @Test func aPinnedKeyIsNotReplacedOnTheZonesWord() {
+        let winner = SyncKey.generate()
+        let loser = SyncKey.generate()
+        let both = [winner, loser]
+        #expect(KeyCheck.resolve(available: both, zone: KeyCheck(key: winner), pinned: winner.id) == .use(winner.id))
+        #expect(
+            KeyCheck.resolve(available: both, zone: KeyCheck(key: loser), pinned: winner.id)
+                == .keyChanged(from: winner.id, to: loser.id))
+        // Without a pin (never synced yet) the zone decides.
+        #expect(KeyCheck.resolve(available: both, zone: KeyCheck(key: loser), pinned: nil) == .use(loser.id))
+        // The zone disappears: report it rather than upload everything again.
+        #expect(KeyCheck.resolve(available: both, zone: nil, pinned: winner.id) == .zoneRemoved(winner.id))
+    }
+
+    @Test func opaqueNamesHaveOneForm() {
+        #expect(SyncKey.isOpaqueName(key.opaqueName(for: .settings)))
+        for bad in [
+            "", KeyCheck.recordName, String(repeating: "A", count: 64), String(repeating: "a", count: 63),
+            String(repeating: "a", count: 65), String(repeating: "g", count: 64),
+        ] {
+            #expect(!SyncKey.isOpaqueName(bad), "\(bad)")
+        }
     }
 
     // MARK: Pairing

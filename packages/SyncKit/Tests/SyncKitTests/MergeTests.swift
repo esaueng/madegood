@@ -133,18 +133,31 @@ import Testing
         #expect(ledger.clock.highestSeen == 5)
     }
 
-    @Test func oldTombstonesCanBeDropped() {
+    /// Review of #338: purging old tombstones let a transport bring a deleted record back
+    /// by replaying an older envelope. Tombstones now stay for good.
+    @Test func tombstonesOutliveRecentlyDeleted() {
+        let id = SyncRecordID(.sessionTrim, session)
         var ledger = SyncLedger(device: "a")
-        let old = SyncRecordID(.sessionTrim, UUID())
-        let recent = SyncRecordID(.sessionTrim, UUID())
-        let alive = SyncRecordID(.sessionTrim, UUID())
-        ledger.recordLocalChange(to: old, isTombstone: true, now: 100)
-        ledger.recordLocalChange(to: alive, now: 101)
-        ledger.recordLocalChange(to: recent, isTombstone: true, now: 200)
-        ledger.dropTombstones(deletedBefore: 150)
-        #expect(ledger.entry(for: old) == nil)
-        #expect(ledger.entry(for: recent) != nil)
-        #expect(ledger.entry(for: alive) != nil)
+        let edit = ledger.recordLocalChange(to: id, now: 100)
+        ledger.recordLocalChange(to: id, isTombstone: true, now: 200)
+        // Long after the 30 days, the transport replays the edit.
+        #expect(ledger.decide(incoming: edit, for: id) == .keepLocal)
+        #expect(ledger.entry(for: id)?.isTombstone == true)
+    }
+
+    /// Review of #338: an authentic stamp at Int64.max made the next local change overflow.
+    @Test func absurdRevisionsCanNotStopLocalChanges() throws {
+        var ledger = SyncLedger(device: "a")
+        let other = SyncRecordID(.sessionDetails, UUID())
+        _ = ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: other)
+        _ = ledger.decide(incoming: SyncStamp(revision: SyncStamp.maximumRevision, device: "b"), for: other)
+        let stamp = ledger.recordLocalChange(to: SyncRecordID(.sessionTrim, session), now: 100)
+        #expect(stamp.revision == SyncStamp.maximumRevision)
+        #expect(ledger.recordLocalChange(to: .settings, now: 100).revision == SyncStamp.maximumRevision)
+        // A stored clock beyond the limit is clamped when read back.
+        let stored = Data(#"{"highestSeen":9223372036854775807}"#.utf8)
+        var clock = try JSONDecoder().decode(SyncClock.self, from: stored)
+        #expect(clock.next(now: 1, device: "a").revision == SyncStamp.maximumRevision)
     }
 
     @Test func theLedgerSurvivesStorage() throws {

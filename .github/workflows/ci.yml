@@ -566,7 +566,16 @@ jobs:
 
   ci:
     name: CI
-    needs: [changes, biome, waterkit-linux, waterkit-macos, synckit-linux, synckit-macos, apple, ui-test-shards, web]
+    needs:
+      - changes
+      - biome
+      - waterkit-linux
+      - waterkit-macos
+      - synckit-linux
+      - synckit-macos
+      - apple
+      - ui-test-shards
+      - web
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

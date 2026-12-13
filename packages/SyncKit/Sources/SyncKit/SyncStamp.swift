@@ -12,6 +12,11 @@ public struct SyncStamp: Comparable, Hashable, Sendable, Codable, CustomStringCo
     /// The longest device ID an envelope can carry, in UTF-8 bytes.
     public static let maximumDeviceByteCount = 255
 
+    /// The latest revision a stamp may carry: the last millisecond of the year 9999. A
+    /// bound, so an authentic but absurd revision from another device can't push the clock
+    /// to where the next local change would overflow.
+    public static let maximumRevision: Int64 = 253_402_300_799_999
+
     public init(revision: Int64, device: String) {
         self.revision = revision
         self.device = device
@@ -24,7 +29,8 @@ public struct SyncStamp: Comparable, Hashable, Sendable, Codable, CustomStringCo
     public var description: String { "[\(revision), \(device)]" }
 
     var isEncodable: Bool {
-        revision >= 0 && !device.isEmpty && device.utf8.count <= Self.maximumDeviceByteCount
+        (0...Self.maximumRevision).contains(revision) && !device.isEmpty
+            && device.utf8.count <= Self.maximumDeviceByteCount
     }
 }
 
@@ -37,19 +43,29 @@ public struct SyncClock: Hashable, Sendable, Codable {
     public private(set) var highestSeen: Int64
 
     public init(highestSeen: Int64 = 0) {
-        self.highestSeen = max(0, highestSeen)
+        self.highestSeen = min(max(0, highestSeen), SyncStamp.maximumRevision)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(highestSeen: try container.decode(Int64.self, forKey: .highestSeen))
     }
 
     /// The stamp for a local change by `device` at `now` (unix time, s).
     public mutating func next(now: Double, device: String) -> SyncStamp {
-        let millis = now.isFinite ? Int64(max(0, min(now * 1000, Double(Int64.max / 2))).rounded(.down)) : 0
-        let revision = max(millis, highestSeen + 1)
+        let limit = SyncStamp.maximumRevision
+        let millis = now.isFinite ? Int64(max(0, min(now * 1000, Double(limit))).rounded(.down)) : 0
+        // `highestSeen` never exceeds the limit (see `observe`), so this can't overflow. At
+        // the limit itself revisions stop increasing, which is the year 9999.
+        let revision = min(max(millis, highestSeen + 1), limit)
         highestSeen = revision
         return SyncStamp(revision: revision, device: device)
     }
 
     /// Notes a stamp from another device, so later local changes order after it.
+    /// Revisions beyond `SyncStamp.maximumRevision` are ignored; envelopes can't carry them.
     public mutating func observe(_ stamp: SyncStamp) {
+        guard stamp.revision <= SyncStamp.maximumRevision else { return }
         highestSeen = max(highestSeen, stamp.revision)
     }
 }

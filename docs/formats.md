@@ -760,10 +760,13 @@ big-endian halves, each mod 10¹², as 12 digits).
 HMAC-SHA256 under the `name` key of `madegood.sync.v1.name` followed by the record ID, as
 64 lowercase hex characters.
 
-**Stamps** are `[revision, device]`: a hybrid-logical-clock revision in milliseconds and
-the device's random ID (1–255 UTF-8 bytes), compared by revision, then device, as in the
+**Stamps** are `[revision, device]`: a hybrid-logical-clock revision in milliseconds (0
+through 253402300799999, the end of the year 9999) and the device's random ID (1–255
+UTF-8 bytes), compared by revision, then device, as in the
 [settings sync snapshot](#settings-sync-snapshot). The newest stamp wins per record; a
-tombstone is a version like any other, and its revision is the deletion time.
+tombstone is a version like any other, and its revision is the deletion time. Devices
+keep tombstone stamps for good, after Recently Deleted purges the content, so an older
+envelope can't bring a deleted record back.
 
 **Layout** (integers big-endian; every box is AES-256-GCM written as 12-byte random nonce,
 ciphertext, 16-byte tag):
@@ -791,7 +794,8 @@ keys.
   length + UTF-8), revision (i64), device (u16 length + UTF-8), chunk index (u32), final
   flag (u8).
 
-A reader rejects an unknown version, an envelope sealed under another key (by key ID), a
+A reader rejects a name that is not 64 lowercase hex characters (before using it), an
+unknown version, an envelope sealed under another key (by key ID), a
 length that differs from what the header implies, any box that fails authentication, and
 a record ID whose opaque name is not the one it was delivered under. An authentic but
 older envelope is refused by the merge, not the envelope: its stamp loses to the one the
@@ -800,7 +804,9 @@ device holds.
 **Key check.** Each sync zone holds one record named `key-check`: `MGSK`, version `1`,
 the key ID, and HMAC-SHA256 under the `key-check` key of `madegood.sync.v1.key-check`
 followed by the key ID. It is created with a conditional save, so when two devices turn
-sync on at once exactly one key wins.
+sync on at once exactly one key wins. A device remembers the key it synced a zone with
+and never switches to another key, or recreates a removed zone, on the zone's word
+alone: the person confirms.
 
 **Pairing invitation.** The QR code holds `madegood-pair:1:<secret>:<service>`, both
 base64url without padding: a random 32-byte secret and the inviting device's Bonjour

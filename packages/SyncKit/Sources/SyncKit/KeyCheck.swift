@@ -64,12 +64,21 @@ public struct KeyCheck: Hashable, Sendable {
     private static func message(_ id: SyncKeyID) -> Data { Label.info("key-check") + id.bytes }
 
     /// What a device should do, given the keys it holds (most preferred first: the one it
-    /// last used, then any others the iCloud Keychain holds) and the zone's check, if any.
-    public static func resolve(available keys: [SyncKey], zone check: KeyCheck?) -> KeyResolution {
+    /// last used, then any others the iCloud Keychain holds), the zone's check, if any, and
+    /// the key this device last synced the zone with (`pinned`, kept in local storage).
+    ///
+    /// Once a device has synced with a key it never moves to another on the zone's word
+    /// alone: the transport saw every check a device tried to save, including losing ones,
+    /// and could serve one of those later. A check naming a different key is reported as
+    /// `keyChanged`, for the person to confirm (for example after removing the data from
+    /// iCloud on another device and starting over).
+    public static func resolve(available keys: [SyncKey], zone check: KeyCheck?, pinned: SyncKeyID?) -> KeyResolution {
         guard let check else {
+            if let pinned { return .zoneRemoved(pinned) }
             guard let key = keys.first else { return .generate }
             return .publish(key.id)
         }
+        if let pinned, check.keyID != pinned { return .keyChanged(from: pinned, to: check.keyID) }
         guard let key = keys.first(where: { $0.id == check.keyID }) else { return .waitForKey(check.keyID) }
         return check.verifies(key) ? .use(key.id) : .invalidCheck
     }
@@ -90,4 +99,11 @@ public enum KeyResolution: Hashable, Sendable {
     /// The zone's check names a key this device holds but doesn't verify under it: the
     /// zone was altered. Seal nothing and tell the person.
     case invalidCheck
+    /// This device synced the zone with one key and the zone now names another. Seal
+    /// nothing until the person confirms the change; then forget the pin and resolve again.
+    case keyChanged(from: SyncKeyID, to: SyncKeyID)
+    /// This device synced a zone that is gone: the data was removed from iCloud, on this
+    /// device or another. Stop iCloud sync here rather than upload everything again, and
+    /// tell the person; turning it back on forgets the pin and starts over.
+    case zoneRemoved(SyncKeyID)
 }

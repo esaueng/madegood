@@ -147,6 +147,8 @@ public enum Envelope {
     /// Opening proves the record is authentic, not that it is current: merge its stamp with
     /// `SyncLedger.decide`, which refuses older (rolled-back) versions.
     public static func open(_ envelope: Data, named name: String, with key: SyncKey) throws -> SyncRecord {
+        // The name comes from the transport: check its form before it goes into any AAD.
+        guard SyncKey.isOpaqueName(name) else { throw EnvelopeError.nameMismatch }
         var reader = ByteReader(envelope.prefix(prefixLength))
         let prefix = try readPrefix(&reader)
         guard prefix.keyID == key.id else { throw EnvelopeError.wrongKey(prefix.keyID) }

@@ -259,6 +259,15 @@ import Testing
         #expect(throws: EnvelopeError.malformed) { try Envelope.open(hugeHeader, named: sealed.name, with: key) }
     }
 
+    /// Review of #338: a name from the transport longer than a 16-bit length crashed while
+    /// building the header's AAD. Any name not in opaque-name form is now refused first.
+    @Test func malformedNamesFromTheTransportAreRefused() throws {
+        let sealed = try Envelope.seal(record(.data(Data())), with: key)
+        for name in [String(repeating: "a", count: 70_000), "", sealed.name.uppercased(), KeyCheck.recordName] {
+            #expect(throws: EnvelopeError.nameMismatch) { try Envelope.open(sealed.envelope, named: name, with: key) }
+        }
+    }
+
     @Test func unencodableStampsAreRefused() {
         for stamp in [
             SyncStamp(revision: -1, device: "a"), SyncStamp(revision: 1, device: ""),

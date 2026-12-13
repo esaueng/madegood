@@ -14,7 +14,9 @@ public enum MergeDecision: Equatable, Sendable {
 /// tombstone. Merging is last-writer-wins per record (docs/PLAN.md §7): an incoming version
 /// replaces ours only when its stamp is newer, so every device that sees the same versions
 /// ends with the same winners whatever order they arrive in. Tombstones stay in the ledger
-/// so an older copy of a deleted record can never bring it back.
+/// for good, even after Recently Deleted purges the content: an entry is a few dozen bytes,
+/// and forgetting one would let a transport bring the record back by replaying an older,
+/// authentic envelope.
 ///
 /// The ledger holds no content. Callers store content themselves and use the ledger to
 /// decide, then `commit` once the content is safely written, so a failed write never leaves
@@ -68,14 +70,6 @@ public struct SyncLedger: Hashable, Sendable, Codable {
         clock.observe(stamp)
         guard Self.decision(local: entries[id]?.stamp, incoming: stamp) == .apply else { return }
         entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
-    }
-
-    /// Forgets tombstones whose deletion is older than `cutoff` (unix time, s), once
-    /// Recently Deleted no longer offers them. Older versions of those records arriving
-    /// later would be applied again, so only drop tombstones every transport has seen.
-    public mutating func dropTombstones(deletedBefore cutoff: Double) {
-        let cutoffMillis = Int64((cutoff * 1000).rounded(.down))
-        entries = entries.filter { !($0.value.isTombstone && $0.value.stamp.revision < cutoffMillis) }
     }
 
     public static func decision(local: SyncStamp?, incoming: SyncStamp) -> MergeDecision {
