@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Prints which CI areas a change touches, as GitHub Actions outputs:
-#   waterkit=true|false  apple=true|false  web=true|false
+#   waterkit=true|false  synckit=true|false  apple=true|false  site=true|false
 # Reads the event from env (set by .github/workflows/ci.yml). Pushes to main, manual
 # runs, and anything whose range can't be resolved run everything.
 set -euo pipefail
 
-all() { printf 'waterkit=true\napple=true\nweb=true\n'; exit 0; }
+all() { printf 'waterkit=true\nsynckit=true\napple=true\nsite=true\n'; exit 0; }
 
 case "${EVENT:-}" in
   pull_request) base="${PR_BASE:-}"; head="${PR_HEAD:-}" ;;
@@ -30,6 +30,7 @@ matches() { printf '%s\n' "$files" | grep -Eq "$1" && echo true || echo false; }
 if [ "$(matches '^(\.github/workflows/ci\.yml|scripts/ci-changes\.sh)$')" = true ]; then all; fi
 
 echo "waterkit=$(matches '^(packages/WaterKit/|fixtures/|scripts/(anonymize-track|fetch-fixtures|fixture-manifest\.json|label-strokes)$)')"
+echo "synckit=$(matches '^packages/SyncKit/')"
 # WaterKit tests and fixtures don't affect the apps; its package and sources do.
 echo "apple=$(matches '^(apps/apple/|packages/WaterKit/(Package\.swift$|Sources/)|\.mise\.toml$|scripts/(pick-simulator|ui-test-shards|ci-simulator\.sh|test-ci-simulator)$)')"
-echo "web=$(matches '^(web/|openapi/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|biome\.json$|\.nvmrc$)')"
+echo "site=$(matches '^(site/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|biome\.json$|\.nvmrc$|scripts/(check-site|check-site-config|prepare-preview\.py)$)')"

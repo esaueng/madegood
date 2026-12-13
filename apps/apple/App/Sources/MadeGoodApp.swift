@@ -2,12 +2,8 @@ import SwiftUI
 
 @main
 struct MadeGoodApp: App {
-    @UIApplicationDelegateAdaptor(VoyageSyncAppDelegate.self) private var voyageDelegate
+    @UIApplicationDelegateAdaptor(VoyageLaunchDelegate.self) private var voyageDelegate
     @Environment(\.scenePhase) private var scenePhase
-    #if MADEGOOD_VOYAGES
-        private let voyageSync = DemoOffWater.storage == nil ? PrivateVoyageSync.shared : nil
-    #endif
-    private let sessionSync = DemoOffWater.storage == nil ? SessionSync.shared : nil
     @State private var demoLibrary = SessionLibrary()
     private let demoSeedFailed: Bool
 
@@ -56,22 +52,12 @@ struct MadeGoodApp: App {
                     HistoryView(library: demoLibrary)
                 } else {
                     ContentView()
-                        #if MADEGOOD_VOYAGES
-                            .environment(voyageSync)
-                            .task(id: voyageSync?.account.binding) { await voyageSync?.accountDidChange() }
-                        #endif
-                        .environment(sessionSync)
-                        .task(id: sessionSync?.account.binding) { await sessionSync?.accountDidChange() }
                         .onChange(of: scenePhase) { _, phase in
                             if phase == .active {
                                 PhoneWeather.shared.prune()
                                 AppleWeatherAttribution.prune()
                                 LocalWeather.shared.prune()
                                 AnchorWatch.shared.becameActive()
-                                #if MADEGOOD_VOYAGES
-                                    voyageSync?.kick()
-                                #endif
-                                sessionSync?.kick()
                                 // Removes deleted sessions from Spotlight, retrying any that failed.
                                 SessionSpotlight.shared.requestPass()
                                 // Joins of watch recordings that ran out of background time.

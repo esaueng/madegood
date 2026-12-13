@@ -11,10 +11,10 @@ on:
       - ".github/workflows/deploy.yml"
       - ".github/workflows/preview-*.yml"
       - ".github/workflows/testflight.yml"
-      - "scripts/cloudflare-config"
+      - "scripts/check-site-config"
       - "scripts/prepare-preview.py"
-      - "web/wrangler.jsonc"
-      - "docs/self-hosting.md"
+      - "site/wrangler.jsonc"
+      - "docs/site.md"
       - "docs/releasing.md"
   push:
     branches: [main]
@@ -25,10 +25,10 @@ on:
       - ".github/workflows/deploy.yml"
       - ".github/workflows/preview-*.yml"
       - ".github/workflows/testflight.yml"
-      - "scripts/cloudflare-config"
+      - "scripts/check-site-config"
       - "scripts/prepare-preview.py"
-      - "web/wrangler.jsonc"
-      - "docs/self-hosting.md"
+      - "site/wrangler.jsonc"
+      - "docs/site.md"
       - "docs/releasing.md"
 
 permissions:
@@ -49,9 +49,9 @@ jobs:
           sparse-checkout: |
             .github
             docs/releasing.md
-            docs/self-hosting.md
-            scripts/cloudflare-config
+            docs/site.md
+            scripts/check-site-config
             scripts/prepare-preview.py
-            web/wrangler.jsonc
+            site/wrangler.jsonc
       - name: Run synthetic privacy tests
         run: python3 -m unittest discover -s .github/privacy -p 'test_*.py'

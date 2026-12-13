@@ -196,8 +196,8 @@ final class PhoneStartHeaderUITests: XCTestCase {
         attachScreenshot(appearance + " minimal off overview")
         scrollTo(element("settings.manOverboardFooter", in: app), in: app)
         attachScreenshot(appearance + " safety")
-        // Without account sync, storage is one row in Your Data, not an Account card.
-        let storage = element("sessionSync.unavailable", in: app)
+        // Storage stays directly above Export in Your Data.
+        let storage = element("settings.storage", in: app)
         scrollFullyIntoView(storage, in: app)
         XCTAssertTrue(storage.label.contains("Storage"), storage.label)
         XCTAssertTrue(storage.label.contains("On this iPhone"), storage.label)

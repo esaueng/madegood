@@ -15,7 +15,6 @@ struct ContentView: View {
     @State private var navigator = SessionNavigator.shared
     /// The folder of the session just saved on this phone, until Record opens it.
     @State private var savedSession: URL?
-    @Environment(SessionSync.self) private var sessionSync: SessionSync?
 
     #if MADEGOOD_VOYAGES
         /// `-releaseTabs` (Debug builds only, where Voyages exists) shows the tab bar Release
@@ -59,9 +58,6 @@ struct ContentView: View {
             }
         }
         .onAppear {
-            #if MADEGOOD_VOYAGES
-                voyageRecorder.liveSharing = PrivateVoyageSync.shared?.liveSharing
-            #endif
             controller.onFinish = { _, _, folder in
                 library.reload()
                 savedSession = folder
@@ -75,15 +71,9 @@ struct ContentView: View {
         .onChange(of: navigator.request, initial: true) { _, request in
             if request != nil { tab = .history }
         }
-        // New, finished and deleted recordings reach the upload queue.
-        .onChange(of: library.items.map(\.entry)) { sessionSync?.recordingsChanged() }
         // Records follow every added, deleted, restored or re-analyzed session, once
         // History has analyzed them all.
         .onChange(of: PersonalRecordsSync.Input(library), initial: true) { _, input in PersonalRecordsSync.update(input) }
-        // A trim or wind edit re-freezes a queued session, or re-uploads a synced one.
-        .onReceive(NotificationCenter.default.publisher(for: SessionLibrary.didChangeAnalysisInputs)) { _ in
-            sessionSync?.recordingsChanged()
-        }
         #if DEBUG
             .onChange(of: controller.recorder.isRecording) { _, isRecording in
                 if isRecording { WatchWorkoutMirror.shared.seedDemoIfRequested() }

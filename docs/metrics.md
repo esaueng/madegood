@@ -13,7 +13,7 @@ analysis from the raw recording.
 
 ## Where each metric is shown
 
-| Metric | Watch and iPhone, live | iPhone session detail | Stored in track v1 `summary` (and so on the website) |
+| Metric | Watch and iPhone, live | iPhone session detail | Stored in track v1 `summary` |
 |---|---|---|---|
 | Distance, moving time, elapsed time, average speed | yes | yes | yes |
 | Max speed 2 s and 10 s | yes | yes | yes |
@@ -27,16 +27,14 @@ analysis from the raw recording.
 | Personal records | watch: new record alert only | iPhone: History → Personal records | no |
 | Paddling 100-stroke intervals | no | yes (replay, from the raw recording) | no |
 | Sailing wind axis, VMG, tacks and gybes | yes | yes | yes |
-| Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the website shows the distance) |
+| Motorboat trip, engine time, fuel estimate | yes (watch: Trip log page and finish summary) | yes | no (the summary has the distance) |
 | Motorboat log total | iPhone only (it needs the iPhone's library) | yes | no |
 | Back to launch | yes (watch: Back to launch page; iPhone: card) | no | no |
 | Windward mark, laylines, VMG to the mark | sailing: watch Mark page; iPhone card while mirroring | no (the mark is recorded, not yet drawn) | no |
 
-The website shows what the summary stores, plus the track (map, speed and heart-rate
-charts). Units are converted for display only. In the apps they are set per sport and
-default ("Automatic") to knots and nautical miles for sailing, windsurfing and
-motorboating, and km/h and km for kayak, canoe and SUP. The website uses the account's
-single units setting (nautical by default).
+Units are converted for display only. In the apps they are set per sport and default
+("Automatic") to knots and nautical miles for sailing, windsurfing and motorboating, and
+km/h and km for kayak, canoe and SUP.
 
 ## GPS cleaning
 
@@ -193,7 +191,7 @@ rate, except that the rhythm's 4 s limit does not grow with the cadence as the r
 does ("Strokes"): for paddling slower than a 1.6 s cycle the rhythm ends 4 s plus one
 period after the last cycle, sooner than the rate blanks, but still after the next cycle
 is due. They are set on synthetic motion and are provisional until real slow-river and
-rough-water recordings confirm them. History and uploads read the evidence from a cache
+rough-water recordings confirm them. History reads the evidence from a cache
 the iPhone keeps beside the trims (never in the recording folder), so the motion stream
 is read once per recording and analyzer version.
 
@@ -294,12 +292,12 @@ readings. Changes made to the recording after saving do not update Health.
 
 ## Session replay
 
-The iPhone replay, new track uploads and GPX exports show the analyzer's accepted
+The iPhone replay, the saved track and GPX exports show the analyzer's accepted
 positions and usable Doppler speeds. GPS re-anchors, gaps over 5 seconds, resuming
 after a pause, and trim cuts break the route and speed chart. The ordinary replay
 cursor has no position or speed inside these gaps. Within a segment, speed
-interpolation requires valid Doppler readings on both sides. Older uploads without
-replay metadata use their recorded GPS until the phone reanalyzes and syncs them.
+interpolation requires valid Doppler readings on both sides. Older tracks without
+replay metadata use their recorded GPS until the phone reanalyzes them.
 
 New recordings capture the auto-pause setting and windsurfing planing threshold when
 recording starts. The phone and watch replay use those settings for saved sessions,
@@ -557,7 +555,7 @@ Session detail's Moments section lists tacks and gybes. It starts from a
 wind-from direction (degrees clockwise from true north): the one the user enters, or
 else the track's own estimate (below), moved by persistent shifts the turns show
 (below, "Wind shifts"). Without either, it asks for a direction. An entered direction is
-saved with the session and used for its saved and uploaded track.
+saved with the session and used for its saved track.
 
 With a direction, replay looks for a sustained course change across the wind axis with
 a Doppler speed dip. An upwind crossing is a tack and a downwind crossing is a gybe;
@@ -636,7 +634,7 @@ reported as an axis, and the analysis uses the pair's bisector (as if the two le
 were upwind) only to find axis crossings: the apps then never say upwind or downwind,
 tack or gybe, or starboard or port, and show one maneuver count, |VMG| along the axis
 and the angle to the axis. A direction the user enters is saved with the session and
-taken as resolved. Saved and uploaded tracks use the entered direction or the estimated
+taken as resolved. Saved tracks use the entered direction or the estimated
 axis. Apple Weather can resolve the side for the iPhone's local comparison.
 
 **Light-air estimate.** When the courses at 1.0 m/s or faster give no estimate, the
@@ -751,12 +749,6 @@ degrees true, measured from where the wind comes. It samples available values fr
 the hour before the start through the hour after the end, using WeatherKit's hourly
 history from August 1, 2021. Cached observations are reused by grid cell and hour.
 Offline or on error, the detail keeps the track's own estimate and offers to try again.
-
-On public and unlisted session detail views, the Worker can request Apple Weather hourly
-wind around the visible track's time range and the rounded center of its visible
-bounds. The website shows the mean speed and speed-weighted FROM direction, with
-the strongest available hourly gust. Wind speeds and gusts are returned in m/s and
-converted to the viewer's units for display. See [what is sent to Apple Weather](self-hosting.md#what-is-sent-to-apple-weather).
 
 ## Start line
 
@@ -1915,8 +1907,8 @@ the sessions on that iPhone, not certified records, and the page says so.
   stretch. A span may start and end between fixes, interpolating time in proportion to
   distance along a step, so the best 1 km is never slower than any complete 1 km split.
   A vehicle leg's steps are rolled back with it. The engine finds them as it goes, so
-  live and replay agree; they are not stored in the track summary (the website does not
-  show them yet), and older recordings get them when History analyzes them again.
+  live and replay agree; they are not stored in the track summary, and older recordings
+  get them when History analyzes them again.
 - **Sailing upwind VMG** needs the wind's side. Only a wind direction the user entered
   gives it here (the estimate alone can't tell upwind from downwind, and a forecast
   comparison stays on the detail screen), so only those sessions have a VMG record.

@@ -1,13 +1,9 @@
 import SwiftUI
 import WaterKit
 
-/// Customize Record, adjust individual sports, and manage safety, sync and data.
+/// Customize Record, adjust individual sports, and manage safety and data.
 struct SettingsView: View {
     let library: SessionLibrary
-    #if MADEGOOD_VOYAGES
-        @Environment(PrivateVoyageSync.self) private var voyageSync: PrivateVoyageSync?
-    #endif
-    @Environment(SessionSync.self) private var sessionSync: SessionSync?
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
     @AppStorage(UserSettings.Key.startHeader) private var startHeader: StartHeaderStyle = .horizon
@@ -70,20 +66,14 @@ struct SettingsView: View {
                     }
                 }
 
-                SessionSyncSection()
-
                 Section {
-                    if sessionSync == nil {
-                        // Local-only builds: one row instead of an Account card.
-                        LabeledContent {
-                            Text("On this iPhone")
-                        } label: {
-                            Label("Storage", systemImage: "iphone")
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityHint("This version doesn’t sync to an account.")
-                        .accessibilityIdentifier("sessionSync.unavailable")
+                    LabeledContent {
+                        Text("On this iPhone")
+                    } label: {
+                        Label("Storage", systemImage: "iphone")
                     }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.storage")
                     Button {
                         exportAll()
                     } label: {
@@ -106,15 +96,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Your Data")
                 } footer: {
-                    Text("ZIP includes precise locations and times. Export account data on the website.")
+                    Text("ZIP includes precise locations and times.")
                         .foregroundStyle(Theme.caption)
                 }
-
-                #if MADEGOOD_VOYAGES
-                    if voyageSync != nil {
-                        PrivateVoyageAccountSection()
-                    }
-                #endif
 
                 Section("About") {
                     LabeledContent {

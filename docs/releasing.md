@@ -26,17 +26,14 @@ Apple processes an upload in about 10–30 minutes; the **Internal** TestFlight
 group has automatic distribution on, so its testers get the build without further
 steps.
 
-Session sync: the workflow passes the `release` environment secret
-`RELEASE_MADEGOOD_API_URL` (for example `https://<your-worker>/api`) into the build.
-It is a secret rather than a variable so the log masks it (the host names your Workers
-subdomain), and failure logs redact it before upload. Without it, TestFlight builds show
-sync as not set up.
+The apps talk to no MadeGood server, so a build needs no API address or other
+deployment setting (#336).
 
 ## Voyages for 1.0
 
 `MADEGOOD_VOYAGES` is a Swift compilation condition set in the Debug configuration in
 [`apps/apple/Project.swift`](../apps/apple/Project.swift). Release keeps the Voyages tab
-and its settings hidden and skips voyage recording recovery, sync, and live sharing.
+and its settings hidden and skips voyage recording recovery.
 Existing voyage legs, including interrupted recordings, stay on disk.
 
 When Phase 5 ships, add `MADEGOOD_VOYAGES` to the Release configuration's
@@ -47,35 +44,22 @@ Xcode project with `tuist generate --no-open`. Update the Release expectations i
 ## Publish the landing page download link
 
 > [!IMPORTANT]
-> Release checklist: **set `DOWNLOAD_URL` to the App Store product URL as soon as App Review
-> approves a version** and it is live. Until then the landing page says "Coming soon to the
-> App Store" and has no download button. At launch, paste the `https://apps.apple.com` URL in
-> step 2 directly; the TestFlight invite is only for a public beta before launch.
+> Release checklist: **add the App Store link to the landing page as soon as App Review
+> approves a version** and it is live. Until then the page says "Coming soon to the App
+> Store" and has no download button.
 
-1. Open the Cloudflare dashboard and go to **Workers & Pages** → **madegood** →
-   **Settings** → **Variables and Secrets**. For a self-hosted site, select its Worker.
-2. Add a **Text** variable named `DOWNLOAD_URL` and paste the public TestFlight invite
-   URL from `https://testflight.apple.com`. Select **Deploy** to apply the binding.
-3. Reload the landing page and check that both buttons open the link: **Join the
-   TestFlight beta** for an invite, **Download on the App Store** for a product URL. If you
-   started with an invite, replace it with the `https://apps.apple.com` product URL when
-   the app is live in the App Store, select **Deploy**, and check that both buttons read
-   **Download on the App Store**.
-
-Cloudflare deploys a new Worker version with the updated binding using the existing build.
-Wrangler preserves this dashboard setting on later deployments. Remove the variable or
-clear its value and select **Deploy** to restore the coming-soon text. The website only
-accepts HTTPS links to the two Apple hosts above. Wrangler also retains other deployed
-text and JSON variables when a key is removed from `vars`. To retire one, remove it from
-both `vars` and the dashboard. To turn off web sign-in, set `APPLE_WEB_CLIENT_ID` to an
-empty string in `vars`.
+In `site/public/index.html`, replace the comment that marks the App Store link with the
+`https://apps.apple.com` product link, and update the note under the buttons. The
+**Deploy** workflow publishes it when the change merges ([site.md](site.md)). For a public
+beta before launch, a `https://testflight.apple.com` invite works the same way, labeled
+**Join the TestFlight beta**.
 
 ## One-time setup (for a fork or a new team)
 
 1. In Certificates, Identifiers & Profiles, register explicit App IDs for
    `<prefix>`, `<prefix>.watchkitapp`, `<prefix>.widgets` and
-   `<prefix>.watchkitapp.complications`. Enable HealthKit on the first two and Sign in
-   with Apple on the first.
+   `<prefix>.watchkitapp.complications`. Enable HealthKit on the first two and WeatherKit
+   on the first ([below](#enable-apple-weather-on-the-iphone-app-id)).
 2. In App Store Connect, create the iOS app with bundle ID `<prefix>` and an internal
    TestFlight group.
 3. In GitHub Settings → Rules → Rulesets, create an **active tag ruleset** targeting
@@ -104,7 +88,6 @@ empty string in `vars`.
    | `RELEASE_APP_STORE_CONNECT_KEY_ID` | The key's ID |
    | `RELEASE_APP_STORE_CONNECT_ISSUER_ID` | Issuer ID shown above the keys |
    | `RELEASE_APP_STORE_CONNECT_API_KEY` | Contents of the `.p8`: `gh secret set --env release RELEASE_APP_STORE_CONNECT_API_KEY < AuthKey_XXXX.p8` |
-   | `RELEASE_MADEGOOD_API_URL` | The deployed API root, for example `https://madegood.app/api` |
 
 7. Create and store a **new** Apple Development identity for archiving. Each runner starts with an empty
    keychain, and without an identity automatic signing creates a new Apple Development
@@ -131,9 +114,8 @@ empty string in `vars`.
 
 Keep the `.p8` in a password manager or `~/.appstoreconnect/private_keys/`, never in the
 repository. Before merging the workflow change, cancel every queued or running
-**TestFlight** run, delete the legacy repository-level Apple and `MADEGOOD_API_URL`
-secrets, and remove this repository from any organization secrets that supplied those
-names. Then revoke the legacy App Store Connect key and the old Apple Development
+**TestFlight** run, delete the legacy repository-level Apple secrets, and remove this
+repository from any organization secrets that supplied those names. Then revoke the legacy App Store Connect key and the old Apple Development
 certificate. Repository and organization secrets are captured when a run is queued, and
 deleting a GitHub secret does not invalidate a key or certificate already copied out. The
 workflow intentionally does not fall back to the old names.

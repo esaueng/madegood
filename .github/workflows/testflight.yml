@@ -136,9 +136,6 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
           WORK_DIR: ${{ runner.temp }}/testflight
-          # Release environment secret, not a variable: secrets are masked in the log, and
-          # the URL names the deployer's Workers subdomain. The API root the app syncs with.
-          MADEGOOD_API_URL: ${{ secrets.RELEASE_MADEGOOD_API_URL }}
         run: scripts/testflight
 
       - name: Remove the API key
@@ -159,19 +156,15 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.RELEASE_APPLE_TEAM_ID }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.RELEASE_APP_STORE_CONNECT_ISSUER_ID }}
-          MADEGOOD_API_URL: ${{ secrets.RELEASE_MADEGOOD_API_URL }}
         run: |
           shopt -s nullglob
-          # The API URL's host names the deployer's Workers subdomain; redact it in any form.
-          api_host="${MADEGOOD_API_URL#*://}"
-          api_host="${api_host%%/*}"
           # The signing certificate's holder name and ID (written by the install step).
           identity=()
           if [ -f "$RUNNER_TEMP/signing-redact" ]; then
             while IFS= read -r line; do identity+=("$line"); done < "$RUNNER_TEMP/signing-redact"
           fi
           for log in "$RUNNER_TEMP"/testflight/*.log; do
-            for value in "$APPLE_TEAM_ID" "$APP_STORE_CONNECT_KEY_ID" "$APP_STORE_CONNECT_ISSUER_ID" "$MADEGOOD_API_URL" "$api_host" ${identity[@]+"${identity[@]}"}; do
+            for value in "$APPLE_TEAM_ID" "$APP_STORE_CONNECT_KEY_ID" "$APP_STORE_CONNECT_ISSUER_ID" ${identity[@]+"${identity[@]}"}; do
               [ -n "$value" ] || continue
               VALUE="$value" perl -pi -e 's/\Q$ENV{VALUE}\E/[redacted]/g' "$log"
             done

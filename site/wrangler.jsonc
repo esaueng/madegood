@@ -1,0 +1,21 @@
+// madegood.app: the static site in public/, served as Cloudflare Workers static assets.
+// There is no Worker code (no `main`), no bindings, no routes and no account ID here.
+// The name is new on purpose: the old `madegood` Worker (the removed API) holds production
+// data and is never redeployed from this repository (docs/site.md).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "madegood-site",
+  "compatibility_date": "2026-10-01",
+  // The workers.dev address stays on so the deploy can check the site before madegood.app
+  // points here. Previews come from a separate Worker (preview-publish.yml).
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "logpush": false,
+  "assets": {
+    "directory": "./public",
+    // /privacy serves privacy.html, and /privacy.html redirects to /privacy.
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}
