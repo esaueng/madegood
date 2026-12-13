@@ -58,12 +58,19 @@ extension XCTestCase {
             extraArguments: ["-demoHistory", "-demoHistoryNamespace", UUID().uuidString] + extraArguments)
     }
 
-    /// Ends an iPhone recording the way a user does: Pause, then Save.
+    /// Ends an iPhone recording the way a user does: Pause, Save, then confirm.
     func endSession(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["control.pause"].tap()
         let save = app.buttons["control.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), file: file, line: line)
         save.tap()
+        confirmSessionSave(app, file: file, line: line)
+    }
+
+    func confirmSessionSave(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let confirm = app.alerts.buttons["End and Save"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), file: file, line: line)
+        confirm.tap()
     }
 
     /// After Save, the new session opens with its map and stats (the watch shows a summary

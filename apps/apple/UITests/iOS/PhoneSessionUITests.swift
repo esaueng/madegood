@@ -69,6 +69,14 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 5))
         XCTAssertTrue(summary.label.hasSuffix(" moving"), summary.label)
         attachScreenshot("3 paused")
+        // A second touch can land on Save where Pause used to be.
+        app.buttons["control.save"].tap()
+        let stay = app.alerts.buttons["Stay Paused"]
+        XCTAssertTrue(stay.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("session.panel", in: app).exists)
+        attachScreenshot("confirm session save")
+        stay.tap()
+        XCTAssertTrue(pauseBadge.waitForExistence(timeout: 5))
         app.buttons["control.pause"].tap()
         XCTAssertTrue(pauseBadge.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["control.save"].waitForNonExistence(timeout: 5))
@@ -147,7 +155,11 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(save.isHittable)
         XCTAssertTrue(pause.isHittable)
         attachScreenshot("large text paused")
+        XCTAssertFalse(pause.frame.intersects(save.frame))
+        XCTAssertGreaterThanOrEqual(save.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(pause.frame.height, 44)
         save.tap()
+        confirmSessionSave(app)
         leaveSavedSession(app)
         XCTAssertTrue(sailing.waitForExistence(timeout: 20))
     }

@@ -153,6 +153,16 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertEqual(model.banner, muted)
     }
 
+    func testStartWarningOnlyRevealsACueThatIsStillCurrent() {
+        let model = LiveBannerModel(post: { _ in })
+        let cue = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
+        model.offer(cue)
+        XCTAssertNil(model.drawn(by: nil, obscured: true))
+        XCTAssertEqual(model.drawn(by: nil), cue)
+        model.dismiss(cue.id)
+        XCTAssertNil(model.drawn(by: nil))
+    }
+
     func testLastRun() {
         XCTAssertNil(LastRunText(nil, display: knots))
         let run = LastRunText(

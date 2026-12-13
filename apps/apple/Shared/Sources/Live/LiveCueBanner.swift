@@ -352,8 +352,10 @@ final class LiveBannerModel {
     var animates: Bool { slot.animates }
 
     /// The banner to draw at `now` (`LiveBannerSlot.drawn(by:at:)`).
-    func drawn(by readings: WindwardMarkReadings?, at now: ContinuousClock.Instant = .now) -> LiveBanner? {
-        slot.drawn(by: readings, at: now)
+    func drawn(
+        by readings: WindwardMarkReadings?, obscured: Bool = false, at now: ContinuousClock.Instant = .now
+    ) -> LiveBanner? {
+        obscured ? nil : slot.drawn(by: readings, at: now)
     }
 
     /// Takes a layline banner down once `readings` no longer show it
@@ -404,6 +406,9 @@ struct LiveCueBanners: ViewModifier {
     let sport: Sport
     let edge: VerticalEdge
     let suppressed: Bool
+    /// A start warning owns the screen. Keep the cue and its announcement alive so a
+    /// still-current reading returns when the warning is dismissed.
+    var obscured = false
     var drawsInline = false
     /// Whether the page on screen already shows `metric`'s target badge; its banner is then
     /// left out.
@@ -414,7 +419,7 @@ struct LiveCueBanners: ViewModifier {
         let display = UserSettings.display(for: sport)
         // A vertical watch TabView can draw under its insets. On the metrics page
         // give the cue the secondary readings' slot instead.
-        let visible = suppressed ? nil : model.drawn(by: recorder?.windwardMark(at: .now))
+        let visible = suppressed ? nil : model.drawn(by: recorder?.windwardMark(at: .now), obscured: obscured)
         content
             .environment(\.inlineCue, drawsInline ? visible : nil)
             .safeAreaInset(edge: edge, spacing: 0) {

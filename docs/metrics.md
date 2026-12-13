@@ -1237,7 +1237,7 @@ mark it as rough.
   always degrees true; only the arrow turns with the course, and a line says which way it
   is drawn: "Arrow relative to your course" or "Arrow points from north" (watch: "Arrow:
   your course" / "Arrow: north up").
-- **At launch:** the house, the distance and "At launch" once, with no time home or basis.
+- **At launch:** the house, the distance and "Near launch" once, with no time home or basis.
 - **Basis line:** "From your speed toward launch" (return travel), "Estimate: 80% of your
   speed out" (outbound). The Watch also shows "Assumes a slow pace" for a conservative estimate.
   The iPhone uses the rough tag and speaks the assumption with the time.

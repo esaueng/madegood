@@ -31,17 +31,24 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
             sleep(1)  // let it finish sliding in
+            attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
             if size == nil {
-                XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
                 XCTAssertLessThanOrEqual(banner.frame.height, 36, "one run fits on a single line")
             }
-            attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 
             // Pages: controls, metrics, speed bests, back to launch, map.
             goToPage(3, app)
             let lastRun = element("live.lastRun", in: app)
             XCTAssertTrue(lastRun.waitForExistence(timeout: 10))
+            waitForRest(lastRun, in: app)
             XCTAssertEqual(lastRun.label, "Last run, run 1, 15.6 kn")
+            XCTAssertGreaterThanOrEqual(lastRun.frame.minY, 20, "leave room for the system clock")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(lastRun.frame))
+            if size == nil {
+                let lastBest = element("speed.alpha500", in: app)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(lastBest.frame), "last row: \(lastBest.frame)")
+            }
             attachScreenshot("last run \(size == nil ? "default" : "largest") text")
             endWatchSession(app)
         }

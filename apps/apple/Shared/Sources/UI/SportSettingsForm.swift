@@ -167,7 +167,7 @@ struct SportSettingsForm: View {
 
     #if os(watchOS)
         /// Short enough to read beside the switches on a 40 mm watch.
-        static let healthFooter = "MadeGood keeps a copy."
+        static let healthFooter = "MadeGood also saves your session."
     #else
         static let healthFooter = "Sessions stay in MadeGood whether or not they are saved to Health."
     #endif
@@ -639,6 +639,9 @@ struct DistanceAlertBanner: View {
         Label {
             VStack(alignment: .leading, spacing: 0) {
                 Text(text)
+                    #if os(watchOS)
+                    .lineLimit(identifier == "cue.runBanner" ? 1 : 2)
+                    #endif
                 if let note { Text(note).font(.caption.weight(.semibold)) }
             }
         } icon: {

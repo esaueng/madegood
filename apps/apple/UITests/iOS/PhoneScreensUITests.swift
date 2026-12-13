@@ -27,7 +27,7 @@ final class PhoneScreensUITests: XCTestCase {
         // (The compact header and top cards scroll out of the list, so follow See All.)
         let card = app.buttons["recent.seeAll"]
         let restingY = card.frame.minY
-        let start = app.cells.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         XCTAssertLessThan(card.frame.minY, restingY - 20, "the start list should scroll")
         attachScreenshot("\(appearance) record scrolled")

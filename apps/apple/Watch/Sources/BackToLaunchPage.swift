@@ -79,8 +79,8 @@ struct BackToLaunchPage: View {
                                 Text("Later")
                                 Text("2 min").font(.caption2)
                             }
-                                .frame(minWidth: 46, minHeight: 44)
-                                .background(.white.opacity(0.18), in: .capsule)
+                            .frame(minWidth: 52, minHeight: 44)
+                            .background(.white.opacity(0.18), in: .rect(cornerRadius: 14))
                         }
                         .accessibilityLabel("Later, in 2 minutes")
                         .accessibilityHint("Dismisses the alert for 2 minutes.")

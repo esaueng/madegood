@@ -176,7 +176,7 @@ final class WatchStartUITests: XCTestCase {
         // The Health note is short enough for a 40 mm watch (touch review 01).
         let healthNote = element("sportSettings.healthFooter", in: app)
         scrollTo(healthNote, in: app)
-        XCTAssertEqual(healthNote.label, "MadeGood keeps a copy.")
+        XCTAssertEqual(healthNote.label, "MadeGood also saves your session.")
         scrollTo(visible, in: app)
         // Tap the switch itself, at the right of the row.
         visible.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()

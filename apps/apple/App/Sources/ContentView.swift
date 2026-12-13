@@ -927,7 +927,7 @@ private struct LiveView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let recorder {
                 LiveControls(
-                    recorder: recorder, sport: sport, display: display, showManOverboard: showManOverboard,
+                    recorder: recorder, display: display, showManOverboard: showManOverboard,
                     showManOverboardButton: showManOverboardButton)
             } else if showManOverboardButton {
                 // The watch owns a mirrored recording, but MOB still works from here.
@@ -1487,15 +1487,15 @@ private struct LiveMetric: Identifiable {
 
 /// The recording controls, pinned to the bottom within thumb reach. While recording:
 /// Lap and Mark, over a full-width Pause. After a pause: a summary with Resume and Save,
-/// so ending a session always takes two deliberate taps. Auto-pause keeps the recording
+/// with confirmation before ending the session. Auto-pause keeps the recording
 /// controls; tapping Pause from there pauses for real.
 private struct LiveControls: View {
     let recorder: SessionRecorder
-    let sport: Sport
     let display: LiveDisplay
     let showManOverboard: () -> Void
     let showManOverboardButton: Bool
     @State private var saving = false
+    @State private var confirmingSave = false
 
     var body: some View {
         Group {
@@ -1510,7 +1510,14 @@ private struct LiveControls: View {
         .padding(.horizontal)
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .background(Theme.canvas)
+        // Extend only the backdrop below the bar. Clipping the scroll view interferes
+        // with its automatic inset and can leave the last reading behind the controls.
+        .background {
+            GeometryReader { bar in
+                Theme.canvas.frame(height: bar.size.height * 2)
+            }
+            .allowsHitTesting(false)
+        }
         .overlay(alignment: .top) { Divider() }
         .animation(.snappy, value: recorder.metrics?.pauseState == .manuallyPaused)
     }
@@ -1600,8 +1607,7 @@ private struct LiveControls: View {
         .buttonStyle(.borderedProminent)
         .accessibilityIdentifier("control.pause")
         Button {
-            saving = true
-            Task { await recorder.stop() }
+            confirmingSave = true
         } label: {
             Label("Save", systemImage: "checkmark")
                 .lineLimit(1)
@@ -1610,7 +1616,7 @@ private struct LiveControls: View {
         }
         .buttonStyle(.bordered)
         .disabled(saving)
-        .accessibilityHint("Ends and saves the session")
+        .accessibilityHint("Asks before ending and saving the session")
         .accessibilityIdentifier("control.save")
     }
 
@@ -1620,7 +1626,7 @@ private struct LiveControls: View {
             VStack(alignment: .leading, spacing: 2) {
                 // Named, so it isn't read as a second elapsed time.
                 Text(
-                    "\(sport.displayName) · \(display.distance(metrics?.distance ?? 0)) · \(Formatting.elapsed(metrics?.movingTime ?? 0)) moving"
+                    "\(display.distance(metrics?.distance ?? 0)) · \(Formatting.elapsed(metrics?.movingTime ?? 0)) moving"
                 )
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -1629,6 +1635,9 @@ private struct LiveControls: View {
             // Side by side, or stacked when large text doesn't fit on one line.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { pausedButtons }
+                HStack(spacing: 10) { pausedButtons }
+                    .labelStyle(.titleOnly)
+                    .font(.headline)
                 VStack(spacing: 10) { pausedButtons }
             }
             .buttonBorderShape(.capsule)
@@ -1639,6 +1648,14 @@ private struct LiveControls: View {
         }
         .padding(16)
         .background(Theme.card, in: .rect(cornerRadius: 24, style: .continuous))
+        .alert("End and save this session?", isPresented: $confirmingSave) {
+            Button("Stay Paused", role: .cancel) {}
+            Button("End and Save") {
+                guard !saving, recorder.metrics?.pauseState == .manuallyPaused else { return }
+                saving = true
+                Task { await recorder.stop() }
+            }
+        }
     }
 }
 

@@ -60,7 +60,7 @@ struct BackToLaunchCard: View {
     /// The arrow, grown with the text, up to 72 pt.
     private var arrow: CGFloat { min(arrowSize, 72) }
 
-    /// Within 50 m: the house and the distance, "At launch" once, no time or bearing.
+    /// Within 50 m: the house and the distance, "Near launch" once, no time or bearing.
     private func atLaunch(_ launch: BackToLaunchReadings) -> some View {
         HStack(alignment: .center, spacing: 14) {
             BackToLaunchArrow(readings: launch, size: arrow)

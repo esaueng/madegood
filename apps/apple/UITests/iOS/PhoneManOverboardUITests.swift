@@ -37,7 +37,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         let footer = element("settings.manOverboardFooter", in: app)
         scrollFullyIntoView(footer, in: app)
         // The choice names the sports, so the footer keeps only how MOB works and the Watch note.
-        XCTAssertEqual(footer.label, "Hold the button to mark a position. Always available in Watch controls.")
+        XCTAssertEqual(footer.label, "Hold MOB on iPhone to mark a position. On Watch, tap MOB in Controls.")
         attachScreenshot("safety choices")
         // All Sports applies to every sport from then on, including the start screen.
         chooseManOverboard("allSports", in: app)
@@ -63,6 +63,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(mob.exists)
         save.tap()
+        confirmSessionSave(app)
         leaveSavedSession(app)
 
         // Turned off, it stays off for sailing too.

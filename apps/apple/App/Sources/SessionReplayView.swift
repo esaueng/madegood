@@ -200,7 +200,7 @@ struct SessionReplayView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    chart(selected, removedIntervals: removedIntervals)
+                    chart(selected, showCursor: active, removedIntervals: removedIntervals)
                         .frame(height: 160)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Session replay")
@@ -261,7 +261,7 @@ struct SessionReplayView: View {
     }
 
     private func chart(
-        _ selected: SessionReplayTimeline.Selection, removedIntervals: [ClosedRange<Double>]
+        _ selected: SessionReplayTimeline.Selection, showCursor: Bool, removedIntervals: [ClosedRange<Double>]
     ) -> some View {
         Chart {
             if let highlight {
@@ -309,15 +309,17 @@ struct SessionReplayView: View {
                     .lineStyle(StrokeStyle(lineWidth: 2, dash: [4, 3]))
                 }
             }
-            RuleMark(x: .value("Selected time", selected.elapsed / 60))
-                .foregroundStyle(Color.primary.opacity(0.65))
-            if let speed = selected.speed {
-                PointMark(
-                    x: .value("Minutes", selected.elapsed / 60),
-                    y: .value("Speed", display.speed.fromSI(speed))
-                )
-                .foregroundStyle(Color.accentColor)
-                .symbolSize(55)
+            if showCursor {
+                RuleMark(x: .value("Selected time", selected.elapsed / 60))
+                    .foregroundStyle(Color.primary.opacity(0.65))
+                if let speed = selected.speed {
+                    PointMark(
+                        x: .value("Minutes", selected.elapsed / 60),
+                        y: .value("Speed", display.speed.fromSI(speed))
+                    )
+                    .foregroundStyle(Color.accentColor)
+                    .symbolSize(55)
+                }
             }
         }
         .chartXScale(domain: (data.timeline.start / 60)...(data.timeline.duration / 60))

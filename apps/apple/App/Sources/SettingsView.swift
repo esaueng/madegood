@@ -38,7 +38,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Health & Safety")
                 } footer: {
-                    Text("Hold the button to mark a position. Always available in Watch controls.")
+                    Text("Hold MOB on iPhone to mark a position. On Watch, tap MOB in Controls.")
                         .foregroundStyle(Theme.caption)
                         .accessibilityIdentifier("settings.manOverboardFooter")
                 }

@@ -613,7 +613,7 @@ private struct SessionPages: View {
                 .ignoresSafeArea()
             }
         }
-        .overlay(alignment: page == .map ? .top : .bottom) {
+        .overlay(alignment: page == .map ? .center : .bottom) {
             let showWarning = page != .controls && !manOverboard.isActive && !showingTurnaround
             VStack(spacing: 4) {
                 if showWarning, page != .metrics, let warning = startLine.warning {
@@ -638,6 +638,7 @@ private struct SessionPages: View {
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .bottom,
                 suppressed: manOverboard.isActive || page == .controls || showingTurnaround,
+                obscured: startLine.warning != nil || startLine.failedAtStart != nil,
                 drawsInline: [.metrics, .speed, .strokes, .map].contains(page),
                 showsTargetBadge: showsTargetBadge)
         )
@@ -785,7 +786,8 @@ private struct MetricsPage: View {
                     OCSBanner(warning: startWarning, display: display, compact: true) {
                         StartLineController.shared.dismissWarning()
                     }
-                } else {
+                } else if !largeText || cue == nil {
+                    // At accessibility sizes, put a short-lived cue directly under the hero.
                     ForEach(supporting, id: \.self) { reading in
                         supportingRow(reading, display: display, metrics: metrics, zone: zone)
                     }
@@ -1022,11 +1024,13 @@ private struct StrokesPage: View {
                         + (target.map { ", \($0.spokenTitle)" } ?? "")
                 )
                 .accessibilityIdentifier("metric.strokeRate")
-                Field(label: "Strokes", value: LiveDisplay.strokeCount(strokes?.strokeCount))
-                Field(
-                    label: "Per stroke",
-                    value: display.distancePerStroke(distance: metrics?.distance ?? 0, strokes: strokes?.strokeCount),
-                    color: Theme.Metric.distance)
+                if !largeText || cue == nil {
+                    Field(label: "Strokes", value: LiveDisplay.strokeCount(strokes?.strokeCount))
+                    Field(
+                        label: "Per stroke",
+                        value: display.distancePerStroke(distance: metrics?.distance ?? 0, strokes: strokes?.strokeCount),
+                        color: Theme.Metric.distance)
+                }
                 if let cue {
                     cue.card.frame(maxWidth: .infinity)
                 } else if !isLuminanceReduced {
@@ -1183,7 +1187,7 @@ private struct FittingRows<Content: View>: View {
 }
 
 /// Windsurfing: the speedsurfing categories (docs/metrics.md), two columns so all eight
-/// fit without scrolling, which would fight the vertical page swipes.
+/// fit at default size. Larger text can scroll from the top of the grid.
 private struct SpeedPage: View {
     @Environment(\.inlineCue) private var cue
     let recorder: SessionRecorder
@@ -1196,7 +1200,10 @@ private struct SpeedPage: View {
         let rows = SpeedCategoryReadings(categories).rows
         // The last run is already in the header. Preserve any extra muted-cue explanation.
         let showCue = cue != nil && (cue?.kind != .run || cue?.note != nil)
-        VStack(alignment: .leading, spacing: 4) {
+        let height = WKInterfaceDevice.current().screenBounds.height
+        let small = height <= 200
+        let valueSize: CGFloat = small ? 16 : (height <= 230 ? 18 : 22)
+        let grid = VStack(alignment: .leading, spacing: height <= 230 ? 1 : 4) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
                     .accessibilityLabel("Speed bests")
@@ -1221,12 +1228,12 @@ private struct SpeedPage: View {
             ForEach(0..<(showCue ? max(0, rowCount - 1) : rowCount), id: \.self) { line in
                 HStack(alignment: .top, spacing: 8) {
                     ForEach(rows[(line * 2)..<min(rows.count, line * 2 + 2)]) { row in
-                        VStack(alignment: .leading, spacing: -2) {
+                        VStack(alignment: .leading, spacing: small ? -4 : -2) {
                             Text(row.shortTitle)
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Text(display.speed(row.value))
-                                .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
+                                .font(.system(size: valueSize, weight: .semibold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(isLuminanceReduced ? .secondary : .primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -1243,8 +1250,14 @@ private struct SpeedPage: View {
                 cue.card.frame(maxWidth: .infinity)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .clearOfPageIndicator()
+        // A tall grid must scroll from the safe top edge, not center under the clock.
+        ViewThatFits(in: .vertical) {
+            grid.fixedSize(horizontal: false, vertical: true)
+            ScrollView { grid }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -1421,10 +1434,17 @@ private struct Field: View {
             }
             .oneElement(label: label, value: value)
         } else {
-            HStack(alignment: .firstTextBaseline) {
-                Text(label).foregroundStyle(color ?? .secondary)
-                Spacer()
-                valueStyle(Text(value)).accessibilityIdentifier("field.\(label)")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline) {
+                    labelText.fixedSize()
+                    Spacer(minLength: 2)
+                    valueStyle(Text(value)).fixedSize().accessibilityIdentifier("field.\(label)")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    labelText
+                    valueStyle(Text(value)).accessibilityIdentifier("field.\(label)")
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             .font(.body)
         }

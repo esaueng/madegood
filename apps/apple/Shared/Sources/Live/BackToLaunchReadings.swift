@@ -72,11 +72,11 @@ struct BackToLaunchReadings: Codable, Equatable, Sendable {
 
 /// The words the watch and iPhone show and speak for back to launch and the turnaround alert. Copy follows the
 /// design glossary: the bearing always says "true" (it is always degrees true; only the
-/// arrow turns with the course), "At launch" appears once, and a rough time home carries
+/// arrow turns with the course), "Near launch" appears once, and a rough time home carries
 /// "~" and a "Rough" tag on screen and "about" in speech.
 enum BackToLaunchText {
     static let notForNavigation = "Not for navigation"
-    static let atLaunch = "At launch"
+    static let atLaunch = "Near launch"
     /// The tag beside a rough time home.
     static let rough = "Rough"
     static let waiting = "Waiting for a current position"
@@ -117,7 +117,7 @@ enum BackToLaunchText {
         readings.bearing.map { "\(Int($0.rounded()) % 360)°\(nbsp)true" }
     }
 
-    /// The watch's bearing line: "Launch · 270° true", or "At launch".
+    /// The watch's bearing line: "Launch · 270° true", or "Near launch".
     static func bearing(_ readings: BackToLaunchReadings) -> String {
         guard let value = bearingValue(readings) else { return atLaunch }
         return "Launch · \(value)"
@@ -146,7 +146,7 @@ enum BackToLaunchText {
         return (rough ? "~" : "") + text.replacingOccurrences(of: " ", with: nbsp)
     }
 
-    /// The watch's time line, "Home in 25 min"; nil at launch, where "At launch" says it.
+    /// The watch's time line, "Home in 25 min"; nil at launch, where "Near launch" says it.
     static func timeHome(_ readings: BackToLaunchReadings) -> String? {
         if readings.isAtLaunch { return nil }
         guard let value = timeHomeValue(readings) else { return unknownTimeHome }
