@@ -11,6 +11,30 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testDistanceCueKeepsSpeedBestsInPlace() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.distanceAlert.windsurfing", "0.1",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(3, app)
+        let peak = element("speed.2s", in: app)
+        waitForRest(peak, in: app)
+        let top = peak.frame.minY
+        let cue = element("distanceAlert.banner", in: app)
+        XCTAssertTrue(cue.waitForExistence(timeout: 45))
+        waitForRest(cue, in: app)
+        XCTAssertLessThanOrEqual(cue.frame.maxY, peak.frame.minY)
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        attachScreenshot("distance cue on bests")
+        XCTAssertTrue(cue.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+    }
+
     func testLongPersonalBestAtLargestText() {
         checkPersonalBest(long: true)
     }

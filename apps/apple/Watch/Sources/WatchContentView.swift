@@ -1223,29 +1223,42 @@ private struct SpeedPage: View {
             let header = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 4))
-            header {
-                Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
-                    .accessibilityLabel("Speed bests")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.Metric.speed)
-                    .layoutPriority(1)
-                    .accessibilityIdentifier("page.speed")
-                // The last run called out, so a callout's tap can be read back later.
-                if let run = LastRunText(recorder.runCallout, display: display) {
-                    if !typeSize.isAccessibilitySize { Spacer(minLength: 2) }
-                    Text(run.short)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.6)
-                        .accessibilityLabel(run.spoken)
-                        .padding(.trailing, 6)
-                        .accessibilityIdentifier("live.lastRun")
+            // At accessibility sizes a temporary cue borrows the header, keeping the first speed in place.
+            let replacesHeader = typeSize.isAccessibilitySize && showCue
+            ZStack(alignment: .leading) {
+                header {
+                    Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
+                        .accessibilityLabel("Speed bests")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.Metric.speed)
+                        .layoutPriority(1)
+                        .accessibilityIdentifier("page.speed")
+                    // The last run called out, so a callout's tap can be read back later.
+                    if let run = LastRunText(recorder.runCallout, display: display) {
+                        if !typeSize.isAccessibilitySize { Spacer(minLength: 2) }
+                        let best = recorder.runCallout?.callouts.last?.isNewBest == true
+                        HStack(spacing: 3) {
+                            if best && typeSize.isAccessibilitySize {
+                                Image(systemName: "trophy.fill").font(.system(size: 13)).foregroundStyle(Theme.Metric.speed)
+                            }
+                            Text(run.short)
+                        }
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.primary)
+                            .accessibilityElement(children: .ignore)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.6)
+                            .accessibilityLabel(best ? "New best. " + run.spoken : run.spoken)
+                            .padding(.trailing, 6)
+                            .accessibilityIdentifier("live.lastRun")
+                    }
                 }
+                .opacity(replacesHeader ? 0 : 1)
+                .accessibilityHidden(replacesHeader)
+                if replacesHeader, let cue { cue.card.frame(maxWidth: .infinity) }
             }
+            .frame(minHeight: typeSize.isAccessibilitySize ? 56 : nil, alignment: .leading)
             if typeSize.isAccessibilitySize {
-                // Give each result the full width, with the cue in the first visible row.
-                if showCue, let cue { cue.card.frame(maxWidth: .infinity) }
                 ForEach(rows) { row in
                     ViewThatFits(in: .horizontal) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {

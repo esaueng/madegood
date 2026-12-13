@@ -710,39 +710,39 @@ private struct PhoneCountdownView: View {
                 countdown.timer.duration > 0 ? countdown.timer.remaining(at: now) / countdown.timer.duration : 0
             let isFinal = seconds <= 10
             ScrollView {
-                VStack(spacing: hasStartLine ? 18 : 28) {
-                    Label {
-                        Text(countdown.sport.displayName)
-                    } icon: {
-                        SportIcon(sport: countdown.sport, size: 22)
-                    }
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    ZStack {
-                        // In the time color, as on every screen; coral for the final ten seconds.
-                        Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 14)
-                        Circle()
-                            .trim(from: 0, to: min(1, max(0, fraction)))
-                            .stroke(
-                                isFinal ? Theme.coral : Theme.Metric.time,
-                                style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                            )
-                            .rotationEffect(.degrees(-90))
-                        Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : .primary)
-                            .minimumScaleFactor(0.5)
-                            .lineLimit(1)
-                            .padding(.horizontal, 28)
-                            .accessibilityLabel("\(seconds) seconds to start")
-                            .accessibilityIdentifier("countdown.time")
-                    }
-                    // Preserve scroll geometry while the toolbar owns the countdown.
-                    .opacity(ringVisible ? 1 : 0)
-                    .accessibilityHidden(!ringVisible)
-                    .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
-                    .onScrollVisibilityChange(threshold: 0.6) { ringVisible = $0 }
+                VStack(spacing: typeSize.isAccessibilitySize ? 10 : (hasStartLine ? 18 : 28)) {
                     if !typeSize.isAccessibilitySize {
+                        Label {
+                            Text(countdown.sport.displayName)
+                        } icon: {
+                            SportIcon(sport: countdown.sport, size: 22)
+                        }
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        ZStack {
+                            // In the time color, as on every screen; coral for the final ten seconds.
+                            Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 14)
+                            Circle()
+                                .trim(from: 0, to: min(1, max(0, fraction)))
+                                .stroke(
+                                    isFinal ? Theme.coral : Theme.Metric.time,
+                                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
+                                )
+                                .rotationEffect(.degrees(-90))
+                            Text(Formatting.elapsed(Double(seconds)))
+                                .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(isFinal ? Theme.coral : .primary)
+                                .minimumScaleFactor(0.5)
+                                .lineLimit(1)
+                                .padding(.horizontal, 28)
+                                .accessibilityLabel("\(seconds) seconds to start")
+                                .accessibilityIdentifier("countdown.time")
+                        }
+                        // Preserve scroll geometry while the toolbar owns the countdown.
+                        .opacity(ringVisible ? 1 : 0)
+                        .accessibilityHidden(!ringVisible)
+                        .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
+                        .onScrollVisibilityChange(threshold: 0.6) { ringVisible = $0 }
                         Text("Recording starts at zero")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -763,12 +763,41 @@ private struct PhoneCountdownView: View {
                             startLine: startLine, remaining: countdown.timer.remaining(at: now),
                             display: UserSettings.display(for: countdown.sport)
                         )
-                        .padding()
+                        .padding(.horizontal)
+                        .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 16)
                         .glassEffect(.regular, in: .rect(cornerRadius: 24))
                     }
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 16)
                 .frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if typeSize.isAccessibilitySize {
+                    // A single fixed clock leaves the scroll view for the actions and line readings.
+                    HStack(spacing: 24) {
+                        ZStack {
+                            Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 5)
+                            Circle().trim(from: 0, to: min(1, max(0, fraction)))
+                                .stroke(isFinal ? Theme.coral : Theme.Metric.time,
+                                        style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            SportIcon(sport: countdown.sport, size: 26)
+                        }
+                        .frame(width: 50, height: 50)
+                        .accessibilityHidden(true)
+                        Text(Formatting.elapsed(Double(seconds)))
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold).monospacedDigit())
+                            .foregroundStyle(isFinal ? Theme.coral : .primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityLabel("\(countdown.sport.displayName), \(seconds) seconds to start")
+                            .accessibilityIdentifier("countdown.time")
+                    }
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.canvas)
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
             .defaultScrollAnchor(.center, for: .alignment)
@@ -785,10 +814,11 @@ private struct PhoneCountdownView: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Countdown")
+        .toolbar(typeSize.isAccessibilitySize ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(Theme.canvas, for: .navigationBar)
         .toolbarBackground(ringVisible ? .automatic : .visible, for: .navigationBar)
         .toolbar {
-            if !ringVisible {
+            if !typeSize.isAccessibilitySize && !ringVisible {
                 ToolbarItem(placement: .principal) {
                     TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                         let seconds = countdown.timer.displaySeconds(at: SessionController.now)
