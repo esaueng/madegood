@@ -227,7 +227,7 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
         let banner = element("distanceAlert.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 45))
-        XCTAssertTrue(banner.label.contains("50 m"), "banner: \(banner.label)")
+        XCTAssertTrue(banner.label.contains("Passed 50 m"), "banner: \(banner.label)")
         sleep(1)  // let it finish sliding in
         XCTAssertFalse(element("field.Avg", in: app).exists)
         XCTAssertLessThanOrEqual(element("field.HR", in: app).frame.maxY, banner.frame.minY)

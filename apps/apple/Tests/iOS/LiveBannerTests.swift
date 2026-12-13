@@ -28,13 +28,13 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertEqual(spoken.text, "Passed 1.00 km")
         XCTAssertEqual(spoken.systemImage, "ruler")
         XCTAssertNil(spoken.note)
-        XCTAssertEqual(spoken.accessibilityLabel, "Distance alert, 1.00 km")
+        XCTAssertEqual(spoken.accessibilityLabel, "Passed 1.00 km")
         XCTAssertEqual(spoken.accessibilityIdentifier, "distanceAlert.banner")
         XCTAssertFalse(spoken.announces, "the cue already said it")
 
         let muted = LiveBanner.distanceAlert(.init(id: 2, distance: 1_000, cue: .muted(.waterLock)), display: metric)
         XCTAssertEqual(muted.note, "Cue muted: water lock")
-        XCTAssertEqual(muted.accessibilityLabel, "Distance alert, 1.00 km. Cue muted: water lock")
+        XCTAssertEqual(muted.accessibilityLabel, "Passed 1.00 km. Cue muted: water lock")
         XCTAssertTrue(muted.announces)
         XCTAssertNotEqual(spoken.id, muted.id)
     }

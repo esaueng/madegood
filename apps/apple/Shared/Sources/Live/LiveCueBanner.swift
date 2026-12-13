@@ -78,7 +78,7 @@ extension LiveBanner {
         let note = event.cue.mutedNote
         return LiveBanner(
             id: "distance.\(event.id)", kind: .distanceAlert, text: "Passed " + text, systemImage: "ruler", note: note,
-            accessibilityLabel: ["Distance alert, \(text)", note].compactMap { $0 }.joined(separator: ". "),
+            accessibilityLabel: ["Passed \(text)", note].compactMap { $0 }.joined(separator: ". "),
             accessibilityIdentifier: "distanceAlert.banner", announces: event.cue != .spoken)
     }
 

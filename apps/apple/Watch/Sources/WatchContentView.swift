@@ -609,7 +609,7 @@ private struct SessionPages: View {
                 // map notice and Controls even when the warnings need to scroll.
                 let showingWarning = WatchStartNotice.isShowing
                 if showingWarning {
-                    let warnings = WatchStartNotice(sport: sport).clearOfPageIndicator()
+                    let warnings = WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced).clearOfPageIndicator()
                     ViewThatFits(in: .vertical) {
                         warnings.fixedSize(horizontal: false, vertical: true)
                         ScrollView { warnings }
@@ -792,7 +792,7 @@ private struct MetricsPage: View {
                 // Two supporting readings at full size; the rest smaller below, so live
                 // updates there don't compete with the hero.
                 if startWarning != nil || failedPing != nil {
-                    WatchStartNotice(sport: sport)
+                    WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                     if cue == nil, let first = supporting.first {
                         supportingRow(first, display: display, metrics: metrics, zone: zone)
                     }
@@ -1353,7 +1353,7 @@ private struct SailingPage: View {
                         .opacity(isLuminanceReduced ? 0.6 : 1)
                 }
             }
-            if sailing?.windFrom == nil { WatchStartNotice(sport: sport) }
+            if sailing?.windFrom == nil { WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced) }
             if let cue, sailing?.windFrom == nil {
                 cue.card
             } else if sailing?.windFrom == nil {
@@ -1377,7 +1377,7 @@ private struct SailingPage: View {
                     .accessibilityIdentifier("metric.vmg")
             }
             if sailing?.windFrom != nil {
-                WatchStartNotice(sport: sport)
+                WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                 if let cue { cue.card }
             }
             Field(label: "Heading", value: LiveDisplay.course(metrics?.course))
@@ -1582,7 +1582,7 @@ struct WatchStartNotice: View {
     let sport: Sport
     var includesCue = false
     // A scrolling page can report reduced luminance before its lower rows do.
-    var pageIsDimmed = false
+    let pageIsDimmed: Bool
     @Environment(\.isLuminanceReduced) private var reduced
     @Environment(\.inlineCue) private var cue
 
@@ -1594,7 +1594,9 @@ struct WatchStartNotice: View {
                     warning: warning, display: UserSettings.display(for: sport), compact: true,
                     reduced: pageIsDimmed || reduced, failedPing: line.failedAtStart, dismiss: line.dismissStartBanner)
             } else if let failed = line.failedAtStart {
-                PingFailedBanner(end: failed, compact: true) { line.dismissFailedAtStart() }
+                PingFailedBanner(end: failed, compact: true, reduced: pageIsDimmed || reduced) {
+                    line.dismissFailedAtStart()
+                }
             }
             if includesCue, let cue { cue.card }
         }

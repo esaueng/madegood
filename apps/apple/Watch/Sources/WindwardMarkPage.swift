@@ -80,7 +80,7 @@ struct WindwardMarkPage: View {
                     }
                     NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
                 }
-                WatchStartNotice(sport: sport)
+                WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                 if status.pingFailed {
                     Text(WindwardMarkText.pingFailed)
                         .font(.caption2.weight(.semibold))
@@ -309,6 +309,7 @@ struct MarkArrow: View {
 /// setting) leaves no wind: the mark's readings work without it, the laylines do not. The
 /// crown's detents play no haptic: every haptic goes through `HapticGate`.
 struct WindPicker: View {
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     let sport: Sport
     let hasSetting: Bool
     let onSet: (Double) -> Void
@@ -336,7 +337,7 @@ struct WindPicker: View {
                 // Each new prompt has its own identity and measures its own header.
                 Group {
                     if WatchStartNotice.isShowing {
-                        WatchStartNotice(sport: sport)
+                        WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                     } else {
                         Text("Wind from")
                             .font(.footnote.weight(.semibold))

@@ -45,6 +45,8 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertEqual(SessionTimeTicks.seconds(through: 24.8), [0, 5, 10, 15, 20])
         XCTAssertEqual(SessionTimeTicks.seconds(through: 4), [0, 1, 2, 3, 4])
         XCTAssertEqual(SessionTimeTicks.seconds(through: 119), [0, 30, 60, 90])
+        XCTAssertNil(SessionTimeTicks.seconds(through: 120))
+        XCTAssertNil(SessionTimeTicks.seconds(through: 0))
     }
 
     func testStartCardShowsUpperBoundForDistancesThatRoundToZero() {

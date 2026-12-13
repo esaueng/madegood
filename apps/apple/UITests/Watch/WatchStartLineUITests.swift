@@ -232,10 +232,21 @@ final class WatchStartLineUITests: XCTestCase {
     }
 
     /// A ping that fails just before the gun is reported on the session pages.
+    @MainActor
     func testPingFailureNearTheGunShowsOnTheSessionPages() {
+        checkFailedPing(alwaysOn: false)
+    }
+
+    @MainActor
+    func testAlwaysOnFailedPingWithoutStartCheck() {
+        checkFailedPing(alwaysOn: true)
+    }
+
+    @MainActor
+    private func checkFailedPing(alwaysOn: Bool) {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "18", "-demoNoPingFix",
-        ])
+        ] + (alwaysOn ? ["-uiTestAlwaysOn"] : []))
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
         sailing.tap()
@@ -250,7 +261,8 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(element("metric.speed", in: app).label.hasSuffix("kn"))
         XCTAssertGreaterThanOrEqual(element("field.Distance", in: app).frame.minY, banner.frame.maxY)
         XCTAssertTrue(app.staticTexts["Pin end: no GPS"].exists)
-        attachScreenshot("4 ping failed at start")
+        XCTAssertFalse(element("ocs.banner", in: app).exists)
+        attachScreenshot(alwaysOn ? "always on ping failure" : "4 ping failed at start")
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
         endWatchSession(app)

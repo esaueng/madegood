@@ -7,9 +7,8 @@ import WaterKit
 /// Chart positions and scrubbing stay in minutes. Use whole seconds for short outings.
 extension View {
     @ViewBuilder
-    func sessionTimeAxis(endMinutes: Double) -> some View {
-        if endMinutes > 0, endMinutes < 2 {
-            let ticks = SessionTimeTicks.seconds(through: endMinutes * 60)
+    func sessionTimeAxis(durationSeconds: Double) -> some View {
+        if let ticks = SessionTimeTicks.seconds(through: durationSeconds) {
             self.chartXAxis {
                 AxisMarks(values: ticks.map { Double($0) / 60 }) { value in
                     AxisGridLine()
@@ -27,7 +26,9 @@ extension View {
 }
 
 enum SessionTimeTicks {
-    static func seconds(through duration: Double) -> [Int] {
+    static func seconds(through duration: Double) -> [Int]? {
+        // Use the replay duration for every chart, even if a sensor reports a late sample.
+        guard duration > 0, duration < 120 else { return nil }
         let step = [1, 2, 5, 10, 15, 30].first { Double($0 * 5) >= duration } ?? 30
         return Array(stride(from: 0, through: Int(duration), by: step))
     }
@@ -352,7 +353,7 @@ struct SessionReplayView: View {
             }
         }
         .chartXScale(domain: (data.timeline.start / 60)...(data.timeline.duration / 60))
-        .sessionTimeAxis(endMinutes: data.timeline.duration / 60)
+        .sessionTimeAxis(durationSeconds: data.timeline.duration)
         .chartYAxis(data.speeds.isEmpty ? .hidden : .automatic)
         .chartOverlay { proxy in
             GeometryReader { geometry in

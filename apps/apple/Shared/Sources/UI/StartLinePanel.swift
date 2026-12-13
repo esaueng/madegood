@@ -241,6 +241,7 @@ struct OCSBanner: View {
 struct PingFailedBanner: View {
     let end: StartLineEnd
     var compact = false
+    var reduced = false
     let dismiss: () -> Void
 
     var body: some View {
@@ -264,10 +265,10 @@ struct PingFailedBanner: View {
             .accessibilityLabel("Dismiss")
             .accessibilityIdentifier("pingFailed.dismiss")
         }
-        .foregroundStyle(StartLineBanner.ink)
+        .foregroundStyle(reduced ? StartLineBanner.gray : StartLineBanner.ink)
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
-        .background(StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
+        .background(reduced ? Color.black : StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pingFailed.banner")
     }
