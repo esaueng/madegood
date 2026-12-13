@@ -102,17 +102,21 @@ final class PhoneBackToLaunchUITests: XCTestCase {
     func testHeadingBackOnTheWatchClosesThePhoneBanner() {
         let app = launchDemoApp(extraArguments: [
             "-app.appearance", "light", "-demoWatchMirror", "-demoWatchTurnaround", "-demoManualHeadingBack",
+            "-demoTriggerWatchTurnaround", "-demoOmitMapKit",
         ])
+        let trigger = app.buttons["demo.watchTurnaround"]
+        XCTAssertTrue(trigger.waitForExistence(timeout: 15))
+        let shownAt = Date()
+        trigger.tap()
         XCTAssertTrue(element("status.watchWorkout", in: app).waitForExistence(timeout: 15))
         let banner = element("turnaround.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 15))
-        let shownAt = Date()
-        waitForRest(banner, in: app)
+        let bannerFrame = waitForRest(banner, in: app)
         attachScreenshot("turn back from the watch")
         // Send the Watch snapshot while the banner is visible. The phone's own
         // Heading back action must not be involved. Auto-dismiss takes 30 s.
         let send = app.buttons["demo.watchHeadingBack"]
-        XCTAssertGreaterThan(send.frame.minY, banner.frame.maxY)
+        XCTAssertGreaterThan(send.frame.minY, bannerFrame.maxY)
         XCTAssertTrue(send.isHittable)
         XCTAssertTrue(banner.exists)
         send.tap()
