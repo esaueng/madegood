@@ -105,7 +105,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
 
     /// Targets below the demo's 64 SPM and 2.5 m/s: the cue shows as a banner too.
     @MainActor
-    func testTargetBanner() {
+    func testTargetBanner() throws {
         for size in sizes {
             let app = launchDemoApp(
                 extraArguments: [
@@ -122,8 +122,22 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 15))
             XCTAssertEqual(status.label, "Targets on")
 
-            let banner = element("cue.targetBanner", in: app)
-            XCTAssertTrue(banner.waitForExistence(timeout: 60), "no target banner")
+            // Read the first target and its label together. A second live query can
+            // outlast the five-second cue on a busy simulator.
+            let deadline = ProcessInfo.processInfo.systemUptime + 60
+            var target: XCUIElementSnapshot?
+            var lastError: Error?
+            repeat {
+                do {
+                    target = find("cue.targetBanner", in: try app.snapshot())
+                    if target != nil { break }
+                } catch {
+                    lastError = error
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            let banner = try XCTUnwrap(
+                target, "No target banner. Last snapshot error: \(lastError?.localizedDescription ?? "none")")
             XCTAssertTrue(banner.label.contains("Above target"), "banner: \(banner.label)")
             sleep(1)
             attachScreenshot("target banner \(size == nil ? "default" : "largest") text")
