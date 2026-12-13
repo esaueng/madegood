@@ -11,7 +11,7 @@ everything kept on the user's own devices. Two modes share one tracking engine:
 Sessions ship first (Phases 0–4); Voyages build on the same engine, storage, and
 device sync (Phases 5–6).
 
-**On-device decision (#ISSUE).** MadeGood runs no backend. Recordings, analysis and
+**On-device decision (#336).** MadeGood runs no backend. Recordings, analysis and
 history live on the user's devices; there are no MadeGood accounts, no API and no web
 app. A user's own devices sync with each other end-to-end encrypted (§7): through their
 private iCloud database, where Apple stores only ciphertext, or directly between nearby
@@ -51,7 +51,7 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 - Weather routing, AIS, satellite (offshore) tracking.
 - Social feed, comments, likes.
 - A MadeGood server, accounts, web app, public session pages or live position sharing
-  for people ashore (#ISSUE). Sharing is a file or image through the share sheet.
+  for people ashore (#336). Sharing is a file or image through the share sheet.
 
 ---
 
@@ -312,7 +312,7 @@ No sign-in, no session pages, no API.
 
 ---
 
-## 7. Device sync (#ISSUE)
+## 7. Device sync (#336)
 
 Sync is off until the user turns it on, and it only ever connects the user's own
 devices. MadeGood has no server; the user's data never reaches anyone in a form they
@@ -409,7 +409,7 @@ Each phase ends with a checkable exit criterion. Tasks are sized for one agent P
 
 **Exit:** every metric meets its accuracy target on the fixture set in CI.
 
-### Phase 3: Device sync (replaces the Cloudflare backend and website, #ISSUE)
+### Phase 3: Device sync (replaces the Cloudflare backend and website, #336)
 The Cloudflare backend and website that first filled this phase were removed in favor of
 on-device storage and end-to-end encrypted sync (§7).
 1. Remove the Worker, API, OpenAPI client, accounts and server uploads; replace the
