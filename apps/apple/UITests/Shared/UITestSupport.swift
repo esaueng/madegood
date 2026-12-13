@@ -456,3 +456,44 @@ extension XCTestCase {
             "\(element) never started with \(prefix); last label: \(element.exists ? element.label : "missing")")
     }
 }
+
+#if os(watchOS)
+    extension XCUIElementSnapshot {
+        @MainActor
+        func firstMatch(where matches: (XCUIElementSnapshot) -> Bool) -> XCUIElementSnapshot? {
+            if matches(self) { return self }
+            for child in children {
+                if let result = child.firstMatch(where: matches) { return result }
+            }
+            return nil
+        }
+    }
+
+    extension XCTestCase {
+        /// A single existence query can outlast a five-second cue on a slow runner.
+        /// Detect it and sample its bounds in the same pass, retaining the settled page.
+        @MainActor
+        func watchBanner(
+            _ identifier: String, in app: XCUIApplication, window: CGRect, timeout: Duration,
+            file: StaticString = #filePath, line: UInt = #line
+        ) throws -> (screen: XCUIElementSnapshot, banner: XCUIElementSnapshot) {
+            let deadline = ContinuousClock.now + timeout
+            var previous: CGRect?
+            repeat {
+                if let screen = try? app.snapshot(),
+                    let banner = screen.firstMatch(where: { $0.identifier == identifier }),
+                    !banner.frame.isEmpty, window.contains(banner.frame)
+                {
+                    if banner.frame == previous { return (screen, banner) }
+                    // Request confirmation immediately while the short cue is visible.
+                    previous = banner.frame
+                } else {
+                    previous = nil
+                    RunLoop.current.run(until: .now.addingTimeInterval(0.25))
+                }
+            } while ContinuousClock.now < deadline
+            XCTFail("No settled \(identifier) inside \(window)", file: file, line: line)
+            throw CancellationError()
+        }
+    }
+#endif

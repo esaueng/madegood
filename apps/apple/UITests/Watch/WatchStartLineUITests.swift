@@ -261,22 +261,28 @@ final class WatchStartLineUITests: XCTestCase {
 
     /// A ping that fails just before the gun is reported on the session pages.
     @MainActor
-    func testPingFailureNearTheGunShowsOnTheSessionPages() {
-        checkFailedPing(alwaysOn: false)
+    func testPingFailureNearTheGunShowsOnTheSessionPages() throws {
+        try checkFailedPing(alwaysOn: false)
     }
 
     @MainActor
-    func testAlwaysOnFailedPingWithoutStartCheck() {
-        checkFailedPing(alwaysOn: true)
+    func testAlwaysOnFailedPingWithoutStartCheck() throws {
+        try checkFailedPing(alwaysOn: true)
     }
 
     @MainActor
-    private func checkFailedPing(alwaysOn: Bool) {
+    private func checkFailedPing(alwaysOn: Bool) throws {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "18", "-demoNoPingFix",
         ] + (alwaysOn ? ["-uiTestAlwaysOn"] : []))
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        let window = app.windows.firstMatch
+        let bounds = window.frame
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        // The 18-second countdown starts no earlier than this tap. Check that
+        // dismissal completes before the notice could expire ten seconds later.
+        let earliestExpiry = ContinuousClock.now + .seconds(28)
         sailing.tap()
         XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
         goToPage(2, app)
@@ -284,15 +290,21 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(pin.waitForExistence(timeout: 5))
         pin.tap()
         let banner = element("pingFailed.banner", in: app)
-        XCTAssertTrue(banner.waitForExistence(timeout: 40))
-        XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
-        XCTAssertTrue(element("metric.speed", in: app).label.hasSuffix("kn"))
-        XCTAssertGreaterThanOrEqual(element("field.Distance", in: app).frame.minY, banner.frame.maxY)
-        XCTAssertTrue(app.staticTexts["Pin end: no GPS"].exists)
-        XCTAssertFalse(element("ocs.banner", in: app).exists)
+        let (screen, notice) = try watchBanner("pingFailed.banner", in: app, window: bounds, timeout: .seconds(40))
+        let speed = try XCTUnwrap(screen.firstMatch { $0.identifier == "metric.speed" })
+        let distance = try XCTUnwrap(screen.firstMatch { $0.identifier == "field.Distance" })
+        let close = try XCTUnwrap(notice.firstMatch { $0.identifier == "pingFailed.dismiss" && $0.elementType == .button })
+        XCTAssertLessThanOrEqual(speed.frame.maxY, notice.frame.minY)
+        XCTAssertTrue(speed.label.hasSuffix("kn"))
+        XCTAssertGreaterThanOrEqual(distance.frame.minY, notice.frame.maxY)
+        XCTAssertNotNil(notice.firstMatch { $0.elementType == .staticText && $0.label == "Pin end: no GPS" })
+        XCTAssertNil(screen.firstMatch { $0.identifier == "ocs.banner" })
         attachScreenshot(alwaysOn ? "always on ping failure" : "4 ping failed at start")
-        app.buttons["pingFailed.dismiss"].tap()
+        XCTAssertFalse(close.frame.isEmpty)
+        XCTAssertTrue(bounds.contains(close.frame))
+        origin.withOffset(CGVector(dx: close.frame.midX - bounds.minX, dy: close.frame.midY - bounds.minY)).tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        XCTAssertLessThan(ContinuousClock.now, earliestExpiry, "Verify dismissal before automatic expiry")
         endWatchSession(app)
     }
 
