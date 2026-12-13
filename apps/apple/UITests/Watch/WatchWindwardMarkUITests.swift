@@ -127,7 +127,7 @@ final class WatchWindwardMarkUITests: XCTestCase {
         scrollTo(wind, in: app)
         XCTAssertEqual(wind.value as? String, "north-northeast, 23 degrees true")
         // The reading takes the setting with the next fix.
-        waitFor(element("mark.layline", in: app), value: ".*The wind appears after a few tacks.*", timeout: 10)
+        waitFor(element("mark.layline", in: app), value: ".*Laylines need a few tacks.*", timeout: 10)
         attachScreenshot("3 wind set")
 
         // Asked again: it opens on the last choice, and clearing leaves no wind.
@@ -136,7 +136,11 @@ final class WatchWindwardMarkUITests: XCTestCase {
         XCTAssertEqual(value.value as? String, "north-northeast, 23 degrees true")
         app.buttons["wind.previous"].tap()
         XCTAssertEqual(value.value as? String, "north, 0 degrees true")
-        XCTAssertEqual(app.buttons["wind.skip"].label, "Clear Wind")
+        let clear = app.buttons["wind.skip"]
+        XCTAssertEqual(clear.label, "Clear Wind")
+        XCTAssertTrue(clear.isHittable && app.windows.firstMatch.frame.contains(clear.frame))
+        XCTAssertFalse(clear.frame.intersects(app.buttons["wind.set"].frame))
+        attachScreenshot("set or clear wind")
         app.buttons["wind.skip"].tap()
         XCTAssertTrue(wind.waitForExistence(timeout: 10))
         scrollTo(wind, in: app)

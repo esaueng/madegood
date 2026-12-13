@@ -100,6 +100,16 @@ final class PhoneStartLineUITests: XCTestCase {
         ])
         startSailing(app)
         let window = app.windows.firstMatch.frame
+        let ring = element("countdown.time", in: app)
+        waitForRest(ring, in: app)
+        XCTAssertTrue(window.contains(ring.frame))
+        let mob = element("control.mob", in: app)
+        XCTAssertTrue(mob.isHittable && window.contains(mob.frame))
+        let mobY = mob.frame.midY
+        XCTAssertFalse(element("countdown.pinnedTime", in: app).exists)
+        XCTAssertFalse(app.tabBars.firstMatch.exists && app.tabBars.firstMatch.isHittable)
+        XCTAssertFalse(app.staticTexts["Recording starts at zero"].exists)
+        attachScreenshot("largest text initial timer")
         let buttons = ["countdown.cancel", "countdown.sync", "countdown.startNow", "startLine.ping.pin", "startLine.ping.boat"]
             .map { app.buttons[$0] }
         for button in buttons {
@@ -109,6 +119,17 @@ final class PhoneStartLineUITests: XCTestCase {
             XCTAssertGreaterThan(button.frame.width, window.width * 0.6, "\(button) \(button.frame)")
             XCTAssertLessThan(button.frame.height, 160, "\(button) \(button.frame)")
         }
+        // On a tall display both buttons may be hittable while the ring is still visible.
+        // Scroll through the line panel to exercise the handoff to the title.
+        app.swipeUp(velocity: .slow)
+        let pinnedTime = element("countdown.pinnedTime", in: app)
+        XCTAssertTrue(pinnedTime.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.contains(pinnedTime.frame))
+        XCTAssertFalse(ring.exists)
+        XCTAssertLessThanOrEqual(pinnedTime.frame.maxY, app.buttons["startLine.ping.pin"].frame.minY)
+        XCTAssertTrue(mob.isHittable)
+        XCTAssertLessThanOrEqual(app.buttons["startLine.ping.boat"].frame.maxY, mob.frame.minY)
+        XCTAssertEqual(mob.frame.midY, mobY, accuracy: 2)
         attachScreenshot("largest text countdown")
         app.buttons["startLine.ping.pin"].tap()
         let pin = app.buttons["startLine.ping.pin"]
@@ -139,14 +160,23 @@ final class PhoneStartLineUITests: XCTestCase {
         scrollTo(boat, in: app)
         XCTAssertEqual(pin.frame.midY, boat.frame.midY, accuracy: 2)
         XCTAssertGreaterThanOrEqual(pin.frame.height, 44)
+        attachScreenshot("standard countdown controls")
         cancel.tap()
         app.alerts.buttons["Stop"].tap()
     }
 
+    @MainActor
     private func startSailing(_ app: XCUIApplication) {
         let start = app.buttons["sport.sailing"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
+        // A system relaunch can drop the demo arguments. Never start a real workout.
+        if start.value as? String != "1 min countdown" {
+            launchFresh(app)
+            XCTAssertTrue(start.waitForExistence(timeout: 15))
+            XCTAssertEqual(start.value as? String, "1 min countdown")
+        }
         scrollTo(start, in: app)
+        waitForRest(start, in: app)
         start.tap()
         XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
     }

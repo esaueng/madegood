@@ -1497,7 +1497,7 @@ events, docs/formats.md). Session detail does not draw it yet.
 big arrows either side. It opens on the end of the current estimate's axis nearer the
 user's last choice (on the last choice itself without an estimate); with no earlier choice,
 or once the hold on the wind has ended (below), nothing is preselected, so the user must pick. Skip
-("Clear Wind" when a wind is set) leaves no wind, after a new ping too: the mark's distance,
+("Clear" when a wind is set, spoken as "Clear Wind") leaves no wind, after a new ping too: the mark's distance,
 bearing, time and VMG need no wind, only the laylines and their cue do. The wind button on
 the Mark page ("Wind NE", or "Set Wind") asks again any time. The question takes the Mark
 page's place rather than covering the session, so a swipe still reaches the controls' MOB
@@ -1620,7 +1620,7 @@ says why ("No layline" and the reason):
 | Gate | Condition | Reason shown |
 |---|---|---|
 | Wind not set | the user has not set the wind | "Set the wind to show laylines." |
-| No wind | no live wind estimate yet | "The wind appears after a few tacks." |
+| No wind | no live wind estimate yet | "Laylines need a few tacks." |
 | Wind shifted | a turn measured the wind 30° or more off the user's (above) | "Wind has shifted. Set wind again." |
 | Wind expired | 5 minutes since the user set the wind (above) | "Laylines last 5 min. Set wind again." |
 | Light air | the estimate is a light-air one | "Light air: the wind estimate is too rough." |

@@ -26,10 +26,7 @@ struct BackToLaunchPage: View {
     /// The arrow grows with the text, as man overboard's 44 pt arrow does at the default size.
     @ScaledMetric(relativeTo: .title2) private var arrowBase = 44.0
 
-    private var hasStartNotice: Bool {
-        let line = StartLineController.shared
-        return !ManOverboard.shared.isActive && (line.warning != nil || line.failedAtStart != nil)
-    }
+    private var hasStartNotice: Bool { WatchStartNotice.isShowing }
 
     var body: some View {
         let display = UserSettings.display(for: sport)

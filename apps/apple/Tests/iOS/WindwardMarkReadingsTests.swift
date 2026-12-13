@@ -86,7 +86,7 @@ final class WindwardMarkReadingsTests: XCTestCase {
         XCTAssertEqual(past.1, "Overstood by 15°")
         let none = try words(tracker(bearing: 10, wind: nil))
         XCTAssertEqual(none.0, "No layline")
-        XCTAssertEqual(none.1, "The wind appears after a few tacks.")
+        XCTAssertEqual(none.1, "Laylines need a few tacks.")
         XCTAssertNil(none.2)
         XCTAssertEqual(try words(tracker(bearing: 100)).1, "The mark is downwind of you.")
         let unset = try words(tracker(bearing: 10, userWind: nil))

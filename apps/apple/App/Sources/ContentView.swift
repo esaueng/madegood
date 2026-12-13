@@ -697,6 +697,8 @@ private struct HiddenSportToast: View {
 /// The countdown before recording, on iPhone.
 private struct PhoneCountdownView: View {
     @State private var confirmingStop = false
+    @State private var ringVisible = true
+    @Environment(\.dynamicTypeSize) private var typeSize
     let controller: SessionController
     let countdown: SessionController.Countdown
     let showManOverboard: () -> Void
@@ -744,11 +746,15 @@ private struct PhoneCountdownView: View {
                             .padding(.horizontal, 28)
                             .accessibilityLabel("\(seconds) seconds to start")
                             .accessibilityIdentifier("countdown.time")
+                            .accessibilityHidden(!ringVisible)
                     }
                     .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
-                    Text("Recording starts at zero")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    .onScrollVisibilityChange(threshold: 0.6) { ringVisible = $0 }
+                    if !typeSize.isAccessibilitySize {
+                        Text("Recording starts at zero")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     // Side by side, or stacked when large text doesn't fit on one line (at
                     // the largest sizes each label broke one letter per line).
                     ViewThatFits(in: .horizontal) {
@@ -757,10 +763,7 @@ private struct PhoneCountdownView: View {
                     }
                     .font(.headline)
                     .labelStyle(.titleAndIcon)
-                    if showManOverboardButton {
-                        // Above the start line panel, so it is always in reach.
-                        PhoneManOverboardControl(show: showManOverboard)
-                    } else if manOverboard.isActive {
+                    if !showManOverboardButton && manOverboard.isActive {
                         ManOverboardCard(manOverboard: manOverboard, sport: countdown.sport, open: showManOverboard)
                     }
                     if hasStartLine {
@@ -776,10 +779,36 @@ private struct PhoneCountdownView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center)
+            .defaultScrollAnchor(.center, for: .alignment)
             .background(Theme.canvas)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showManOverboardButton {
+                PhoneManOverboardControl(show: showManOverboard)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(Theme.canvas)
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Countdown")
+        .toolbarBackground(Theme.canvas, for: .navigationBar)
+        .toolbarBackground(ringVisible ? .automatic : .visible, for: .navigationBar)
+        .toolbar {
+            if !ringVisible {
+                ToolbarItem(placement: .principal) {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        let seconds = countdown.timer.displaySeconds(at: SessionController.now)
+                        Text(Formatting.elapsed(Double(seconds)))
+                            .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(seconds <= 10 ? Theme.coral : .primary)
+                            .accessibilityLabel("\(seconds) seconds to start")
+                            .accessibilityIdentifier("countdown.pinnedTime")
+                    }
+                }
+            }
+        }
         .alert("Stop timer?", isPresented: $confirmingStop) {
             Button("Keep Counting", role: .cancel) {}
             Button("Stop", role: .destructive) {
@@ -960,6 +989,22 @@ private struct LiveView: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle(sport.displayName)
+        .toolbar {
+            if watchWorkout == nil, let lap = readings.lap {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Text(sport.displayName)
+                        Text("Lap \(lap)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("metric.lap")
+                    }
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .top, spacing: 0) {
             if watchWorkout == nil {
@@ -1122,7 +1167,7 @@ private struct LiveView: View {
             : AnyLayout(HStackLayout(spacing: 6))
         return layout {
             status.fixedSize(horizontal: true, vertical: false)
-            RecordingCueSlot(lap: readings.lap, spoken: recorder?.hasSpokenCues == true)
+            RecordingCueSlot(spoken: recorder?.hasSpokenCues == true)
                 .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
         }
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -1133,7 +1178,6 @@ private struct LiveView: View {
     private struct RecordingCueSlot: View {
         @Environment(\.inlineCue) private var cue
         @Environment(\.dynamicTypeSize) private var typeSize
-        let lap: Int?
         let spoken: Bool
 
         var body: some View {
@@ -1141,17 +1185,8 @@ private struct LiveView: View {
             // Reserve the same reading and optional mute line at every text size.
             DistanceAlertBanner.feedbackSpace(spoken: spoken)
                 .frame(maxWidth: .infinity, alignment: alignment)
-                .overlay(alignment: alignment) { feedback }
+                .overlay(alignment: alignment) { cue?.card }
                 .font((typeSize.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold))
-        }
-
-        @ViewBuilder private var feedback: some View {
-            if let cue {
-                cue.card
-            } else if let lap {
-                Text("Lap \(lap)")
-                    .accessibilityIdentifier("metric.lap")
-            }
         }
     }
 
@@ -1525,7 +1560,7 @@ private struct LiveMetric: Identifiable {
 }
 
 /// The recording controls, pinned to the bottom within thumb reach. While recording:
-/// Lap and Mark, over a full-width Pause. After a pause: a summary with Resume and Save,
+/// Lap and Pin, over a full-width Pause. After a pause: a summary with Resume and Save,
 /// with confirmation before ending the session. Auto-pause keeps the recording
 /// controls; tapping Pause from there pauses for real.
 private struct LiveControls: View {
@@ -1569,6 +1604,7 @@ private struct LiveControls: View {
                 } label: {
                     recordingActionLabel("Lap", systemImage: "stopwatch")
                 }
+                .accessibilityHint("Starts the next lap")
                 .accessibilityIdentifier("control.lap")
                 Button {
                     recorder.mark()

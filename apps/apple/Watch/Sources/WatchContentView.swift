@@ -801,7 +801,7 @@ private struct MetricsPage: View {
                 }
                 if let cue {
                     cue.card.frame(maxWidth: .infinity)
-                } else if !isLuminanceReduced, startWarning == nil, failedPing == nil {
+                } else if hero != .heartRate, !isLuminanceReduced, startWarning == nil, failedPing == nil {
                     MiniReadings(
                         items: extras(display: display, metrics: metrics, zone: zone),
                         accessibilityIdentifier: "metrics.extras")
@@ -857,14 +857,14 @@ private struct MetricsPage: View {
             MiniReadings.Item(
                 id: "Avg", title: "Avg speed", value: MiniReadings.speed(metrics?.averageSpeed, display: display))
         ]
-        // As before: with the speed or heart rate large, where it is the one speed best.
-        if !UserSettings.profile(for: sport).tracksSpeedCategories, hero == .speed || hero == .heartRate {
+        // A speed best belongs with the speed hero.
+        if !UserSettings.profile(for: sport).tracksSpeedCategories, hero == .speed {
             items.append(
                 MiniReadings.Item(
                     id: "Max 10 s", title: "Max 10 s",
                     value: MiniReadings.speed(metrics?.maxSpeed10s, display: display)))
         }
-        if hero != .heartRate, !supporting.contains(.heartRate) {
+        if !supporting.contains(.heartRate) {
             let rate = LiveDisplay.heartRate(metrics?.heartRate)
             items.append(
                 MiniReadings.Item(
@@ -1227,6 +1227,7 @@ private struct SpeedPage: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                         .accessibilityLabel(run.spoken)
+                        .padding(.trailing, 6)
                         .accessibilityIdentifier("live.lastRun")
                 }
             }
@@ -1241,7 +1242,7 @@ private struct SpeedPage: View {
                                 .foregroundStyle(.secondary)
                             Text(display.speed(row.value))
                                 .font(.system(size: valueSize, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(isLuminanceReduced ? .secondary : .primary)
+                                .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
@@ -1521,6 +1522,11 @@ extension EnvironmentValues {
 
 /// Part of each sailing page's content, so the close target never floats over guidance.
 struct WatchStartNotice: View {
+    static var isShowing: Bool {
+        let line = StartLineController.shared
+        return !ManOverboard.shared.isActive && (line.warning != nil || line.failedAtStart != nil)
+    }
+
     let sport: Sport
     var includesCue = false
     @Environment(\.inlineCue) private var cue

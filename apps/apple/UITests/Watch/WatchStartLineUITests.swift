@@ -90,6 +90,7 @@ final class WatchStartLineUITests: XCTestCase {
             attachScreenshot("start warning on \(name)")
         }
         let ping = app.buttons["mark.ping"]
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(ping.frame), "Ping should fit below the warning: \(ping.frame)")
         scrollTo(ping, in: app)
         ping.tap()
         XCTAssertTrue(element("wind.value", in: app).waitForExistence(timeout: 20))
@@ -104,7 +105,14 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
         XCTAssertTrue(cue.waitForNonExistence(timeout: 10))
         XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
-        scrollTo(skip, in: app)
+        let set = app.buttons["wind.set"]
+        for button in [set, skip] {
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(button.frame))
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
+        }
+        XCTAssertFalse(set.frame.intersects(skip.frame))
+        XCTAssertTrue(skip.isHittable)
         skip.tap()
         goToPage(6, app)
         let notice = element("map.notForNavigation", in: app)
@@ -148,7 +156,14 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
         waitForRest(direction, in: app)
         XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
+        direction.tap()
+        let set = app.buttons["wind.set"]
+        XCTAssertTrue(set.isEnabled && set.isHittable)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(set.frame), "Set Wind must fit after choosing: \(set.frame)")
         attachScreenshot("wind after dismissing start warning")
+        set.tap()
+        XCTAssertTrue(app.buttons["mark.setWind"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["mark.setWind"].value as? String, "north, 0 degrees true")
     }
 
     @MainActor

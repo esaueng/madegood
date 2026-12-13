@@ -167,6 +167,9 @@ final class WatchStartUITests: XCTestCase {
         canoe.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["metric.heartRate"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["field.Speed"].exists)
+        XCTAssertTrue(app.staticTexts["field.Distance"].exists)
+        XCTAssertFalse(app.staticTexts["field.Avg"].exists)
+        XCTAssertFalse(app.staticTexts["field.Max 10 s"].exists)
         attachScreenshot("first screen heart rate")
         endWatchSession(app)
 

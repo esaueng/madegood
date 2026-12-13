@@ -123,15 +123,16 @@ struct StartLinePanel: View {
         return Button {
             startLine.startPing(end)
         } label: {
-            HStack(spacing: 4) {
+            let layout = compact ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 4))
+            layout {
                 if isPending {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: isSet ? "checkmark.circle.fill" : (end == .pin ? "flag" : "ferry"))
                 }
-                Text(name)
+                Text(end == .pin ? "Pin end" : name)
             }
-            .font((compact ? Font.footnote : .headline).weight(.semibold))
+            .font((compact ? Font.caption2 : .headline).weight(.semibold))
             .lineLimit(1)
             .fixedSize()
             // 44 pt on both devices: these are tapped with wet hands at the gun.

@@ -72,11 +72,13 @@ struct WindwardMarkPage: View {
                         NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
                     }
                 } else {
-                    Text(WindwardMarkText.empty)
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("mark.empty")
-                    NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+                    if !WatchStartNotice.isShowing {
+                        Text(WindwardMarkText.empty)
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("mark.empty")
+                    }
+                    NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
                 }
                 WatchStartNotice(sport: sport)
                 if status.pingFailed {
@@ -332,12 +334,15 @@ struct WindPicker: View {
             VStack(spacing: 4) {
                 // Keep the controls under the same finger when the start check clears.
                 // Each new prompt has its own identity and measures its own header.
-                VStack(spacing: 4) {
-                    WatchStartNotice(sport: sport)
-                    Text("Wind from")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityAddTraits(.isHeader)
+                Group {
+                    if WatchStartNotice.isShowing {
+                        WatchStartNotice(sport: sport)
+                    } else {
+                        Text("Wind from")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                    }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                     headerHeight = max(headerHeight, height)
@@ -346,8 +351,8 @@ struct WindPicker: View {
                 HStack(spacing: 2) {
                     arrow("chevron.left", by: -1, id: "wind.previous", label: "Turn left")
                     VStack(spacing: 0) {
-                        Text(index.map { WindDirection.names[$0] } ?? "–")
-                            .font(.system(.title, design: .rounded).weight(.bold))
+                        Text(index.map { WindDirection.names[$0] } ?? (WatchStartNotice.isShowing ? "Wind" : "–"))
+                            .font(.system(index == nil ? .headline : .title2, design: .rounded).weight(.bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Text(
@@ -370,22 +375,32 @@ struct WindPicker: View {
                     .accessibilityIdentifier("wind.value")
                     arrow("chevron.right", by: 1, id: "wind.next", label: "Turn right")
                 }
-                Button {
-                    if let index { onSet(WindDirection.degrees(at: index)) }
-                } label: {
-                    Text("Set Wind").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 6) {
+                    Button {
+                        if let index { onSet(WindDirection.degrees(at: index)) }
+                    } label: {
+                        Text("Set")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Theme.petrol, in: .capsule)
+                    }
+                    .disabled(index == nil)
+                    .opacity(index == nil ? 0.55 : 1)
+                    .accessibilityLabel("Set Wind")
+                    .accessibilityIdentifier("wind.set")
+                    Button(action: onSkip) {
+                        Text(hasSetting ? "Clear" : "Skip")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.white.opacity(0.18), in: .capsule)
+                    }
+                    .accessibilityLabel(hasSetting ? "Clear Wind" : "Skip")
+                    .accessibilityHint("No laylines until you set the wind. Mark readings work without it")
+                    .accessibilityIdentifier("wind.skip")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.petrol)
-                .disabled(index == nil)
-                .accessibilityIdentifier("wind.set")
-                Button {
-                    onSkip()
-                } label: {
-                    Text(hasSetting ? "Clear Wind" : "Skip").frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityHint("No laylines until you set the wind. Mark readings work without it")
-                .accessibilityIdentifier("wind.skip")
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.pearl)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 if let cue { cue.card }
             }
             .padding(.horizontal, 6)
@@ -410,7 +425,7 @@ struct WindPicker: View {
         } label: {
             Image(systemName: symbol)
                 .font(.title3.weight(.bold))
-                .frame(width: 40, height: 52)
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
