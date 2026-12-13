@@ -1669,7 +1669,7 @@ private struct MapPage: View {
         .mapStyle(.standard(emphasis: .muted, pointsOfInterest: .excludingAll))
         // In the shorter viewport, let MapKit fit the track beside the Controls button.
         .safeAreaInset(edge: .trailing, spacing: 0) {
-            if showingWarning { Color.clear.frame(width: 22).allowsHitTesting(false) }
+            if showingWarning { Color.clear.frame(width: 44 + 12).allowsHitTesting(false) }
         }
         // The full-width route needs the space above the labelled 44 pt control and its bottom padding.
         .safeAreaInset(edge: .bottom, spacing: 0) {

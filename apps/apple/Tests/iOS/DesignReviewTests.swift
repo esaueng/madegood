@@ -41,14 +41,21 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
+    func testLateSampleSwitchesAllChartsToMinutes() {
+        let axis = SessionTimeTicks(duration: 100, latestSample: 200)
+        XCTAssertNil(axis.seconds())
+        XCTAssertNil(axis.seconds(endSeconds: 110))
+        XCTAssertNil(axis.seconds(endSeconds: 200))
+    }
+
     func testShortOutingsUseWholeSecondTicks() {
-        XCTAssertEqual(SessionTimeTicks.seconds(through: 24.8), [0, 5, 10, 15, 20])
-        XCTAssertEqual(SessionTimeTicks.seconds(through: 4), [0, 1, 2, 3, 4])
-        XCTAssertEqual(SessionTimeTicks.seconds(through: 119), [0, 30, 60, 90])
-        XCTAssertEqual(SessionTimeTicks.seconds(through: 100, endSeconds: 150), [0, 30, 60, 90, 120, 150])
-        XCTAssertNil(SessionTimeTicks.seconds(through: 100, endSeconds: 1_200))
-        XCTAssertNil(SessionTimeTicks.seconds(through: 120))
-        XCTAssertNil(SessionTimeTicks.seconds(through: 0))
+        XCTAssertEqual(SessionTimeTicks(duration: 24.8).seconds(), [0, 5, 10, 15, 20])
+        XCTAssertEqual(SessionTimeTicks(duration: 4).seconds(), [0, 1, 2, 3, 4])
+        XCTAssertEqual(SessionTimeTicks(duration: 119).seconds(), [0, 30, 60, 90])
+        XCTAssertEqual(SessionTimeTicks(duration: 100).seconds(endSeconds: 150), [0, 30, 60, 90, 120, 150])
+        XCTAssertNil(SessionTimeTicks(duration: 100).seconds(endSeconds: 1_200))
+        XCTAssertNil(SessionTimeTicks(duration: 120).seconds())
+        XCTAssertNil(SessionTimeTicks(duration: 0).seconds())
     }
 
     func testStartCardShowsUpperBoundForDistancesThatRoundToZero() {

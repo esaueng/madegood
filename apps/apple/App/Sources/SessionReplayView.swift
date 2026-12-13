@@ -7,8 +7,8 @@ import WaterKit
 /// Chart positions and scrubbing stay in minutes. Use whole seconds for short outings.
 extension View {
     @ViewBuilder
-    func sessionTimeAxis(durationSeconds: Double, endSeconds: Double? = nil) -> some View {
-        if let ticks = SessionTimeTicks.seconds(through: durationSeconds, endSeconds: endSeconds) {
+    func sessionTimeAxis(_ axis: SessionTimeTicks, endSeconds: Double? = nil) -> some View {
+        if let ticks = axis.seconds(endSeconds: endSeconds) {
             self.chartXAxis {
                 AxisMarks(values: ticks.map { Double($0) / 60 }) { value in
                     AxisGridLine()
@@ -32,10 +32,13 @@ extension View {
     }
 }
 
-enum SessionTimeTicks {
-    static func seconds(through duration: Double, endSeconds: Double? = nil) -> [Int]? {
-        // Prefer seconds for short replays. If late samples would require ticks farther
-        // apart than 30 seconds, use the automatic minute axis for that longer series.
+struct SessionTimeTicks {
+    let duration: Double
+    var latestSample: Double = 0
+
+    // Select units once for the outing. Each chart still places ticks within its own domain.
+    func seconds(endSeconds: Double? = nil) -> [Int]? {
+        guard latestSample <= 150 else { return nil }
         guard duration > 0, duration < 120 else { return nil }
         let end = max(duration, endSeconds ?? duration)
         guard let step = [1, 2, 5, 10, 15, 30].first(where: { Double($0 * 5) >= end }) else { return nil }
@@ -57,6 +60,7 @@ struct SessionReplayView: View {
     /// True when the elapsed, speed and distance readings wait for Play, a scrub or a selected
     /// moment: before then the replay sits at zero and the screen already shows the totals.
     var showsReadingsOnlyWhenActive = false
+    var timeAxis: SessionTimeTicks?
     var onSeek: (Double) -> Void = { _ in }
 
     struct Highlight {
@@ -362,7 +366,7 @@ struct SessionReplayView: View {
             }
         }
         .chartXScale(domain: (data.timeline.start / 60)...(data.timeline.duration / 60))
-        .sessionTimeAxis(durationSeconds: data.timeline.duration)
+        .sessionTimeAxis(timeAxis ?? SessionTimeTicks(duration: data.timeline.duration))
         .chartYAxis(data.speeds.isEmpty ? .hidden : .automatic)
         .chartOverlay { proxy in
             GeometryReader { geometry in

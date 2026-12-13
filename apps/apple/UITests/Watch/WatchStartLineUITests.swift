@@ -131,6 +131,10 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(controls.isHittable)
         XCTAssertFalse(controls.frame.intersects(notice.frame))
         XCTAssertFalse(controls.frame.intersects(dismiss.frame))
+        let latest = element("map.latest", in: app)
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        XCTAssertFalse(latest.frame.isEmpty)
+        XCTAssertLessThanOrEqual(latest.frame.maxX, controls.frame.minX)
         attachScreenshot("OCS on map")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
@@ -162,6 +166,10 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertFalse(element("launch.bearing", in: app).exists)
         XCTAssertLessThanOrEqual(title.frame.maxY, element("launch.distance", in: app).frame.minY)
         waitForRest(warning, in: app)
+        let home = element("launch.timeHome", in: app)
+        XCTAssertTrue(home.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(home.frame), "Dimmed estimate clipped: \(home.frame)")
+        XCTAssertLessThanOrEqual(warning.frame.maxY, home.frame.minY)
         attachScreenshot("always on launch warning")
     }
 

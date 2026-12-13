@@ -598,6 +598,10 @@ struct SessionDetailView: View {
         let metrics = analysis.current.selection.replay.metrics
         let replayData = analysis.current.replayData
         let strokeIntervals = analysis.strokes?.strokeIntervals ?? []
+        let timeAxis = SessionTimeTicks(
+            duration: replayData.timeline.duration,
+            latestSample: max(selectedTrack.hr.last?.t ?? 0, analysis.strokes?.rateSeries.last?.t ?? 0)
+        )
         let summaryFirst = Self.leadsWithSummary(panelDetent)
         ThemedList {
             // Lead with the completed outing. The low detent keeps playback within reach and
@@ -636,7 +640,7 @@ struct SessionDetailView: View {
             if !replayData.timeline.points.isEmpty || !strokeIntervals.isEmpty {
                 SessionReplayView(
                     data: replayData, display: display, elapsed: $selectedReplayElapsed, isPlaying: $isPlaying,
-                    highlight: replayHighlight, showsMap: false, showsReadingsOnlyWhenActive: true
+                    highlight: replayHighlight, showsMap: false, showsReadingsOnlyWhenActive: true, timeAxis: timeAxis
                 ) { time in
                     if replayHighlight?.range.contains(time) == false { replayHighlight = nil }
                 }
@@ -733,7 +737,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration, endSeconds: end * 60)
+                    .sessionTimeAxis(timeAxis, endSeconds: end * 60)
                     .frame(height: 140)
                 }
             }
@@ -759,7 +763,7 @@ struct SessionDetailView: View {
             }
 
             if let strokes = analysis.strokes {
-                strokeSection(strokes, analysis: analysis, replayData: replayData)
+                strokeSection(strokes, analysis: analysis, replayData: replayData, timeAxis: timeAxis)
             }
 
             SessionMomentsSection(
@@ -866,7 +870,7 @@ struct SessionDetailView: View {
     /// Paddling: stroke totals and the stroke rate over time (docs/metrics.md "Strokes").
     @ViewBuilder
     private func strokeSection(
-        _ strokes: StrokeAnalysis, analysis: Analysis, replayData: SessionReplayView.Data
+        _ strokes: StrokeAnalysis, analysis: Analysis, replayData: SessionReplayView.Data, timeAxis: SessionTimeTicks
     ) -> some View {
         let display = analysis.display
         let distance = analysis.current.selection.replay.metrics.distance
@@ -924,7 +928,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration, endSeconds: end * 60)
+                    .sessionTimeAxis(timeAxis, endSeconds: end * 60)
                     .chartYAxisLabel("spm")
                     .frame(height: 140)
                     .accessibilityIdentifier("chart.strokeRate")

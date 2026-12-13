@@ -141,7 +141,8 @@ struct BackToLaunchPage: View {
                 .font(.footnote.weight(.semibold))
                 .accessibilityHidden(true)
         } else if !showsDirection {
-            Text(BackToLaunchText.raiseWrist)
+            Text(hasStartNotice ? "Raise wrist" : BackToLaunchText.raiseWrist)
+                .accessibilityLabel(BackToLaunchText.raiseWrist)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("launch.raiseWrist")
@@ -173,7 +174,7 @@ struct BackToLaunchPage: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            if let basis = BackToLaunchText.basis(readings) {
+            if !(isLuminanceReduced && hasStartNotice), let basis = BackToLaunchText.basis(readings) {
                 let rough = BackToLaunchText.isRough(readings)
                 Text(basis)
                     .font(.caption2.weight(rough ? .semibold : .regular))
@@ -188,7 +189,9 @@ struct BackToLaunchPage: View {
         let text = Text(time).font(.footnote.weight(.semibold).monospacedDigit())
         return Group {
             if hasStartNotice, !dynamicTypeSize.isAccessibilitySize {
-                Text(time)
+                let value = BackToLaunchText.timeHomeValue(readings)
+                let compact = value.flatMap { $0.hasPrefix("~") ? "Home \($0.dropFirst()) · Rough" : nil }
+                Text(compact ?? time)
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
