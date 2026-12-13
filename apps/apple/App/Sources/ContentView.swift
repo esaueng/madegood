@@ -31,6 +31,15 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if DEBUG
+                // Keep simulator startup outside the mirrored alert's 30-second lifetime.
+                if DemoFeed.isEnabled, ProcessInfo.processInfo.arguments.contains("-demoTriggerWatchTurnaround"),
+                    WatchWorkoutMirror.shared.lastConfirmed == nil
+                {
+                    Button("Simulate Watch turnaround") { WatchWorkoutMirror.shared.seedDemoIfRequested() }
+                        .accessibilityIdentifier("demo.watchTurnaround")
+                }
+            #endif
             if anchorWatch.watch != nil || anchorWatch.hasSoundingAlarm, !anchorWatch.isViewing {
                 Button {
                     showingAnchorAlarm = true
@@ -85,7 +94,9 @@ struct ContentView: View {
             // A watch session from launch, with no phone recording (so no recent position).
             .onAppear {
                 let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("-demoWatchMOBAfterPress") || arguments.contains("-demoWatchTurnaround") {
+                if arguments.contains("-demoWatchMOBAfterPress")
+                    || (arguments.contains("-demoWatchTurnaround") && !arguments.contains("-demoTriggerWatchTurnaround"))
+                {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()
                 }
             }
