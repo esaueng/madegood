@@ -1581,6 +1581,9 @@ struct WatchStartNotice: View {
 
     let sport: Sport
     var includesCue = false
+    // A scrolling page can report reduced luminance before its lower rows do.
+    var pageIsDimmed = false
+    @Environment(\.isLuminanceReduced) private var reduced
     @Environment(\.inlineCue) private var cue
 
     var body: some View {
@@ -1589,7 +1592,7 @@ struct WatchStartNotice: View {
             if let warning = line.warning {
                 OCSBanner(
                     warning: warning, display: UserSettings.display(for: sport), compact: true,
-                    failedPing: line.failedAtStart, dismiss: line.dismissStartBanner)
+                    reduced: pageIsDimmed || reduced, failedPing: line.failedAtStart, dismiss: line.dismissStartBanner)
             } else if let failed = line.failedAtStart {
                 PingFailedBanner(end: failed, compact: true) { line.dismissFailedAtStart() }
             }

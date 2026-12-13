@@ -4,6 +4,35 @@ import SwiftUI
 import UIKit
 import WaterKit
 
+/// Chart positions and scrubbing stay in minutes. Use whole seconds for short outings.
+extension View {
+    @ViewBuilder
+    func sessionTimeAxis(endMinutes: Double) -> some View {
+        if endMinutes > 0, endMinutes < 2 {
+            let ticks = SessionTimeTicks.seconds(through: endMinutes * 60)
+            self.chartXAxis {
+                AxisMarks(values: ticks.map { Double($0) / 60 }) { value in
+                    AxisGridLine()
+                    AxisTick()
+                    if let minutes = value.as(Double.self) {
+                        AxisValueLabel { Text(String(Int((minutes * 60).rounded()))) }
+                    }
+                }
+            }
+            .chartXAxisLabel("s")
+        } else {
+            self.chartXAxisLabel("min")
+        }
+    }
+}
+
+enum SessionTimeTicks {
+    static func seconds(through duration: Double) -> [Int] {
+        let step = [1, 2, 5, 10, 15, 30].first { Double($0 * 5) >= duration } ?? 30
+        return Array(stride(from: 0, through: Int(duration), by: step))
+    }
+}
+
 struct SessionReplayView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let data: Data
@@ -323,7 +352,7 @@ struct SessionReplayView: View {
             }
         }
         .chartXScale(domain: (data.timeline.start / 60)...(data.timeline.duration / 60))
-        .chartXAxisLabel("min")
+        .sessionTimeAxis(endMinutes: data.timeline.duration / 60)
         .chartYAxis(data.speeds.isEmpty ? .hidden : .automatic)
         .chartOverlay { proxy in
             GeometryReader { geometry in

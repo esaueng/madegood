@@ -733,7 +733,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxisLabel("min")
+                    .sessionTimeAxis(endMinutes: end)
                     .frame(height: 140)
                 }
             }
@@ -924,7 +924,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxisLabel("min")
+                    .sessionTimeAxis(endMinutes: end)
                     .chartYAxisLabel("spm")
                     .frame(height: 140)
                     .accessibilityIdentifier("chart.strokeRate")

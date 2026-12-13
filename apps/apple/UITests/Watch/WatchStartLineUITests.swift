@@ -249,6 +249,7 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
         XCTAssertTrue(element("metric.speed", in: app).label.hasSuffix("kn"))
         XCTAssertGreaterThanOrEqual(element("field.Distance", in: app).frame.minY, banner.frame.maxY)
+        XCTAssertTrue(app.staticTexts["Pin end: no GPS"].exists)
         attachScreenshot("4 ping failed at start")
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

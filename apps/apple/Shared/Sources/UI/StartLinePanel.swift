@@ -27,7 +27,7 @@ struct StartLinePanel: View {
                 }
             }
             if let failed = startLine.lastPingFailed {
-                Text("No GPS fix for the \(failed == .pin ? "pin" : "boat")")
+                Text(failed.failureMessage)
                     .font(compact ? .caption2 : .footnote)
                     .foregroundStyle(Theme.startWarning)
                     .accessibilityIdentifier("startLine.pingFailed")
@@ -156,6 +156,10 @@ struct StartLinePanel: View {
     }
 }
 
+private extension StartLineEnd {
+    var failureMessage: String { self == .pin ? "Pin end: no GPS" : "Boat end: no GPS" }
+}
+
 /// The start check's warning after the gun: over ("OCS: return"), possibly over, or
 /// unknown (no GPS at the gun). Shown on the session screens until the boat is back
 /// behind the line, the user dismisses it, or it times out.
@@ -168,6 +172,7 @@ struct OCSBanner: View {
     let warning: OCSWarning
     let display: LiveDisplay
     var compact = false
+    var reduced = false
     var failedPing: StartLineEnd? = nil
     let dismiss: () -> Void
 
@@ -206,10 +211,9 @@ struct OCSBanner: View {
                     Text(detail).font(compact ? .caption2 : .footnote)
                 }
                 if let failedPing {
-                    Text(failedPing == .pin ? "Pin end failed" : "Boat failed")
+                    Text(failedPing.failureMessage)
                         .lineLimit(1).minimumScaleFactor(0.75)
                         .font(.caption2.bold())
-                        .accessibilityLabel(failedPing == .pin ? "Pin end failed, no GPS" : "Boat ping failed, no GPS")
                         .accessibilityIdentifier("ocs.failedPing")
                 }
             }
@@ -223,10 +227,10 @@ struct OCSBanner: View {
             .accessibilityLabel("Dismiss start warning")
             .accessibilityIdentifier("ocs.dismiss")
         }
-        .foregroundStyle(StartLineBanner.ink)
+        .foregroundStyle(reduced ? Self.fill(for: warning.check) : StartLineBanner.ink)
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
-        .background(Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
+        .background(reduced ? Color.black : Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ocs.banner")
     }
@@ -242,13 +246,12 @@ struct PingFailedBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             if compact {
-                Text(end == .pin ? "Pin end: no GPS" : "Boat: no GPS")
+                Text(end.failureMessage)
                     .font(.footnote.weight(.semibold))
                     .minimumScaleFactor(0.8)
-                    .accessibilityLabel(end == .pin ? "Pin end failed, no GPS" : "Boat ping failed, no GPS")
             } else {
                 Image(systemName: "location.slash")
-                Text("\(end == .pin ? "Pin" : "Boat") ping failed: no GPS")
+                Text(end.failureMessage)
                     .font(.subheadline.weight(.semibold))
             }
             Spacer(minLength: 0)

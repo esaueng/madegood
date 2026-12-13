@@ -85,6 +85,7 @@ final class PhoneStartLineUITests: XCTestCase {
         let banner = element("pingFailed.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["control.pause"].exists)
+        XCTAssertTrue(app.staticTexts["Pin end: no GPS"].exists)
         attachScreenshot("4 ping failed at start")
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

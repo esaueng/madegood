@@ -16,7 +16,7 @@ extension Theme {
 }
 
 extension Theme {
-    static let startWarning = dynamic(light: 0xA54108, dark: 0xFFB449)
+    static let startWarning = dynamic(light: 0x855600, dark: 0xFFB449)
     static let startWarningFill = dynamic(light: 0xFFB449, dark: 0xFFB449)
     /// Pearl and deep water behind grouped content. Keep cards separate from the canvas.
     static let canvas = dynamic(light: 0xF4F5F2, dark: 0x031723)

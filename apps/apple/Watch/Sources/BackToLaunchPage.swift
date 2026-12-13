@@ -65,7 +65,9 @@ struct BackToLaunchPage: View {
                     NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
                         .padding(.top, 2)
                 }
-                if alert == nil, recorder.backToLaunch == nil { WatchStartNotice(sport: sport, includesCue: true) }
+                if alert == nil, recorder.backToLaunch == nil {
+                    WatchStartNotice(sport: sport, includesCue: true, pageIsDimmed: isLuminanceReduced)
+                }
                 if let alert {
                     HStack(spacing: 6) {
                         Button(action: alert.headingBack) {
@@ -154,7 +156,7 @@ struct BackToLaunchPage: View {
         NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
             .padding(.vertical, 2)
         if alert == nil {
-            WatchStartNotice(sport: sport, includesCue: true)
+            WatchStartNotice(sport: sport, includesCue: true, pageIsDimmed: isLuminanceReduced)
             if let time = BackToLaunchText.timeHome(readings) {
                 timeHome(time, readings: readings)
             }
