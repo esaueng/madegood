@@ -66,6 +66,34 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         ledger = SyncLedger(device: device)
     }
 
+    /// Fields added after the first version of this file decode with their defaults, so a
+    /// state written before them still loads (with its ledger).
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        acknowledgedWarning = try container.decodeIfPresent(Bool.self, forKey: .acknowledgedWarning) ?? false
+        ledger = try container.decode(SyncLedger.self, forKey: .ledger)
+        pinnedKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .pinnedKey)
+        pending = try container.decodeIfPresent(Set<SyncRecordID>.self, forKey: .pending) ?? []
+        hasFetchedZone = try container.decodeIfPresent(Bool.self, forKey: .hasFetchedZone) ?? false
+        unapplied = try container.decodeIfPresent([String: WaitingRecord].self, forKey: .unapplied) ?? [:]
+        toPull = try container.decodeIfPresent(Set<UUID>.self, forKey: .toPull) ?? []
+        lastSynced = try container.decodeIfPresent(Date.self, forKey: .lastSynced)
+        problem = try container.decodeIfPresent(SyncProblem.self, forKey: .problem)
+        notice = try container.decodeIfPresent(SyncNotice.self, forKey: .notice)
+    }
+
+    /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
+    /// entry (never a tombstone), its pending mark, any received version still waiting to be
+    /// written (sealed, so it would keep the name and notes), and the session's pull.
+    mutating func forgetDropped(_ id: SyncRecordID) {
+        ledger.forget(id)
+        pending.remove(id)
+        unapplied = unapplied.filter { $0.value.id != id }
+        if let session = id.entity { toPull.remove(session) }
+    }
+
     /// Forgets the zone: the next start resolves the key from scratch and sends every record
     /// again. The ledger stays, tombstones included, so nothing deleted comes back.
     mutating func startOver() {
@@ -173,10 +201,7 @@ final class SyncStateStore: @unchecked Sendable {
     /// record's own removal succeeded. Tombstones are never forgotten.
     func forgetDropped(_ id: SyncRecordID) {
         guard exists else { return }
-        update { state in
-            state.ledger.forget(id)
-            state.pending.remove(id)
-        }
+        update { $0.forgetDropped(id) }
     }
 
     // MARK: Sync engine state

@@ -1178,6 +1178,187 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(try b.details(session)?.name, "Named")
     }
 
+    // MARK: Fourth re-check (#340)
+
+    /// B purged a named session and A undid the deletion: B has it back in History, its name
+    /// still to pull. Shared by the tests below.
+    private func purgedOnBThenRecoveredOnA(name: String = "Named") async throws -> (Phone, Phone, UUID) {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "purged on B")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: name, notes: "")
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        return (a, b, session)
+    }
+
+    /// Re-check 4, finding 1: a pull doesn't hand a send already sealed the zone's current
+    /// change tag, so a stale version sealed before the pull conflicts instead of replacing
+    /// a newer one in iCloud.
+    func testASaveSealedBeforeAPullNeverOverwritesANewerVersion() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "sealed before the pull")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        // A trims first and hasn't sent it; B trims later and sends.
+        try await a.trim(session, SessionTrim(start: 1, end: 10))
+        clock.advance(10)
+        try await b.trim(session, SessionTrim(start: 2, end: 20))
+        await b.syncNow()
+        let trim = SyncRecordID(.sessionTrim, session)
+        let newest = try XCTUnwrap(b.store.state.ledger.entry(for: trim)?.stamp)
+
+        // A seals its older trim, and pulls the session's records before the save lands.
+        await a.transport.holdNextSaveAfterSealing()
+        let sending = Task { try await a.transport.sendChanges() }
+        await a.transport.waitUntilSaveHeld()
+        a.store.update { _ = $0.toPull.insert(session) }
+        await a.sync.localChangesRecorded()
+        await a.transport.releaseSave()
+        try await sending.value
+
+        let name = try XCTUnwrap(try a.opaqueName(for: trim))
+        let key = try XCTUnwrap(try a.keys.keys(preferring: a.store.state.pinnedKey).first)
+        let records = await cloud.records
+        let stored = try XCTUnwrap(records[name])
+        XCTAssertEqual(try Envelope.open(stored.envelope, named: name, with: key).stamp, newest)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try a.trims.load(sessionId: session), try SessionTrim(start: 2, end: 20))
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 2, end: 20))
+    }
+
+    /// Re-check 4, finding 2: B's "Delete Permanently" removed the details but failed on the
+    /// trim, so the session stayed in Recently Deleted. A's undo restores it from there, and
+    /// B still pulls the name it dropped.
+    func testARestoreFromAPartlyPurgedSessionStillPulls() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "partly purged on B")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Named", notes: "")
+        try await a.trim(session, SessionTrim(start: 1, end: 10))
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        do {
+            try await b.withReadOnly(b.trimsDirectory) { try b.deleteForGood(session) }
+            XCTFail("the trim couldn't be removed")
+        } catch {}
+        XCTAssertNotNil(b.storage.deletedEntry(for: session))
+        XCTAssertNil(try b.details(session))
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Named")
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 1, end: 10))
+    }
+
+    /// Re-check 4, finding 2: B wrote the revived recording into History, then stopped before
+    /// its state was saved. The fetch replays the recording, already there, and B still
+    /// pulls the name.
+    func testACrashAfterARestoredRecordingWasWrittenStillPulls() async throws {
+        let (a, b, session) = try await purgedOnBThenRecoveredOnA()
+        let saved = root.appendingPathComponent("B-sync-before")
+        try FileManager.default.copyItem(at: b.store.directory, to: saved)
+        await b.transport.setFailPulls(true)
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+
+        // The state (and fetch cursor) as they were on disk before that pass.
+        try FileManager.default.removeItem(at: b.store.directory)
+        try FileManager.default.copyItem(at: saved, to: b.store.directory)
+        let relaunched = phone("B", keys: a.keys)
+        await relaunched.sync.start()
+
+        XCTAssertNotNil(relaunched.storage.historyFolder(for: session))
+        XCTAssertEqual(try relaunched.details(session)?.name, "Named")
+        XCTAssertTrue(relaunched.store.state.toPull.isEmpty)
+    }
+
+    /// Re-check 4, finding 3: a version that failed to apply is dropped with the session's
+    /// metadata, so a session deleted for good keeps no sealed copy of its name either.
+    func testDeletingForGoodDropsAVersionThatFailedToApply() async throws {
+        let (_, b, session) = try await purgedOnBThenRecoveredOnA(name: "Secret name")
+        try await b.withReadOnly(b.detailsDirectory) { await b.syncNow() }
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertFalse(b.store.state.unapplied.isEmpty, "the pulled name couldn't be written")
+
+        await b.sync.turnOff()
+        _ = try await b.delete(session)
+        try b.deleteForGood(session)
+
+        try b.assertKeepsNothingOf(session)
+        XCTAssertTrue(b.store.state.unapplied.isEmpty)
+        XCTAssertFalse(b.store.state.toPull.contains(session))
+    }
+
+    /// Re-check 4, finding 4: a pull still in flight when the person removes sync from
+    /// iCloud and turns it on again (a new zone) can't turn the new sync off when it comes
+    /// back saying the old zone is missing.
+    func testAPullFromBeforeRemovalCannotTurnTheNewSyncOff() async throws {
+        let (_, b, _) = try await purgedOnBThenRecoveredOnA()
+        await b.transport.holdNextPull()
+        let syncing = Task { await b.syncNow() }
+        await b.transport.waitUntilPullHeld()
+        try await b.sync.removeFromICloud()
+        await b.sync.turnOn()
+        XCTAssertTrue(b.store.state.isEnabled)
+
+        await b.transport.releasePull(failing: .zoneMissing)
+        await syncing.value
+
+        XCTAssertTrue(b.store.state.isEnabled, "sync stays on")
+        XCTAssertNil(b.store.state.notice)
+        let status = await b.status
+        XCTAssertTrue(status.isEnabled)
+    }
+
+    /// Re-check 4, finding 5: a state written before `unapplied` and `toPull` existed still
+    /// loads, with its ledger.
+    func testAStateWithoutTheNewerFieldsStillLoads() throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        let session = UUID()
+        a.store.update { state in
+            state.isEnabled = true
+            state.ledger.recordLocalChange(to: .init(.sessionRecording, session), now: clock.now.timeIntervalSince1970)
+            state.pending.insert(.init(.sessionRecording, session))
+        }
+        a.store.flush()
+        let ledger = a.store.state.ledger
+        let file = a.store.directory.appendingPathComponent("state.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        json["unapplied"] = nil
+        json["toPull"] = nil
+        try JSONSerialization.data(withJSONObject: json).write(to: file)
+
+        let loaded = SyncStateStore(directory: a.store.directory)
+        XCTAssertTrue(loaded.exists)
+        XCTAssertEqual(loaded.state.ledger, ledger)
+        XCTAssertTrue(loaded.state.isEnabled)
+        XCTAssertEqual(loaded.state.pending, [.init(.sessionRecording, session)])
+        XCTAssertTrue(loaded.state.unapplied.isEmpty)
+        XCTAssertTrue(loaded.state.toPull.isEmpty)
+    }
+
     /// A trim cleared back to the original and a name cleared to nothing sync like any edit.
     func testClearingATrimOrNameSyncs() async throws {
         let (a, b) = try await twoSyncedPhones()

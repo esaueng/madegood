@@ -423,11 +423,12 @@ actor SessionSync: SyncTransportDelegate {
             await retryWaiting()
             await pullRestored()
             await enqueuePending()
+            let mine = attempt
             do {
                 try await transport.sendChanges()
-                markSyncedIfDone()
+                if isCurrent(mine) { markSyncedIfDone() }
             } catch {
-                fail(.network)
+                if isCurrent(mine) { fail(.network) }
             }
         } else {
             await connect()
@@ -605,16 +606,19 @@ actor SessionSync: SyncTransportDelegate {
                     pulled.append(name)
                 }
             }
+            let mine = attempt
             let records: [TransportRecord]
             do {
                 records = try await transport.fetchRecords(named: pulled)
-            } catch SyncTransportError.zoneMissing {
-                return await zoneWasRemoved()
             } catch {
+                // Sync was turned off, removed or restarted meanwhile: the answer is about a
+                // connection (or a zone) that is gone.
+                guard isCurrent(mine) else { return }
+                if case SyncTransportError.zoneMissing = error { return await zoneWasRemoved() }
                 // Kept in `toPull`: tried again with backoff, on refresh and on relaunch.
                 return scheduleRetry(after: nextRetryDelay())
             }
-            guard phase == .running, !removing, self.key == key else { return }
+            guard isCurrent(mine), phase == .running, !removing, self.key == key else { return }
             let batch = process(records, retrying: false)
             let time = now().timeIntervalSince1970
             storage.lock.withLock {
@@ -761,10 +765,7 @@ actor SessionSync: SyncTransportDelegate {
                         // Each forgotten right after its own removal, so a failed one keeps
                         // its file and its entry together (and the deletion is tried again).
                         try storage.dropMetadata(of: session) { id in
-                            store.update(persist: false) { state in
-                                state.ledger.forget(id)
-                                state.pending.remove(id)
-                            }
+                            store.update(persist: false) { $0.forgetDropped(id) }
                         }
                     }
                     outcome = try storage.apply(record)
@@ -779,7 +780,9 @@ actor SessionSync: SyncTransportDelegate {
                 }
                 store.update(persist: false) { state in
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
-                    if restoresSession, change == .added { state.toPull.insert(session) }
+                    // Whatever the change here (added, back from Recently Deleted, or already
+                    // written before a crash): pulls are idempotent.
+                    if restoresSession { state.toPull.insert(session) }
                 }
                 if change == .none { return .none }
                 return .applied(deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [])

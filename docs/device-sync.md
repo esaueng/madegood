@@ -35,7 +35,10 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   Deleted) removes each file and forgets that record's version in the ledger
   (`SyncLedger.forget`) right after its own removal succeeds, so the ledger never claims
   content that is gone, and a failed removal leaves that file and its version together
-  (an incoming deletion is then tried again). Tombstones are never forgotten. A trim or
+  (an incoming deletion is then tried again). Forgetting a record also drops anything
+  kept for it: its pending mark, a received version still waiting to be written (sealed,
+  it would keep the name and notes) and the session's pull. Tombstones are never
+  forgotten. A trim or
   details that arrives for a session deleted here for good is neither written, kept nor
   stamped. Recordings that arrive from
   the watch or a finished phone session are found by a scan after each library reload. A
@@ -49,10 +52,14 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   pending and is tried again with backoff; one whose newer
   version from another device isn't written here yet is never sealed.
 - **Pull on restore.** When a session becomes live again on a device (an undo there, or a
-  recording that brings back a session it holds in neither History nor Recently Deleted),
+  recording that revives a session whose ledger entry here is a tombstone, whether it
+  arrives new, comes back from Recently Deleted, or was already written before a crash),
   the device fetches that session's trim and details records from the zone by their
   opaque names (`SyncTransport.fetchRecords(named:)`; CloudKit fetches those record IDs
-  directly, and a missing one means none) and merges them like any received version. A
+  directly, and a missing one means none) and merges them like any received version.
+  A pull doesn't keep the records' change tags, so a save sealed before it still
+  conflicts with a newer version instead of replacing it. An answer that comes back after
+  sync was turned off, removed or restarted is ignored. A
   record it dropped has no ledger entry, so the zone's version applies; one it still holds
   merges by last writer, so a newer edit elsewhere wins and its own newer, unsent version
   is sent as usual. A trim or details file here that the ledger doesn't know and the zone
@@ -84,7 +91,8 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   back as new. Received versions that weren't written yet, and the stamps they were
   accepted at, are dropped with the old zone, as are sessions still to pull (the whole
   zone is fetched again).
-- **Saving state.** CKSyncEngine's state (its fetch cursor) is saved only after the ledger
+- **Saving state.** Fields added to `state.json` after its first version decode with
+  their defaults when missing, so an older state keeps its ledger. CKSyncEngine's state (its fetch cursor) is saved only after the ledger
   and state are saved. If either can't be, the old engine state stays on disk, the new
   bytes are kept and retried with backoff until they are saved, Settings shows a problem
   meanwhile, and a relaunch before then fetches the same changes again.

@@ -135,6 +135,8 @@ final class CloudKitTransport: NSObject, SyncTransport, CKSyncEngineDelegate, @u
         }
     }
 
+    /// A pull reads the records but doesn't keep their system fields (change tags): a save
+    /// sealed before it must still conflict with a newer version, never replace it.
     func fetchRecords(named names: [String]) async throws -> [TransportRecord] {
         guard !names.isEmpty else { return [] }
         let ids = names.map { CKRecord.ID(recordName: $0, zoneID: zoneID) }
@@ -144,7 +146,6 @@ final class CloudKitTransport: NSObject, SyncTransport, CKSyncEngineDelegate, @u
             for id in ids {
                 switch results[id] {
                 case .success(let record):
-                    remember(record)
                     if let sealed = CloudKitRecordMapping.transportRecord(from: record) { records.append(sealed) }
                 case .failure(let error as CKError) where error.code == .unknownItem:
                     continue
@@ -157,7 +158,6 @@ final class CloudKitTransport: NSObject, SyncTransport, CKSyncEngineDelegate, @u
         } catch {
             throw Self.map(error)
         }
-        saveSystemFields()
         return records
     }
 

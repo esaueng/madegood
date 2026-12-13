@@ -150,6 +150,12 @@ actor FakeTransport: SyncTransport {
     private var holdNextDeletion = false
     private var heldDeletion: CheckedContinuation<Void, Never>?
     private var deletionHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextPullFetch = false
+    private var heldPull: CheckedContinuation<SyncTransportError?, Never>?
+    private var pullHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextSave = false
+    private var heldSave: CheckedContinuation<Void, Never>?
+    private var saveHeldWaiters: [CheckedContinuation<Void, Never>] = []
     /// Zone creations this device asked for.
     private(set) var zoneCreations = 0
     private var lastReported: Data?
@@ -207,6 +213,34 @@ actor FakeTransport: SyncTransport {
     func releaseZoneDeletion() {
         heldDeletion?.resume()
         heldDeletion = nil
+    }
+
+    /// Holds the next direct record fetch (a pull) before it reads the zone, until
+    /// `releasePull`, which can make it fail instead.
+    func holdNextPull() { holdNextPullFetch = true }
+
+    func waitUntilPullHeld() async {
+        if heldPull != nil { return }
+        await withCheckedContinuation { pullHeldWaiters.append($0) }
+    }
+
+    func releasePull(failing error: SyncTransportError? = nil) {
+        heldPull?.resume(returning: error)
+        heldPull = nil
+    }
+
+    /// Holds the next save after its record was sealed and before it reaches the zone, until
+    /// `releaseSave`: a send in flight.
+    func holdNextSaveAfterSealing() { holdNextSave = true }
+
+    func waitUntilSaveHeld() async {
+        if heldSave != nil { return }
+        await withCheckedContinuation { saveHeldWaiters.append($0) }
+    }
+
+    func releaseSave() {
+        heldSave?.resume()
+        heldSave = nil
     }
 
     private struct State: Codable {
@@ -298,6 +332,14 @@ actor FakeTransport: SyncTransport {
         for name in batch {
             guard let sealed = await delegate.sealedRecord(named: name) else { continue }
             precondition(sealed.name == name)
+            if holdNextSave {
+                holdNextSave = false
+                await withCheckedContinuation { continuation in
+                    heldSave = continuation
+                    saveHeldWaiters.forEach { $0.resume() }
+                    saveHeldWaiters = []
+                }
+            }
             switch await cloud.save(name: name, envelope: sealed.envelope, seenTag: tags[name]) {
             case .saved(let tag):
                 tags[name] = tag
@@ -319,12 +361,19 @@ actor FakeTransport: SyncTransport {
     }
 
     func fetchRecords(named names: [String]) async throws -> [TransportRecord] {
+        if holdNextPullFetch {
+            holdNextPullFetch = false
+            let failure = await withCheckedContinuation { continuation in
+                heldPull = continuation
+                pullHeldWaiters.forEach { $0.resume() }
+                pullHeldWaiters = []
+            }
+            if let failure { throw failure }
+        }
         if failPulls { throw SyncTransportError.network }
         pulls += 1
-        let fetched = try await cloud.fetch(names)
-        for (record, tag) in fetched { tags[record.name] = tag }
-        await reportState()
-        return fetched.map(\.0)
+        // As CloudKitTransport: the change tags aren't kept, so a stale save conflicts.
+        return try await cloud.fetch(names).map(\.0)
     }
 
     /// Fails direct record fetches (offline), for tests of pulls that must wait.
