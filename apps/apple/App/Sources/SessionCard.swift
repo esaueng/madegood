@@ -90,9 +90,6 @@ private struct SessionTitle: View {
             .foregroundStyle(Color.accentColor)
             .frame(width: 36, height: 36)
             .background(Color.accentColor.opacity(0.12), in: .circle)
-            .overlay(alignment: .bottomTrailing) {
-                SessionSyncBadge(sessionID: item.entry.meta?.sessionId).offset(x: 6, y: 4)
-            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .font(.body.weight(.semibold))
@@ -170,9 +167,6 @@ struct RecentSessionCard: View {
         .background(Theme.card)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .contentShape(.rect(cornerRadius: 18, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            SessionSyncBadge(sessionID: item.entry.meta?.sessionId).padding(8)
-        }
     }
 }
 

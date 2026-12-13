@@ -9,12 +9,9 @@ CODE_SIGN_STYLE = Automatic
 MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1
 
-// Session sync's API root, for example https:/$()/example.com/api (xcconfig reads `//` as
-// a comment). Empty: the app has no account sync. Set it in Local.xcconfig.
-MADEGOOD_API_URL =
-
 // The website that serves the privacy policy (Settings → About → Privacy Policy opens
-// <site>/privacy). A fork that runs its own server overrides it in Local.xcconfig.
+// <site>/privacy; `$()` keeps xcconfig from reading `//` as a comment). A fork that
+// publishes its own site overrides it in Local.xcconfig.
 MADEGOOD_SITE_URL = https:/$()/madegood.app
 
 // SWIFT_VERSION (6.0) is set in Project.swift; see the comment there.

@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import json
-import os
 import re
 import stat
 import subprocess
@@ -28,13 +27,12 @@ class DeploymentCredentialTests(unittest.TestCase):
         self.assertIn("name: production", text)
         self.assertIn("secrets.CLOUDFLARE_PRODUCTION_API_TOKEN", text)
         self.assertIn("secrets.CLOUDFLARE_PRODUCTION_ACCOUNT_ID", text)
-        self.assertIn("--environment production", text)
 
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", text)
         self.assertNotIn("secrets.CLOUDFLARE_API_TOKEN", publisher)
         self.assertNotIn("secrets.CLOUDFLARE_PRODUCTION_", publisher)
         self.assertNotIn("secrets.CLOUDFLARE_PREVIEW_API_TOKEN", text)
-        self.assertEqual(text.count("secrets.CLOUDFLARE_PRODUCTION_API_TOKEN"), 3)
+        self.assertEqual(text.count("secrets.CLOUDFLARE_PRODUCTION_API_TOKEN"), 1)
 
     def test_pr_build_has_no_cloudflare_credentials(self):
         build = (WORKFLOWS / "preview-build.yml").read_text()
@@ -43,6 +41,10 @@ class DeploymentCredentialTests(unittest.TestCase):
         self.assertNotIn("secrets.", build)
         self.assertNotIn("environment:", build)
         self.assertNotIn("wrangler ", build)
+        self.assertIn("persist-credentials: false", build)
+        # Plain files only: the untrusted build installs and runs nothing.
+        self.assertNotIn("pnpm install", build)
+        self.assertIn("path: site/public/", build)
         self.assertFalse((WORKFLOWS / "deploy-cleanup.yml").exists())
 
     def test_publisher_uses_only_trusted_checkout_and_upload_data(self):
@@ -57,9 +59,12 @@ class DeploymentCredentialTests(unittest.TestCase):
         self.assertNotIn("cache: pnpm", publish)
         self.assertIn("python3 scripts/prepare-preview.py", publish)
         self.assertIn('versions upload --config "$RUNNER_TEMP/preview-package/wrangler.json"', publish)
-        self.assertIn("--no-bundle --preview-alias", publish)
+        self.assertIn('--preview-alias "$alias"', publish)
+        self.assertIn("pnpm install --frozen-lockfile --ignore-scripts", publish)
         self.assertNotIn("secrets.CLOUDFLARE_PREVIEW_MIGRATIONS_API_TOKEN", publish)
         self.assertNotIn("wrangler d1 ", publish)
+        self.assertNotIn("wrangler deploy", publish)
+        self.assertNotIn("secret put", publish)
 
     def test_ci_does_not_manage_shared_staging_schema(self):
         text = (WORKFLOWS / "deploy.yml").read_text()
@@ -67,8 +72,43 @@ class DeploymentCredentialTests(unittest.TestCase):
         self.assertNotIn("\n  pull_request:", text)
         self.assertNotIn("secrets.D1_PREVIEW_DATABASE_ID", text)
         self.assertNotIn("secrets.CLOUDFLARE_PREVIEW_", text)
-        self.assertEqual(text.count("wrangler d1 migrations apply"), 1)
+        self.assertNotIn("wrangler d1", text)
         self.assertNotIn("--env preview", text)
+
+    def test_deploys_only_the_checked_assets_only_site(self):
+        # The old `madegood` Worker holds production data (a Durable Object class, queue
+        # consumers, a cron). No workflow may deploy over it, delete it or touch its data.
+        deploy = (WORKFLOWS / "deploy.yml").read_text()
+        self.assertIn("python3 scripts/check-site-config site/wrangler.jsonc", deploy)
+        self.assertLess(deploy.index("scripts/check-site-config"), deploy.index("wrangler deploy"))
+        self.assertEqual(deploy.count("wrangler "), 1)
+        self.assertIn("working-directory: site", deploy)
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            text = path.read_text()
+            with self.subTest(workflow=path.name):
+                for forbidden in (
+                    "wrangler delete",
+                    "deleted_classes",
+                    "wrangler d1",
+                    "wrangler r2",
+                    "wrangler queues",
+                    "wrangler secret",
+                    "--name",
+                    "web/wrangler",
+                ):
+                    self.assertNotIn(forbidden, text)
+
+    def test_every_workflow_pins_actions_and_drops_checkout_credentials(self):
+        for name in ("deploy.yml", "preview-build.yml", "preview-publish.yml"):
+            text = (WORKFLOWS / name).read_text()
+            with self.subTest(workflow=name):
+                self.assertIn("permissions:", text)
+                for line in text.splitlines():
+                    if "uses:" in line:
+                        self.assertRegex(line, r"uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}\b")
+                self.assertEqual(
+                    text.count("actions/checkout@"), text.count("persist-credentials: false")
+                )
 
     def test_testflight_uses_only_the_release_environment(self):
         text = (WORKFLOWS / "testflight.yml").read_text()
@@ -83,7 +123,6 @@ class DeploymentCredentialTests(unittest.TestCase):
             "RELEASE_APPLE_TEAM_ID",
             "RELEASE_APP_STORE_CONNECT_KEY_ID",
             "RELEASE_APP_STORE_CONNECT_ISSUER_ID",
-            "RELEASE_MADEGOOD_API_URL",
         ):
             self.assertIn(f"secrets.{name}", text)
 
@@ -95,40 +134,34 @@ class DeploymentCredentialTests(unittest.TestCase):
             "secrets.APP_STORE_CONNECT_KEY_ID",
             "secrets.APP_STORE_CONNECT_ISSUER_ID",
             "secrets.MADEGOOD_API_URL",
+            # The API is gone (#336): no build may point the app at a server.
+            "MADEGOOD_API_URL",
         ):
             self.assertNotIn(legacy, text)
 
     def test_setup_docs_keep_credentials_out_of_repository_secrets(self):
-        cloudflare = (DOCS / "self-hosting.md").read_text()
+        cloudflare = (DOCS / "site.md").read_text()
         release = (DOCS / "releasing.md").read_text()
 
         self.assertIn("`preview` allows only the protected `main` branch", cloudflare)
+        self.assertIn("`production` allows only the protected `main` branch", cloudflare)
         self.assertIn("CLOUDFLARE_PREVIEW_API_TOKEN", cloudflare)
         self.assertIn("CLOUDFLARE_PRODUCTION_API_TOKEN", cloudflare)
         self.assertIn("never repository or organization secrets", cloudflare)
         self.assertIn("Cancel every queued or running **Deploy**", cloudflare)
         self.assertIn("remove this repository's access", cloudflare)
         self.assertIn("Revoke the legacy Cloudflare token", cloudflare)
+        self.assertLess(
+            cloudflare.index("Delete the old secret"),
+            cloudflare.index("Revoke the legacy Cloudflare token"),
+        )
         self.assertIn(
-            "Only after revocation, use the Cloudflare dashboard or a separate owner credential to\n"
-            "   inventory and delete **every** D1 database named `madegood-pr-*` in the old Cloudflare\n"
-            "   account, including databases for pull requests that are still open",
+            "| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Worker publish token for `madegood-site-preview` |",
             cloudflare,
         )
-        self.assertLess(
-            cloudflare.index("Delete `CLOUDFLARE_API_TOKEN`"),
-            cloudflare.index("Revoke the legacy Cloudflare token"),
-        )
-        self.assertLess(
-            cloudflare.index("Revoke the legacy Cloudflare token"),
-            cloudflare.index("Only after revocation"),
-        )
-        self.assertIn("| `preview` | `CLOUDFLARE_PREVIEW_API_TOKEN` | Worker publish token for `madegood-preview` |", cloudflare)
-        self.assertIn("Apply staging migrations after they land on protected `main`", cloudflare)
-        self.assertIn("Leave WeatherKit disabled on previews by\ndefault", cloudflare)
-        self.assertIn("never reuse the\nproduction private key", cloudflare)
-        self.assertIn("delete every old preview Worker version and\nalias", cloudflare)
-        self.assertIn("rotate the production key and revoke the old", cloudflare)
+        self.assertIn("The preview Worker\n  has no bindings or secrets", cloudflare)
+        self.assertIn("**Never deploy to the name `madegood`**", cloudflare)
+        self.assertIn("removing a Worker secret\ndoes not invalidate a copied key", cloudflare)
 
         self.assertIn("create `release`", release)
         self.assertRegex(release, re.compile(r"prevent\s+self-review"))
@@ -156,122 +189,146 @@ class DeploymentCredentialTests(unittest.TestCase):
         )
 
 
-class CloudflareConfigTests(unittest.TestCase):
-    def run_config(self, environment: str | None, variables: dict[str, str]):
-        source = ROOT / "web" / "wrangler.jsonc"
+class SiteConfigTests(unittest.TestCase):
+    """scripts/check-site-config: the site stays an assets-only Worker named madegood-site."""
+
+    def check(self, config):
         with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory) / "wrangler.jsonc"
-            target.write_bytes(source.read_bytes())
-            env = os.environ.copy()
-            env.update(variables)
-            command = [str(ROOT / "scripts" / "cloudflare-config")]
-            if environment is not None:
-                command.extend(("--environment", environment))
-            command.append(str(target))
-            result = subprocess.run(
-                command,
+            path = Path(directory) / "wrangler.jsonc"
+            path.write_text("// A comment line, as in the real file.\n" + json.dumps(config))
+            return subprocess.run(
+                [str(ROOT / "scripts" / "check-site-config"), str(path)],
                 check=False,
                 capture_output=True,
                 text=True,
-                env=env,
             )
-            return result, target.read_text()
 
-    def test_legacy_invocation_still_rewrites_both_environments(self):
-        production_id = "11111111-1111-1111-1111-111111111111"
-        preview_id = "22222222-2222-2222-2222-222222222222"
-        result, text = self.run_config(
-            None,
-            {
-                "D1_DATABASE_ID": production_id,
-                "D1_PREVIEW_DATABASE_ID": preview_id,
-            },
+    def checked_in(self):
+        lines = (ROOT / "site" / "wrangler.jsonc").read_text().splitlines()
+        return json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
+
+    def test_checked_in_config_is_assets_only(self):
+        result = subprocess.run(
+            [str(ROOT / "scripts" / "check-site-config")], check=False, capture_output=True, text=True
         )
-
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'"database_id": "{production_id}"', text)
-        self.assertIn(f'"database_id": "{preview_id}"', text)
-        self.assertNotIn('"namespace_id": "1001"', text)
-        self.assertNotIn('"namespace_id": "1003"', text)
+        config = self.checked_in()
+        self.assertEqual(config["name"], "madegood-site")
+        self.assertEqual(config["assets"]["directory"], "./public")
+        self.assertEqual(config["observability"], {"enabled": False})
+        self.assertIs(config["logpush"], False)
+        text = (ROOT / "site" / "wrangler.jsonc").read_text()
+        self.assertNotRegex(text, r"[0-9a-f]{32}")
+        self.assertNotIn("account_id", text)
 
-    def test_preview_does_not_need_or_rewrite_production_id(self):
-        preview_id = "11111111-1111-1111-1111-111111111111"
-        result, text = self.run_config(
-            "preview", {"D1_PREVIEW_DATABASE_ID": preview_id, "D1_DATABASE_ID": ""}
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('"database_id": "00000000-0000-0000-0000-000000000000"', text)
-        self.assertIn(f'"database_id": "{preview_id}"', text)
-        self.assertNotIn('"namespace_id": "1003"', text)
-        self.assertIn('"namespace_id": "1001"', text)
-
-    def test_production_does_not_need_or_rewrite_preview_id(self):
-        production_id = "22222222-2222-2222-2222-222222222222"
-        result, text = self.run_config(
-            "production", {"D1_DATABASE_ID": production_id, "D1_PREVIEW_DATABASE_ID": ""}
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f'"database_id": "{production_id}"', text)
-        self.assertIn('"database_id": "00000000-0000-0000-0000-000000000001"', text)
-        self.assertNotIn('"namespace_id": "1001"', text)
-        self.assertIn('"namespace_id": "1003"', text)
+    def test_code_bindings_routes_ids_and_the_old_name_are_refused(self):
+        base = self.checked_in()
+        changes = [
+            {"name": "madegood"},
+            {"name": "madegood-preview"},
+            {"main": "./src/index.ts"},
+            {"account_id": "0" * 32},
+            {"routes": [{"pattern": "madegood.app", "custom_domain": True}]},
+            {"route": "madegood.app/*"},
+            {"vars": {"A": "B"}},
+            {"d1_databases": [{"binding": "DB", "database_name": "madegood"}]},
+            {"r2_buckets": [{"binding": "TRACKS", "bucket_name": "madegood-tracks"}]},
+            {"durable_objects": {"bindings": []}},
+            {"migrations": [{"tag": "v2", "deleted_classes": ["VoyageLive"]}]},
+            {"queues": {"consumers": []}},
+            {"triggers": {"crons": []}},
+            {"services": []},
+            {"observability": {"enabled": True}},
+            {"logpush": True},
+            {"assets": {"directory": "./public", "binding": "ASSETS"}},
+            {"assets": {"directory": "./public", "run_worker_first": True}},
+            {"assets": {"directory": "../"}},
+        ]
+        for change in changes:
+            with self.subTest(change=change):
+                result = self.check({**base, **change})
+                self.assertNotEqual(result.returncode, 0)
 
 
 class PreviewArtifactTests(unittest.TestCase):
-    def prepare(self, folder, extra=(), production_id="22222222-2222-2222-2222-222222222222"):
+    PAGES = (
+        ("index.html", "<!doctype html><title>Preview</title>"),
+        ("privacy.html", "<!doctype html><title>Privacy</title>"),
+        ("support.html", "<!doctype html><title>Support</title>"),
+    )
+
+    def prepare(self, folder, extra=(), pages=PAGES):
         folder = Path(folder)
         archive = folder / "preview.zip"
         with ZipFile(archive, "w") as bundle:
-            bundle.writestr("client/index.html", "<!doctype html><title>Preview</title>")
-            bundle.writestr("madegood/index.js", "export default {};")
-            for name, content in extra:
+            for name, content in (*pages, *extra):
                 bundle.writestr(name, content)
         output = folder / "upload"
         result = subprocess.run(
             ["python3", str(ROOT / "scripts/prepare-preview.py"), str(archive), str(output)],
             capture_output=True,
             text=True,
-            env={
-                **os.environ,
-                "D1_PREVIEW_DATABASE_ID": "11111111-1111-1111-1111-111111111111",
-                "D1_PRODUCTION_DATABASE_ID": production_id,
-            },
         )
         return result, output
 
-    def test_staging_bindings_are_generated_for_a_valid_bundle(self):
+    def test_preview_config_is_generated_for_a_valid_site(self):
         with tempfile.TemporaryDirectory() as folder:
-            result, output = self.prepare(folder, [("madegood/assets/font.bin", b"font")])
+            result, output = self.prepare(
+                folder,
+                [("styles.css", "body{}"), ("screenshots/phone.webp", b"webp"), ("_headers", "/*\n")],
+            )
             self.assertEqual(result.returncode, 0, result.stderr)
             config = json.loads((output / "wrangler.json").read_text())
-            self.assertEqual(config["name"], "madegood-preview")
-            self.assertEqual(config["d1_databases"][0]["database_name"], "madegood-preview")
-            self.assertEqual(config["d1_databases"][0]["database_id"], "11111111-1111-1111-1111-111111111111")
-            self.assertEqual(config["r2_buckets"][0]["bucket_name"], "madegood-tracks-preview")
-            self.assertEqual(config["vars"]["CANONICAL_ORIGIN"], "")
-            self.assertEqual(config["assets"]["directory"], "client")
-            self.assertTrue(config["no_bundle"])
-            for forbidden in ("services", "build", "routes", "queues", "account_id"):
+            self.assertEqual(config["name"], "madegood-site-preview")
+            self.assertEqual(config["assets"]["directory"], "public")
+            self.assertTrue(config["preview_urls"])
+            self.assertEqual(config["observability"], {"enabled": False})
+            for forbidden in (
+                "main",
+                "services",
+                "build",
+                "routes",
+                "route",
+                "queues",
+                "account_id",
+                "vars",
+                "d1_databases",
+                "r2_buckets",
+                "durable_objects",
+                "migrations",
+            ):
                 self.assertNotIn(forbidden, config)
+            self.assertNotIn("binding", config["assets"])
+            self.assertTrue((output / "public" / "screenshots" / "phone.webp").is_file())
+            self.assertTrue((output / "public" / "_headers").is_file())
 
     def test_only_expected_artifact_files_are_accepted(self):
-        link = ZipInfo("client/linked-file")
+        link = ZipInfo("linked.html")
         link.create_system = 3
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
-        for name in ("wrangler.json", "madegood/wrangler.json", "client/.assetsignore", "client/../outside", link):
+        for name in (
+            "wrangler.json",
+            "wrangler.jsonc",
+            "_worker.js",
+            "_redirects",
+            "_routes.json",
+            "index.js",
+            "nested/_headers",
+            ".assetsignore",
+            "../outside.html",
+            "node_modules/x.html",
+            link,
+        ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
                 result, output = self.prepare(folder, [(name, b"unexpected data")])
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
 
-    def test_production_database_cannot_be_used_for_preview(self):
-        for production_id in ("11111111-1111-1111-1111-111111111111", ""):
-            with self.subTest(production_id=production_id), tempfile.TemporaryDirectory() as folder:
-                result, output = self.prepare(folder, production_id=production_id)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse((output / "wrangler.json").exists())
+    def test_a_site_without_its_pages_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result, output = self.prepare(folder, pages=self.PAGES[:1])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((output / "wrangler.json").exists())
 
 
 if __name__ == "__main__":

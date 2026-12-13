@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.8/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -7,17 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": [
-      "**",
-      "!**/*.md",
-      "!**/*.svg",
-      "!apps/apple",
-      "!packages",
-      "!fixtures",
-      "!openapi/openapi.json",
-      "!**/*.gen.ts",
-      "!web/migrations/meta"
-    ]
+    "includes": ["**", "!**/*.md", "!**/*.svg", "!apps/apple", "!packages", "!fixtures"]
   },
   "formatter": {
     "enabled": true,
@@ -44,9 +34,9 @@
       }
     }
   },
-  "css": {
-    "parser": {
-      "tailwindDirectives": true
+  "html": {
+    "formatter": {
+      "enabled": true
     }
   }
 }

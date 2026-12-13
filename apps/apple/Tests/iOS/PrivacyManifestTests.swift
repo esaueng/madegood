@@ -24,7 +24,7 @@ final class PrivacyManifestTests: XCTestCase {
         XCTAssertEqual(
             reasons,
             [
-                // Settings, sync preferences (UserDefaults, @AppStorage).
+                // Settings and preferences (UserDefaults, @AppStorage).
                 "NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"],
                 // ProcessInfo.systemUptime. 35F9.1: elapsed time that stays on the device (session
                 // timer, man-overboard age, live stroke rate). 8FFB.1: absolute timestamps
@@ -37,27 +37,21 @@ final class PrivacyManifestTests: XCTestCase {
             ])
     }
 
-    func testManifestListsTheDataSyncUploads() throws {
-        let plist = try manifest(in: .main)
-        let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
-        let types = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
-        XCTAssertEqual(
-            types,
-            [
-                "NSPrivacyCollectedDataTypePreciseLocation", "NSPrivacyCollectedDataTypeHealth",
-                "NSPrivacyCollectedDataTypeFitness", "NSPrivacyCollectedDataTypeOtherUserContent",
-                "NSPrivacyCollectedDataTypeUserID", "NSPrivacyCollectedDataTypeName",
-                // The client IP (and its country) in Cloudflare's sampled security records,
-                // kept up to 31 days: declared as Coarse Location (docs/app-store.md, #133).
-                "NSPrivacyCollectedDataTypeCoarseLocation",
-            ])
-        for entry in collected {
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool, false)
-            XCTAssertEqual(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool, true)
-            XCTAssertEqual(
-                entry["NSPrivacyCollectedDataTypePurposes"] as? [String],
-                ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+    /// Nothing reaches the developer: no MadeGood server, accounts or uploads (#336). Data
+    /// sent to Apple (WeatherKit, Maps, Health) is Apple's to disclose, and files the user
+    /// shares go where the user sends them.
+    func testManifestsDeclareNoCollectedData() throws {
+        for bundle in [Bundle.main, try watchAppBundle()] {
+            let plist = try manifest(in: bundle)
+            let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [Any], bundle.bundlePath)
+            XCTAssertTrue(collected.isEmpty, bundle.bundlePath)
         }
+    }
+
+    /// The watch app embedded in the iPhone app (Watch/MadeGoodWatch.app).
+    private func watchAppBundle() throws -> Bundle {
+        let url = Bundle.main.bundleURL.appending(path: "Watch/MadeGoodWatch.app")
+        return try XCTUnwrap(Bundle(url: url), "the watch app is embedded in the iPhone app")
     }
 
     func testPermissionStringsDescribeWhatTheAppDoes() {
@@ -75,9 +69,14 @@ final class PrivacyManifestTests: XCTestCase {
         let url = try XCTUnwrap(AppInfo.privacyPolicyURL)
         XCTAssertEqual(url.scheme, "https")
         XCTAssertEqual(url.lastPathComponent, "privacy")
-        // The production workers.dev address is turned off (it returns 404); the site lives on
-        // its custom domain. A fork sets its own site in Local.xcconfig.
+        // The site lives on its custom domain (docs/site.md), not a workers.dev address. A
+        // fork sets its own site in Local.xcconfig.
         let host = try XCTUnwrap(url.host())
         XCTAssertFalse(host.hasSuffix(".workers.dev"), "privacy link points at \(host)")
+    }
+
+    /// The app has no server to talk to (#336): no API address in the build.
+    func testBuildNamesNoAPIServer() {
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "MadeGoodAPIURL"))
     }
 }

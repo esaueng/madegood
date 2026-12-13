@@ -226,7 +226,7 @@ public struct SessionReplay: Sendable {
         return .object(fields)
     }
 
-    /// The track as stored and uploaded: the recorded GPS and heart rate, the user's and
+    /// The track as stored and exported: the recorded GPS and heart rate, the user's and
     /// regenerated events, and this summary with `analyzerVersion`.
     public func analyzedTrack(from track: Track) -> Track {
         var analyzed = track

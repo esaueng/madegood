@@ -205,8 +205,7 @@ force is stored as the midpoint of its range and marked as converted and approxi
 
 Audio is used only while listening and is never saved or sent. The transcript, the
 readings and the position are saved in the voyage library on the iPhone, which is excluded
-from backup. Nothing in the log is uploaded: private voyage sync and live sharing send legs
-and positions only.
+from backup. Nothing in the log leaves the iPhone.
 
 The iPhone asks for the microphone the first time the user holds Hold to Speak. The
 microphone and speech-recognition purpose strings are in Debug builds only, like Voyages.

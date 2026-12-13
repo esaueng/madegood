@@ -40,7 +40,7 @@ jobs:
       waterkit: ${{ steps.filter.outputs.waterkit }}
       synckit: ${{ steps.filter.outputs.synckit }}
       apple: ${{ steps.filter.outputs.apple }}
-      web: ${{ steps.filter.outputs.web }}
+      site: ${{ steps.filter.outputs.site }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -231,11 +231,6 @@ jobs:
           app="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/MadeGood.app"
           ls "$app/Watch"
           test -d "$app/Watch/MadeGoodWatch.app"
-
-      # The sync cores (session upload, account deletion, private voyage sync) and their
-      # synthetic-transport tests, as a plain Swift package: no simulator needed.
-      - name: Sync core tests
-        run: swift test --package-path .
 
       # The iPhone app's hosted unit tests (Tests/iOS): metrics, settings, transfers and
       # the regression tests for app fixes. They need a booted simulator but no UI.
@@ -539,15 +534,15 @@ jobs:
       - run: scripts/ui-test-shards plan
       - run: scripts/test-ci-simulator
 
-  web:
-    name: Web typecheck, test, build
+  # The static site (site/): the config stays assets-only, links resolve, the preview
+  # publisher accepts the files, and Wrangler reads the config (a dry run with no
+  # credentials, which contacts no Cloudflare account). Biome above formats and lints it.
+  site:
+    name: Site
     needs: changes
-    if: needs.changes.outputs.web == 'true'
+    if: needs.changes.outputs.site == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -558,11 +553,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm build
-      - name: Check the route tree is committed and current
-        run: git diff --exit-code -- src/client/routeTree.gen.ts
+      - run: scripts/check-site
+      - name: Wrangler dry run
+        working-directory: site
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: pnpm exec wrangler deploy --dry-run --outdir "$RUNNER_TEMP/site-dry-run"
 
   ci:
     name: CI
@@ -575,7 +571,7 @@ jobs:
       - synckit-macos
       - apple
       - ui-test-shards
-      - web
+      - site
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

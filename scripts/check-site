@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Check the static site in site/ (CI's Site job; runs locally with no setup).
+
+- site/wrangler.jsonc is still assets-only and named madegood-site (check-site-config).
+- Every root-relative link, image and stylesheet in the pages points at a file that
+  exists, and the pages load nothing from other origins.
+- site/public passes the preview publisher's artifact checks (prepare-preview.py), so a
+  pull request's preview can be uploaded.
+"""
+from __future__ import annotations
+
+from html.parser import HTMLParser
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+PUBLIC = ROOT / "site" / "public"
+# External links people follow are fine; anything the browser loads by itself must be local.
+LOADED = {("img", "src"), ("link", "href"), ("script", "src"), ("source", "srcset")}
+
+
+class References(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.found: list[tuple[str, str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name in {"href", "src", "srcset"} and value:
+                self.found.append((tag, name, value))
+
+
+def target(reference: str) -> Path | None:
+    """The file a root-relative reference serves, or None if it is not one."""
+    path = reference.split("#", 1)[0].split("?", 1)[0]
+    if not path.startswith("/") or path.startswith("//"):
+        return None
+    path = path.lstrip("/")
+    if path == "":
+        return PUBLIC / "index.html"
+    candidate = PUBLIC / path
+    return candidate if candidate.suffix else PUBLIC / f"{path}.html"
+
+
+def check_pages() -> list[str]:
+    problems = []
+    for page in sorted(PUBLIC.rglob("*.html")):
+        parser = References()
+        parser.feed(page.read_text(encoding="utf-8"))
+        for tag, attribute, value in parser.found:
+            where = f"{page.relative_to(ROOT)}: <{tag} {attribute}={value!r}>"
+            if (tag, attribute) in LOADED and not value.startswith("/"):
+                problems.append(f"{where} loads from another origin")
+            elif tag == "script":
+                problems.append(f"{where}: the site has no scripts")
+            file = target(value)
+            if file is not None and not file.is_file():
+                problems.append(f"{where} points at a missing file")
+    return problems
+
+
+def check_preview_package() -> list[str]:
+    with tempfile.TemporaryDirectory() as folder:
+        archive = Path(folder) / "site.zip"
+        with ZipFile(archive, "w") as bundle:
+            for file in sorted(PUBLIC.rglob("*")):
+                if file.is_file():
+                    bundle.write(file, file.relative_to(PUBLIC).as_posix())
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/prepare-preview.py"), str(archive), str(Path(folder) / "out")],
+            capture_output=True,
+            text=True,
+        )
+    return [] if result.returncode == 0 else [f"prepare-preview.py refused site/public: {result.stderr.strip()}"]
+
+
+def main() -> int:
+    config = subprocess.run([str(ROOT / "scripts/check-site-config")])
+    problems = check_pages() + check_preview_package()
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    if config.returncode or problems:
+        return 1
+    print("site/ is OK")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

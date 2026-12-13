@@ -1,24 +1,54 @@
 #!/usr/bin/env python3
-"""Prepare Worker upload data without interpreting a PR's deployment configuration."""
+"""Prepare a static site preview upload without interpreting a PR's configuration.
 
+The untrusted pull_request build uploads site/public as an artifact. The trusted
+publisher (preview-publish.yml, running main's copy of this script) unpacks it as plain
+files, refuses anything but the site's file types, and writes the Wrangler config itself
+from main's site/wrangler.jsonc: an assets-only Worker named madegood-site-preview, with
+no code, bindings, routes or account ID. The artifact can supply neither the config nor
+Wrangler flags.
+
+Usage: prepare-preview.py <artifact.zip> <output folder>
+"""
+
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 import json
-import os
 from pathlib import Path
 import re
 import shutil
 import stat
-import subprocess
 import sys
-from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PORTABLE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
-WORKER_SUFFIXES = {".js", ".mjs", ".wasm", ".bin"}
-MAX_FILES = 2_000
-MAX_TOTAL_BYTES = 128 * 1024 * 1024
-REQUIRED_FILES = {"madegood/index.js", "client/index.html"}
+PREVIEW_NAME = "madegood-site-preview"
+PORTABLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+SITE_SUFFIXES = {".html", ".css", ".svg", ".png", ".webp", ".jpg", ".ico", ".txt"}
+# Cloudflare reads _headers at the site root; no other control file (_redirects,
+# _worker.js, .assetsignore) is accepted.
+CONTROL_FILES = {"_headers"}
+MAX_FILES = 500
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+REQUIRED_FILES = {"index.html", "privacy.html", "support.html"}
+
+
+def site_config_checker():
+    """scripts/check-site-config, loaded as a module from the trusted checkout."""
+    loader = SourceFileLoader("check_site_config", str(ROOT / "scripts/check-site-config"))
+    module = module_from_spec(spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def allowed(name: str) -> bool:
+    parts = name.split("/")
+    if any(part in {"node_modules", "__pycache__"} for part in parts):
+        return False
+    if name in CONTROL_FILES:
+        return True
+    return all(PORTABLE_NAME.fullmatch(part) for part in parts) and Path(name).suffix in SITE_SUFFIXES
 
 
 def unpack_preview(archive: Path, destination: Path) -> None:
@@ -29,71 +59,47 @@ def unpack_preview(archive: Path, destination: Path) -> None:
         files = {}
         for entry in entries:
             name = entry.orig_filename.removesuffix("/")
-            parts = name.split("/")
             mode = stat.S_IFMT(entry.external_attr >> 16)
-            if (
-                parts[0] not in {"client", "madegood"}
-                or any(not PORTABLE_NAME.fullmatch(part) for part in parts)
-                or any(part in {"node_modules", "__pycache__"} for part in parts)
-            ):
-                raise ValueError("unexpected preview archive path")
-            if entry.is_dir() and mode in {0, stat.S_IFDIR}:
-                continue
-            if len(parts) < 2 or mode not in {0, stat.S_IFREG} or entry.is_dir():
+            if entry.is_dir():
+                if mode in {0, stat.S_IFDIR} and all(PORTABLE_NAME.fullmatch(p) for p in name.split("/")):
+                    continue
+                raise ValueError("unexpected preview archive directory")
+            if mode not in {0, stat.S_IFREG}:
                 raise ValueError("preview archive must contain regular files")
-            if parts[0] == "madegood" and Path(name).suffix not in WORKER_SUFFIXES:
-                raise ValueError("unexpected file in Worker bundle")
+            if not allowed(name):
+                raise ValueError("unexpected file in preview archive")
             if name in files:
                 raise ValueError("duplicate preview archive entry")
             files[name] = entry
 
         if not REQUIRED_FILES <= files.keys():
-            raise ValueError("preview archive is missing the Worker or client entry point")
+            raise ValueError("preview archive is missing a site page")
 
         destination.mkdir(mode=0o700)
+        public = destination / "public"
         for name, entry in files.items():
-            target = destination / name
+            target = public / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with bundle.open(entry) as source, target.open("xb") as output:
                 shutil.copyfileobj(source, output)
 
 
 def write_config(destination: Path) -> None:
-    staging_id = UUID(os.environ.get("D1_PREVIEW_DATABASE_ID", ""))
-    production_id = UUID(os.environ.get("D1_PRODUCTION_DATABASE_ID", ""))
-    if staging_id == production_id:
-        raise ValueError("preview database must differ from the production database")
-
-    # This checked-in JSONC uses full-line comments. Read it from the publisher's
-    # trusted checkout. An archive can supply neither this file nor Wrangler flags.
-    lines = (ROOT / "web/wrangler.jsonc").read_text().splitlines()
-    source = json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
-    preview = source["env"]["preview"]
+    checker = site_config_checker()
+    source = checker.load(ROOT / "site/wrangler.jsonc")
+    if checker.problems(source):
+        raise ValueError("site/wrangler.jsonc is not an assets-only site config")
     config = {
-        "name": "madegood-preview",
-        "main": "madegood/index.js",
-        "base_dir": "madegood",
-        "no_bundle": True,
+        "name": PREVIEW_NAME,
         "compatibility_date": source["compatibility_date"],
-        "compatibility_flags": source["compatibility_flags"],
         "workers_dev": True,
         "preview_urls": True,
         "observability": {"enabled": False},
         "logpush": False,
-        "assets": {**source["assets"], "directory": "client"},
-        "vars": preview["vars"],
-        "d1_databases": preview["d1_databases"],
-        "r2_buckets": preview["r2_buckets"],
-        "ratelimits": preview["ratelimits"],
-        "rules": [
-            {"type": "ESModule", "globs": ["**/*.js", "**/*.mjs"]},
-            {"type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": False},
-            {"type": "Data", "globs": ["**/*.bin"], "fallthrough": False},
-        ],
+        "assets": {**source["assets"], "directory": "public"},
     }
     path = destination / "wrangler.json"
     path.write_text(json.dumps(config, indent=2) + "\n")
-    subprocess.run([ROOT / "scripts/cloudflare-config", "--environment", "preview", path], check=True)
 
 
 if __name__ == "__main__":
@@ -101,5 +107,5 @@ if __name__ == "__main__":
     try:
         unpack_preview(archive_path, output_dir)
         write_config(output_dir)
-    except (BadZipFile, OSError, ValueError, subprocess.CalledProcessError):
+    except (BadZipFile, OSError, ValueError, KeyError):
         sys.exit("Could not prepare the preview artifact or its trusted configuration.")

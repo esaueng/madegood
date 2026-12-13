@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Support · MadeGood</title>
+    <meta name="description" content="Help with MadeGood on iPhone and Apple Watch.">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#0b5470">
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="hero">
+      <header class="container site-header">
+        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">MadeGood</a>
+        <nav class="site-nav" aria-label="Site">
+          <a href="/privacy">Privacy</a>
+          <a href="/support" aria-current="page">Support</a>
+          <a href="https://github.com/esaueng/madegood">GitHub</a>
+        </nav>
+      </header>
+      <div class="container narrow hero-body">
+        <div>
+          <h1 class="page-title">Support</h1>
+          <p class="lede">
+            Help with MadeGood on iPhone and Apple Watch. Many questions are answered below; if
+            yours isn't, get in touch.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <main id="main" class="container narrow prose">
+      <section aria-labelledby="contact">
+        <h2 id="contact">Contact</h2>
+        <ul class="grid grid-2">
+          <li class="card">
+            <h3>Email</h3>
+            <p>Questions, help, and anything you'd rather not post in public.</p>
+            <p><a href="mailto:support@madegood.app">support@madegood.app</a></p>
+          </li>
+          <li class="card">
+            <h3>GitHub issues</h3>
+            <p>Issues are public. Don't include personal details, recordings or locations.</p>
+            <p>
+              <a href="https://github.com/esaueng/madegood/issues"
+                >Report a bug or request a feature</a
+              >
+            </p>
+          </li>
+        </ul>
+        <p class="muted">
+          It helps to mention the app version (in the iPhone app under
+          <span class="path">Settings → About</span>) and the iOS and watchOS versions you use.
+          Found a security problem? Follow the
+          <a href="https://github.com/esaueng/madegood/security/policy">security policy</a>
+          instead of opening an issue.
+        </p>
+      </section>
+
+      <section aria-labelledby="questions">
+        <h2 id="questions">Common questions</h2>
+
+        <details id="apple-watch">
+          <summary>How do sessions get from my Apple Watch to my iPhone?</summary>
+          <p>
+            MadeGood needs iOS 26 on the iPhone and watchOS 26 on the Apple Watch. Install it on the
+            iPhone your watch is paired with; if the watch app doesn't appear, install it from the
+            App Store on the watch.
+          </p>
+          <p>
+            The watch records on its own, so the iPhone can stay ashore. When a session ends, the
+            watch hands it to MadeGood on your iPhone in the background once the two are connected.
+            It keeps the session until the iPhone has stored all of it, so an interrupted transfer
+            loses nothing.
+          </p>
+          <p>
+            Until then the watch's start screen shows how many sessions are waiting for iPhone. If
+            they stay there, keep both devices close, open MadeGood on the iPhone and tap
+            <span class="path">Send again</span> on the watch. If the watch asks you to update
+            MadeGood on your iPhone, do that first; the sessions wait on the watch.
+          </p>
+        </details>
+
+        <details id="account">
+          <summary>Do I need an account?</summary>
+          <p>
+            No. MadeGood has no accounts. You record, review and export sessions on your iPhone and
+            Apple Watch without signing in or a connection, and your sessions stay on your devices.
+          </p>
+        </details>
+
+        <details id="other-devices">
+          <summary>Can I see my sessions on another iPhone or iPad?</summary>
+          <p>
+            Not yet. Sync between your own devices is coming, end-to-end encrypted, through your
+            private iCloud database or directly between nearby devices; the
+            <a href="/privacy#sync">privacy policy</a> explains how it will work. Until then, use
+            <span class="path">Settings → Your Data → Export All Recordings</span> to move or back
+            up your recordings.
+          </p>
+        </details>
+
+        <details id="export">
+          <summary>How do I export my data?</summary>
+          <ul>
+            <li>
+              <strong>Everything on your iPhone:</strong> in the iPhone app,
+              <span class="path">Settings → Your Data → Export All Recordings</span>, a ZIP file of
+              every recording on that iPhone.
+            </li>
+            <li>
+              <strong>One session:</strong> open it in the iPhone app, tap
+              <span class="path">Share</span> and choose <span class="path">Export GPX</span> or
+              <span class="path">Share Raw Recording</span>.
+            </li>
+          </ul>
+          <p>Exports contain precise locations and times.</p>
+        </details>
+
+        <details id="sharing">
+          <summary>Can I share a session?</summary>
+          <p>
+            Yes, as a file. Export it from the iPhone as GPX or as its raw recording (see above) and
+            send it however you like. MadeGood has no public session pages or live position sharing.
+          </p>
+        </details>
+
+        <details id="delete">
+          <summary>How do I delete my data?</summary>
+          <p>
+            Delete a session in the iPhone app; it stays in Recently Deleted for 30 days so you can
+            restore it, then it is removed. Deleting the app removes everything it stored on that
+            device. Workouts saved to Apple Health stay there until you delete them in the Health
+            app.
+          </p>
+          <p>
+            If you used an account in an earlier test build of MadeGood and want the data you
+            uploaded deleted, email <a href="mailto:support@madegood.app">support@madegood.app</a>.
+          </p>
+        </details>
+
+        <details id="permissions">
+          <summary>Which permissions does MadeGood ask for, and why?</summary>
+          <ul>
+            <li>
+              <strong>Location</strong>, to record your track, speed and course while you record a
+              session, including with the screen off. On the iPhone it also shows local conditions
+              on the start screen if you turn them on, and watches for drift while the anchor alarm
+              is armed (that needs Precise Location).
+            </li>
+            <li>
+              <strong>Motion &amp; Fitness</strong>, to count paddle strokes during a session.
+            </li>
+            <li>
+              <strong>Health</strong>, to show your heart rate live and in the session summary, and
+              to save sessions to Health as workouts with the route, for the sports where you turn
+              on <span class="path">Save to Health</span>.
+            </li>
+            <li>
+              <strong>Alarms</strong> (iPhone), so the anchor alarm can sound if your boat drifts
+              outside the swing radius you set.
+            </li>
+          </ul>
+        </details>
+      </section>
+
+      <section aria-labelledby="navigation" class="notice">
+        <h2 id="navigation">Not for navigation</h2>
+        <p>
+          MadeGood is not a navigation app or a certified safety device. Its maps and routes are not
+          charts, and its numbers are personal records, not certified measurements. Navigate with
+          proper charts and instruments.
+        </p>
+        <p>
+          The anchor alarm and man overboard are aids, not safeguards. The anchor alarm depends on
+          the iPhone's GPS, battery and alarm settings, and can sound late or not at all, so keep a
+          proper anchor watch. Man overboard marks a position and shows the distance and bearing
+          back to it; it does not call for help or alert anyone else.
+        </p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <nav aria-label="Footer">
+          <a href="/">Home</a>
+          <a href="/privacy">Privacy policy</a>
+          <a href="https://github.com/esaueng/madegood">Source code</a>
+        </nav>
+        <p>MadeGood is open source under the Apache License 2.0.</p>
+      </div>
+    </footer>
+  </body>
+</html>

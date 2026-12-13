@@ -7,7 +7,7 @@ through the same types the readers use.
 | Format | Used for | Leaves the device? |
 |---|---|---|
 | **Raw recording v3** | Research and algorithm work: every sensor stream (motion at 50 Hz, 100 Hz in earlier recordings; GPS at 1 Hz, heading at about 1 Hz), rounded well below sensor noise | Only when the user shares it (AirDrop/Files), or with an opt-in "contribute data" setting |
-| **Track v1** | The stored and uploaded session: GPS, heart rate, events, analysis summary | Uploaded when sync is on |
+| **Track v1** | The stored session: GPS, heart rate, events, analysis summary | Only through the user's own end-to-end encrypted sync (docs/PLAN.md §7), or when the user shares it |
 
 WaterKit also exports tracks as **GPX 1.1** for other apps (see [GPX export](#gpx-export)).
 GPX is output only: nothing reads it back.
@@ -189,7 +189,7 @@ writes the line in use at the `start` event's `ts`, one event per pinged end:
 `{"ts":…,"type":"linePing","data":{"end":"pin","lat":…,"lon":…,"fixes":3,"hacc":4.0,"age":42.5}}`.
 `end` is `pin` or `boat`; `fixes` the fixes averaged; `hacc` their mean accuracy (m,
 optional); `age` the seconds from the ping to the event (the ping was at `ts - age`).
-It holds positions, so it is not part of published recordings or shared copies.
+It holds positions, so it is not part of published recordings.
 
 `markPing` records the sailing windward mark pinged on the watch (docs/metrics.md,
 "Windward mark and laylines"), written when the ping's averaging finishes:
@@ -198,7 +198,7 @@ It holds positions, so it is not part of published recordings or shared copies.
 2 s past it). A `fixes` that is not a whole number from 0 to 2³¹ − 1 reads as 0, here and in
 `linePing`. A `markPing` without `data` means the mark was cleared. The mark in force at any time is the
 latest `markPing` before it. A failed ping writes nothing. It holds a position, so like
-`linePing` it is not part of published recordings or shared copies. Older readers keep it as
+`linePing` it is not part of published recordings. Older readers keep it as
 an unknown type, so the format version is unchanged.
 
 **clock**: `{"unix":1809165660.5,"mono":1809165660.0}` (here the wall clock is 0.5 s
@@ -337,118 +337,6 @@ known) and `auto: true` so replay can regenerate them. With an unknown wind side
 type identifies the crossing relative to the assumed axis and readers show “Tack or
 gybe.” Older tracks may omit these data keys and the sailing summary.
 
-### Upload
-
-`PUT /api/sessions/<id>/track` takes the gzipped file exactly as written: the body is
-`track.json.gz` with `Content-Type: application/gzip` and no `Content-Encoding`, at most
-8 MiB (8,388,608 bytes), declaring at most 64 MiB inflated in its gzip trailer. `GET`
-returns it the same way. The server stores the bytes unchanged; on upload it checks only
-the gzip header and that the file starts a JSON object, so clients must send a valid
-track v1 whose `sessionId` matches the URL.
-
-### Shared copies
-
-`GET` returns the stored file only to the session's owner. Anyone else who may see the
-session (public or unlisted) gets a shared copy built by the server, still a valid
-track v1:
-
-- GPS fixes inside the owner's privacy zones are removed. When a replay projection exists,
-  only accepted fixes participate in the shared route and its privacy crossing checks.
-  Shared copies keep `t lat lon spd crs hacc` and the corresponding replay columns when present.
-- A `privacyGap` event (`{"t": …, "type": "privacyGap", "data": {"index": …}}`) marks
-  the first fix after removed fixes, and any kept fix whose line from the fix before it
-  might pass through a zone. `index` is that fix's position in the shared GPS columns;
-  readers must not draw a line from the fix before it. Match by index, not by `t`: fixes
-  on both sides of a zone can share a timestamp.
-- "Might pass through" covers any line a reader may draw between the two fixes: the
-  great circle, or any path monotonic in latitude and in longitude the short way round
-  (such as a straight line on a Mercator map, or linear interpolation in degrees). Readers
-  must take the short way round across ±180°.
-- Fixes beyond Web Mercator's latitude limit (±85.0511°) are left out, with a gap, since
-  maps clamp them to their edge and would draw a line the check never covered. Readers
-  must draw shared lines without simplification (MapLibre: `tolerance: 0`).
-- Shared copies are built only for tracks up to 8 MiB inflated and 500,000 fixes; above
-  that, others get 422 `track_too_large` and only the owner can download the track.
-- `hr` is empty. Events are limited to `start`, `stop`, `pause`, `resume`, `lap`, `tack`
-  and `gybe`, with only a numeric `durationS` and boolean `resolved` in maneuver data.
-- `summary` holds the API's allowed fields for other viewers. Allowed sailing fields
-  from the track take precedence over the metadata summary.
-
-### Route preview v1
-
-Session responses from the API (`GET /api/sessions` and the other routes that return a
-`Session`) carry an optional `preview`: a simplified, speed-binned outline of the track,
-so a session list can draw thumbnails without downloading tracks. The server computes it
-when it post-processes an uploaded track (`web/src/server/lib/route-preview.ts`); it is
-never uploaded or stored on a device.
-
-```json
-"preview": {
-  "v": 1,
-  "polyline": "??gE?gEgEgEoK?oK",
-  "bins": "0124-",
-  "breaks": [3],
-  "speedLowMps": 1.2,
-  "speedHighMps": 5.9
-}
-```
-
-This one has five points, (0, 0), (0.001, 0), (0.002, 0.001), (0.003, 0.003) and
-(0.003, 0.005) as (lat, lon), in two runs: no line joins the third point to the fourth,
-and the last stretch has no speed.
-
-| Field | Notes |
-|---|---|
-| `v` | `1`. A reader ignores a preview with a version it does not know and falls back as if there were none. |
-| `polyline` | [Google encoded polyline](https://developers.google.com/maps/documentation/utilities/polylinealgorithm), precision 5 (1e-5°, latitude then longitude), of every point in time order, run after run. At most 128 points; at least 64 when the route has that many fixes, fewer when it is simple. Latitudes never exceed Web Mercator's ±85.0511°: one that would round past it is rounded toward the equator. |
-| `bins` | One character per point. `0`–`4` is the speed bin of the stretch from the previous point (exclusive) to this one (inclusive): the mean Doppler speed of those fixes (`replaySpd` when the track has a replay projection, otherwise `spd`; speeds above 50 m/s count as unknown). A run's first point has its own fix's bin. `-` means no speed is known for that stretch. Color the line into a point with its bin. |
-| `breaks` | Ascending indices of points that start a new run, never `0`. Draw no line from the point before. Runs are the session map's segments: they break at privacy gaps and, with a replay projection, where `replaySegment` changes; without one, where fixes are more than 5 s apart and at the first fix after a `resume` that follows a `pause`. Every run has at least two points. |
-| `speedLowMps`, `speedHighMps` | The 5th and 97th percentile Doppler speeds of the fixes the preview was built from, m/s, rounded to 0.01; null without speeds. The bins split this range into five equal steps, clamping speeds outside it. A range with no width puts every speed in bin `2`. |
-
-How it is built:
-
-- The input is the track as the viewer would get it: for the owner, every valid fix; for
-  everyone else, the [shared copy](#shared-copies) with the privacy zones cut out (and
-  fixes beyond Web Mercator's latitude limit left out, for both).
-- Each run is simplified with Douglas–Peucker in a local meter frame (longitude the short
-  way round), taking the farthest point first across all runs until 128 points or until no
-  point is farther than 0.1 % of the route's extent (at least 1 m) from the line. Below 64
-  points, the stretch with the most skipped fixes is split in the middle, so straight runs
-  still show speed changes. Runs of one fix are dropped; when the runs' ends alone exceed
-  128 points, the longest runs are kept.
-- For everyone but the owner, the simplified, rounded points are checked again, at the
-  exact coordinates the polyline carries: no point within a privacy zone, and a break
-  wherever the straight line between two kept points might pass through one (the same
-  test as `privacyGap`). Simplification and rounding never draw what the shared track
-  hides, and since no point lies beyond the map's latitude limit, maps draw the points
-  where they were checked.
-- Longitudes stay in [-180, 180]; readers take differences the short way round across
-  ±180°.
-
-The owner's preview and everyone else's are stored together in one record
-(`sessions.preview_json`) with the track ETag, the owner's zones version and the
-`ROUTE_PREVIEW_VERSION` they were computed with. A preview is served only while the
-record belongs to the session's current, processed track; the shared one only while it
-was also cut at the owner's current zones version. A zone change hides it until the
-session is reprocessed, and no writer that does not know about previews (an older
-Worker after a rollback, say) can make a stale one current again. A session is absent a
-`preview` until its track is processed, when the track has no line to draw, and while its
-record is behind. Listing such a session queues it for processing again, at most once
-every 10 minutes per session (`preview_requested_at`, set by a conditional update), so
-previews fill in without a separate migration; if the queue rejects the batch, the
-request clears its own marks (by their random token) so the next list tries again. A
-delivery claims the session (`postprocess_claimed_at`, for up to a minute, with a random
-token) and checks again under the claim before reading its track, so duplicate deliveries
-retry instead of repeating the work; only the holder of the token may write or release.
-Without a queue, a zone change is marked queued only once its inline refresh got through
-every session it took on; a refresh that finds a session claimed, or fails, leaves the
-change for the scheduled sweep.
-
-Changing the encoding, the binning or the meaning of a field bumps `v` and
-`ROUTE_PREVIEW_VERSION`; listing then recomputes stored previews at the new version.
-
----
-
 ## GPX export
 
 `GPXWriter` turns a track into a GPX 1.1 document (UTF-8). `waterkit-replay <path> --gpx
@@ -548,8 +436,8 @@ trims, outside the recording folders:
   have no leading or trailing white space and hold at most 10,000 characters. Readers
   apply the same rules to what they read.
 
-The file stays on the device. It is not part of the raw recording, track v1, uploads,
-shared copies or raw-recording shares. Sailing analysis uses the saved direction and
+The file stays on the device. It is not part of the raw recording, track v1 or
+raw-recording shares. Sailing analysis uses the saved direction and
 includes it in the resulting track and summary. A GPX export uses the name, when there is one,
 for its `<metadata>` and `<trk>` names in place of the sport's. Deleting a session
 keeps its file while the session is in Recently Deleted; it is removed when the session
@@ -570,7 +458,7 @@ Recovering moves `recording/` back to `Recordings/<folder>` unless History alrea
 that folder. A recording is deleted for good 30 days after `deletedAt`, or sooner when
 the user chooses; its name, notes and trim go with it unless another copy of the
 session still uses them. A folder with an unknown `version` is left alone. Deleted
-recordings are not uploaded or exported.
+recordings are not exported.
 
 ## Voyage library (iPhone)
 
@@ -611,8 +499,8 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
   is then the midpoint of that force's WMO range, an approximate converted value; force 12
   uses its lower bound, 32.7 m/s.
 
-The library stays on the device. Log entries are not part of track v1, private voyage sync
-or live sharing. How spoken entries are read is in
+The library stays on the device. Log entries are not part of track v1. How spoken
+entries are read is in
 [voyage-log.md](voyage-log.md).
 
 ---
@@ -731,16 +619,6 @@ change meaning; a change of definition or unit needs a new kind or a new version
 
 ---
 
-## Account export
-
-Account exports use an unversioned ZIP layout with a `manifest.json` index and
-session documents in `sessions/sessions-*.json`. Newly generated session documents
-omit the legacy `wind` field. WeatherKit wind is fetched on shared session views
-and stays out of the archive. Exported track files retain their original track format
-and version. See [how export jobs work](self-hosting.md#account-export).
-
----
-
 ## Sync envelope v1
 
 Device sync ([PLAN.md §7](PLAN.md#7-device-sync-336)) moves records between the user's
@@ -832,6 +710,5 @@ Both formats contain precise locations and times. Before a recording goes into
 a fake origin, keeping distances and bearings; shifts every timestamp to a fixed
 date; and replaces the session ID. See `fixtures/README.md`.
 
-The website's maps load tiles from OpenStreetMap (and OpenSeaMap when seamarks are on),
-so those tile servers see the area being viewed and the viewer's IP address, as with any
-tile map; the iPhone's maps do the same with Apple Maps.
+The iPhone's maps load map images from Apple Maps, so Apple sees the area being viewed,
+as with any tile map.

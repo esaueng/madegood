@@ -11,11 +11,10 @@ without an issue that changes the plan first.
 apps/apple/        Tuist project: iOS app, watchOS app, widgets, Shared/ code, Config/
 packages/WaterKit/ Pure-Swift package: models, filters, analyzers, track codec, CLIs
 packages/SyncKit/  Pure-Swift device sync core: records, stamps, merge, sealed envelope, keys
-web/               One Cloudflare Worker: React SPA (src/client) + Hono API under /api (src/server)
-openapi/           Generated openapi.json (committed; the Swift client builds from it)
+site/              Static website: public/ (HTML, CSS, images) + an assets-only wrangler.jsonc
 fixtures/          Small anonymized sessions + ground-truth labels
-scripts/           anonymize-track, fetch-fixtures, codegen
-docs/              Plan, formats, metric definitions, self-hosting
+scripts/           anonymize-track, fetch-fixtures, site checks, CI helpers
+docs/              Plan, formats, metric definitions, website, own builds
 ```
 
 Directories appear as Phase 0 lands; check that a path exists before relying on it.
@@ -35,11 +34,11 @@ Run the checks for every area you touch before you push.
 | Apple build | see the `apple` job in `.github/workflows/ci.yml` for the exact `xcodebuild` lines |
 | Apple unit tests | in `apps/apple`: `xcodebuild test -workspace MadeGood.xcworkspace -scheme MadeGood -only-testing:MadeGoodTests -destination 'platform=iOS Simulator,name=<iPhone>'` (CI runs them on every pull request that touches `apps/apple`) |
 | Apple UI tests | in `apps/apple`: `xcodebuild test -workspace MadeGood.xcworkspace -scheme MadeGoodWatch -destination 'platform=watchOS Simulator,name=<watch>'`, and `-scheme MadeGood -only-testing:MadeGoodUITests` with an iPhone simulator. They launch the apps with `-demoSession` (a synthetic route, no permissions); export screenshots with `xcrun xcresulttool export attachments` |
-| Web install | `pnpm install` |
-| Web lint/format | `pnpm check` (Biome) |
-| Web typecheck/test | `pnpm -C web typecheck && pnpm -C web test` |
-| Web dev server | `pnpm -C web dev` |
-| OpenAPI document | `scripts/generate-openapi` after changing API routes; commit `openapi/openapi.json` (a web test fails when it is stale) |
+| Site install | `pnpm install` |
+| Site lint/format | `pnpm check` (Biome: HTML, CSS, JSON) |
+| Site checks | `scripts/check-site` (assets-only config, links, preview packaging) |
+| Site dev server | `pnpm -C site dev` (local only, no Cloudflare account) |
+| Privacy tests | `python3 -m unittest discover -s .github/privacy -p 'test_*.py'` (after changing workflows or `site/wrangler.jsonc`) |
 
 Each row works once the Phase 0 task that adds it has merged. If a command fails
 because its files don't exist yet, say so rather than inventing a replacement.
@@ -58,17 +57,19 @@ because its files don't exist yet, say so rather than inventing a replacement.
 - **Formats are contracts:** the raw recording format and track v1 are versioned
   (see `docs/formats.md`). Changing a field means bumping the version and keeping a
   reader for the old one.
-- **The watch never calls the API.** It hands sessions to the phone.
-- **Session IDs are device-generated UUIDs**, so uploads are idempotent.
+- **On device:** there is no MadeGood server, API or account (#336). Recordings leave a
+  device only through the user's own end-to-end encrypted sync (docs/PLAN.md §7) or a
+  file the user shares. The watch hands sessions to the phone.
+- **Session IDs are device-generated UUIDs**, so sync is idempotent.
 - **Privacy:** sessions are private by default. Never commit real coordinates,
   dates, device names, or personal identifiers; anonymize fixtures with
   `scripts/anonymize-track`.
 - **No secrets or account IDs in the repo:** Apple team IDs go in the gitignored
-  `apps/apple/Config/Local.xcconfig`; Cloudflare account and resource IDs stay as
-  placeholders in `web/wrangler.jsonc`; secrets live in `web/.dev.vars` locally and
-  in Wrangler secrets when deployed.
+  `apps/apple/Config/Local.xcconfig`; Cloudflare account IDs and tokens live only in
+  GitHub environment secrets (docs/site.md). `site/wrangler.jsonc` stays assets-only
+  under the name `madegood-site`; never deploy to the old `madegood` Worker.
 - **Generated files:** do not hand-edit the Tuist-generated Xcode project (it is not
-  committed) or `openapi/openapi.json` (regenerate it).
+  committed).
 - **Tests:** add a regression test with every bug fix. Metric changes must keep the
   accuracy thresholds in PLAN.md §5 passing on the fixture set. Do not loosen a
   threshold to make a test pass.

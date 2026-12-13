@@ -1,18 +1,18 @@
 name: Deploy
 
-# Deploy production from main. The PR preview build and publisher have their
-# own workflows. Operators apply shared staging migrations from main separately.
+# Deploy the static site (site/) from main as the assets-only Worker `madegood-site`.
+# The PR preview build and publisher have their own workflows. This workflow never
+# deploys, changes or deletes the old `madegood` API Worker or its data (docs/site.md).
 
 on:
   push:
     branches: [main]
     paths:
-      - "web/**"
+      - "site/**"
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - ".nvmrc"
-      - "scripts/cloudflare-config"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
@@ -31,10 +31,9 @@ jobs:
     timeout-minutes: 15
     environment:
       name: production
-      url: https://madegood.app
+      url: ${{ steps.deploy.outputs.url }}
     env:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PRODUCTION_ACCOUNT_ID }}
-      D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,42 +44,29 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Fill in resource IDs
-        run: scripts/cloudflare-config --environment production web/wrangler.jsonc
-      # Build before touching the database, so a failed build changes nothing. Migrations
-      # must keep the running version working (expand, deploy, then contract; see
-      # docs/self-hosting.md), because they apply before the new code is live.
-      - name: Build
-        working-directory: web
-        env:
-          # The production site's one public address (also CANONICAL_ORIGIN in wrangler.jsonc).
-          VITE_CANONICAL_ORIGIN: https://madegood.app
-        run: pnpm build
-      # wrangler deploy fails when a queue in wrangler.jsonc does not exist yet. Before the
-      # migrations, so a token without Queues permission fails before any schema change.
-      - name: Create the post-processing and export queues if missing
-        working-directory: web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
-        run: |
-          for queue in madegood-postprocess madegood-postprocess-dlq madegood-exports; do
-            pnpm exec wrangler queues info "$queue" > /dev/null 2>&1 \
-              || pnpm exec wrangler queues create "$queue"
-          done
-      - name: Apply migrations to the production database
-        working-directory: web
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
-        run: pnpm exec wrangler d1 migrations apply DB --remote
+      # The config must stay assets-only under its own name: deploying any other name, or
+      # adding code or bindings, could replace the old API Worker (docs/site.md).
+      - name: Check the site config
+        run: python3 scripts/check-site-config site/wrangler.jsonc
       - name: Deploy
-        working-directory: web
+        id: deploy
+        working-directory: site
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
-        run: pnpm exec wrangler deploy
-      - name: Check production responds
         run: |
-          for attempt in 1 2 3 4 5 6; do
-            if curl -fsS https://madegood.app/api/health; then exit 0; fi
-            sleep 5
+          set -euo pipefail
+          pnpm exec wrangler deploy | tee "$RUNNER_TEMP/deploy.log"
+          url=$(grep -Eo 'https://madegood-site\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1)
+          test -n "$url"
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+      # The workers.dev address, not madegood.app: the domain moves to this Worker in a
+      # separate manual step (docs/site.md).
+      - name: Check the site responds
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          for path in / /privacy /support; do
+            curl --fail --silent --show-error --max-time 10 --retry 5 --retry-all-errors \
+              --output /dev/null "$URL$path"
           done
-          exit 1
