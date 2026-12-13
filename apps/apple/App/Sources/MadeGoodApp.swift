@@ -39,6 +39,9 @@ struct MadeGoodApp: App {
         }
         // Receive recordings from the watch, including ones sent while the app was closed.
         RecordingTransfer.shared.activate()
+        // iCloud sync, if it is on (docs/device-sync.md). A silent push can launch the app
+        // in the background for it.
+        SyncModel.shared.start()
         DemoHistory.seedIfRequested()
     }
 
@@ -60,6 +63,8 @@ struct MadeGoodApp: App {
                                 AnchorWatch.shared.becameActive()
                                 // Removes deleted sessions from Spotlight, retrying any that failed.
                                 SessionSpotlight.shared.requestPass()
+                                // Catch up with other devices; a key may have arrived.
+                                SyncModel.shared.refresh()
                                 // Joins of watch recordings that ran out of background time.
                                 Task.detached(priority: .utility) {
                                     RecordingTransfer.shared.finishInterruptedJoins()

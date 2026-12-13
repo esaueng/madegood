@@ -26,5 +26,7 @@ let package = Package(
     name: "MadeGoodDependencies",
     dependencies: [
         .package(path: "../../../packages/WaterKit"),
+        // Device sync (docs/device-sync.md). The iPhone app links it; the watch never does.
+        .package(path: "../../../packages/SyncKit"),
     ]
 )

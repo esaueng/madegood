@@ -1,0 +1,241 @@
+import Foundation
+import SyncKit
+
+@testable import MadeGood
+
+/// An in-memory stand-in for the CloudKit private database's sync zone, shared by the
+/// simulated devices of a test. It behaves as CloudKit does where sync depends on it: a save
+/// carries the change tag the device last saw and conflicts when the zone has moved on; a
+/// new record (the key check) is created only if absent; deleting the zone tells every device
+/// that had synced it.
+actor FakeCloud {
+    struct Stored {
+        var envelope: Data
+        var tag: Int
+        var sequence: Int
+    }
+
+    enum SaveResult {
+        case saved(tag: Int)
+        case conflict(TransportRecord, tag: Int)
+        case zoneMissing
+        case quotaExceeded
+    }
+
+    struct Changes {
+        var records: [(TransportRecord, tag: Int)]
+        var keyCheck: Data?
+        var token: Int
+        var generation: Int
+        var zoneRemoved: Bool
+    }
+
+    private(set) var zoneExists = false
+    /// Increases each time the zone is created, so a device can tell it was deleted since.
+    private(set) var generation = 0
+    private(set) var keyCheck: Data?
+    private(set) var records: [String: Stored] = [:]
+    private var sequence = 0
+    private var nextTag = 0
+    var quotaExceeded = false
+    /// How many key-check creations to hold until all of them have arrived, so a test can
+    /// make two devices race for the check.
+    private var keyCheckBarrier = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func setQuotaExceeded(_ value: Bool) { quotaExceeded = value }
+
+    func holdKeyCheckCreations(until count: Int) { keyCheckBarrier = count }
+
+    func lookup() -> KeyCheckLookup {
+        guard zoneExists else { return .zoneMissing }
+        return keyCheck.map(KeyCheckLookup.found) ?? .absent
+    }
+
+    func createZone() {
+        guard !zoneExists else { return }
+        zoneExists = true
+        generation += 1
+    }
+
+    func createKeyCheck(_ check: Data) async throws -> Data? {
+        if keyCheckBarrier > 0 {
+            await withCheckedContinuation { continuation in
+                waiting.append(continuation)
+                if waiting.count >= keyCheckBarrier {
+                    keyCheckBarrier = 0
+                    waiting.forEach { $0.resume() }
+                    waiting = []
+                }
+            }
+        }
+        guard zoneExists else { throw SyncTransportError.zoneMissing }
+        if let keyCheck { return keyCheck }
+        keyCheck = check
+        sequence += 1
+        return nil
+    }
+
+    func save(name: String, envelope: Data, seenTag: Int?) -> SaveResult {
+        guard zoneExists else { return .zoneMissing }
+        if quotaExceeded { return .quotaExceeded }
+        if let current = records[name], current.tag != seenTag {
+            return .conflict(TransportRecord(name: name, envelope: current.envelope), tag: current.tag)
+        }
+        nextTag += 1
+        sequence += 1
+        records[name] = Stored(envelope: envelope, tag: nextTag, sequence: sequence)
+        return .saved(tag: nextTag)
+    }
+
+    /// Replaces a record as a misbehaving server (or an attacker with access to it) could:
+    /// for replay and damaged-record tests.
+    func inject(name: String, envelope: Data) {
+        nextTag += 1
+        sequence += 1
+        records[name] = Stored(envelope: envelope, tag: nextTag, sequence: sequence)
+    }
+
+    func changes(since token: Int, generation seen: Int?) -> Changes {
+        if let seen, !zoneExists || seen != generation {
+            return Changes(records: [], keyCheck: nil, token: 0, generation: generation, zoneRemoved: true)
+        }
+        let changed = records.filter { $0.value.sequence > token }.sorted { $0.value.sequence < $1.value.sequence }
+        return Changes(
+            records: changed.map { (TransportRecord(name: $0.key, envelope: $0.value.envelope), $0.value.tag) },
+            keyCheck: keyCheck, token: sequence, generation: generation, zoneRemoved: false)
+    }
+
+    func deleteZone() {
+        zoneExists = false
+        keyCheck = nil
+        records = [:]
+    }
+
+    /// Every byte the zone holds: names, envelopes and the key check.
+    func storedBytes() -> [Data] {
+        records.flatMap { [Data($0.key.utf8), $0.value.envelope] } + (keyCheck.map { [$0] } ?? [])
+    }
+}
+
+/// One device's connection to a `FakeCloud`, shaped like CKSyncEngine: queued names are
+/// sealed when sent, fetched records are handed to the delegate, and its state (change
+/// token, zone generation and change tags) is reported for the coordinator to keep.
+actor FakeTransport: SyncTransport {
+    let cloud: FakeCloud
+    var accountAvailable = true
+    private var delegate: (any SyncTransportDelegate)?
+    private var queue: [String] = []
+    private var token = 0
+    private var generation: Int?
+    private var tags: [String: Int] = [:]
+    private var seenKeyCheck: Data?
+    private(set) var started = false
+
+    init(cloud: FakeCloud) {
+        self.cloud = cloud
+    }
+
+    func setAccountAvailable(_ value: Bool) { accountAvailable = value }
+
+    private struct State: Codable {
+        var token: Int
+        var generation: Int?
+        var tags: [String: Int]
+    }
+
+    func accountIsAvailable() async throws -> Bool { accountAvailable }
+
+    func keyCheck() async throws -> KeyCheckLookup { await cloud.lookup() }
+
+    func createZone() async throws { await cloud.createZone() }
+
+    func createKeyCheck(_ check: Data) async throws -> Data? { try await cloud.createKeyCheck(check) }
+
+    func start(delegate: any SyncTransportDelegate, state: Data?) async {
+        self.delegate = delegate
+        if let state, let decoded = try? JSONDecoder().decode(State.self, from: state) {
+            token = decoded.token
+            generation = decoded.generation
+            tags = decoded.tags
+        } else {
+            token = 0
+            generation = nil
+            tags = [:]
+        }
+        seenKeyCheck = nil
+        started = true
+    }
+
+    func enqueue(_ names: [String]) async {
+        for name in names where !queue.contains(name) { queue.append(name) }
+    }
+
+    func fetchChanges() async throws {
+        guard started, let delegate else { return }
+        await delegate.activity(.fetching)
+        let changes = await cloud.changes(since: token, generation: generation)
+        if changes.zoneRemoved {
+            await delegate.zoneWasRemoved()
+            return
+        }
+        token = changes.token
+        generation = changes.generation
+        if let seenKeyCheck, changes.keyCheck != seenKeyCheck {
+            await delegate.keyCheckChanged(changes.keyCheck)
+        }
+        seenKeyCheck = changes.keyCheck
+        for (record, tag) in changes.records { tags[record.name] = tag }
+        if !changes.records.isEmpty { await delegate.received(changes.records.map(\.0)) }
+        await reportState()
+        await delegate.activity(.fetched)
+    }
+
+    func sendChanges() async throws {
+        guard started, let delegate else { return }
+        await delegate.activity(.sending)
+        let batch = queue
+        queue = []
+        var saved: [String] = []
+        var conflicts: [TransportRecord] = []
+        var failures: [SyncTransportError: [String]] = [:]
+        for name in batch {
+            guard let sealed = await delegate.sealedRecord(named: name) else { continue }
+            precondition(sealed.name == name)
+            switch await cloud.save(name: name, envelope: sealed.envelope, seenTag: tags[name]) {
+            case .saved(let tag):
+                tags[name] = tag
+                saved.append(name)
+            case .conflict(let record, let tag):
+                tags[name] = tag
+                conflicts.append(record)
+            case .zoneMissing:
+                failures[.zoneMissing, default: []].append(name)
+            case .quotaExceeded:
+                failures[.quotaExceeded, default: []].append(name)
+            }
+        }
+        if !saved.isEmpty { await delegate.sent(saved) }
+        if !conflicts.isEmpty { await delegate.received(conflicts) }
+        for (error, names) in failures { await delegate.failedToSend(names, error) }
+        await reportState()
+        await delegate.activity(.sent)
+    }
+
+    func stop() async {
+        started = false
+        delegate = nil
+        queue = []
+    }
+
+    func deleteZone() async throws {
+        await cloud.deleteZone()
+    }
+
+    var queued: [String] { queue }
+
+    private func reportState() async {
+        let state = try? JSONEncoder().encode(State(token: token, generation: generation, tags: tags))
+        await delegate?.transportStateChanged(state)
+    }
+}

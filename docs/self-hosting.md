@@ -16,7 +16,11 @@ Needs an Apple Developer Program membership.
    `<prefix>`, `<prefix>.watchkitapp`, `<prefix>.widgets` and
    `<prefix>.watchkitapp.complications`. Enable HealthKit on the first two and
    WeatherKit on `<prefix>` ([releasing.md](releasing.md#enable-apple-weather-on-the-iphone-app-id)).
-2. Nothing else: the apps have no accounts, so there is no Sign in with Apple, Services
+2. **iCloud sync.** On `<prefix>`, enable iCloud with CloudKit and Push Notifications,
+   create the container `iCloud.<prefix>` and assign it to the App ID. Before the first
+   TestFlight or App Store build, deploy the development schema (`SealedRecord`,
+   `KeyCheck`) to production in the CloudKit console ([device-sync.md](device-sync.md)).
+3. Nothing else: the apps have no accounts, so there is no Sign in with Apple, Services
    ID or server key to set up.
 
 ## The apps

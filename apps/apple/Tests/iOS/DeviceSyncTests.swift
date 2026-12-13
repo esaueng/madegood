@@ -1,0 +1,549 @@
+import Foundation
+import SyncKit
+import WaterKit
+import XCTest
+
+@testable import MadeGood
+
+/// Device sync end to end, with two (or three) simulated iPhones sharing an in-memory zone
+/// in place of CloudKit (`FakeCloud`). Each phone has its own library, ledger and lock; they
+/// share a key store when the test simulates the iCloud Keychain carrying the key.
+final class DeviceSyncTests: XCTestCase {
+    private var root: URL!
+    private var cloud: FakeCloud!
+    private var clock: TestClock!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("DeviceSync-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        cloud = FakeCloud()
+        clock = TestClock(Date(timeIntervalSince1970: 1_750_000_000))
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func phone(_ name: String, keys: MemorySyncKeyStore) -> Phone {
+        Phone(directory: root.appendingPathComponent(name), cloud: cloud, keys: keys, clock: clock)
+    }
+
+    /// Two phones with one key store (the iCloud Keychain), both on and synced.
+    private func twoSyncedPhones() async throws -> (Phone, Phone) {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        return (a, b)
+    }
+
+    // MARK: Converging
+
+    func testTwoPhonesConvergeOnCreateEditDeleteAndRecover() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let session = UUID()
+        try a.addRecording(session, track: "first outing")
+
+        // Turning on uploads what A has; B, with the key from the keychain, gets it.
+        await a.sync.turnOn()
+        let check = await cloud.keyCheck
+        XCTAssertNotNil(check)
+        await b.sync.turnOn()
+        XCTAssertEqual(try b.rawFiles(session), try a.rawFiles(session), "B got A's recording")
+        let statusA = await a.status
+        let statusB = await b.status
+        XCTAssertEqual(statusA.fingerprint, statusB.fingerprint)
+        XCTAssertNotNil(statusA.fingerprint)
+        guard case .upToDate = statusB.status else { return XCTFail("B is \(statusB.status)") }
+
+        // Edit on A: name and notes reach B.
+        clock.advance(10)
+        try await a.editDetails(session, name: "Harbour loop", notes: "Light wind")
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try b.details(session), SessionDetails(name: "Harbour loop", notes: "Light wind"))
+
+        // Trim on B reaches A.
+        clock.advance(10)
+        let trim = try SessionTrim(start: 10, end: 50)
+        try await b.trim(session, trim)
+        await b.syncNow()
+        await a.syncNow()
+        XCTAssertEqual(try a.trims.load(sessionId: session), trim)
+
+        // Delete on A: B moves it to Recently Deleted, deleted at the same time.
+        clock.advance(10)
+        let deletedAt = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNil(b.storage.historyFolder(for: session))
+        let onB = try XCTUnwrap(b.storage.deletedEntry(for: session))
+        XCTAssertEqual(onB.deletedAt.timeIntervalSince1970, deletedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(try b.details(session)?.name, "Harbour loop", "Recently Deleted keeps the name for undo")
+
+        // Recover on B: it is back in History on A.
+        clock.advance(10)
+        try await b.recover(session)
+        await b.syncNow()
+        await a.syncNow()
+        XCTAssertNotNil(a.storage.historyFolder(for: session))
+        XCTAssertNil(a.storage.deletedEntry(for: session))
+        XCTAssertEqual(try a.rawFiles(session), try b.rawFiles(session))
+
+        let ledgerA = a.store.state.ledger.entries
+        let ledgerB = b.store.state.ledger.entries
+        XCTAssertEqual(ledgerA, ledgerB, "both phones hold the same newest versions")
+        XCTAssertTrue(a.store.state.pending.isEmpty)
+        XCTAssertTrue(b.store.state.pending.isEmpty)
+    }
+
+    func testARecordingThatArrivesWhileSyncingIsSent() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "from the watch")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try b.rawFiles(session), try a.rawFiles(session))
+    }
+
+    func testADeletionMovesTheSessionToRecentlyDeletedOnTheOtherPhone() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "to delete")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+
+        clock.advance(60)
+        let deletedAt = try await b.delete(session)
+        await b.syncNow()
+        await a.syncNow()
+
+        XCTAssertNil(a.storage.historyFolder(for: session))
+        let entry = try XCTUnwrap(a.storage.deletedEntry(for: session))
+        XCTAssertEqual(entry.deletedAt.timeIntervalSince1970, deletedAt.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(entry.daysLeft(now: deletedAt), RecentlyDeleted.retentionDays, "30 days to undo on A too")
+        XCTAssertEqual(a.store.state.ledger.entry(for: .init(.sessionRecording, session))?.isTombstone, true)
+
+        // Purged on A after 30 days: the tombstone stays, so an older copy can't come back.
+        try a.storage.recentlyDeleted.remove(entry)
+        let olderCopy = try XCTUnwrap(b.sealedRecordingVersionBeforeDeletion)
+        await cloud.inject(name: olderCopy.name, envelope: olderCopy.envelope)
+        await a.syncNow()
+        XCTAssertNil(a.storage.historyFolder(for: session), "an older version never brings it back")
+        XCTAssertNil(a.storage.deletedEntry(for: session))
+    }
+
+    /// A phone that never had a session gets only its tombstone: no recording to move, and
+    /// no name, notes or trim left behind for it.
+    func testASessionDeletedBeforeItArrivedLeavesNothingBehind() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "short-lived")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Gone", notes: "")
+        try await a.trim(session, SessionTrim(start: 1, end: 30))
+        await a.syncNow()
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNil(b.storage.historyFolder(for: session))
+        XCTAssertNil(b.storage.deletedEntry(for: session))
+        XCTAssertNil(try b.details(session))
+        XCTAssertNil(try b.trims.load(sessionId: session))
+        XCTAssertEqual(b.store.state.ledger.entry(for: .init(.sessionRecording, session))?.isTombstone, true)
+    }
+
+    // MARK: Versions
+
+    func testAnOlderVersionNeverOverwritesANewerOne() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "edited twice")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        // A edits first, B later; A's older edit reaches the zone after B's.
+        clock.advance(10)
+        try await a.editDetails(session, name: "Older", notes: "")
+        clock.advance(10)
+        try await b.editDetails(session, name: "Newer", notes: "")
+        await b.syncNow()
+        let detailsName = try XCTUnwrap(a.opaqueName(for: .init(.sessionDetails, session)))
+        let newer = await cloud.records[detailsName]?.envelope
+        // A sends without fetching first: CloudKit refuses the save (the zone moved on) and
+        // hands back its copy, which is newer, so A applies it and drops its own.
+        try await a.transport.sendChanges()
+        XCTAssertEqual(try a.details(session)?.name, "Newer")
+        let afterConflict = await cloud.records[detailsName]?.envelope
+        XCTAssertEqual(afterConflict, newer, "A's older edit didn't replace the newer one")
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try a.details(session)?.name, "Newer")
+        XCTAssertEqual(try b.details(session)?.name, "Newer")
+        XCTAssertTrue(a.store.state.pending.isEmpty)
+
+        // The zone replays an authentic but older envelope: refused, and the newer one is
+        // sent again.
+        let older = try XCTUnwrap(a.sealed(.init(.sessionDetails, session), name: "Oldest", revision: 1))
+        await cloud.inject(name: older.name, envelope: older.envelope)
+        await b.syncNow()
+        XCTAssertEqual(try b.details(session)?.name, "Newer", "a rolled-back version is refused")
+        await b.syncNow()
+        let restored = await cloud.records[detailsName]?.envelope
+        XCTAssertNotEqual(restored, older.envelope, "B sent its newer version again")
+        XCTAssertNotNil(restored)
+    }
+
+    func testARecordingFolderIsNeverOverwritten() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let session = UUID()
+        try a.addRecording(session, track: "A's recording")
+        // B holds a different recording under the same ID (never possible from one device's
+        // UUIDs, but a recording is never overwritten whatever arrives).
+        try b.addRecording(session, track: "B's recording")
+        let before = try b.rawFiles(session)
+
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        await b.syncNow()
+
+        XCTAssertEqual(try b.rawFiles(session), before, "B's recording is untouched")
+        let skipped = await b.status.skipped
+        XCTAssertGreaterThan(skipped, 0)
+    }
+
+    // MARK: Keys
+
+    func testTwoPhonesTurningOnAtOnceAgreeOnOneKey() async throws {
+        // Separate key stores: neither keychain has the other's key yet.
+        let keysA = MemorySyncKeyStore()
+        let keysB = MemorySyncKeyStore()
+        let a = phone("A", keys: keysA)
+        let b = phone("B", keys: keysB)
+        try a.addRecording(UUID(), track: "A")
+        try b.addRecording(UUID(), track: "B")
+        await cloud.holdKeyCheckCreations(until: 2)
+
+        async let turnOnA: Void = a.sync.turnOn()
+        async let turnOnB: Void = b.sync.turnOn()
+        _ = await (turnOnA, turnOnB)
+
+        let stored = await cloud.keyCheck
+        let check = try KeyCheck(serialized: XCTUnwrap(stored))
+        let generatedA = try XCTUnwrap(keysA.keys(preferring: nil).first)
+        let generatedB = try XCTUnwrap(keysB.keys(preferring: nil).first)
+        XCTAssertNotEqual(generatedA.id, generatedB.id, "both phones generated a key")
+        let (winner, loser, loserKeys) =
+            check.keyID == generatedA.id ? (a, b, keysB) : (b, a, keysA)
+        let winnerKey = check.keyID == generatedA.id ? generatedA : generatedB
+        XCTAssertTrue(check.verifies(winnerKey))
+        let winnerStatus = await winner.status.status
+        let loserStatus = await loser.status.status
+        guard case .upToDate = winnerStatus else { return XCTFail("winner is \(winnerStatus)") }
+        XCTAssertEqual(loserStatus, .waitingForKey)
+        let loserSealed = await cloud.records.count
+        XCTAssertEqual(loserSealed, 1, "only the winner's recording went up; the loser sealed nothing")
+
+        // The iCloud Keychain brings the winning key: the loser syncs with it.
+        try loserKeys.save(winnerKey)
+        await loser.sync.refresh()
+        let after = await loser.status
+        guard case .upToDate = after.status else { return XCTFail("loser is \(after.status)") }
+        XCTAssertEqual(after.fingerprint, winnerKey.fingerprint.description)
+        await winner.syncNow()
+        XCTAssertEqual(winner.storage.localSessions().count, 2)
+        XCTAssertEqual(loser.storage.localSessions().count, 2)
+    }
+
+    /// Another phone removes the data from iCloud and a third starts over with a new key: the
+    /// zone A synced is gone, so A stops (it never follows the new key on its own).
+    func testAZoneRecreatedElsewhereWithAnotherKeyTurnsSyncOff() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let pinned = a.store.state.pinnedKey
+        try await b.sync.removeFromICloud()
+        let fresh = phone("C", keys: MemorySyncKeyStore())
+        await fresh.sync.turnOn()
+        let stored = await cloud.keyCheck
+        let newCheck = try KeyCheck(serialized: XCTUnwrap(stored))
+        XCTAssertNotEqual(newCheck.keyID, pinned)
+
+        await a.syncNow()
+        let status = await a.status.status
+        XCTAssertEqual(status, .off)
+        XCTAssertFalse(a.store.state.isEnabled)
+        XCTAssertEqual(a.store.state.notice, .removedFromICloud)
+    }
+
+    func testAKeyChangedWhileSyncWasOffNeedsConfirmation() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        await a.sync.turnOn()
+        let first = try XCTUnwrap(a.store.state.pinnedKey)
+        await a.sync.turnOff()
+
+        // The zone now names another key (another device started over while A was off).
+        let other = SyncKey.generate()
+        await cloud.deleteZone()
+        await cloud.createZone()
+        _ = try await cloud.createKeyCheck(KeyCheck(key: other).serialized)
+        try keychain.save(other)
+
+        await a.sync.turnOn()
+        let changed = await a.status.status
+        XCTAssertEqual(changed, .keyChanged)
+        XCTAssertEqual(a.store.state.pinnedKey, first, "never switches keys on the zone's word alone")
+
+        await a.sync.acceptKeyChange()
+        XCTAssertEqual(a.store.state.pinnedKey, other.id)
+        let accepted = await a.status
+        guard case .upToDate = accepted.status else { return XCTFail("A is \(accepted.status)") }
+        XCTAssertEqual(accepted.fingerprint, other.fingerprint.description)
+    }
+
+    // MARK: Zone removed
+
+    func testAZoneRemovedElsewhereTurnsSyncOffAndKeepsTheRecordings() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "kept")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        try await b.sync.removeFromICloud()
+        XCTAssertFalse(b.store.state.isEnabled)
+        XCTAssertNil(b.store.state.notice, "removing it here needs no notice")
+        let zoneExists = await cloud.zoneExists
+        XCTAssertFalse(zoneExists)
+
+        await a.syncNow()
+        XCTAssertFalse(a.store.state.isEnabled)
+        XCTAssertEqual(a.store.state.notice, .removedFromICloud)
+        XCTAssertNil(a.store.state.pinnedKey, "turning it on again starts over")
+        let status = await a.status.status
+        XCTAssertEqual(status, .off)
+        XCTAssertNotNil(a.storage.historyFolder(for: session))
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        let stillThere = await cloud.zoneExists
+        XCTAssertFalse(stillThere, "A didn't upload everything again")
+    }
+
+    func testTurningOnAfterTheZoneWasRemovedStopsInsteadOfRecreatingIt() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        await a.sync.turnOff()
+        try await b.sync.removeFromICloud()
+
+        await a.sync.turnOn()
+        XCTAssertFalse(a.store.state.isEnabled)
+        XCTAssertEqual(a.store.state.notice, .removedFromICloud)
+        let zoneExists = await cloud.zoneExists
+        XCTAssertFalse(zoneExists)
+
+        // Turning it on again starts over, with a new zone.
+        await a.sync.turnOn()
+        XCTAssertTrue(a.store.state.isEnabled)
+        let recreated = await cloud.zoneExists
+        XCTAssertTrue(recreated)
+    }
+
+    // MARK: Damaged and foreign records
+
+    func testRecordsThatFailToOpenAreSkippedAndCounted() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "good")
+        await a.sync.scanNow()
+        await a.syncNow()
+
+        // Sealed with another key, under its own valid name.
+        let foreign = SyncKey.generate()
+        let other = try Envelope.seal(
+            SyncRecord(
+                id: .init(.sessionDetails, UUID()), stamp: SyncStamp(revision: 1, device: "x"),
+                body: .data(Data("{}".utf8))), with: foreign)
+        await cloud.inject(name: other.name, envelope: other.envelope)
+        // Garbage under a name of the right form.
+        await cloud.inject(name: String(repeating: "ab", count: 32), envelope: Data("not an envelope".utf8))
+        // A real envelope moved under another record's name.
+        let records = await cloud.records
+        let realName = try XCTUnwrap(a.opaqueName(for: .init(.sessionRecording, session)))
+        let moved = try XCTUnwrap(records[realName]).envelope
+        await cloud.inject(name: String(repeating: "cd", count: 32), envelope: moved)
+        // Truncated.
+        await cloud.inject(name: String(repeating: "ef", count: 32), envelope: moved.prefix(moved.count / 2))
+
+        await b.syncNow()
+        let skipped = await b.status.skipped
+        XCTAssertEqual(skipped, 4)
+        XCTAssertNotNil(b.storage.historyFolder(for: session), "the good record still applied")
+    }
+
+    // MARK: What the zone holds
+
+    func testNothingPlaintextReachesTheZone() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        let marker = "TRACK-MARKER-\(UUID().uuidString)"
+        try a.addRecording(session, track: marker)
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Secret Cove Run", notes: "Launched from the hidden beach")
+        try await a.trim(session, SessionTrim(start: 5, end: 40))
+        await a.syncNow()
+        await b.syncNow()
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.deletedEntry(for: session), "the test synced something")
+
+        let stored = await cloud.storedBytes()
+        XCTAssertFalse(stored.isEmpty)
+        let needles = [
+            session.uuidString, session.uuidString.lowercased(), "Secret Cove Run", "hidden beach", marker,
+            "session.recording", "session.details", "session.trim", "sessionId", "MGRC", a.store.state.ledger.device,
+        ]
+        for needle in needles {
+            let bytes = Data(needle.utf8)
+            for data in stored {
+                XCTAssertNil(data.range(of: bytes), "the zone holds \(needle) in the clear")
+            }
+        }
+    }
+}
+
+/// A clock the test moves on.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ start: Date) { value = start }
+
+    var now: Date { lock.withLock { value } }
+
+    func advance(_ seconds: TimeInterval) { lock.withLock { value += seconds } }
+}
+
+/// A simulated iPhone: its own library, ledger, lock and connection to the shared zone.
+final class Phone: @unchecked Sendable {
+    let storage: SessionSyncStorage
+    let store: SyncStateStore
+    let keys: MemorySyncKeyStore
+    let transport: FakeTransport
+    let sync: SessionSync
+    let clock: TestClock
+    var trims: SessionTrimStore { storage.trims }
+    /// The last data version of a recording this phone sealed before deleting it.
+    private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
+
+    init(directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock) {
+        storage = SessionSyncStorage(
+            recordingsRoot: directory.appendingPathComponent("Recordings"),
+            recentlyDeleted: RecentlyDeleted(directory: directory.appendingPathComponent("RecentlyDeleted")),
+            trims: SessionTrimStore(directory: directory.appendingPathComponent("Trims")),
+            details: SessionDetailsStore(directory: directory.appendingPathComponent("Details")),
+            staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock())
+        store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
+        self.keys = keys
+        self.clock = clock
+        transport = FakeTransport(cloud: cloud)
+        sync = SessionSync(
+            store: store, storage: storage, keyStore: keys, transport: transport, now: { clock.now },
+            retryBase: .seconds(3600))
+    }
+
+    var status: SyncSnapshot {
+        get async { await sync.snapshot() }
+    }
+
+    func syncNow() async { await sync.refresh() }
+
+    /// A finished recording in History: `meta.json` and a GPS stream holding `track`.
+    func addRecording(_ session: UUID, track: String) throws {
+        let folder = storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let start = clock.now.timeIntervalSince1970 - 3600
+        let meta = RawFormat.Meta(
+            sessionId: session, sport: .kayak, startedAt: start, endedAt: start + 60,
+            device: .init(kind: "phone", model: "iPhone0,0", os: "iOS 26.0"), app: .init(version: "0", build: "0"))
+        try RawFormat.encodeMeta(meta).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        try Data("{\"note\":\"\(track)\"}\n".utf8).write(to: folder.appendingPathComponent("gps.ndjson"))
+        try Data([0x1f, 0x8b, 1, 2, 3]).write(to: folder.appendingPathComponent(RecordingStore.trackFileName))
+    }
+
+    func rawFiles(_ session: UUID) throws -> [RecordingContainer.File] {
+        let folder = try XCTUnwrap(storage.historyFolder(for: session))
+        return try RecordingContainer.files(in: folder).filter { RecordingContainer.isRaw($0.name) }
+    }
+
+    func details(_ session: UUID) throws -> SessionDetails? {
+        try storage.details.load(sessionId: session)
+    }
+
+    func opaqueName(for id: SyncRecordID) throws -> String? {
+        try keys.keys(preferring: store.state.pinnedKey).first?.opaqueName(for: id)
+    }
+
+    /// An authentic details envelope with an old stamp, as a zone could replay.
+    func sealed(_ id: SyncRecordID, name: String, revision: Int64) throws -> SealedRecord? {
+        guard let key = try keys.keys(preferring: store.state.pinnedKey).first else { return nil }
+        let body = try SessionRecordBodies.encode(SessionDetails(name: name))
+        return try Envelope.seal(
+            SyncRecord(id: id, stamp: SyncStamp(revision: revision, device: store.state.ledger.device), body: .data(body)),
+            with: key)
+    }
+
+    // The library's write paths: write under the lock, record the change, queue it.
+
+    func editDetails(_ session: UUID, name: String, notes: String) async throws {
+        try storage.lock.withLock {
+            try storage.details.save(SessionDetails(name: name, notes: notes), sessionId: session)
+            store.recordLocalChange(to: .init(.sessionDetails, session), now: clock.now)
+        }
+        await sync.localChangesRecorded()
+    }
+
+    func trim(_ session: UUID, _ trim: SessionTrim) async throws {
+        try storage.lock.withLock {
+            try storage.trims.save(trim, sessionId: session)
+            store.recordLocalChange(to: .init(.sessionTrim, session), now: clock.now)
+        }
+        await sync.localChangesRecorded()
+    }
+
+    func delete(_ session: UUID) async throws -> Date {
+        let id = SyncRecordID(.sessionRecording, session)
+        if let key = try keys.keys(preferring: store.state.pinnedKey).first,
+            let entry = store.state.ledger.entry(for: id), !entry.isTombstone,
+            let body = try storage.lock.withLock({ try storage.body(for: id) })
+        {
+            sealedRecordingVersionBeforeDeletion = try Envelope.seal(
+                SyncRecord(id: id, stamp: entry.stamp, body: .data(body)), with: key)
+        }
+        let deletedAt = try storage.lock.withLock {
+            let folder = try XCTUnwrap(storage.historyFolder(for: session))
+            let moved = try storage.recentlyDeleted.moveIn(folder, now: clock.now)
+            store.recordLocalChange(to: id, isTombstone: true, now: moved.deletedAt)
+            return moved.deletedAt
+        }
+        await sync.localChangesRecorded()
+        return deletedAt
+    }
+
+    func recover(_ session: UUID) async throws {
+        try storage.lock.withLock {
+            let entry = try XCTUnwrap(storage.deletedEntry(for: session))
+            try storage.recentlyDeleted.restore(entry, to: storage.recordingsRoot)
+            store.recordLocalChange(to: .init(.sessionRecording, session), now: clock.now)
+        }
+        await sync.localChangesRecorded()
+    }
+}

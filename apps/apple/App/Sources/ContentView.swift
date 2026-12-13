@@ -67,6 +67,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
             library.reload()
         }
+        // Sessions added, edited or deleted on the person's other devices.
+        .onReceive(NotificationCenter.default.publisher(for: SyncModel.didApplyChanges)) { _ in
+            library.reload()
+        }
         // A session opened from Spotlight, Siri or Shortcuts shows in History.
         .onChange(of: navigator.request, initial: true) { _, request in
             if request != nil { tab = .history }

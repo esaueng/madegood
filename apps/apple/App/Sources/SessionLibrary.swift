@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SyncKit
 import WaterKit
 
 /// The recordings on this phone, newest first. Summaries and History previews share
@@ -179,7 +180,7 @@ final class SessionLibrary {
         case detailsUnreadable
     }
 
-    private nonisolated static var trimStore: SessionTrimStore {
+    nonisolated static var trimStore: SessionTrimStore {
         let support =
             DemoOffWater.storage
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -205,7 +206,7 @@ final class SessionLibrary {
 
     /// Names and notes, beside the trims and likewise outside the recording folders, so
     /// sharing a raw recording never carries them.
-    private nonisolated static var detailsStore: SessionDetailsStore {
+    nonisolated static var detailsStore: SessionDetailsStore {
         let support =
             DemoOffWater.storage
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -236,6 +237,8 @@ final class SessionLibrary {
         cache = cache.filter { folders.contains($0.key) }
         let currentKeys = Self.sources(for: entries)
         updateItems(entries, sources: currentKeys)
+        // A recording that arrived from the watch or a session that ended joins device sync.
+        if !Self.isDemoLibrary { SyncModel.shared.libraryChanged() }
         let missing = currentKeys.values.filter { key in
             cache[key.entry.folder]?.key != key && inFlight.insert(key).inserted
         }
@@ -270,10 +273,14 @@ final class SessionLibrary {
         _ trim: SessionTrim?, for session: RawSession, source: Source, summary: Summary
     ) throws -> Source {
         guard Self.source(for: source.entry.folder) == source else { throw EditError.recordingChanged }
-        if let trim {
-            try Self.trimStore.save(trim, for: session)
-        } else {
-            try Self.trimStore.restoreOriginal(sessionId: session.meta.sessionId)
+        // Under the transfer's lock, as device sync writes incoming trims under it.
+        try RecordingTransfer.storageLock.withLock {
+            if let trim {
+                try Self.trimStore.save(trim, for: session)
+            } else {
+                try Self.trimStore.restoreOriginal(sessionId: session.meta.sessionId)
+            }
+            Self.recordSyncChange(.init(.sessionTrim, session.meta.sessionId))
         }
         var updated = source
         updated.savedTrim = trim.map(SavedTrim.trimmed) ?? .original
@@ -317,6 +324,7 @@ final class SessionLibrary {
                 throw EditError.detailsUnreadable
             }
             try Self.detailsStore.save(update(details ?? SessionDetails()), sessionId: sessionId)
+            Self.recordSyncChange(.init(.sessionDetails, sessionId))
         }
     }
 
@@ -333,24 +341,46 @@ final class SessionLibrary {
                 guard RecordingStore.entry(in: item.entry.folder) == item.entry else {
                     throw EditError.recordingChanged
                 }
-                try RecentlyDeleted.shared.moveIn(item.entry.folder)
+                let moved = try RecentlyDeleted.shared.moveIn(item.entry.folder)
+                // A tombstone at the deletion time: the session moves to Recently Deleted on
+                // the person's other devices too, with the same 30 days to undo it.
+                if let sessionId = item.entry.meta?.sessionId {
+                    Self.recordSyncChange(.init(.sessionRecording, sessionId), isTombstone: true, at: moved.deletedAt)
+                }
             }
         } catch EditError.recordingChanged {
             reload()
             throw EditError.recordingChanged
         }
-        // Its prepared copies for sharing go with it.
-        ZipExport.removePrepared(for: item.entry.folder)
+        forget(item.entry)
+        cache[item.entry.folder] = nil
+        reload()
+    }
+
+    /// What goes with a recording that left History: its prepared copies for sharing, and
+    /// the start screen's last session when it is this recording.
+    private func forget(_ entry: RecordingStore.Entry) {
+        ZipExport.removePrepared(for: entry.folder)
         // The start screen's card shows the sport's saved last session when it is newer
         // than any summary here. When that session is this recording, it goes too (and
         // the card shows the library's latest instead, also after a recovery).
-        if let sport = item.entry.meta?.sport, let saved = SettingsStore.shared.lastSessions[sport],
-            Self.lastSession(saved, describes: item.entry, among: items.map(\.entry))
+        if let sport = entry.meta?.sport, let saved = SettingsStore.shared.lastSessions[sport],
+            Self.lastSession(saved, describes: entry, among: items.map(\.entry))
         {
             SettingsStore.shared.forgetLastSession(sport)
         }
-        cache[item.entry.folder] = nil
-        reload()
+    }
+
+    /// Sessions device sync moved to Recently Deleted (deleted on another device).
+    static func forgetDeleted(_ entries: [RecordingStore.Entry]) {
+        for entry in entries {
+            ZipExport.removePrepared(for: entry.folder)
+            if let sport = entry.meta?.sport, let saved = SettingsStore.shared.lastSessions[sport],
+                lastSession(saved, describes: entry, among: RecordingStore.list(in: RecordingStore.recordingsRoot))
+            {
+                SettingsStore.shared.forgetLastSession(sport)
+            }
+        }
     }
 
     /// Puts a deleted session back in History. Throws `RecentlyDeleted.RestoreError` when
@@ -360,10 +390,30 @@ final class SessionLibrary {
         // Under the transfer's lock, so a file from the watch can't start the same folder.
         try RecordingTransfer.storageLock.withLock {
             try RecentlyDeleted.shared.restore(item.entry, to: RecordingStore.root)
+            // A newer version than the tombstone: it comes back on the other devices too.
+            if let sessionId = item.entry.meta?.sessionId {
+                Self.recordSyncChange(.init(.sessionRecording, sessionId))
+            }
         }
     }
 
-    /// Deletes a session from Recently Deleted for good, with its name, notes and trim.
+    /// Whether this library is a demo one (UI tests, screenshots), which never syncs.
+    nonisolated static var isDemoLibrary: Bool {
+        DemoOffWater.storage != nil || RecordingStore.demoNamespace != nil
+    }
+
+    /// Records a change to a session in device sync's ledger, if sync was ever set up here,
+    /// and queues it to be sent. Call under `RecordingTransfer.storageLock`, right after the
+    /// write, so an incoming version can't land between the two. Demo libraries never sync.
+    nonisolated static func recordSyncChange(_ id: SyncRecordID, isTombstone: Bool = false, at date: Date = .now) {
+        guard !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments),
+            SyncStateStore.app.recordLocalChange(to: id, isTombstone: isTombstone, now: date)
+        else { return }
+        SyncModel.recordedLocalChange()
+    }
+
+    /// Deletes a session from Recently Deleted for good, with its name, notes and trim. Its
+    /// tombstone stays in device sync's ledger for good, so an older copy can't come back.
     func deletePermanently(_ item: DeletedItem) throws {
         defer { reload() }
         try Self.removePermanently(item.entry)

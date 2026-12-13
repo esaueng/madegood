@@ -51,7 +51,8 @@ because its files don't exist yet, say so rather than inventing a replacement.
   position differences. Max speed is a windowed best (2 s, 10 s), never one fix.
 - **Sync crypto:** SyncKit is the only code that seals, opens or names sync records, and
   `docs/formats.md` (Sync envelope v1) is its contract. Never send a record to a transport
-  in any other form, and never log keys, record IDs or plaintext from it.
+  in any other form, and never log keys, record IDs or plaintext from it. Only the iPhone
+  app links SyncKit (the watch hands sessions to the phone); see `docs/device-sync.md`.
 - **WaterKit stays pure Swift:** no Foundation-on-Darwin-only APIs, no CoreLocation,
   HealthKit, CoreMotion, or Combine. It must build and test on Linux.
 - **Formats are contracts:** the raw recording format and track v1 are versioned

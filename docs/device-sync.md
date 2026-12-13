@@ -1,0 +1,89 @@
+# Device sync (contributors)
+
+How the iPhone app syncs sessions between a person's own devices (PLAN.md §7, #336). The
+formats are in [formats.md](formats.md): "Sync envelope v1", "Session records" and
+"CloudKit layout". This page covers how the code fits together and how to test it.
+
+Today: **sessions over iCloud** (recordings, trims, details, deletions). Voyages and legs
+sync later (PLAN.md Phase 5), settings and nearby devices in later parts of #336. The
+watch never syncs: it hands sessions to the phone, and only the iPhone app links
+`packages/SyncKit`.
+
+## What goes where
+
+| Piece | Where | Does |
+|---|---|---|
+| SyncKit | `packages/SyncKit` | Record IDs, stamps, the ledger and merge, the envelope, opaque names, the key check. Pure Swift, tested on Linux. The only code that seals or opens a record. |
+| `SessionSync` | `App/Sources/Sync/SessionSync.swift` | The coordinator (an actor): resolves the key against the zone's key check, seals records when the transport asks, and opens, merges and applies what it fetches. |
+| `SyncTransport` | `App/Sources/Sync/SyncTransport.swift` | The protocol between the coordinator and storage, shaped like CKSyncEngine: queue names, seal on send, deliver fetched records. |
+| `CloudKitTransport` | `App/Sources/Sync/CloudKitTransport.swift` | CKSyncEngine on the private database, one zone; the key check read and created directly; `CloudKitRecordMapping` turns sealed records into CKRecords. |
+| `SessionSyncStorage` | `App/Sources/Sync/SessionSyncStorage.swift` | Reads a record's body from the app's stores and writes incoming ones through them (History, Recently Deleted, trims, details), under `RecordingTransfer.storageLock`. |
+| `RecordingContainer` | `App/Sources/Sync/RecordingContainer.swift` | Packs a recording folder into one deterministic body. |
+| `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
+| `KeychainSyncKeyStore` | `App/Sources/Sync/SyncKeyStore.swift` | The key in the iCloud Keychain: synchronizable generic passwords, after first unlock, service `app.madegood.sync-key`, account = key ID hex. |
+| `SyncModel`, `SyncSettingsSection` | `App/Sources/Sync/` | What Settings → Sync shows and does. |
+
+### The flow
+
+- **Local change.** `SessionLibrary` writes through its stores under the storage lock and,
+  in the same critical section, calls `recordSyncChange`, which stamps the record in the
+  ledger (only once sync was set up on the device) and marks it pending. Deleting stamps a
+  tombstone at the deletion time; recovering stamps a newer data version; deleting for
+  good (or the 30-day purge) keeps the tombstone. Recordings that arrive from the watch or
+  a finished phone session are found by a scan after each library reload.
+- **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
+  coordinator reads the body and the ledger's stamp together under the lock and seals
+  them. A save confirms the version only if the ledger still holds that stamp.
+- **Receive.** `Envelope.open` (anything that fails is skipped and counted, never
+  applied), then `SyncLedger.decide`: `.apply` writes through the stores under the lock
+  and only then `commit`s; `.keepLocal` queues this device's newer version again;
+  `.refused` and `.alreadyCurrent` do nothing. A tombstone moves the session to Recently
+  Deleted with the tombstone's time, so undo works for the same 30 days everywhere.
+- **Keys.** `KeyCheck.resolve` with every key in the keychain (the pinned one first):
+  generate → store in the keychain → publish the check with a conditional save; a lost
+  race resolves again and waits for the winning key; `keyChanged` and `invalidCheck` seal
+  nothing and say so in Settings; `zoneRemoved` turns iCloud sync off here. The key is
+  pinned once it is in use, and after the person confirms a change.
+- **Starting over.** A device without a pinned zone (first time on, after "Remove from
+  iCloud", after the zone was removed elsewhere, after an account change) fetches the whole
+  zone before it compares its library with it, so a session deleted elsewhere isn't sent
+  back as new.
+
+Nothing in this code logs keys, record IDs, opaque names or content. Keep it that way
+(AGENTS.md, "Sync crypto").
+
+## Testing
+
+No iCloud account is needed for the automated tests:
+
+- `Tests/iOS/DeviceSyncTests.swift` runs two or three simulated iPhones, each with its
+  own library folders, ledger and lock, against `FakeCloud` (`Tests/iOS/FakeSyncTransport.swift`),
+  an in-memory zone that behaves like CloudKit where sync depends on it: change tags and
+  conflicts, conditional creation of the key check, and zone deletion seen by every device.
+  Add a scenario there for any change to merge, apply or key handling.
+- `Tests/iOS/SyncFormatTests.swift` checks the CloudKit record mapping (only the opaque
+  name and one envelope field), the container and body formats, the demo flag and the
+  Keychain store.
+- `UITests/iOS/PhoneSyncSettingsUITests.swift` drives Settings → Sync with `-demoSync
+  <state>` (Debug only; `off`, `settingUp`, `upToDate`, `syncing`, `waitingForKey`,
+  `keyChanged`, `quotaExceeded`, `noAccount`, `removed`). Demo and test launches never
+  start real sync.
+
+Run them as AGENTS.md describes (`-only-testing:MadeGoodTests` and
+`-only-testing:MadeGoodUITests/PhoneSyncSettingsUITests`).
+
+## Trying it with real iCloud
+
+This needs a signed build (your team in `Local.xcconfig`), the App ID's iCloud (CloudKit)
+and Push Notifications capabilities, the container `iCloud.<BUNDLE_ID_PREFIX>`
+([self-hosting.md](self-hosting.md)), and two devices signed in to the same iCloud
+account with iCloud Keychain on. Debug builds use the container's development
+environment; TestFlight and App Store builds use production, which needs the schema
+deployed there first.
+
+To check what Apple stores, open the [CloudKit console](https://icloud.developer.apple.com/),
+pick the container and environment, and query the private database's `MadeGoodSync` zone
+as your test account: `SealedRecord` records should have only 64-hex-character names and an
+`envelope` or `envelopeAsset` field, and the one `KeyCheck` record only `check`. Records
+need a queryable `recordName` index to be listed there; add it in the development schema
+if the console asks.
