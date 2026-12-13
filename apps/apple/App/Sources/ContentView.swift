@@ -1369,7 +1369,7 @@ private struct LiveView: View {
                 .foregroundStyle(.secondary)
             let column = GridItem(.flexible(), alignment: .leading)
             LazyVGrid(columns: [column, column], alignment: .leading, spacing: 12) {
-                ForEach(categories.rows) { row in
+                ForEach(categories.liveRows) { row in
                     let metric = LiveMetric(id: row.id, title: row.title, text: display.speed(row.value))
                     VStack(alignment: .leading, spacing: 2) {
                         metric.caption.font(.caption)

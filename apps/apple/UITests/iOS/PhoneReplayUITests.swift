@@ -12,8 +12,10 @@ final class PhoneReplayUITests: XCTestCase {
         let rows = app.buttons.matching(identifier: "session.row")
         let sailing = rows.containing(.staticText, identifier: "Sailing")
             .containing(.staticText, identifier: "48:00").firstMatch
-        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        // Wait for the seeded library before looking beyond the first lazy list rows.
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 30))
         scrollTo(sailing, in: app)
+        XCTAssertTrue(sailing.exists)
         sailing.tap()
 
         let chart = app.otherElements["chart.speed"].firstMatch

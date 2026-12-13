@@ -34,6 +34,12 @@ struct SpeedCategoryReadings: Codable, Equatable, Sendable {
         let value: Double?
     }
 
+    /// Keep the two short windows in place while they warm up. Add longer bests
+    /// only once the session has a qualifying result.
+    var liveRows: [Row] {
+        rows.filter { $0.id == "speed.2s" || $0.id == "speed.10s" || $0.value != nil }
+    }
+
     var rows: [Row] {
         [
             Row(id: "speed.2s", title: "2 s", shortTitle: "2 s", value: peak2s),

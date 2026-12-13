@@ -23,8 +23,8 @@ final class PhoneWindsurfUITests: XCTestCase {
         XCTAssertTrue(bests.waitForExistence(timeout: 10))
         waitForValue("15.6 knots", on: "speed.100m", in: app, timeout: 40)
         XCTAssertEqual(element("speed.2s", in: app).value as? String, "15.6 knots")
-        XCTAssertEqual(element("speed.alpha500", in: app).value as? String, "Unavailable")
-        scrollTo(element("speed.alpha500", in: app), in: app)
+        XCTAssertFalse(element("speed.alpha500", in: app).exists)
+        scrollTo(element("speed.100m", in: app), in: app)
         attachScreenshot("1 live speed bests")
         endSession(app)
     }

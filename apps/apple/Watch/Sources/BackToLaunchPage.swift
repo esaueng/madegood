@@ -28,6 +28,8 @@ struct BackToLaunchPage: View {
 
     private var hasStartNotice: Bool { WatchStartNotice.isShowing }
 
+    private var compactDimmed: Bool { isLuminanceReduced && hasStartNotice && alert == nil }
+
     var body: some View {
         let display = UserSettings.display(for: sport)
         ScrollView {
@@ -105,6 +107,8 @@ struct BackToLaunchPage: View {
             // Clear of the page dots on the right (`clearOfPageIndicator`), and centered.
             .padding(.horizontal, 10)
         }
+        // A dimmed page cannot scroll. Restore the preferred size on wrist raise.
+        .dynamicTypeSize(...(compactDimmed ? DynamicTypeSize.large : .accessibility5))
         // Reset a previously scrolled page when the alert arrives.
         .id(alert != nil)
         .accessibilityIdentifier("page.launch")
@@ -188,7 +192,7 @@ struct BackToLaunchPage: View {
     private func timeHome(_ time: String, readings: BackToLaunchReadings) -> some View {
         let text = Text(time).font(.footnote.weight(.semibold).monospacedDigit())
         return Group {
-            if hasStartNotice, !dynamicTypeSize.isAccessibilitySize {
+            if hasStartNotice, compactDimmed || !dynamicTypeSize.isAccessibilitySize {
                 let value = BackToLaunchText.timeHomeValue(readings)
                 let compact = value.flatMap { $0.hasPrefix("~") ? "Home \($0.dropFirst()) · Rough" : nil }
                 Text(compact ?? time)

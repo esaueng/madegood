@@ -41,6 +41,21 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
+    func testHiddenSensorSeriesKeepsShortReplayInSeconds() {
+        let end = ChartSeries.visibleEnd([155.0], time: \.self)
+        XCTAssertEqual(SessionTimeTicks(duration: 30, latestSample: end).seconds(), [0, 10, 20, 30])
+        XCTAssertEqual(ChartSeries.visibleEnd([10.0, 155.0], time: \.self), 155)
+    }
+
+    func testLiveBestsAddOnlyQualifyingLongerResults() {
+        var readings = SpeedCategoryReadings(SpeedCategories())
+        XCTAssertEqual(readings.liveRows.map(\.id), ["speed.2s", "speed.10s"])
+        readings.best100m = 8
+        readings.alpha500 = 6
+        XCTAssertEqual(readings.liveRows.map(\.id), ["speed.2s", "speed.10s", "speed.100m", "speed.alpha500"])
+        XCTAssertNil(readings.rows.first { $0.id == "speed.nm" }?.value)
+    }
+
     func testLateSampleSwitchesAllChartsToMinutes() {
         let axis = SessionTimeTicks(duration: 100, latestSample: 200)
         XCTAssertNil(axis.seconds())

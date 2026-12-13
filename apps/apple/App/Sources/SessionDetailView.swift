@@ -600,7 +600,10 @@ struct SessionDetailView: View {
         let strokeIntervals = analysis.strokes?.strokeIntervals ?? []
         let timeAxis = SessionTimeTicks(
             duration: replayData.timeline.duration,
-            latestSample: max(selectedTrack.hr.last?.t ?? 0, analysis.strokes?.rateSeries.last?.t ?? 0)
+            latestSample: max(
+                ChartSeries.visibleEnd(selectedTrack.hr, time: \.t),
+                analysis.hasMotion ? ChartSeries.visibleEnd(analysis.strokes?.rateSeries ?? [], time: \.t) : 0
+            )
         )
         let summaryFirst = Self.leadsWithSummary(panelDetent)
         ThemedList {
@@ -982,6 +985,12 @@ struct SessionDetailView: View {
 
 /// Chart points, averaged into at most ~300 buckets so long sessions stay light.
 enum ChartSeries {
+    /// A single sample cannot draw a line, so it must not change other charts' units.
+    static func visibleEnd<Sample>(_ samples: [Sample], time: KeyPath<Sample, Double>) -> Double {
+        guard samples.count > 1, let last = samples.last else { return 0 }
+        return last[keyPath: time]
+    }
+
     struct Point: Identifiable {
         var id: Double { minutes }
         var minutes: Double

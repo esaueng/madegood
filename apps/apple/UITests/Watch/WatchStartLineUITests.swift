@@ -135,6 +135,10 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(latest.waitForExistence(timeout: 5))
         XCTAssertFalse(latest.frame.isEmpty)
         XCTAssertLessThanOrEqual(latest.frame.maxX, controls.frame.minX)
+        let start = element("map.start", in: app)
+        XCTAssertTrue(start.waitForExistence(timeout: 5))
+        XCTAssertFalse(start.frame.isEmpty)
+        XCTAssertFalse(start.frame.intersects(latest.frame))
         attachScreenshot("OCS on map")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
@@ -146,9 +150,19 @@ final class WatchStartLineUITests: XCTestCase {
 
     @MainActor
     func testAlwaysOnNamesLaunchDuringStartWarning() {
+        checkDimmedLaunch(large: false)
+    }
+
+    @MainActor
+    func testLargestTextDimmedLaunchEstimate() {
+        checkDimmedLaunch(large: true)
+    }
+
+    @MainActor
+    private func checkDimmedLaunch(large: Bool) {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "30", "-demoOCS", "-uiTestAlwaysOn",
-        ])
+        ] + (large ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []))
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
         waitForRest(sailing, in: app)
@@ -170,7 +184,7 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 10))
         XCTAssertTrue(app.windows.firstMatch.frame.contains(home.frame), "Dimmed estimate clipped: \(home.frame)")
         XCTAssertLessThanOrEqual(warning.frame.maxY, home.frame.minY)
-        attachScreenshot("always on launch warning")
+        attachScreenshot(large ? "always on launch largest text" : "always on launch warning")
     }
 
     @MainActor

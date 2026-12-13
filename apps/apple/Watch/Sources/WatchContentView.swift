@@ -1216,7 +1216,7 @@ private struct SpeedPage: View {
     var body: some View {
         let display = UserSettings.display(for: sport)
         let categories = recorder.metrics?.speedCategories ?? SpeedCategories()
-        let rows = SpeedCategoryReadings(categories).rows
+        let rows = SpeedCategoryReadings(categories).liveRows
         // The last run is already in the header. Preserve any extra muted-cue explanation.
         let showCue = cue != nil && (cue?.kind != .run || cue?.note != nil)
         let height = WKInterfaceDevice.current().screenBounds.height
@@ -1284,7 +1284,7 @@ private struct SpeedPage: View {
             } else {
                 // The temporary cue takes the bottom row as a unit, never half a value.
                 let rowCount = (rows.count + 1) / 2
-                ForEach(0..<(showCue ? max(0, rowCount - 1) : rowCount), id: \.self) { line in
+                ForEach(0..<(showCue ? min(3, rowCount) : rowCount), id: \.self) { line in
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(rows[(line * 2)..<min(rows.count, line * 2 + 2)]) { row in
                             VStack(alignment: .leading, spacing: small ? -4 : -2) {
@@ -1642,10 +1642,14 @@ private struct MapPage: View {
         Map(initialPosition: .automatic, interactionModes: []) {
             if let start = coordinates.first, let latest = coordinates.last, coordinates.count > 1 {
                 MapPolyline(coordinates: coordinates).stroke(Theme.brightPetrol, lineWidth: 3)
-                Annotation("Start", coordinate: start) {
+                // Keep the start house above its coordinate in the narrow warning viewport.
+                Annotation("Start", coordinate: start, anchor: showingWarning ? .bottom : .center) {
                     Image(systemName: "house.fill").font(.caption2)
                         .foregroundStyle(Theme.pearl)
                         .padding(3).background(Theme.deepSea, in: .circle)
+                        .offset(y: showingWarning ? -7 : 0)
+                        .accessibilityLabel("Start position")
+                        .accessibilityIdentifier("map.start")
                 }
                 .annotationTitles(.hidden)
                 Annotation("Latest position", coordinate: latest) {

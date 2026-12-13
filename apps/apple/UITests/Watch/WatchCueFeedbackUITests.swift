@@ -135,7 +135,8 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(lastRun.frame.minY, 20, "leave room for the system clock")
             XCTAssertTrue(app.windows.firstMatch.frame.contains(lastRun.frame))
             if size == nil {
-                let lastBest = element("speed.alpha500", in: app)
+                XCTAssertFalse(element("speed.alpha500", in: app).exists)
+                let lastBest = element("speed.10s", in: app)
                 XCTAssertTrue(app.windows.firstMatch.frame.contains(lastBest.frame), "last row: \(lastBest.frame)")
             }
             attachScreenshot("last run \(size == nil ? "default" : "largest") text")
