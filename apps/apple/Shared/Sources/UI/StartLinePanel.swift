@@ -232,7 +232,7 @@ struct OCSBanner: View {
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
         .background(reduced ? Color.black : Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
-        .overlay { if reduced { StartLineBanner.dimmedOutline } }
+        .overlay { if reduced { StartLineBanner.dimmedOutline(compact: compact) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ocs.banner")
     }
@@ -274,7 +274,7 @@ struct PingFailedBanner: View {
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
         .background(reduced ? Color.black : StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
-        .overlay { if reduced { StartLineBanner.dimmedOutline } }
+        .overlay { if reduced { StartLineBanner.dimmedOutline(compact: compact) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pingFailed.banner")
     }
@@ -283,8 +283,8 @@ struct PingFailedBanner: View {
 /// The start warnings' colors. Dark text: white on coral (2.8:1) and on gray fell short of
 /// the 4.5:1 that small text needs (simulator QA of #186).
 enum StartLineBanner {
-    static var dimmedOutline: some View {
-        RoundedRectangle(cornerRadius: 12)
+    static func dimmedOutline(compact: Bool) -> some View {
+        RoundedRectangle(cornerRadius: compact ? 12 : 16)
             .strokeBorder(gray, lineWidth: 1)
             .allowsHitTesting(false)
     }

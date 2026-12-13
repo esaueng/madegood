@@ -1601,9 +1601,10 @@ struct WatchStartNotice: View {
             if includesCue, let cue {
                 if Self.isShowing, cue.kind == .distanceAlert, cue.note == nil {
                     // Leave the estimate visible below the start check and milestone.
-                    Text(cue.text)
+                    Label(cue.text, systemImage: cue.systemImage)
                         .font(.caption2.bold().monospacedDigit())
-                        .foregroundStyle(Theme.brightPetrol)
+                        .foregroundStyle(pageIsDimmed || reduced ? Color.secondary : Theme.brightPetrol)
+                        .accessibilityElement(children: .ignore)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .accessibilityLabel(cue.accessibilityLabel)
@@ -1647,6 +1648,8 @@ private struct MapPage: View {
                 Annotation("Latest position", coordinate: latest) {
                     Circle().fill(Theme.coral).frame(width: 10, height: 10)
                         .overlay(Circle().stroke(Theme.pearl, lineWidth: 2))
+                        .accessibilityLabel("Latest position")
+                        .accessibilityIdentifier("map.latest")
                 }
                 .annotationTitles(.hidden)
             }
@@ -1664,6 +1667,10 @@ private struct MapPage: View {
         // In the shorter viewport, let MapKit fit the track beside the Controls button.
         .safeAreaInset(edge: .trailing, spacing: 0) {
             if showingWarning { Color.clear.frame(width: 22).allowsHitTesting(false) }
+        }
+        // The full-width route needs the space above the labelled 44 pt control and its bottom padding.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !showingWarning { Color.clear.frame(height: 46).allowsHitTesting(false) }
         }
         .accessibilityIdentifier("page.map")
         // Top left: the time is top right, the page dots right, and the map's Legal link

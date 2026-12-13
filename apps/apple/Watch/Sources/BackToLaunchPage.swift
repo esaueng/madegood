@@ -187,8 +187,8 @@ struct BackToLaunchPage: View {
     private func timeHome(_ time: String, readings: BackToLaunchReadings) -> some View {
         let text = Text(time).font(.footnote.weight(.semibold).monospacedDigit())
         return Group {
-            if hasStartNotice, !dynamicTypeSize.isAccessibilitySize, let value = BackToLaunchText.timeHomeValue(readings) {
-                Text("Home " + value + (BackToLaunchText.isRough(readings) ? " · Rough" : ""))
+            if hasStartNotice, !dynamicTypeSize.isAccessibilitySize {
+                Text(time)
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

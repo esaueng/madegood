@@ -34,11 +34,11 @@ extension View {
 
 enum SessionTimeTicks {
     static func seconds(through duration: Double, endSeconds: Double? = nil) -> [Int]? {
-        // Use the replay duration for every chart, even if a sensor reports a late sample.
+        // Prefer seconds for short replays. If late samples would require ticks farther
+        // apart than 30 seconds, use the automatic minute axis for that longer series.
         guard duration > 0, duration < 120 else { return nil }
         let end = max(duration, endSeconds ?? duration)
-        guard end.isFinite, end < Double(Int.max) else { return nil }
-        let step = [1, 2, 5, 10, 15, 30].first { Double($0 * 5) >= end } ?? Int(ceil(end / 150)) * 30
+        guard let step = [1, 2, 5, 10, 15, 30].first(where: { Double($0 * 5) >= end }) else { return nil }
         return Array(stride(from: 0, through: Int(end), by: step))
     }
 }

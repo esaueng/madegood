@@ -42,6 +42,10 @@ final class WatchPageLayoutUITests: XCTestCase {
         XCTAssertTrue(label.waitForExistence(timeout: 10))
         XCTAssertEqual(label.label, "Not for navigation")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(label.frame), "label off screen: \(label.frame)")
+        let latest = element("map.latest", in: app)
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        XCTAssertFalse(latest.frame.isEmpty)
+        XCTAssertLessThanOrEqual(latest.frame.maxY, app.buttons["map.controls"].frame.minY)
         attachScreenshot("map")
         assertClearOfPageIndicator(label, in: app)
 
