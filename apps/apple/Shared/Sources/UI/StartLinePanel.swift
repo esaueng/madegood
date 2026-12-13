@@ -1,11 +1,6 @@
 import SwiftUI
 import WaterKit
 
-extension Theme {
-    /// Adaptive coral for countdown and start-line foregrounds on the card and canvas.
-    static let startWarning = Metric.speed
-}
-
 /// The start line during a sailing countdown: ping buttons for both ends, then distance and
 /// time to the line, time to burn and the favored end. Shared by the watch's line page
 /// and the iPhone countdown. `remaining` is the countdown's time left, s.

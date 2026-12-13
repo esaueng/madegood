@@ -43,7 +43,9 @@ struct BackToLaunchPage: View {
                     .foregroundStyle(Theme.coral)
                     .font(.headline)
                     .accessibilityAddTraits(.isHeader)
-                } else {
+                } else if !hasStartNotice || recorder.backToLaunch == nil {
+                    // The bearing already names Launch. Make room for the start check
+                    // and its accompanying cue on the smallest display.
                     Label(dynamicTypeSize.isAccessibilitySize ? "Launch" : "Back to launch", systemImage: "house.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.Launch.direction)
@@ -123,7 +125,9 @@ struct BackToLaunchPage: View {
             // Side by side at the largest sizes, so the bearing and "Not for navigation"
             // stay on the first screen.
             HStack(spacing: 4) {
-                if showsDirection { BackToLaunchArrow(readings: readings, size: min(arrowSize, 36)) }
+                if showsDirection {
+                    BackToLaunchArrow(readings: readings, size: min(arrowSize, hasStartNotice && alert == nil ? 30 : 36))
+                }
                 distance
             }
         } else {

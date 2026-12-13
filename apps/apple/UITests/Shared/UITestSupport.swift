@@ -360,10 +360,12 @@ extension XCTestCase {
     /// banner. XCUITest reads an element's frame where it is drawn at that moment, and a
     /// sliver of it on screen already counts as hittable, so a tap mid-transition goes to that
     /// sliver and lands after the element has moved on: the tap is lost (#317).
+    /// Return the settled frame so transient banners need no further queries after they expire.
+    @discardableResult
     func waitForRest(
         _ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 10,
         file: StaticString = #filePath, line: UInt = #line
-    ) {
+    ) -> CGRect {
         let window = app.windows.firstMatch.frame
         var last: CGRect?
         let atRest = XCTNSPredicateExpectation(
@@ -383,6 +385,7 @@ extension XCTestCase {
             XCTWaiter().wait(for: [atRest], timeout: timeout), .completed,
             "\(element) never came to rest inside \(window); last frame: \(String(describing: last))",
             file: file, line: line)
+        return last ?? .null
     }
 
     /// Waits until the element's label equals `label`.

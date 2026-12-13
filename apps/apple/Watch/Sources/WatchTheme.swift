@@ -11,6 +11,9 @@ extension Theme {
 }
 
 extension Theme {
+    /// Countdown and start-line warnings on the card and canvas.
+    static let startWarning = coral
+
     /// One color per kind of metric, as on the iPhone (App/Sources/Theme.swift): its
     /// dark-mode values, since the watch is always dark.
     enum Metric {

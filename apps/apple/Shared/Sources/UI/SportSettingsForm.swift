@@ -607,7 +607,10 @@ enum ShortNumber {
 /// "4.20 nm · Tue": the last session of a sport, for its start card.
 enum LastSessionText {
     static func text(distance: Double, date: Date, unit: DistanceUnit, now: Date = DemoClock.now) -> String {
-        "\(unit.display(distance).text) · \(day(date, now: now))"
+        let when = day(date, now: now)
+        let result = unit.display(distance)
+        // A short outing can round to 0.00 miles. Keep the date without implying no movement.
+        return result.value == 0 ? when : "\(result.text) · \(when)"
     }
 
     static func day(_ date: Date, now: Date = DemoClock.now) -> String {

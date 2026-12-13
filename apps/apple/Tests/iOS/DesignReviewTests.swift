@@ -41,6 +41,13 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
+    func testStartCardOmitsDistancesThatRoundToZero() {
+        let now = Date()
+        XCTAssertEqual(LastSessionText.text(distance: 5, date: now, unit: .nauticalMiles, now: now), "Today")
+        XCTAssertEqual(LastSessionText.text(distance: 10, date: now, unit: .nauticalMiles, now: now), "0.01 nm · Today")
+        XCTAssertEqual(LastSessionText.text(distance: 5, date: now, unit: .metric, now: now), "5 m · Today")
+    }
+
     func testStartWarningTextOnCardAndCanvas() {
         for dark in [false, true] {
             for background in [Theme.card, Theme.canvas] {

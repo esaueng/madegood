@@ -70,11 +70,11 @@ final class WatchStartLineUITests: XCTestCase {
         attachScreenshot("3 OCS")
         let cue = element("distanceAlert.banner", in: app)
         XCTAssertTrue(cue.waitForExistence(timeout: 30))
-        waitForRest(cue, in: app)
-        XCTAssertTrue(banner.exists)
-        XCTAssertLessThanOrEqual(banner.frame.maxY, cue.frame.minY)
-        XCTAssertTrue(app.windows.firstMatch.frame.contains(cue.frame))
+        let metricsCue = waitForRest(cue, in: app)
         attachScreenshot("start warning with distance cue")
+        XCTAssertTrue(banner.exists)
+        XCTAssertLessThanOrEqual(banner.frame.maxY, metricsCue.minY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(metricsCue))
         goToPage(3, app)
         let sailingTitle = element("page.sailing", in: app)
         waitForRest(sailingTitle, in: app)
@@ -87,6 +87,12 @@ final class WatchStartLineUITests: XCTestCase {
             XCTAssertTrue(app.windows.firstMatch.frame.contains(label.frame))
             XCTAssertLessThanOrEqual(label.frame.maxY, banner.frame.minY)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(dismiss.frame), "\(name) clipped the close button")
+            if name == "launch" {
+                XCTAssertTrue(cue.waitForExistence(timeout: 30))
+                let launchCue = waitForRest(cue, in: app)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(launchCue), "Launch clipped the cue: \(launchCue)")
+                XCTAssertLessThanOrEqual(banner.frame.maxY, launchCue.minY)
+            }
             attachScreenshot("start warning on \(name)")
         }
         let ping = app.buttons["mark.ping"]
@@ -191,6 +197,10 @@ final class WatchStartLineUITests: XCTestCase {
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(element("ocs.banner", in: app).waitForNonExistence(timeout: 5))
         XCTAssertFalse(element("pingFailed.banner", in: app).exists)
+        waitForRest(notice, in: app)
+        XCTAssertLessThan(notice.frame.minY, app.windows.firstMatch.frame.height * 0.32,
+                          "Map should reclaim the warning area after dismissal")
+        attachScreenshot("map after warning dismissal")
         waitForRest(controls, in: app)
         controls.tap()
         endWatchSession(app)
