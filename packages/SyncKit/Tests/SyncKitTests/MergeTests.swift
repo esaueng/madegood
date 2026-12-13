@@ -154,7 +154,7 @@ import Testing
         var ledger = SyncLedger(device: "a")
         let poisoned = SyncRecordID(.sessionDetails, UUID())
         let unrelated = SyncRecordID(.sessionTrim, session)
-        #expect(ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: poisoned, now: now) == .apply)
+        #expect(ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: poisoned, now: now) == .refused)
         #expect(ledger.clock.highestSeen == 0)
         let absurd = SyncStamp(revision: SyncStamp.maximumRevision, device: "b")
         _ = ledger.decide(incoming: absurd, for: poisoned, now: now)
@@ -178,9 +178,61 @@ import Testing
         let again = ledger.recordLocalChange(to: poisoned, now: now)
         #expect(again > edit)
 
-        // A stored clock beyond the limit is clamped when read back.
+    }
+
+    /// Re-check of #338: a saved clock at the limit decoded to the limit, so a new record's
+    /// first change got limit + 1 and couldn't be sealed.
+    @Test func aStoredClockAtTheLimitStillSealsNewRecords() throws {
         let stored = Data(#"{"highestSeen":9223372036854775807}"#.utf8)
-        #expect(try JSONDecoder().decode(SyncClock.self, from: stored).highestSeen == SyncStamp.maximumRevision)
+        var clock = try JSONDecoder().decode(SyncClock.self, from: stored)
+        for now in [1_765_000_000.0, .infinity, 1e300] {
+            let stamp = clock.next(now: now, device: "a")
+            #expect(stamp.revision <= SyncStamp.maximumRevision)
+            _ = try Envelope.seal(SyncRecord(id: .settings, stamp: stamp, body: .tombstone), with: Fixture.key)
+        }
+        var observed = SyncClock(highestSeen: .max)
+        observed.observe(SyncStamp(revision: SyncStamp.maximumRevision, device: "b"), now: .infinity)
+        #expect(observed.next(now: .infinity, device: "a").revision <= SyncStamp.maximumRevision)
+    }
+
+    /// Re-check of #338: a version two days ahead was decided but its write failed, so it
+    /// was never committed. A local change made after that only moved past the one-day
+    /// clock bound, and retrying the incoming version overwrote it.
+    @Test func aLocalChangeAfterAFailedApplyWinsTheRetry() {
+        let now = 1_765_000_000.0
+        let id = SyncRecordID(.sessionDetails, session)
+        var ledger = SyncLedger(device: "a")
+        let ahead = SyncStamp(revision: Int64(now * 1000) + 2 * SyncClock.maximumDrift, device: "b")
+        #expect(ledger.decide(incoming: ahead, for: id, now: now) == .apply)
+        // The write fails: no commit. The person edits the record.
+        let edit = ledger.recordLocalChange(to: id, now: now)
+        #expect(edit > ahead)
+        #expect(ledger.decide(incoming: ahead, for: id, now: now) == .keepLocal)
+        #expect(ledger.pending[id] == nil)
+        // Survives storage.
+        _ = ledger.decide(incoming: SyncStamp(revision: edit.revision + 5, device: "b"), for: id, now: now)
+        let restored = try? JSONDecoder().decode(SyncLedger.self, from: JSONEncoder().encode(ledger))
+        #expect(restored == ledger)
+        #expect(restored?.pending[id] != nil)
+    }
+
+    /// Re-check of #338: committing an Int64.max stamp, then editing the record, trapped on
+    /// `revision + 1`. Out-of-range stamps are refused by the ledger and its decoder.
+    @Test func outOfRangeStampsAreRefusedNotStored() {
+        let id = SyncRecordID(.sessionTrim, session)
+        var ledger = SyncLedger(device: "a")
+        for revision in [Int64.max, SyncStamp.maximumRevision + 1, -1] {
+            let stamp = SyncStamp(revision: revision, device: "b")
+            #expect(ledger.decide(incoming: stamp, for: id, now: T) == .refused)
+            ledger.commit(stamp, isTombstone: false, for: id, now: T)
+        }
+        #expect(ledger.decide(incoming: SyncStamp(revision: 1, device: ""), for: id, now: T) == .refused)
+        #expect(ledger.entry(for: id) == nil)
+        #expect(ledger.recordLocalChange(to: id, now: T).revision == Int64(T * 1000))
+        let stored = Data(
+            #"{"device":"a","clock":{"highestSeen":1},"entries":{"settings":{"stamp":{"revision":9223372036854775807,"device":"b"},"isTombstone":false}}}"#
+                .utf8)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(SyncLedger.self, from: stored) }
     }
 
     @Test func aStampWithinTheDriftBoundMovesTheClock() {

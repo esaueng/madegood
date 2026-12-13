@@ -49,11 +49,15 @@ public struct SyncClock: Hashable, Sendable, Codable {
     public static let maximumDrift: Int64 = 86_400_000
 
     /// The highest revision made here or observed from another device, within the drift
-    /// bound. Never above `SyncStamp.maximumRevision` plus `maximumDrift`.
+    /// bound. Never above `SyncStamp.maximumRevision` minus `maximumDrift`.
     public private(set) var highestSeen: Int64
 
+    /// The highest `highestSeen` can be: a day below the revision limit, so a change to a
+    /// record that carries no far-future stamp always gets a revision envelopes can carry.
+    static let ceiling = SyncStamp.maximumRevision - maximumDrift
+
     public init(highestSeen: Int64 = 0) {
-        self.highestSeen = min(max(0, highestSeen), SyncStamp.maximumRevision)
+        self.highestSeen = min(max(0, highestSeen), Self.ceiling)
     }
 
     public init(from decoder: any Decoder) throws {
@@ -79,9 +83,10 @@ public struct SyncClock: Hashable, Sendable, Codable {
         highestSeen = max(highestSeen, min(stamp.revision, Self.millis(now) + Self.maximumDrift))
     }
 
-    /// `now` in whole milliseconds, within 0...`SyncStamp.maximumRevision`.
+    /// `now` in whole milliseconds, within 0...(`ceiling` − `maximumDrift`), so `now` plus
+    /// the drift stays under the ceiling.
     private static func millis(_ now: Double) -> Int64 {
         guard now.isFinite else { return 0 }
-        return Int64(max(0, min(now * 1000, Double(SyncStamp.maximumRevision))).rounded(.down))
+        return Int64(max(0, min(now * 1000, Double(ceiling - maximumDrift))).rounded(.down))
     }
 }

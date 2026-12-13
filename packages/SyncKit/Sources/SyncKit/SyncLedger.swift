@@ -8,6 +8,9 @@ public enum MergeDecision: Equatable, Sendable {
     case keepLocal
     /// Both devices hold this exact version.
     case alreadyCurrent
+    /// The stamp is outside the range envelopes can carry (only possible from corrupted
+    /// local data, as `Envelope.open` refuses such stamps): ignore the version.
+    case refused
 }
 
 /// This device's view of every record's newest version: its stamp and whether it is a
@@ -36,12 +39,21 @@ public struct SyncLedger: Hashable, Sendable, Codable {
     public let device: String
     public private(set) var clock: SyncClock
     public private(set) var entries: [SyncRecordID: Entry]
+    /// For each record, the newest incoming stamp `decide` said to apply that hasn't been
+    /// committed yet (its write failed, or is still running). A local change orders after
+    /// it too, so retrying the incoming version later can't overwrite that change.
+    public private(set) var pending: [SyncRecordID: SyncStamp]
+
+    /// The largest revision stored data may hold: far above anything real, far below
+    /// overflow for the `+ 1` of a local change.
+    static let storedRevisionLimit = Int64.max / 4
 
     public init(device: String) {
         precondition(SyncStamp(revision: 0, device: device).isEncodable, "Device ID must be 1–255 UTF-8 bytes")
         self.device = device
         self.clock = SyncClock()
         self.entries = [:]
+        self.pending = [:]
     }
 
     public func entry(for id: SyncRecordID) -> Entry? { entries[id] }
@@ -52,8 +64,10 @@ public struct SyncLedger: Hashable, Sendable, Codable {
     public mutating func recordLocalChange(
         to id: SyncRecordID, isTombstone: Bool = false, now: Double
     ) -> SyncStamp {
-        let stamp = clock.next(now: now, device: device, after: entries[id]?.stamp)
+        let floor = [entries[id]?.stamp, pending[id]].compactMap { $0 }.max()
+        let stamp = clock.next(now: now, device: device, after: floor)
         entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
+        pending[id] = nil
         return stamp
     }
 
@@ -61,16 +75,22 @@ public struct SyncLedger: Hashable, Sendable, Codable {
     /// Observing its stamp raises the clock either way, so the next local change orders
     /// after it.
     public mutating func decide(incoming stamp: SyncStamp, for id: SyncRecordID, now: Double) -> MergeDecision {
+        guard stamp.isEncodable else { return .refused }
         clock.observe(stamp, now: now)
-        return Self.decision(local: entries[id]?.stamp, incoming: stamp)
+        let decision = Self.decision(local: entries[id]?.stamp, incoming: stamp)
+        if decision == .apply, pending[id].map({ $0 < stamp }) ?? true { pending[id] = stamp }
+        return decision
     }
 
     /// Records an incoming version after it has been applied. Ignores one that is not newer
     /// than what the ledger holds, so committing twice or out of order is harmless.
+    /// Ignores a stamp `decide` would refuse.
     public mutating func commit(_ stamp: SyncStamp, isTombstone: Bool, for id: SyncRecordID, now: Double) {
+        guard stamp.isEncodable else { return }
         clock.observe(stamp, now: now)
         guard Self.decision(local: entries[id]?.stamp, incoming: stamp) == .apply else { return }
         entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
+        if let waiting = pending[id], waiting <= stamp { pending[id] = nil }
     }
 
     public static func decision(local: SyncStamp?, incoming: SyncStamp) -> MergeDecision {
@@ -81,22 +101,28 @@ public struct SyncLedger: Hashable, Sendable, Codable {
     }
 
     // Codable: entries keyed by the record ID's string form, so the stored JSON is readable.
-    private enum CodingKeys: String, CodingKey { case device, clock, entries }
+    private enum CodingKeys: String, CodingKey { case device, clock, entries, pending }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         device = try container.decode(String.self, forKey: .device)
         clock = try container.decode(SyncClock.self, forKey: .clock)
-        let raw = try container.decode([String: Entry].self, forKey: .entries)
-        var entries: [SyncRecordID: Entry] = [:]
-        for (key, entry) in raw {
-            guard let id = SyncRecordID(rawValue: key) else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .entries, in: container, debugDescription: "Not a sync record ID: \(key)")
+        func records<Value>(_ raw: [String: Value], stamp: (Value) -> SyncStamp) throws -> [SyncRecordID: Value] {
+            var out: [SyncRecordID: Value] = [:]
+            for (key, value) in raw {
+                let stamp = stamp(value)
+                guard let id = SyncRecordID(rawValue: key), (0...Self.storedRevisionLimit).contains(stamp.revision),
+                    !stamp.device.isEmpty, stamp.device.utf8.count <= SyncStamp.maximumDeviceByteCount
+                else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: .entries, in: container, debugDescription: "Not a valid ledger entry: \(key)")
+                }
+                out[id] = value
             }
-            entries[id] = entry
+            return out
         }
-        self.entries = entries
+        entries = try records(try container.decode([String: Entry].self, forKey: .entries)) { $0.stamp }
+        pending = try records(try container.decodeIfPresent([String: SyncStamp].self, forKey: .pending) ?? [:]) { $0 }
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -105,5 +131,7 @@ public struct SyncLedger: Hashable, Sendable, Codable {
         try container.encode(clock, forKey: .clock)
         try container.encode(
             Dictionary(uniqueKeysWithValues: entries.map { ($0.key.rawValue, $0.value) }), forKey: .entries)
+        try container.encode(
+            Dictionary(uniqueKeysWithValues: pending.map { ($0.key.rawValue, $0.value) }), forKey: .pending)
     }
 }
