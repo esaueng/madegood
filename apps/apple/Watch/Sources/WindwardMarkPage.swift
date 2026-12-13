@@ -69,7 +69,7 @@ struct WindwardMarkPage: View {
                         Text(WindwardMarkText.waiting)
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("mark.waiting")
-                        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+                        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
                     }
                 } else {
                     if !WatchStartNotice.isShowing {
@@ -162,7 +162,7 @@ struct WindwardMarkPage: View {
                 .accessibilityIdentifier("mark.bearing")
         }
         // Right under the bearing, so it is on screen with it at every text size.
-        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
             .padding(.vertical, 2)
         laylineBlock(readings)
         // One tap from the reason when the laylines need the wind; any time to change it.

@@ -653,6 +653,11 @@ struct DistanceAlertBanner: View {
         return String(text.dropFirst("New best · ".count))
     }
 
+    var compactRunTitle: String {
+        let title = (runWithoutPrefix ?? text).components(separatedBy: " · ")[0]
+        return title.hasPrefix("Run ") ? title : "Runs"
+    }
+
     var body: some View {
         // Keep the cue and any muted-audio explanation together.
         Label {
@@ -662,8 +667,8 @@ struct DistanceAlertBanner: View {
                         ViewThatFits(in: .horizontal) {
                             Text(text).fixedSize()
                             if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
-                            Text("Run · \(runSpeed)").fixedSize()
-                            Text(runSpeed).lineLimit(1)
+                            // Keep the run and speed on one line above the small Watch's lower edge.
+                            Text("\(compactRunTitle) · \(runSpeed)").lineLimit(1)
                         }
                     } else {
                         Text(text)
@@ -689,7 +694,14 @@ struct DistanceAlertBanner: View {
                 }
             }
         } icon: {
-            Image(systemName: systemImage)
+            #if os(watchOS)
+                // Leave room for the run number. A trophy still identifies a new best.
+                if runSpeed == nil || !typeSize.isAccessibilitySize || runWithoutPrefix != nil {
+                    Image(systemName: systemImage)
+                }
+            #else
+                Image(systemName: systemImage)
+            #endif
         }
         // On iPhone this is a reading beside the recording status. On Watch it may
         // sit over the map and needs a solid background.

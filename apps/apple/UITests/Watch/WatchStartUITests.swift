@@ -53,6 +53,7 @@ final class WatchStartUITests: XCTestCase {
         sailing.tap()
         let time = element("countdown.time", in: app)
         XCTAssertTrue(time.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["countdown.cancel"].label, "Stop timer")
         attachScreenshot("countdown buttons")
         let screen = app.windows.firstMatch.frame
         // The digits must also fit inside the circular dial on the 40 mm SE.

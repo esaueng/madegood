@@ -426,7 +426,7 @@ private struct CountdownTimerPage: View {
                     } label: {
                         Image(systemName: "xmark").countdownButtonLabel()
                     }
-                    .accessibilityLabel("Cancel countdown")
+                    .accessibilityLabel("Stop timer")
                     .accessibilityHint("Asks before stopping the countdown")
                     .accessibilityIdentifier("countdown.cancel")
                     .reportsOpenerSpan($cancelSpan)
@@ -448,11 +448,10 @@ private struct CountdownTimerPage: View {
                     Button {
                         controller.startNow()
                     } label: {
-                        Text("Go").font(.headline).countdownButtonLabel()
+                        Text("Start").font(.footnote.weight(.semibold))
+                            .lineLimit(1).minimumScaleFactor(0.75).countdownButtonLabel()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .foregroundStyle(Theme.deepSea)
-                    .tint(Theme.brightPetrol)
+                    .foregroundStyle(Theme.pearl)
                     .accessibilityLabel("Start now")
                     .accessibilityIdentifier("countdown.startNow")
                 }

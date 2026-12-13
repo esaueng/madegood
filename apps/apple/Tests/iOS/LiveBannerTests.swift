@@ -56,6 +56,7 @@ final class LiveBannerTests: XCTestCase {
         let banner = try XCTUnwrap(LiveBanner.runs(
             .init(id: 1, callouts: [callout(6, top: 12.9, best2s: true), callout(7, top: 12)],
                   cue: .muted(.waterLock)), display: knots))
+        XCTAssertEqual(banner.reading.compactRunTitle, "Runs")
         XCTAssertEqual(banner.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
         XCTAssertTrue(banner.accessibilityLabel.contains("Cue muted: water lock"))
         for (size, width) in [(DynamicTypeSize.large, 190.0), (.xxxLarge, 155.0), (.accessibility2, 340.0)] {
@@ -71,6 +72,7 @@ final class LiveBannerTests: XCTestCase {
     func testRunBanners() throws {
         let one = try XCTUnwrap(
             LiveBanner.runs(.init(id: 1, callouts: [callout(7, top: 12.76)], cue: .spoken), display: knots))
+        XCTAssertEqual(one.reading.compactRunTitle, "Run 7")
         XCTAssertEqual(one.text, "Run 7 · 24.8 kn")
         XCTAssertEqual(one.systemImage, "speedometer")
         XCTAssertEqual(one.accessibilityIdentifier, "cue.runBanner")
@@ -80,6 +82,7 @@ final class LiveBannerTests: XCTestCase {
         let best = try XCTUnwrap(
             LiveBanner.runs(
                 .init(id: 2, callouts: [callout(8, top: 14, best2s: true)], cue: .muted(.waterLock)), display: knots))
+        XCTAssertEqual(best.reading.compactRunTitle, "Run 8")
         XCTAssertEqual(best.text, "New best · Run 8 · 27.2 kn")
         XCTAssertEqual(best.systemImage, "trophy.fill")
         XCTAssertEqual(best.note, "Cue muted: water lock")

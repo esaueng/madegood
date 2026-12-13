@@ -40,7 +40,7 @@ struct StartLinePanel: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {
-                Text(compact ? "Ping both ends" : "Ping each end of the line as you pass it.")
+                Text(compact ? "Ping both ends" : "Ping each end as you pass.")
                     .font(compact ? .caption2 : .footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
