@@ -136,7 +136,7 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
 
             moveAnchorOutside(in: app)
-            reach(arm, in: app)
+            scrollTo(arm, in: app, column: 0.03, unloaded: .above)
             arm.tap()
             checkCard(
                 "The boat is already outside the circle", confirm: "anchor.armAnyway",
@@ -145,13 +145,13 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
 
             // Back over the boat, arming needs no confirmation; disarming asks.
             let useCurrent = app.buttons["anchor.useCurrent"]
-            reach(useCurrent, in: app)
+            scrollTo(useCurrent, in: app, column: 0.03)
             useCurrent.tap()
-            reach(arm, in: app)
+            scrollTo(arm, in: app, column: 0.03, unloaded: .above)
             arm.tap()
             // A lazy row at the bottom: at the largest text sizes it exists only once scrolled to.
             let disarm = app.buttons["anchor.disarm"]
-            reach(disarm, in: app)
+            scrollTo(disarm, in: app, column: 0.03)
             XCTAssertEqual(label(of: status, in: app), "Armed")
             openCard(with: disarm, in: app)
             checkCard(
@@ -162,13 +162,13 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
 
             // Arm Anyway arms outside the circle (it soon reports dragging).
             moveAnchorOutside(in: app)
-            reach(arm, in: app)
+            scrollTo(arm, in: app, column: 0.03, unloaded: .above)
             arm.tap()
             let armAnyway = app.buttons["anchor.armAnyway"]
             XCTAssertTrue(armAnyway.waitForExistence(timeout: 5))
             if !armAnyway.isHittable { scrollTo(armAnyway, in: app) }
             armAnyway.tap()
-            reach(disarm, in: app)
+            scrollTo(disarm, in: app, column: 0.03)
             disarmConfirmed(with: disarm, status: status, in: app)
         }
     }
@@ -179,7 +179,9 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
         // Match the map's identifier directly. XCTest's identifier subscript also
         // reads candidate labels and values, which stalls on offscreen map elements.
         let map = app.otherElements.matching(NSPredicate(format: "identifier == %@", "anchor.map")).firstMatch
-        reach(map, in: app)
+        // Both entry points start above the map (Arm or the status row). Searching
+        // toward the top repeatedly queries the offscreen map on a busy simulator.
+        scrollTo(map, in: app, column: 0.03)
         map.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.08)).tap()
     }
 
@@ -188,7 +190,7 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
     private func openCard(with button: XCUIElement, in app: XCUIApplication) {
         let heading = app.staticTexts["confirmation.title"]
         for _ in 0..<3 {
-            reach(button, in: app)
+            scrollTo(button, in: app, column: 0.03)
             button.tap()
             if heading.waitForExistence(timeout: 3) { return }
         }
@@ -239,25 +241,6 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
         if look == .largestText { attachScreenshot("\(screenshot) \(look.rawValue) scrolled") }
         app.buttons[backOut].tap()
         XCTAssertTrue(heading.waitForNonExistence(timeout: 5), "the card stayed open", file: file, line: line)
-    }
-
-    /// Scrolls to `element` in either direction: a lazy row scrolled away above no longer
-    /// exists, and `scrollTo` looks for one below.
-    private func reach(_ element: XCUIElement, in app: XCUIApplication) {
-        let window = app.windows.firstMatch
-        func drag(from: CGFloat, to: CGFloat) {
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: from))
-                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: to)))
-        }
-        // Look above first, then below. Stop querying as soon as the row loads:
-        // each extra snapshot of the live map can stall on a busy simulator.
-        search: for (attempts, from, to) in [(6, CGFloat(0.3), CGFloat(0.6)), (12, 0.6, 0.3)] {
-            for _ in 0..<attempts {
-                if element.exists { break search }
-                drag(from: from, to: to)
-            }
-        }
-        scrollTo(element, in: app, column: 0.03)
     }
 
     /// Drags the content up, at the window's side, until `done`.
