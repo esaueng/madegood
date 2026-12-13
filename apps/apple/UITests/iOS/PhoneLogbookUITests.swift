@@ -178,7 +178,9 @@ extension XCUIElement {
     /// Waits for the element's label to become `label`.
     fileprivate func waitForLabel(_ label: String, timeout: TimeInterval = 5) -> Bool {
         let predicate = NSPredicate(format: "label == %@", label)
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: self)], timeout: timeout)
-            == .completed
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
+        let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
+        // A slow first query can use up the wait before XCTest evaluates the updated chip.
+        return result == .completed || (result == .timedOut && self.label == label)
     }
 }
