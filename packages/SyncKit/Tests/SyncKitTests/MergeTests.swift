@@ -145,19 +145,28 @@ import Testing
         #expect(ledger.entry(for: id)?.isTombstone == true)
     }
 
-    /// Review of #338: an authentic stamp at Int64.max made the next local change overflow.
-    @Test func absurdRevisionsCanNotStopLocalChanges() throws {
+    /// Review of #338: an authentic stamp at Int64.max made the next local change overflow;
+    /// clamping at the limit instead gave two different edits the same stamp.
+    @Test func absurdRevisionsNeitherOverflowNorRepeatStamps() throws {
         var ledger = SyncLedger(device: "a")
         let other = SyncRecordID(.sessionDetails, UUID())
+        let id = SyncRecordID(.sessionTrim, session)
         _ = ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: other)
+        #expect(ledger.clock.highestSeen == 0)
         _ = ledger.decide(incoming: SyncStamp(revision: SyncStamp.maximumRevision, device: "b"), for: other)
-        let stamp = ledger.recordLocalChange(to: SyncRecordID(.sessionTrim, session), now: 100)
-        #expect(stamp.revision == SyncStamp.maximumRevision)
-        #expect(ledger.recordLocalChange(to: .settings, now: 100).revision == SyncStamp.maximumRevision)
-        // A stored clock beyond the limit is clamped when read back.
+        let first = ledger.recordLocalChange(to: id, now: 100)
+        let second = ledger.recordLocalChange(to: id, now: 100)
+        #expect(first < second)
+        #expect(first.revision == SyncStamp.maximumRevision + 1)
+        // Such stamps can't be sealed: the edit fails to sync loudly instead of silently.
+        #expect(throws: EnvelopeError.invalidRecord) {
+            try Envelope.seal(SyncRecord(id: id, stamp: second, body: .tombstone), with: Fixture.key)
+        }
+        // A stored clock near overflow is clamped when read back.
         let stored = Data(#"{"highestSeen":9223372036854775807}"#.utf8)
         var clock = try JSONDecoder().decode(SyncClock.self, from: stored)
-        #expect(clock.next(now: 1, device: "a").revision == SyncStamp.maximumRevision)
+        let a = clock.next(now: 1, device: "a")
+        #expect(clock.next(now: 1, device: "a") > a)
     }
 
     @Test func theLedgerSurvivesStorage() throws {

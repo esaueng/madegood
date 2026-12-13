@@ -106,6 +106,12 @@ import Testing
                 == .keyChanged(from: winner.id, to: loser.id))
         // Without a pin (never synced yet) the zone decides.
         #expect(KeyCheck.resolve(available: both, zone: KeyCheck(key: loser), pinned: nil) == .use(loser.id))
+        // Re-check of #338: confirming the change pins the confirmed key, so a third key
+        // served afterwards needs confirming too.
+        let third = SyncKey.generate()
+        #expect(
+            KeyCheck.resolve(available: both + [third], zone: KeyCheck(key: third), pinned: loser.id)
+                == .keyChanged(from: loser.id, to: third.id))
         // The zone disappears: report it rather than upload everything again.
         #expect(KeyCheck.resolve(available: both, zone: nil, pinned: winner.id) == .zoneRemoved(winner.id))
     }

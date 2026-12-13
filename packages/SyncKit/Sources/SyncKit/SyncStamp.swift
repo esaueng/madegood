@@ -47,17 +47,22 @@ public struct SyncClock: Hashable, Sendable, Codable {
     }
 
     public init(from decoder: any Decoder) throws {
+        // Clamped like `init(highestSeen:)`, with room for this device's own changes past
+        // the limit (see `next`), so a stored clock can't be near overflow either.
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(highestSeen: try container.decode(Int64.self, forKey: .highestSeen))
+        let stored = try container.decode(Int64.self, forKey: .highestSeen)
+        highestSeen = min(max(0, stored), SyncStamp.maximumRevision * 2)
     }
 
-    /// The stamp for a local change by `device` at `now` (unix time, s).
+    /// The stamp for a local change by `device` at `now` (unix time, s). Every call returns a
+    /// new, higher revision. `highestSeen` starts at most at `SyncStamp.maximumRevision` and
+    /// grows by one per change, so it can't overflow. Past that revision (only reachable by
+    /// observing an absurd stamp from another device) stamps can no longer be sealed, which
+    /// fails loudly rather than giving two different versions the same stamp.
     public mutating func next(now: Double, device: String) -> SyncStamp {
-        let limit = SyncStamp.maximumRevision
-        let millis = now.isFinite ? Int64(max(0, min(now * 1000, Double(limit))).rounded(.down)) : 0
-        // `highestSeen` never exceeds the limit (see `observe`), so this can't overflow. At
-        // the limit itself revisions stop increasing, which is the year 9999.
-        let revision = min(max(millis, highestSeen + 1), limit)
+        let limit = Double(SyncStamp.maximumRevision)
+        let millis = now.isFinite ? Int64(max(0, min(now * 1000, limit)).rounded(.down)) : 0
+        let revision = max(millis, highestSeen + 1)
         highestSeen = revision
         return SyncStamp(revision: revision, device: device)
     }

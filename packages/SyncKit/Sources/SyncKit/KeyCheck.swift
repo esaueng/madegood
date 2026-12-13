@@ -71,7 +71,8 @@ public struct KeyCheck: Hashable, Sendable {
     /// alone: the transport saw every check a device tried to save, including losing ones,
     /// and could serve one of those later. A check naming a different key is reported as
     /// `keyChanged`, for the person to confirm (for example after removing the data from
-    /// iCloud on another device and starting over).
+    /// iCloud on another device and starting over). Confirming pins the key they confirmed
+    /// (`to`), never no key, so a third key served afterwards is reported again.
     public static func resolve(available keys: [SyncKey], zone check: KeyCheck?, pinned: SyncKeyID?) -> KeyResolution {
         guard let check else {
             if let pinned { return .zoneRemoved(pinned) }
@@ -100,7 +101,7 @@ public enum KeyResolution: Hashable, Sendable {
     /// zone was altered. Seal nothing and tell the person.
     case invalidCheck
     /// This device synced the zone with one key and the zone now names another. Seal
-    /// nothing until the person confirms the change; then forget the pin and resolve again.
+    /// nothing until the person confirms the change; then pin `to` and resolve again.
     case keyChanged(from: SyncKeyID, to: SyncKeyID)
     /// This device synced a zone that is gone: the data was removed from iCloud, on this
     /// device or another. Stop iCloud sync here rather than upload everything again, and
