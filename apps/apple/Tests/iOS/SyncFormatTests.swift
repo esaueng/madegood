@@ -191,7 +191,7 @@ final class SyncBodiesTests: XCTestCase {
         let record = SyncRecord(
             id: .init(.sessionDetails, session), stamp: SyncStamp(revision: 5, device: "d"),
             body: .data(Data("{\"version\":2,\"name\":\"Theirs\"}".utf8)))
-        XCTAssertEqual(try storage.apply(record, recordingIsGone: false), .skipped)
+        XCTAssertEqual(try storage.apply(record), .skipped)
         XCTAssertEqual(try storage.details.load(sessionId: session)?.name, "Mine")
     }
 }

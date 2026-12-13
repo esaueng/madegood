@@ -101,13 +101,22 @@ struct SessionSyncStorage: Sendable {
     private func hasTrim(_ id: UUID) -> Bool { (try? trims.load(sessionId: id)) != nil }
     private func hasDetails(_ id: UUID) -> Bool { (try? details.load(sessionId: id)) != nil }
 
+    /// Whether this device holds a trim or details for the record's session.
+    func holdsContent(_ id: SyncRecordID) -> Bool {
+        guard let session = id.entity else { return false }
+        switch id.kind {
+        case .sessionTrim: return hasTrim(session)
+        case .sessionDetails: return hasDetails(session)
+        default: return false
+        }
+    }
+
     // MARK: Applying
 
     /// Writes an incoming version through the app's stores. Call under `lock`, between
-    /// `SyncLedger.decide` (which said `.apply`) and `commit`. `recordingIsGone`: the
-    /// ledger holds a tombstone for the session's recording and nothing of it is left here,
-    /// so a trim or details for it would be a file nothing points to.
-    func apply(_ record: SyncRecord, recordingIsGone: Bool) throws -> Outcome {
+    /// `SyncLedger.decide` (which said `.apply`) and `commit`. A trim or details for a
+    /// session deleted here for good isn't written (`SessionSync` keeps it for an undo).
+    func apply(_ record: SyncRecord) throws -> Outcome {
         guard let session = record.id.entity else { return .skipped }
         switch (record.id.kind, record.body) {
         case (.sessionRecording, .data(let body)):
@@ -132,7 +141,6 @@ struct SessionSyncStorage: Sendable {
             guard case .success(let trim) = Result(catching: { try SessionRecordBodies.decodeTrim(body) }) else {
                 return .skipped
             }
-            if recordingIsGone { return .applied(.none) }
             if let trim {
                 try trims.save(trim, sessionId: session)
             } else {
@@ -143,7 +151,6 @@ struct SessionSyncStorage: Sendable {
             guard case .success(let details) = Result(catching: { try SessionRecordBodies.decodeDetails(body) }) else {
                 return .skipped
             }
-            if recordingIsGone { return .applied(.none) }
             try self.details.save(details ?? SessionDetails(), sessionId: session)
             return .applied(.edited)
         default:
@@ -187,6 +194,25 @@ struct SessionSyncStorage: Sendable {
             throw error
         }
         return .applied(.added)
+    }
+
+    /// Puts a recording that reappeared in History (the watch sent it again after it was
+    /// deleted) back in Recently Deleted, deleted at `deletedAt`, as on the devices that
+    /// applied the deletion. A copy already there stays the only one. Call under `lock`.
+    /// Returns the History entry it took away.
+    func returnToRecentlyDeleted(_ session: UUID, deletedAt: Date) throws -> RecordingStore.Entry? {
+        guard let folder = historyFolder(for: session) else { return nil }
+        let entry = RecordingStore.entry(in: folder)
+        if let existing = deletedEntry(for: session),
+            let here = try? RecordingContainer.files(in: folder),
+            let there = try? RecordingContainer.files(in: existing.recording),
+            RecordingContainer.sameRecording(here, there)
+        {
+            try FileManager.default.removeItem(at: folder)
+        } else {
+            _ = try recentlyDeleted.moveIn(folder, now: deletedAt)
+        }
+        return entry
     }
 
     /// Clears unpacked recordings a stop left behind. Call at launch, before syncing.

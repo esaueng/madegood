@@ -131,12 +131,35 @@ actor FakeTransport: SyncTransport {
     private var tags: [String: Int] = [:]
     private var seenKeyCheck: Data?
     private(set) var started = false
+    /// Hands fetched records to the delegate this many at a time, as CKSyncEngine may split a
+    /// fetch into pages; nil for all at once.
+    private var pageSize: Int?
+    private var holdNextLookup = false
+    private var heldLookup: CheckedContinuation<Void, Never>?
+    private var lookupHeldWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(cloud: FakeCloud) {
         self.cloud = cloud
     }
 
     func setAccountAvailable(_ value: Bool) { accountAvailable = value }
+
+    func setPageSize(_ value: Int?) { pageSize = value }
+
+    /// Holds the next key-check lookup before it reads the zone, until `releaseLookup`, so
+    /// a test can act while a device is in the middle of turning sync on.
+    func holdNextKeyCheckLookup() { holdNextLookup = true }
+
+    /// Returns once a lookup is being held.
+    func waitUntilLookupHeld() async {
+        if heldLookup != nil { return }
+        await withCheckedContinuation { lookupHeldWaiters.append($0) }
+    }
+
+    func releaseLookup() {
+        heldLookup?.resume()
+        heldLookup = nil
+    }
 
     private struct State: Codable {
         var token: Int
@@ -146,7 +169,17 @@ actor FakeTransport: SyncTransport {
 
     func accountIsAvailable() async throws -> Bool { accountAvailable }
 
-    func keyCheck() async throws -> KeyCheckLookup { await cloud.lookup() }
+    func keyCheck() async throws -> KeyCheckLookup {
+        if holdNextLookup {
+            holdNextLookup = false
+            await withCheckedContinuation { continuation in
+                heldLookup = continuation
+                lookupHeldWaiters.forEach { $0.resume() }
+                lookupHeldWaiters = []
+            }
+        }
+        return await cloud.lookup()
+    }
 
     func createZone() async throws { await cloud.createZone() }
 
@@ -186,7 +219,11 @@ actor FakeTransport: SyncTransport {
         }
         seenKeyCheck = changes.keyCheck
         for (record, tag) in changes.records { tags[record.name] = tag }
-        if !changes.records.isEmpty { await delegate.received(changes.records.map(\.0)) }
+        let records = changes.records.map(\.0)
+        let size = max(1, pageSize ?? records.count)
+        for start in stride(from: 0, to: records.count, by: size) {
+            await delegate.received(Array(records[start..<min(start + size, records.count)]))
+        }
         await reportState()
         await delegate.activity(.fetched)
     }

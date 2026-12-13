@@ -390,9 +390,10 @@ final class SessionLibrary {
         // Under the transfer's lock, so a file from the watch can't start the same folder.
         try RecordingTransfer.storageLock.withLock {
             try RecentlyDeleted.shared.restore(item.entry, to: RecordingStore.root)
-            // A newer version than the tombstone: it comes back on the other devices too.
+            // A newer version than the tombstone: it comes back on the other devices too,
+            // with its trim and details.
             if let sessionId = item.entry.meta?.sessionId {
-                Self.recordSyncChange(.init(.sessionRecording, sessionId))
+                Self.recordSyncRecovery(of: sessionId)
             }
         }
     }
@@ -408,6 +409,16 @@ final class SessionLibrary {
     nonisolated static func recordSyncChange(_ id: SyncRecordID, isTombstone: Bool = false, at date: Date = .now) {
         guard !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments),
             SyncStateStore.app.recordLocalChange(to: id, isTombstone: isTombstone, now: date)
+        else { return }
+        SyncModel.recordedLocalChange()
+    }
+
+    /// Records in device sync's ledger that a session came back from Recently Deleted (see
+    /// `SyncStateStore.recordRecovery`). Call under `RecordingTransfer.storageLock`, right
+    /// after the restore.
+    nonisolated static func recordSyncRecovery(of sessionId: UUID) {
+        guard !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments),
+            SyncStateStore.app.recordRecovery(of: sessionId, in: .app)
         else { return }
         SyncModel.recordedLocalChange()
     }

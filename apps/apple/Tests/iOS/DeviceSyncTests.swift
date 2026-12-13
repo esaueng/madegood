@@ -418,6 +418,232 @@ final class DeviceSyncTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Review findings (#340)
+
+    /// Finding 1: B's newer edit arrives while A can't write it (a full disk, say). A must not
+    /// then send its own older, offline edit over it with the zone's new change tag, and once
+    /// storage recovers A applies B's edit, although the fetch has moved past it.
+    func testAnEditThatFailedToApplyIsRetriedAndNeverLosesToAnOlderOne() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "edited offline")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        // A edits offline; B edits later and syncs.
+        clock.advance(10)
+        try await a.editDetails(session, name: "Older", notes: "")
+        clock.advance(10)
+        try await b.editDetails(session, name: "Newer", notes: "")
+        await b.syncNow()
+        let detailsName = try XCTUnwrap(a.opaqueName(for: .init(.sessionDetails, session)))
+        let newer = await cloud.records[detailsName]?.envelope
+
+        // A comes back online, but can't write B's edit.
+        try await a.withReadOnly(a.detailsDirectory) {
+            await a.syncNow()
+        }
+        let afterFailure = await cloud.records[detailsName]?.envelope
+        XCTAssertEqual(afterFailure, newer, "A's older edit didn't replace the newer one in iCloud")
+        XCTAssertEqual(try a.details(session)?.name, "Older", "nothing was written yet")
+        let waiting = await a.status.status
+        guard case .syncing = waiting else { return XCTFail("A is \(waiting)") }
+
+        // Storage recovers: A applies B's edit without anything new to fetch.
+        await a.syncNow()
+        XCTAssertEqual(try a.details(session)?.name, "Newer")
+        await b.syncNow()
+        XCTAssertEqual(try b.details(session)?.name, "Newer")
+        let final = await cloud.records[detailsName]?.envelope
+        XCTAssertEqual(final, newer)
+        XCTAssertTrue(a.store.state.pending.isEmpty)
+        let status = await a.status.status
+        guard case .upToDate = status else { return XCTFail("A is \(status)") }
+    }
+
+    /// Finding 1, without a local edit: a failed write isn't lost when the fetch moves on.
+    func testAnUpdateThatFailedToApplyIsAppliedOnceStorageRecovers() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "renamed elsewhere")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(10)
+        try await b.editDetails(session, name: "From B", notes: "")
+        await b.syncNow()
+        try FileManager.default.createDirectory(at: a.detailsDirectory, withIntermediateDirectories: true)
+        try await a.withReadOnly(a.detailsDirectory) {
+            await a.syncNow()
+        }
+        XCTAssertNil(try a.details(session))
+
+        await a.syncNow()
+        XCTAssertEqual(try a.details(session)?.name, "From B")
+    }
+
+    /// Finding 2: B first syncs after A deleted a named, trimmed session, so it drops the name
+    /// and trim with the recording. When A undoes the deletion, B gets all three back.
+    func testUndoingADeletionBringsBackTheTrimAndDetailsEverywhere() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "named and trimmed")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Harbour loop", notes: "Wind 12 kn")
+        try await a.trim(session, SessionTrim(start: 5, end: 40))
+        await a.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNil(try b.details(session))
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session), SessionDetails(name: "Harbour loop", notes: "Wind 12 kn"))
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 5, end: 40))
+        XCTAssertEqual(a.store.state.ledger.entries, b.store.state.ledger.entries)
+    }
+
+    /// Finding 2, with the records split across fetches (as CKSyncEngine pages them): details
+    /// that arrive before their restored recording are kept for it, not dropped.
+    func testDetailsThatArriveBeforeTheirRestoredRecordingAreKept() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "paged")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Paged", notes: "")
+        try await a.trim(session, SessionTrim(start: 2, end: 20))
+        await a.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.transport.setPageSize(1)
+        await b.syncNow()
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Paged")
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 2, end: 20))
+    }
+
+    /// Finding 3: turning sync off while it is looking up the zone's key check leaves iCloud
+    /// untouched: no key, no zone, no key check.
+    func testTurningOffWhileTurningOnCreatesNothing() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        try a.addRecording(UUID(), track: "stays here")
+        await a.transport.holdNextKeyCheckLookup()
+        let turningOn = Task { await a.sync.turnOn() }
+        await a.transport.waitUntilLookupHeld()
+        await a.sync.turnOff()
+        await a.transport.releaseLookup()
+        await turningOn.value
+
+        let zoneExists = await cloud.zoneExists
+        let check = await cloud.keyCheck
+        let records = await cloud.records
+        XCTAssertFalse(zoneExists)
+        XCTAssertNil(check)
+        XCTAssertTrue(records.isEmpty)
+        XCTAssertTrue(try keychain.keys(preferring: nil).isEmpty, "no key was generated")
+        let status = await a.status.status
+        XCTAssertEqual(status, .off)
+    }
+
+    /// Finding 3: "Remove from iCloud" while sync is turning on stays removed.
+    func testRemovingFromICloudWhileTurningOnDoesNotRecreateTheZone() async throws {
+        let (a, _) = try await twoSyncedPhones()
+        await a.sync.turnOff()
+        await a.transport.holdNextKeyCheckLookup()
+        let turningOn = Task { await a.sync.turnOn() }
+        await a.transport.waitUntilLookupHeld()
+        try await a.sync.removeFromICloud()
+        await a.transport.releaseLookup()
+        await turningOn.value
+
+        let zoneExists = await cloud.zoneExists
+        let check = await cloud.keyCheck
+        XCTAssertFalse(zoneExists)
+        XCTAssertNil(check)
+        XCTAssertFalse(a.store.state.isEnabled)
+        let status = await a.status.status
+        XCTAssertEqual(status, .off)
+    }
+
+    /// Finding 4: a recording that can't be read when it is sent stays pending, and goes up
+    /// once it can be read.
+    func testARecordingThatCannotBeReadYetStaysPending() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "read later")
+        let folder = try XCTUnwrap(a.storage.historyFolder(for: session))
+        let id = SyncRecordID(.sessionRecording, session)
+        try await a.withUnreadable(folder.appendingPathComponent("gps.ndjson")) {
+            await a.sync.scanNow()
+            await a.syncNow()
+        }
+        XCTAssertTrue(a.store.state.pending.contains(id), "still waiting to go up")
+        let records = await cloud.records
+        XCTAssertTrue(records.isEmpty)
+        let waiting = await a.status.status
+        guard case .syncing = waiting else { return XCTFail("A is \(waiting)") }
+
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try b.rawFiles(session), try a.rawFiles(session))
+        XCTAssertFalse(a.store.state.pending.contains(id))
+    }
+
+    /// Finding 5: the watch sends a recording again (it missed the acknowledgment) after the
+    /// session was deleted on another phone. It goes to Recently Deleted, as on every other
+    /// device, instead of coming back in History here alone.
+    func testAWatchRetryOfADeletedSessionGoesToRecentlyDeleted() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "from the watch")
+        let watchCopy = try a.copyOfRecording(session)
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(60)
+        let deletedAt = try await b.delete(session)
+        await b.syncNow()
+        await a.syncNow()
+        XCTAssertNotNil(a.storage.deletedEntry(for: session))
+
+        // The watch's retry lands in History, as RecordingTransfer stores it.
+        try a.receiveFromWatch(watchCopy, session: session)
+        await a.sync.scanNow()
+        await a.syncNow()
+        XCTAssertNil(a.storage.historyFolder(for: session), "not back in History")
+        let entries = a.storage.recentlyDeleted.list().filter { $0.meta?.sessionId == session }
+        XCTAssertEqual(entries.count, 1, "one copy in Recently Deleted")
+        XCTAssertEqual(a.store.state.ledger.entry(for: .init(.sessionRecording, session))?.isTombstone, true)
+
+        // Purged here, then retried again: in Recently Deleted, deleted when B deleted it.
+        try a.storage.recentlyDeleted.remove(XCTUnwrap(entries.first))
+        try a.receiveFromWatch(watchCopy, session: session)
+        await a.sync.scanNow()
+        XCTAssertNil(a.storage.historyFolder(for: session))
+        let again = try XCTUnwrap(a.storage.deletedEntry(for: session))
+        XCTAssertEqual(again.deletedAt.timeIntervalSince1970, deletedAt.timeIntervalSince1970, accuracy: 0.001)
+
+        await b.syncNow()
+        XCTAssertNil(b.storage.historyFolder(for: session), "still deleted on B")
+    }
 }
 
 /// A clock the test moves on.
@@ -441,6 +667,7 @@ final class Phone: @unchecked Sendable {
     let sync: SessionSync
     let clock: TestClock
     var trims: SessionTrimStore { storage.trims }
+    let detailsDirectory: URL
     /// The last data version of a recording this phone sealed before deleting it.
     private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
 
@@ -452,6 +679,7 @@ final class Phone: @unchecked Sendable {
             details: SessionDetailsStore(directory: directory.appendingPathComponent("Details")),
             staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock())
         store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
+        detailsDirectory = directory.appendingPathComponent("Details")
         self.keys = keys
         self.clock = clock
         transport = FakeTransport(cloud: cloud)
@@ -538,11 +766,54 @@ final class Phone: @unchecked Sendable {
         return deletedAt
     }
 
+    /// Runs `body` with `directory` read-only, as a full or failing disk would leave it.
+    func withReadOnly(_ directory: URL, _ body: () async throws -> Void) async throws {
+        try await withPermissions(0o555, at: directory, restore: 0o755, body)
+    }
+
+    /// Runs `body` with `file` unreadable.
+    func withUnreadable(_ file: URL, _ body: () async throws -> Void) async throws {
+        try await withPermissions(0o000, at: file, restore: 0o644, body)
+    }
+
+    private func withPermissions(
+        _ mode: Int, at url: URL, restore: Int, _ body: () async throws -> Void
+    ) async throws {
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+        do {
+            try await body()
+        } catch {
+            try? fm.setAttributes([.posixPermissions: restore], ofItemAtPath: url.path)
+            throw error
+        }
+        try fm.setAttributes([.posixPermissions: restore], ofItemAtPath: url.path)
+    }
+
+    /// A copy of a recording's folder, as the watch keeps it until acknowledged.
+    func copyOfRecording(_ session: UUID) throws -> URL {
+        let folder = try XCTUnwrap(storage.historyFolder(for: session))
+        let copy = storage.staging.deletingLastPathComponent().appendingPathComponent("Watch-\(session.uuidString)")
+        try FileManager.default.createDirectory(
+            at: copy.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: folder, to: copy)
+        return copy
+    }
+
+    /// The watch sends a recording again: it lands in History under the transfer's lock.
+    func receiveFromWatch(_ copy: URL, session: UUID) throws {
+        try storage.lock.withLock {
+            let destination = storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased())
+            try FileManager.default.createDirectory(at: storage.recordingsRoot, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: copy, to: destination)
+        }
+    }
+
     func recover(_ session: UUID) async throws {
         try storage.lock.withLock {
             let entry = try XCTUnwrap(storage.deletedEntry(for: session))
             try storage.recentlyDeleted.restore(entry, to: storage.recordingsRoot)
-            store.recordLocalChange(to: .init(.sessionRecording, session), now: clock.now)
+            store.recordRecovery(of: session, in: storage, now: clock.now)
         }
         await sync.localChangesRecorded()
     }

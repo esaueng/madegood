@@ -42,9 +42,24 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// The library has been compared with the zone once since sync last started over, so a
     /// local session the zone doesn't know is new (not one deleted elsewhere since).
     var hasFetchedZone = false
+    /// Versions received from another device that couldn't be written here yet (a failed
+    /// write), by record name, still sealed. Tried again on every pass until written; until
+    /// then this device sends no older version of those records over them.
+    var unapplied: [String: WaitingRecord] = [:]
+    /// Trims and details received for a session whose recording is deleted here for good,
+    /// by record name, still sealed: written if the recording comes back (an undo elsewhere).
+    var held: [String: WaitingRecord] = [:]
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
+
+    /// A received version kept to apply later, as it came (sealed), with what its envelope
+    /// says, so a newer version replaces it and an older one doesn't.
+    struct WaitingRecord: Codable, Sendable, Equatable {
+        var id: SyncRecordID
+        var stamp: SyncStamp
+        var envelope: Data
+    }
 
     init(device: String) {
         ledger = SyncLedger(device: device)
@@ -56,6 +71,9 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         pinnedKey = nil
         hasFetchedZone = false
         pending = Set(ledger.entries.keys)
+        // Sealed for the zone being left; the new one sends what it holds.
+        unapplied = [:]
+        held = [:]
     }
 }
 
@@ -123,6 +141,24 @@ final class SyncStateStore: @unchecked Sendable {
         update { state in
             state.ledger.recordLocalChange(to: id, isTombstone: isTombstone, now: now.timeIntervalSince1970)
             state.pending.insert(id)
+        }
+        return true
+    }
+
+    /// Records that a session came back from Recently Deleted on this device, if sync was ever
+    /// set up here: its recording, and its trim and details if it has them, as new versions.
+    /// A device that first saw the session deleted dropped its trim and details, so they go
+    /// again with the recording. Call under the storage lock, right after the restore.
+    @discardableResult
+    func recordRecovery(of session: UUID, in storage: SessionSyncStorage, now: Date = .now) -> Bool {
+        guard exists else { return false }
+        let ids = [SyncRecordID(.sessionRecording, session)]
+            + [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)].filter(storage.holdsContent)
+        update { state in
+            for id in ids {
+                state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
+                state.pending.insert(id)
+            }
         }
         return true
     }

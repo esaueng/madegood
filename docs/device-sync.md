@@ -28,22 +28,35 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
 - **Local change.** `SessionLibrary` writes through its stores under the storage lock and,
   in the same critical section, calls `recordSyncChange`, which stamps the record in the
   ledger (only once sync was set up on the device) and marks it pending. Deleting stamps a
-  tombstone at the deletion time; recovering stamps a newer data version; deleting for
-  good (or the 30-day purge) keeps the tombstone. Recordings that arrive from the watch or
-  a finished phone session are found by a scan after each library reload.
+  tombstone at the deletion time; recovering stamps a newer data version of the recording
+  and of its trim and details (a device that first saw the session deleted dropped them);
+  deleting for good (or the 30-day purge) keeps the tombstone. Recordings that arrive from
+  the watch or a finished phone session are found by a scan after each library reload. A
+  recording in History whose ledger entry is a tombstone can only be the watch sending it
+  again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
+  when it was deleted elsewhere.
 - **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
   coordinator reads the body and the ledger's stamp together under the lock and seals
-  them. A save confirms the version only if the ledger still holds that stamp.
+  them. A save confirms the version only if the ledger still holds that stamp. A record
+  that can't be read now stays pending and is tried again with backoff; one whose newer
+  version from another device isn't written here yet is never sealed.
 - **Receive.** `Envelope.open` (anything that fails is skipped and counted, never
   applied), then `SyncLedger.decide`: `.apply` writes through the stores under the lock
   and only then `commit`s; `.keepLocal` queues this device's newer version again;
   `.refused` and `.alreadyCurrent` do nothing. A tombstone moves the session to Recently
-  Deleted with the tombstone's time, so undo works for the same 30 days everywhere.
+  Deleted with the tombstone's time, so undo works for the same 30 days everywhere. A
+  version whose write fails is kept, still sealed, in `state.json` (`unapplied`) and
+  written on the next pass; Settings counts it as still syncing. A trim or details for a
+  session deleted here for good is kept the same way (`held`) until its recording comes
+  back. Recordings in a batch apply before trims and details.
 - **Keys.** `KeyCheck.resolve` with every key in the keychain (the pinned one first):
   generate → store in the keychain → publish the check with a conditional save; a lost
   race resolves again and waits for the winning key; `keyChanged` and `invalidCheck` seal
   nothing and say so in Settings; `zoneRemoved` turns iCloud sync off here. The key is
   pinned once it is in use, and after the person confirms a change.
+- **Turning off.** Turning sync off or removing it from iCloud makes any key resolution
+  still waiting on the network stale: it generates no key and creates no zone, key check
+  or record after that.
 - **Starting over.** A device without a pinned zone (first time on, after "Remove from
   iCloud", after the zone was removed elsewhere, after an account change) fetches the whole
   zone before it compares its library with it, so a session deleted elsewhere isn't sent
