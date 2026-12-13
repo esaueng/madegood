@@ -138,6 +138,31 @@ final class WatchStartLineUITests: XCTestCase {
     }
 
     @MainActor
+    func testAlwaysOnNamesLaunchDuringStartWarning() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "30", "-demoOCS", "-uiTestAlwaysOn",
+        ])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        waitForRest(sailing, in: app)
+        sailing.tap()
+        XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
+        goToPage(2, app)
+        pingBothEnds(app)
+        let warning = element("ocs.banner", in: app)
+        XCTAssertTrue(warning.waitForExistence(timeout: 45))
+        goToPage(4, app)
+        let title = element("launch.title", in: app)
+        waitForRest(title, in: app)
+        XCTAssertEqual(title.label, "Back to launch")
+        XCTAssertTrue(element("launch.raiseWrist", in: app).waitForExistence(timeout: 30))
+        XCTAssertFalse(element("launch.bearing", in: app).exists)
+        XCTAssertLessThanOrEqual(title.frame.maxY, element("launch.distance", in: app).frame.minY)
+        waitForRest(warning, in: app)
+        attachScreenshot("always on launch warning")
+    }
+
+    @MainActor
     func testDismissingStartWarningKeepsWindControlsStill() {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "35", "-demoOCS",

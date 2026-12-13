@@ -400,13 +400,13 @@ private struct CountdownTimerPage: View {
                     Circle()
                         .trim(from: 0, to: min(1, max(0, fraction)))
                         .stroke(
-                            isFinal ? Theme.coral : Theme.brightPetrol, style: StrokeStyle(lineWidth: 6, lineCap: .round)
+                            isFinal ? Theme.startWarning : Theme.brightPetrol, style: StrokeStyle(lineWidth: 6, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(Formatting.elapsed(Double(seconds)))
                             .font(.system(size: 42, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : Theme.pearl)
+                            .foregroundStyle(isFinal ? Theme.startWarning : Theme.pearl)
                             .minimumScaleFactor(0.5)
                             .lineLimit(1)
                             .accessibilityLabel("\(seconds) seconds to start")

@@ -160,9 +160,9 @@ struct StartLinePanel: View {
 /// unknown (no GPS at the gun). Shown on the session screens until the boat is back
 /// behind the line, the user dismisses it, or it times out.
 struct OCSBanner: View {
-    /// Coral for a start over or near the line, gray when the start could not be checked.
+    /// Amber for a start over or near the line, gray when the start could not be checked.
     static func fill(for check: StartCheck) -> Color {
-        check == .unknown ? StartLineBanner.gray : Theme.coral
+        check == .unknown ? StartLineBanner.gray : Theme.startWarningFill
     }
 
     let warning: OCSWarning
@@ -206,9 +206,10 @@ struct OCSBanner: View {
                     Text(detail).font(compact ? .caption2 : .footnote)
                 }
                 if let failedPing {
-                    Text(failedPing == .pin ? "Pin failed" : "Boat failed")
+                    Text(failedPing == .pin ? "Pin end failed" : "Boat failed")
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .font(.caption2.bold())
-                        .accessibilityLabel(failedPing == .pin ? "Pin ping failed, no GPS" : "Boat ping failed, no GPS")
+                        .accessibilityLabel(failedPing == .pin ? "Pin end failed, no GPS" : "Boat ping failed, no GPS")
                         .accessibilityIdentifier("ocs.failedPing")
                 }
             }
@@ -241,10 +242,10 @@ struct PingFailedBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             if compact {
-                Text(end == .pin ? "Pin: no GPS" : "Boat: no GPS")
+                Text(end == .pin ? "Pin end: no GPS" : "Boat: no GPS")
                     .font(.footnote.weight(.semibold))
                     .minimumScaleFactor(0.8)
-                    .accessibilityLabel(end == .pin ? "Pin ping failed, no GPS" : "Boat ping failed, no GPS")
+                    .accessibilityLabel(end == .pin ? "Pin end failed, no GPS" : "Boat ping failed, no GPS")
             } else {
                 Image(systemName: "location.slash")
                 Text("\(end == .pin ? "Pin" : "Boat") ping failed: no GPS")

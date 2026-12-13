@@ -25,7 +25,8 @@ final class LiveBannerTests: XCTestCase {
 
     func testDistanceAlertBannerCarriesAMutedNoteAndAnnouncesWhenNotSpoken() {
         let spoken = LiveBanner.distanceAlert(.init(id: 1, distance: 1_000, cue: .spoken), display: metric)
-        XCTAssertEqual(spoken.text, "1.00 km")
+        XCTAssertEqual(spoken.text, "Total 1.00 km")
+        XCTAssertEqual(spoken.systemImage, "ruler")
         XCTAssertNil(spoken.note)
         XCTAssertEqual(spoken.accessibilityLabel, "Distance alert, 1.00 km")
         XCTAssertEqual(spoken.accessibilityIdentifier, "distanceAlert.banner")

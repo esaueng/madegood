@@ -609,8 +609,12 @@ enum LastSessionText {
     static func text(distance: Double, date: Date, unit: DistanceUnit, now: Date = DemoClock.now) -> String {
         let when = day(date, now: now)
         let result = unit.display(distance)
-        // A short outing can round to 0.00 miles. Keep the date without implying no movement.
-        return result.value == 0 ? when : "\(result.text) · \(when)"
+        // Show the smallest display interval rather than implying no movement.
+        if result.value == 0 {
+            let limit = unit == .metric ? "1 m" : "0.01 " + unit.symbol
+            return "<" + limit + " · " + when
+        }
+        return "\(result.text) · \(when)"
     }
 
     static func day(_ date: Date, now: Date = DemoClock.now) -> String {
@@ -677,6 +681,8 @@ struct DistanceAlertBanner: View {
                                 .minimumScaleFactor(0.7)
                                 .dynamicTypeSize(...(runWithoutPrefix == nil ? DynamicTypeSize.accessibility5 : .xxLarge))
                         }
+                    } else if identifier == "distanceAlert.banner" {
+                        Text(text).lineLimit(1).minimumScaleFactor(0.7)
                     } else {
                         Text(text)
                     }
@@ -705,7 +711,7 @@ struct DistanceAlertBanner: View {
                 // Leave room for the run number. A trophy still identifies a new best.
                 if runWithoutPrefix != nil {
                     Image(systemName: systemImage).font(.system(size: 14, weight: .semibold))
-                } else if runSpeed == nil || !typeSize.isAccessibilitySize {
+                } else if identifier != "distanceAlert.banner" && (runSpeed == nil || !typeSize.isAccessibilitySize) {
                     Image(systemName: systemImage)
                 }
             #else
