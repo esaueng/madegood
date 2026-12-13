@@ -46,7 +46,7 @@ final class WatchStartLineUITests: XCTestCase {
     }
 
     @MainActor
-    func testOverTheLineAtTheGunWarnsOCS() {
+    func testOverTheLineAtTheGunWarnsOCS() throws {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "40", "-demoOCS", "-settings.distanceAlert.sailing", "0.02",
         ])
@@ -88,13 +88,17 @@ final class WatchStartLineUITests: XCTestCase {
             XCTAssertLessThanOrEqual(label.frame.maxY, banner.frame.minY)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(dismiss.frame), "\(name) clipped the close button")
             if name == "launch" {
-                XCTAssertTrue(cue.waitForExistence(timeout: 30))
-                let launchCue = settledCueFrame(cue, in: app)
-                XCTAssertTrue(app.windows.firstMatch.frame.contains(launchCue), "Launch clipped the cue: \(launchCue)")
-                XCTAssertLessThanOrEqual(banner.frame.maxY, launchCue.minY)
-                let home = element("launch.timeHome", in: app)
-                XCTAssertTrue(app.windows.firstMatch.frame.contains(home.frame), "Time home below the cue")
-                XCTAssertLessThanOrEqual(launchCue.maxY, home.frame.minY)
+                // When the cue expires, time home moves up into its space. Measure all
+                // three rows in the same settled snapshot, even on slow simulators.
+                let bounds = app.windows.firstMatch.frame
+                let (screen, launchCue) = try watchBanner(
+                    "distanceAlert.banner", in: app, window: bounds, timeout: .seconds(30))
+                let warning = try XCTUnwrap(screen.firstMatch { $0.identifier == "ocs.banner" })
+                let home = try XCTUnwrap(screen.firstMatch { $0.identifier == "launch.timeHome" })
+                XCTAssertTrue(bounds.contains(launchCue.frame), "Launch clipped the cue: \(launchCue.frame)")
+                XCTAssertLessThanOrEqual(warning.frame.maxY, launchCue.frame.minY)
+                XCTAssertTrue(bounds.contains(home.frame), "Time home below the cue")
+                XCTAssertLessThanOrEqual(launchCue.frame.maxY, home.frame.minY)
             }
             attachScreenshot("start warning on \(name)")
         }
