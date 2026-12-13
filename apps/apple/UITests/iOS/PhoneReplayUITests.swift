@@ -264,7 +264,18 @@ final class PhoneReplayUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [previewReady], timeout: 10), .completed)
         save.tap()
         XCTAssertTrue(app.navigationBars["Sailing"].waitForExistence(timeout: 5))
-        scrollTo(duration, in: app)
+        // Saving can leave the list at the selected lap. The summary is above it,
+        // and a downward drag from the upper third of the window only pans the map.
+        let list = element("session.panel", in: app).collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10))
+        for _ in 0..<10 {
+            if duration.exists, list.frame.contains(duration.frame), duration.isHittable { break }
+            let from = list.coordinate(withNormalizedOffset: CGVector(dx: Self.trimMargin, dy: 0.2))
+            let to = list.coordinate(withNormalizedOffset: CGVector(dx: Self.trimMargin, dy: 0.75))
+            from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(duration.isHittable)
+        XCTAssertTrue(list.frame.contains(duration.frame))
         let trimmedDuration = duration.label
         XCTAssertGreaterThan(secondsInTime(trimmedDuration), 0)
         XCTAssertLessThan(secondsInTime(trimmedDuration), 2_880)
