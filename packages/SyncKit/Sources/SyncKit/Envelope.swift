@@ -133,6 +133,16 @@ public enum Envelope {
         return SealedRecord(name: name, keyID: key.id, envelope: out)
     }
 
+    /// The length of the envelope `seal` writes for a record with this ID and stamp and a body
+    /// of `bodyLength` bytes (0 for a tombstone). The layout fixes it, so a transport can tell
+    /// a record is too large for it before reading the body.
+    public static func sealedLength(id: SyncRecordID, stamp: SyncStamp, bodyLength: Int) -> Int {
+        let chunkCount = max(1, (bodyLength + chunkSize - 1) / chunkSize)
+        // Format, record ID, revision, device, body kind, plaintext length, chunk size and count.
+        let header = 1 + 2 + id.rawValue.utf8.count + 8 + 2 + stamp.device.utf8.count + 1 + 8 + 4 + 4
+        return prefixLength + header + boxOverhead + bodyLength + chunkCount * boxOverhead
+    }
+
     /// The ID of the key that sealed `envelope`, to pick the key to open it with.
     public static func keyID(of envelope: Data) throws -> SyncKeyID {
         var reader = ByteReader(envelope.prefix(prefixLength))

@@ -215,9 +215,11 @@ two minutes after they stop. Stop on a sounding drift alarm snoozes it for two m
 
 Checked against the code for this draft (items 6 and 9). They describe the Release
 build: Voyages is hidden there (#138), so no string mentions voyage legs. The iPhone and watch share
-the Health and motion strings; each app has its own location string. No Always,
-Bluetooth, camera, photos, microphone, contacts, tracking or Local Network string is
-needed: nothing uses those APIs.
+the Health and motion strings; each app has its own location string. The iPhone app's
+Local Network and camera strings are for nearby device sync and QR pairing
+([device-sync.md](device-sync.md#nearby-devices)); the watch has neither. No Always,
+Bluetooth, photos, microphone, contacts or tracking string is needed: nothing uses those
+APIs.
 
 | Key | App | String |
 |---|---|---|
@@ -225,6 +227,8 @@ needed: nothing uses those APIs.
 | `NSLocationWhenInUseUsageDescription` | Watch | "MadeGood records your track, speed and course during a session, including with the screen off. It also uses your position for start-line pings, and to mark a man-overboard position and guide you back to it." |
 | `NSAlarmKitUsageDescription` | iPhone | "MadeGood sounds an alarm if your boat drifts outside the swing radius you set, or if usable GPS positions stop arriving while the anchor alarm is armed." |
 | `NSMotionUsageDescription` | Both | "MadeGood records motion during a session to count paddle strokes. The samples stay in the recording on your devices." Motion is recorded at 50 Hz in every sport and used live for strokes in kayak, canoe and SUP. |
+| `NSLocalNetworkUsageDescription` | iPhone | "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted." Asked when Nearby Devices is first turned on, or when pairing. `NSBonjourServices` lists `_madegood-sync._tcp` and `_madegood-pair._tcp`. |
+| `NSCameraUsageDescription` | iPhone | "MadeGood uses the camera only to scan the pairing code your other iPhone shows, to sync with it. Nothing is recorded." Asked only by Join with a QR Code. |
 | `NSHealthShareUsageDescription` | Both | See [HealthKit](#healthkit). |
 | `NSHealthUpdateUsageDescription` | Both | See [HealthKit](#healthkit). |
 

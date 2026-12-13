@@ -114,6 +114,13 @@ let project = Project(
                 "MadeGoodSiteURL": "$(MADEGOOD_SITE_URL)",
                 // The CloudKit container iCloud sync uses (the entitlement above).
                 "MadeGoodCloudKitContainer": "iCloud.$(BUNDLE_ID_PREFIX)",
+                // Sync with nearby devices (docs/device-sync.md): Bonjour on the local
+                // network, and the camera only to scan a pairing code.
+                "NSLocalNetworkUsageDescription":
+                    "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted.",
+                "NSBonjourServices": ["_madegood-sync._tcp", "_madegood-pair._tcp"],
+                "NSCameraUsageDescription":
+                    "MadeGood uses the camera only to scan the pairing code your other iPhone shows, to sync with it. Nothing is recorded.",
                 // Only standard HTTPS, so App Store Connect needs no export compliance answer.
                 "ITSAppUsesNonExemptEncryption": false,
             ]),

@@ -50,9 +50,23 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// a session deleted here for good): their trim and details are fetched from the zone by
     /// name (`SessionSync.pullRestored`). Kept until that succeeds.
     var toPull: Set<UUID> = []
+    /// For each session in `toPull`, which pull it is (`startPull`): a nearby device's answer
+    /// ends a pull only if it was asked for during that pull, not before the session came
+    /// back.
+    var pullGenerations: [UUID: Int] = [:]
+    var nextPullGeneration = 0
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
+    /// Sync with nearby devices is on (docs/device-sync.md, Nearby).
+    var nearbyEnabled = false
+    /// The key this device syncs with nearby devices: iCloud sync's key whenever that runs,
+    /// otherwise the one it last used or was paired with. Separate from `pinnedKey`, which
+    /// names the key the iCloud zone was synced with: a pin there with no zone means the
+    /// zone was removed.
+    var nearbyKey: SyncKeyID?
+    /// When this device last finished an exchange with a nearby device.
+    var nearbyLastSynced: Date?
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -60,6 +74,23 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         var id: SyncRecordID
         var stamp: SyncStamp
         var envelope: Data
+        /// It came from a nearby device: once written, it is also sent to iCloud.
+        var relay = false
+
+        init(id: SyncRecordID, stamp: SyncStamp, envelope: Data, relay: Bool = false) {
+            self.id = id
+            self.stamp = stamp
+            self.envelope = envelope
+            self.relay = relay
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(SyncRecordID.self, forKey: .id)
+            stamp = try container.decode(SyncStamp.self, forKey: .stamp)
+            envelope = try container.decode(Data.self, forKey: .envelope)
+            relay = try container.decodeIfPresent(Bool.self, forKey: .relay) ?? false
+        }
     }
 
     init(device: String) {
@@ -79,9 +110,14 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         hasFetchedZone = try container.decodeIfPresent(Bool.self, forKey: .hasFetchedZone) ?? false
         unapplied = try container.decodeIfPresent([String: WaitingRecord].self, forKey: .unapplied) ?? [:]
         toPull = try container.decodeIfPresent(Set<UUID>.self, forKey: .toPull) ?? []
+        pullGenerations = try container.decodeIfPresent([UUID: Int].self, forKey: .pullGenerations) ?? [:]
+        nextPullGeneration = try container.decodeIfPresent(Int.self, forKey: .nextPullGeneration) ?? 0
         lastSynced = try container.decodeIfPresent(Date.self, forKey: .lastSynced)
         problem = try container.decodeIfPresent(SyncProblem.self, forKey: .problem)
         notice = try container.decodeIfPresent(SyncNotice.self, forKey: .notice)
+        nearbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .nearbyEnabled) ?? false
+        nearbyKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .nearbyKey)
+        nearbyLastSynced = try container.decodeIfPresent(Date.self, forKey: .nearbyLastSynced)
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -91,11 +127,25 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         ledger.forget(id)
         pending.remove(id)
         unapplied = unapplied.filter { $0.value.id != id }
-        if let session = id.entity { toPull.remove(session) }
+        if let session = id.entity { endPull(session) }
+    }
+
+    /// The session came back: pull its trim and details. One already pulling keeps its pull.
+    mutating func startPull(_ session: UUID) {
+        toPull.insert(session)
+        guard pullGenerations[session] == nil else { return }
+        pullGenerations[session] = nextPullGeneration
+        nextPullGeneration += 1
+    }
+
+    mutating func endPull(_ session: UUID) {
+        toPull.remove(session)
+        pullGenerations[session] = nil
     }
 
     /// Forgets the zone: the next start resolves the key from scratch and sends every record
-    /// again. The ledger stays, tombstones included, so nothing deleted comes back.
+    /// again. The ledger stays, tombstones included, so nothing deleted comes back. Nearby
+    /// sync keeps its key: it has no zone to leave.
     mutating func startOver() {
         pinnedKey = nil
         hasFetchedZone = false
@@ -105,6 +155,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         unapplied = [:]
         // The whole zone is fetched again.
         toPull = []
+        pullGenerations = [:]
         ledger.discardUncommitted()
     }
 }
@@ -190,7 +241,7 @@ final class SyncStateStore: @unchecked Sendable {
             let recording = SyncRecordID(.sessionRecording, session)
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
-            state.toPull.insert(session)
+            state.startPull(session)
         }
         return true
     }

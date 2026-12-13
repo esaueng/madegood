@@ -71,6 +71,8 @@ struct MadeGoodApp: App {
                                 }
                             } else {
                                 AnchorWatch.shared.becameInactive()
+                                // Nearby sync runs only in the foreground.
+                                if phase == .background { SyncModel.shared.enteredBackground() }
                             }
                         }
                 }

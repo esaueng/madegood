@@ -32,7 +32,9 @@ struct SyncSnapshot: Equatable, Sendable {
 
 /// Device sync of sessions through a transport (docs/device-sync.md): resolves the sync key
 /// against the zone's key check, seals each changed record when the transport sends it, and
-/// opens, merges and applies what it fetches.
+/// opens, merges and applies what it fetches. Nearby devices (`NearbyService`) go through
+/// the same sealing, merge and apply code (see "Nearby peers" below), so both transports
+/// keep the same rules and can be on together.
 ///
 /// Every record goes through SyncKit: `Envelope.seal` on the way out, `Envelope.open` and
 /// `SyncLedger.decide` on the way in, then the write through the app's stores under the
@@ -82,6 +84,15 @@ actor SessionSync: SyncTransportDelegate {
     /// "Remove from iCloud" is running: nothing connects, refreshes or scans meanwhile.
     private var removing = false
     private var pulling = false
+    /// The key nearby connections run with now (`activateNearby`); nil while nearby is off.
+    /// Whenever iCloud sync runs, it is the same key (`begin`).
+    private var nearbyKeyInUse: SyncKey?
+    /// Opaque names under `nearbyKeyInUse`, to find what a nearby device asks for.
+    private var peerNames: [String: SyncRecordID] = [:]
+    /// Versions too large for one nearby frame (`NearbyWire.maximumEnvelopeLength`): left
+    /// out of inventories, so nearby devices don't ask for them again. Kept until relaunch.
+    private var tooLargeForNearby: [SyncRecordID: SyncStamp] = [:]
+    private var onNearbyKeyChange: @Sendable () -> Void = {}
 
     init(
         store: SyncStateStore, storage: SessionSyncStorage, keyStore: any SyncKeyStore, transport: any SyncTransport,
@@ -106,6 +117,12 @@ actor SessionSync: SyncTransportDelegate {
         self.onChange = onChange
         self.onApplied = applied
         publish()
+    }
+
+    /// Called when nearby connections must start again with another key (iCloud sync began
+    /// with a key other than the nearby one).
+    func observeNearbyKey(_ changed: @escaping @Sendable () -> Void) {
+        onNearbyKeyChange = changed
     }
 
     // MARK: Turning it on and off
@@ -264,7 +281,8 @@ actor SessionSync: SyncTransportDelegate {
             }
             var lookup = try await transport.keyCheck()
             guard isCurrent(mine) else { return }
-            var available = try keyStore.keys(preferring: store.state.pinnedKey)
+            // With no zone yet, the key nearby devices already sync with is the one to publish.
+            var available = try keyStore.keys(preferring: store.state.pinnedKey ?? store.state.nearbyKey)
             for _ in 0..<4 {
                 var check: KeyCheck?
                 if case .found(let data) = lookup {
@@ -332,10 +350,17 @@ actor SessionSync: SyncTransportDelegate {
         }
         if self.key != key { names = [:] }
         self.key = key
+        let nearbyMoves = store.state.nearbyKey != key.id
         store.update { state in
             state.pinnedKey = key.id
             state.problem = nil
             state.notice = nil
+            // Nearby devices sync with the key iCloud sync uses: one key at a time.
+            state.nearbyKey = key.id
+        }
+        if nearbyMoves, nearbyKeyInUse != nil, nearbyKeyInUse != key {
+            nearbyKeyInUse = nil
+            onNearbyKeyChange()
         }
         for id in store.state.ledger.entries.keys { names[key.opaqueName(for: id)] = id }
         phase = .running
@@ -431,6 +456,8 @@ actor SessionSync: SyncTransportDelegate {
                 if isCurrent(mine) { fail(.network) }
             }
         } else {
+            // Versions a nearby device sent that failed to write: no iCloud pass to wait for.
+            await retryWaiting()
             await connect()
         }
         // Engine state still unsaved: keep trying, with backoff, until it is.
@@ -451,9 +478,14 @@ actor SessionSync: SyncTransportDelegate {
     /// files, so nothing else leaves the two apart. It goes back to Recently Deleted, deleted
     /// when it was deleted elsewhere, so this device agrees with the others; undo there
     /// brings it back everywhere.
+    ///
+    /// Only once this device has compared its library with what others hold: the zone's
+    /// first fetch since starting over, or (with iCloud sync off) an exchange with a nearby
+    /// device (`afterPeerExchange`), whose tombstones have been applied by then.
     @discardableResult
-    private func scanLibrary() -> Bool {
-        guard store.state.hasFetchedZone else { return false }
+    private func scanLibrary(afterPeerExchange: Bool = false) -> Bool {
+        let state = store.state
+        guard state.hasFetchedZone || (afterPeerExchange && !state.isEnabled) else { return false }
         let isRecording = self.isRecording
         let now = now().timeIntervalSince1970
         var returned: [RecordingStore.Entry] = []
@@ -483,7 +515,30 @@ actor SessionSync: SyncTransportDelegate {
                     stamp(.init(.sessionRecording, session.sessionId), tombstone: true, at: deletedAt.timeIntervalSince1970)
                 }
                 for session in sessions {
-                    if session.deletedAt == nil { stamp(.init(.sessionRecording, session.sessionId), at: now) }
+                    // A recording sync hasn't seen is stamped when it ended (less the clock
+                    // drift SyncKit allows, as the recording device's clock may have been
+                    // fast), not now: it may be one restored from a backup without the
+                    // ledger, and a deletion of it elsewhere (always after it ended) must win
+                    // over that stamp, as it does over any copy of it. A new recording still
+                    // syncs: nothing elsewhere holds it.
+                    if session.deletedAt == nil {
+                        let id = SyncRecordID(.sessionRecording, session.sessionId)
+                        if state.ledger.entry(for: id) == nil {
+                            let ended = min(session.endedAt?.timeIntervalSince1970 ?? now, now)
+                            let revision = max(
+                                0, Int64(max(0, ended * 1000).rounded(.down)) - SyncClock.maximumDrift)
+                            // `commit` takes the stamp as it is, where a local change would
+                            // move it past the clock (to now).
+                            state.ledger.commit(
+                                SyncStamp(revision: revision, device: state.ledger.device), isTombstone: false,
+                                for: id, now: now)
+                            if state.ledger.entry(for: id) == nil {
+                                state.ledger.recordLocalChange(to: id, now: now)
+                            }
+                            state.pending.insert(id)
+                            stamped = true
+                        }
+                    }
                     // A restored session's trim and details are decided by its pull.
                     guard !state.toPull.contains(session.sessionId) else { continue }
                     if session.hasTrim { stamp(.init(.sessionTrim, session.sessionId), at: now) }
@@ -532,32 +587,38 @@ actor SessionSync: SyncTransportDelegate {
         case unreadable
     }
 
-    func sealedRecord(named name: String) async -> SealedRecord? {
-        guard phase == .running, let key, let id = names[name] else { return nil }
-        let sealing: Sealing = storage.lock.withLock {
+    /// Seals the newest version this device holds of `id`, reading its body and the ledger's
+    /// stamp together under the storage lock. Both transports send only what this returns.
+    private func seal(_ id: SyncRecordID, with key: SyncKey) -> (Sealing, SyncStamp?) {
+        storage.lock.withLock {
             let ledger = store.state.ledger
-            guard let entry = ledger.entry(for: id) else { return .nothing }
+            guard let entry = ledger.entry(for: id) else { return (.nothing, nil) }
             // A newer version from another device is waiting to be written here: this one
-            // is older, and must not replace it in iCloud.
-            if let waiting = ledger.pending[id], entry.stamp < waiting { return .nothing }
+            // is older, and must not replace it anywhere.
+            if let waiting = ledger.pending[id], entry.stamp < waiting { return (.nothing, nil) }
             let body: SyncRecord.Body
             if entry.isTombstone {
                 body = .tombstone
             } else {
                 do {
-                    guard let data = try storage.body(for: id) else { return .nothing }
+                    guard let data = try storage.body(for: id) else { return (.nothing, nil) }
                     body = .data(data)
                 } catch {
-                    return .unreadable
+                    return (.unreadable, nil)
                 }
             }
             guard let sealed = try? Envelope.seal(SyncRecord(id: id, stamp: entry.stamp, body: body), with: key)
-            else { return .unreadable }
-            sealedStamps[name] = entry.stamp
-            return .sealed(sealed)
+            else { return (.unreadable, nil) }
+            return (.sealed(sealed), entry.stamp)
         }
+    }
+
+    func sealedRecord(named name: String) async -> SealedRecord? {
+        guard phase == .running, let key, let id = names[name] else { return nil }
+        let (sealing, stamp) = seal(id, with: key)
         switch sealing {
         case .sealed(let sealed):
+            sealedStamps[name] = stamp
             return sealed
         case .nothing:
             // Nothing here to send under that name (the recording left History, say): it
@@ -572,16 +633,22 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     func received(_ records: [TransportRecord]) async {
-        guard phase == .running, key != nil else { return }
-        await finish(process(records, retrying: false))
+        guard phase == .running, let key else { return }
+        await finish(process(records, retrying: false, key: key, relay: false))
     }
 
-    /// Writes what couldn't be written before: versions whose write failed.
+    /// Writes what couldn't be written before: versions whose write failed. With iCloud
+    /// sync running or nearby on (they share one key).
     private func retryWaiting() async {
-        guard phase == .running, key != nil else { return }
-        let waiting = store.state.unapplied.map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
-        guard !waiting.isEmpty else { return }
-        await finish(process(waiting, retrying: true))
+        guard let key = phase == .running ? key : nearbyKeyInUse else { return }
+        let unapplied = store.state.unapplied
+        guard !unapplied.isEmpty else { return }
+        for relay in [false, true] {
+            let waiting = unapplied.filter { $0.value.relay == relay }
+                .map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
+            guard !waiting.isEmpty else { continue }
+            await finish(process(waiting, retrying: true, key: key, relay: relay))
+        }
     }
 
     /// Fetches the trim and details of sessions that became live again here (`toPull`) from
@@ -619,25 +686,32 @@ actor SessionSync: SyncTransportDelegate {
                 return scheduleRetry(after: nextRetryDelay())
             }
             guard isCurrent(mine), phase == .running, !removing, self.key == key else { return }
-            let batch = process(records, retrying: false)
-            let time = now().timeIntervalSince1970
-            storage.lock.withLock {
-                store.update { state in
-                    for session in sessions {
-                        state.toPull.remove(session)
-                        // Here, unknown to the ledger and not in the zone: this device's own.
-                        for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
-                        where state.ledger.entry(for: id) == nil && state.ledger.pending[id] == nil
-                            && storage.holdsContent(id)
-                        {
-                            state.ledger.recordLocalChange(to: id, now: time)
-                            state.pending.insert(id)
-                        }
+            let batch = process(records, retrying: false, key: key, relay: false)
+            completePulls(of: sessions)
+            await finish(batch)
+            await enqueuePending()
+        }
+    }
+
+    /// Ends the pulls of `sessions`, once what the other side holds of them was merged: a
+    /// trim or details file here that the ledger doesn't know (and the other side didn't
+    /// have) is this device's own, stamped now and sent.
+    private func completePulls(of sessions: Set<UUID>) {
+        let time = now().timeIntervalSince1970
+        storage.lock.withLock {
+            store.update { state in
+                for session in sessions {
+                    state.endPull(session)
+                    // Here, unknown to the ledger and not on the other side: this device's own.
+                    for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
+                    where state.ledger.entry(for: id) == nil && state.ledger.pending[id] == nil
+                        && storage.holdsContent(id)
+                    {
+                        state.ledger.recordLocalChange(to: id, now: time)
+                        state.pending.insert(id)
                     }
                 }
             }
-            await finish(batch)
-            await enqueuePending()
         }
     }
 
@@ -649,9 +723,10 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     /// Opens, merges and applies received records. `retrying`: they were kept to apply later
-    /// (`unapplied`), so they were counted and answered when they first came.
-    private func process(_ records: [TransportRecord], retrying: Bool) -> Batch {
-        guard let key else { return Batch() }
+    /// (`unapplied`), so they were counted and answered when they first came. `relay`: they
+    /// came from a nearby device, so once written they are also sent to iCloud, for devices
+    /// that sync only there.
+    private func process(_ records: [TransportRecord], retrying: Bool, key: SyncKey, relay: Bool) -> Batch {
         var batch = Batch()
         var opened: [(name: String, waiting: SyncLocalState.WaitingRecord, record: SyncRecord)] = []
         for record in records {
@@ -665,8 +740,9 @@ actor SessionSync: SyncTransportDelegate {
                 }
                 continue
             }
-            names[record.name] = open.id
-            opened.append((record.name, .init(id: open.id, stamp: open.stamp, envelope: record.envelope), open))
+            if key == self.key { names[record.name] = open.id }
+            opened.append(
+                (record.name, .init(id: open.id, stamp: open.stamp, envelope: record.envelope, relay: relay), open))
         }
         // Recordings first, so a session's trim and details find it in the same batch.
         let ordered = opened.enumerated().sorted { a, b in
@@ -675,7 +751,7 @@ actor SessionSync: SyncTransportDelegate {
             return ra != rb ? ra : a.offset < b.offset
         }
         for (_, item) in ordered {
-            switch merge(item.record, name: item.name, retrying: retrying) {
+            switch merge(item.record, name: item.name, retrying: retrying, relay: relay) {
             case .applied(let deleted):
                 batch.changed = true
                 batch.deleted += deleted
@@ -699,9 +775,10 @@ actor SessionSync: SyncTransportDelegate {
         publish()
         // A write failed (storage full, say): try again later, as well as on the next pass.
         if batch.failed { scheduleRetry(after: nextRetryDelay()) }
-        if !batch.keepLocal.isEmpty {
-            // This device holds a newer version than the zone: send it again.
-            await transport.enqueue(batch.keepLocal)
+        if !batch.keepLocal.isEmpty, phase == .running, let key {
+            // This device holds a newer version than the zone: send it again. (A nearby
+            // device asks for it by itself: this device's inventory shows it newer.)
+            await transport.enqueue(batch.keepLocal.compactMap { name in names[name].map(key.opaqueName(for:)) })
         }
     }
 
@@ -729,7 +806,7 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     /// decide → apply → commit, under the storage lock.
-    private func merge(_ record: SyncRecord, name: String, retrying: Bool) -> MergeResult {
+    private func merge(_ record: SyncRecord, name: String, retrying: Bool, relay: Bool) -> MergeResult {
         let time = now().timeIntervalSince1970
         return storage.lock.withLock {
             // A trim or details of a session deleted here for good isn't written, kept or
@@ -782,7 +859,10 @@ actor SessionSync: SyncTransportDelegate {
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
                     // Whatever the change here (added, back from Recently Deleted, or already
                     // written before a crash): pulls are idempotent.
-                    if restoresSession { state.toPull.insert(session) }
+                    if restoresSession { state.startPull(session) }
+                    // From a nearby device: iCloud may not have it yet. If it does, the save
+                    // meets the same version there and stops.
+                    if relay { state.pending.insert(record.id) }
                 }
                 if change == .none { return .none }
                 return .applied(deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [])
@@ -877,6 +957,219 @@ actor SessionSync: SyncTransportDelegate {
         case .sent: markSyncedIfDone()
         case .fetching, .sending: publish()
         }
+    }
+
+    // MARK: Nearby peers
+
+    /// What pairing with a key would change here (the joining device shows it before the
+    /// person confirms).
+    struct PairingImpact: Equatable, Sendable {
+        /// This device syncs with another key now: confirming moves it to this one.
+        var replacesKey = false
+        /// iCloud sync is on here with another key: confirming turns it off on this device.
+        var turnsOffICloud = false
+    }
+
+    /// The key nearby connections use, ready to listen and connect with, or nil when there
+    /// is none to use yet. Whenever iCloud sync runs, its key. Otherwise the key nearby sync
+    /// last used (or iCloud sync, when it synced before), if the keychain holds it; with no
+    /// such key, the newest in the keychain (one the iCloud Keychain brought); with none at
+    /// all and iCloud sync off, a new key, stored in the keychain like iCloud sync's first
+    /// key. With iCloud sync on and no key yet, iCloud sync decides it (`begin`).
+    func activateNearby() -> SyncKey? {
+        guard store.state.nearbyEnabled else { return nil }
+        let chosen: SyncKey?
+        if phase == .running, let key {
+            chosen = key
+        } else {
+            let state = store.state
+            let pinned = state.nearbyKey ?? state.pinnedKey
+            let keys = (try? keyStore.keys(preferring: pinned)) ?? []
+            if let pinned {
+                // Gone from the keychain: wait for it (or for pairing) rather than make another.
+                chosen = keys.first { $0.id == pinned }
+            } else if let newest = keys.first {
+                chosen = newest
+            } else if !state.isEnabled {
+                let new = SyncKey.generate()
+                chosen = (try? keyStore.save(new)).map { new }
+            } else {
+                chosen = nil
+            }
+        }
+        guard let chosen else {
+            nearbyKeyInUse = nil
+            return nil
+        }
+        if store.state.nearbyKey != chosen.id { store.update { $0.nearbyKey = chosen.id } }
+        if nearbyKeyInUse != chosen { peerNames = [:] }
+        nearbyKeyInUse = chosen
+        return chosen
+    }
+
+    /// Nearby sync stopped: nothing more from nearby devices is taken in.
+    func deactivateNearby() {
+        nearbyKeyInUse = nil
+        peerNames = [:]
+    }
+
+    func setNearbyEnabled(_ enabled: Bool) {
+        store.update { $0.nearbyEnabled = enabled }
+        if !enabled { deactivateNearby() }
+    }
+
+    /// What adopting `key` from a pairing would change here.
+    func pairingImpact(of key: SyncKey) -> PairingImpact {
+        let state = store.state
+        let iCloudKey = phase == .running ? self.key?.id : state.pinnedKey
+        let current = nearbyKeyInUse?.id ?? state.nearbyKey ?? iCloudKey
+        return PairingImpact(
+            replacesKey: current.map { $0 != key.id } ?? false,
+            turnsOffICloud: state.isEnabled && (iCloudKey.map { $0 != key.id } ?? false))
+    }
+
+    /// The person confirmed the fingerprint of a key received by pairing (already in the
+    /// keychain): nearby sync uses it from now on, and turns on. iCloud sync on another key
+    /// turns off here; iCloud sync still waiting for its first key tries again (the
+    /// keychain now holds this one).
+    func adoptPairedKey(_ key: SyncKey) async {
+        let impact = pairingImpact(of: key)
+        if impact.turnsOffICloud { await turnOff() }
+        store.update { state in
+            state.nearbyKey = key.id
+            state.nearbyEnabled = true
+        }
+        if nearbyKeyInUse != key {
+            nearbyKeyInUse = nil
+            peerNames = [:]
+        }
+        onNearbyKeyChange()
+        if store.state.isEnabled, phase != .running { await connect() }
+    }
+
+    /// Whether nearby sync runs with `key` now: anything from a connection under another key
+    /// (an older one, before a change) is ignored.
+    private func nearbyIsCurrent(_ key: SyncKey) -> Bool {
+        store.state.nearbyEnabled && nearbyKeyInUse == key
+    }
+
+    /// The newest version of every record this device holds, by opaque name under `key`, for
+    /// a nearby device to compare with its own: tombstones included. Nil when nearby sync no
+    /// longer runs with `key`.
+    func nearbyInventory(key: SyncKey) -> [String: SyncStamp]? {
+        guard nearbyIsCurrent(key) else { return nil }
+        var inventory: [String: SyncStamp] = [:]
+        for (id, entry) in store.state.ledger.entries {
+            let name = key.opaqueName(for: id)
+            peerNames[name] = id
+            if tooLargeForNearby[id] == entry.stamp { continue }
+            inventory[name] = entry.stamp
+        }
+        return inventory
+    }
+
+    /// The names of restored sessions' trims and details, which a nearby exchange asks for
+    /// whatever the other side listed (as `pullRestored` fetches them from the zone), each
+    /// with its session's pull generation: only an answer to a request sent during that pull
+    /// ends it.
+    func nearbyPulls(key: SyncKey) -> [String: Int] {
+        guard nearbyIsCurrent(key) else { return [:] }
+        // A pull from a state written before generations.
+        if store.state.toPull.contains(where: { store.state.pullGenerations[$0] == nil }) {
+            store.update { state in for session in state.toPull { state.startPull(session) } }
+        }
+        let state = store.state
+        var names: [String: Int] = [:]
+        for session in state.toPull {
+            guard let generation = state.pullGenerations[session] else { continue }
+            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                let name = key.opaqueName(for: id)
+                peerNames[name] = id
+                names[name] = generation
+            }
+        }
+        return names
+    }
+
+    /// The names a nearby device asked for, recordings first, so a session's trim and details
+    /// find it when they arrive.
+    func orderForPeer(_ requested: [String], key: SyncKey) -> [String] {
+        guard nearbyIsCurrent(key) else { return [] }
+        if requested.contains(where: { peerNames[$0] == nil }) { _ = nearbyInventory(key: key) }
+        let recordings = requested.filter { peerNames[$0]?.kind == .sessionRecording }
+        return recordings + requested.filter { peerNames[$0]?.kind != .sessionRecording }
+    }
+
+    /// The record a nearby device asked for, sealed exactly as for iCloud; nil when there is
+    /// nothing (newer) to send under that name or it can't be read now (the device asks
+    /// again on a later exchange), or when it is too large for a frame (then this version is
+    /// left out of later inventories).
+    func sealForPeer(named name: String, key: SyncKey) -> SealedRecord? {
+        guard nearbyIsCurrent(key), let id = peerNames[name] else { return nil }
+        // A recording's sealed length follows from its files' sizes: one too large isn't
+        // read into memory at all. (The check after sealing stays, for files that grew.)
+        if id.kind == .sessionRecording, let session = id.entity,
+            let entry = store.state.ledger.entry(for: id), !entry.isTombstone,
+            let length = storage.lock.withLock({ try? storage.recordingBodyLength(for: session) }),
+            Envelope.sealedLength(id: id, stamp: entry.stamp, bodyLength: length) > NearbyWire.maximumEnvelopeLength
+        {
+            tooLargeForNearby[id] = entry.stamp
+            return nil
+        }
+        let (sealing, stamp) = seal(id, with: key)
+        guard case .sealed(let sealed) = sealing else { return nil }
+        guard sealed.envelope.count <= NearbyWire.maximumEnvelopeLength else {
+            tooLargeForNearby[id] = stamp
+            return nil
+        }
+        return sealed
+    }
+
+    /// A nearby connection under `key` is open: write versions that failed to write before.
+    func peerConnected(key: SyncKey) async {
+        guard nearbyIsCurrent(key) else { return }
+        await retryWaiting()
+    }
+
+    /// Records a nearby device sent: opened, merged and applied as iCloud's are, then sent on
+    /// to iCloud when it runs here.
+    func receivedFromPeer(_ records: [TransportRecord], key: SyncKey) async {
+        guard nearbyIsCurrent(key), !records.isEmpty else { return }
+        await finish(process(records, retrying: false, key: key, relay: true))
+        if phase == .running { await enqueuePending() }
+    }
+
+    /// An exchange with a nearby device under `key` finished: everything this device asked
+    /// for was answered and merged. With iCloud sync off, the answer for a restored session's
+    /// trim and details ends its pull, as the zone's does, if both were asked for during this
+    /// pull (`answered`: name → the pull generation it was asked for in); then the library is
+    /// compared with the ledger.
+    func peerExchangeFinished(key: SyncKey, answered: [String: Int]) async {
+        guard nearbyIsCurrent(key) else { return }
+        let state = store.state
+        if !state.isEnabled, !state.toPull.isEmpty {
+            let done = state.toPull.filter { session in
+                guard let generation = state.pullGenerations[session] else { return false }
+                return [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
+                    .allSatisfy { answered[key.opaqueName(for: $0)] == generation }
+            }
+            if !done.isEmpty { completePulls(of: done) }
+        }
+        scanLibrary(afterPeerExchange: true)
+        store.update { $0.nearbyLastSynced = now() }
+        if phase == .running { await enqueuePending() }
+        publish()
+    }
+
+    var nearbyLastSynced: Date? { store.exists ? store.state.nearbyLastSynced : nil }
+
+    /// The library changed (a recording from the watch, say). With nearby sync running and
+    /// an exchange done before, stamps what the ledger doesn't know yet, so nearby devices
+    /// can be told. Returns whether nearby sync runs.
+    func nearbyLibraryChanged() -> Bool {
+        guard let key = nearbyKeyInUse, nearbyIsCurrent(key) else { return false }
+        if store.state.nearbyLastSynced != nil { scanLibrary(afterPeerExchange: true) }
+        return true
     }
 
     // MARK: Status

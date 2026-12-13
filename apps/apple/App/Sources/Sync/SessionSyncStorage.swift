@@ -32,6 +32,8 @@ struct SessionSyncStorage: Sendable {
         var deletedAt: Date?
         var hasTrim: Bool
         var hasDetails: Bool
+        /// When the recording ended (History only).
+        var endedAt: Date? = nil
     }
 
     /// What applying an incoming record did.
@@ -65,9 +67,16 @@ struct SessionSyncStorage: Sendable {
             guard let meta = entry.meta, meta.endedAt != nil, !isRecording(entry.folder) else { continue }
             sessions[meta.sessionId] = LocalSession(
                 sessionId: meta.sessionId, deletedAt: nil, hasTrim: hasTrim(meta.sessionId),
-                hasDetails: hasDetails(meta.sessionId))
+                hasDetails: hasDetails(meta.sessionId), endedAt: meta.endedAt.map(Date.init(timeIntervalSince1970:)))
         }
         return sessions.values.sorted { $0.sessionId.uuidString < $1.sessionId.uuidString }
+    }
+
+    /// The length of a recording's body (its container) from the sizes of its files, without
+    /// reading them; nil when it is not in History.
+    func recordingBodyLength(for session: UUID) throws -> Int? {
+        guard let folder = historyFolder(for: session) else { return nil }
+        return try RecordingContainer.packedLength(folder: folder)
     }
 
     /// The content of a record as this device holds it, or nil when it has none to send (a

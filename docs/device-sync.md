@@ -4,10 +4,10 @@ How the iPhone app syncs sessions between a person's own devices (PLAN.md §7, #
 formats are in [formats.md](formats.md): "Sync envelope v1", "Session records" and
 "CloudKit layout". This page covers how the code fits together and how to test it.
 
-Today: **sessions over iCloud** (recordings, trims, details, deletions). Voyages and legs
-sync later (PLAN.md Phase 5), settings and nearby devices in later parts of #336. The
-watch never syncs: it hands sessions to the phone, and only the iPhone app links
-`packages/SyncKit`.
+Today: **sessions** (recordings, trims, details, deletions) **over iCloud and directly
+with nearby iPhones** on the same network. Voyages and legs sync later (PLAN.md Phase 5).
+The watch never syncs over the network: it hands sessions to the phone, and only the
+iPhone app links `packages/SyncKit`.
 
 ## What goes where
 
@@ -21,7 +21,11 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
 | `RecordingContainer` | `App/Sources/Sync/RecordingContainer.swift` | Packs a recording folder into one deterministic body. |
 | `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
 | `KeychainSyncKeyStore` | `App/Sources/Sync/SyncKeyStore.swift` | The key in the iCloud Keychain: synchronizable generic passwords, after first unlock, service `app.madegood.sync-key`, account = key ID hex. |
-| `SyncModel`, `SyncSettingsSection` | `App/Sources/Sync/` | What Settings → Sync shows and does. |
+| `NearbyService` | `App/Sources/Sync/NearbyService.swift` | Nearby: Bonjour advertising and browsing, connections, rotation of the advertised name, status for Settings. |
+| `NearbyConnection` | `App/Sources/Sync/NearbyConnection.swift` | `NearbyTLS` (the TLS-PSK parameters and the post-handshake check), `NWFrameChannel` (frames over one `NWConnection`), `NearbyListener`. |
+| `NearbyExchange`, `NearbyProtocol` | `App/Sources/Sync/` | The nearby protocol over one connection: inventories, requests, records; the frame codec and its limits. |
+| `PairingInviter`, `PairingJoiner` | `App/Sources/Sync/NearbyPairing.swift` | QR pairing: one connection, the key sent once, sealed. |
+| `SyncModel`, `SyncSettingsSection`, `NearbyPairingViews` | `App/Sources/Sync/` | What Settings → Sync shows and does, and the two pairing screens. |
 
 ### The flow
 
@@ -41,7 +45,12 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   forgotten. A trim or
   details that arrives for a session deleted here for good is neither written, kept nor
   stamped. Recordings that arrive from
-  the watch or a finished phone session are found by a scan after each library reload. A
+  the watch or a finished phone session are found by a scan after each library reload.
+  The scan stamps a recording the ledger doesn't know at the time it ended (now, if that
+  is later) less `SyncClock.maximumDrift` (one day), not now: it may be one restored from
+  a backup without the sync state, and a deletion of it on another device (always after it
+  ended, even if the recording device's clock ran up to a day fast) must win, while a new
+  recording still syncs because nothing elsewhere holds it. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
   when it was deleted elsewhere.
@@ -100,6 +109,89 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
 Nothing in this code logs keys, record IDs, opaque names or content. Keep it that way
 (AGENTS.md, "Sync crypto").
 
+## Nearby devices
+
+Settings → Sync → **Nearby Devices** syncs directly with the person's iPhones on the same
+network, with or without iCloud. The wire format is "Nearby sync v1" in
+[formats.md](formats.md).
+
+- **One merge path.** A nearby connection is not a second sync engine. `NearbyExchange`
+  asks `SessionSync` (as `NearbyPeer`) for its inventory, seals with the same
+  `seal(_:with:)` the iCloud transport uses, and hands every received envelope to the same
+  `process` → `merge` → decide/apply/commit under the storage lock. So everything above
+  holds for nearby too: `unapplied` retries, never sealing a version older than an
+  accepted one that isn't written yet, the `removing` guard, file and ledger dropped
+  together, tombstones kept. Envelopes travel exactly as iCloud stores them.
+- **Restore pulls.** Each round asks the peer for the trim and details of every session in
+  `toPull` by name (`nearbyPulls`), as `fetchRecords(named:)` does for the zone, whatever
+  the peer listed: on a connection that stays open, the peer listed them once already and
+  won't again. With iCloud off, a session's pull completes (`completePulls`) once the peer
+  answered both names, with the record or as absent; with iCloud on, the zone still decides.
+  Each pull has a generation (`pullGenerations` in `state.json`), and only an answer to a
+  request made for the current one counts: an answer to a request sent before the session
+  was to pull again (its record discarded because the session was purged then) doesn't.
+- **Beside iCloud.** A device with both on relays: a record applied from a nearby peer
+  is marked pending for iCloud (`WaitingRecord.relay` keeps that across `unapplied`
+  retries), so a third iPhone with only iCloud gets it. The same version arriving the
+  other way meets `alreadyCurrent` and goes no further, and a connection lists each
+  (name, stamp) once, so nothing loops or doubles. The library scan that stamps new
+  recordings runs after an iCloud zone fetch, or after a nearby round when iCloud is off.
+- **One key.** Nearby uses the iCloud key when iCloud sync runs. Otherwise it uses its own
+  pin, `nearbyKey` in `state.json` (kept apart from `pinnedKey`, which means "this zone's
+  key": a pinned key with no zone reads as a removed zone). When iCloud sync begins with
+  a key, nearby moves to it. Turning iCloud on publishes the nearby key if the zone is new.
+  With neither a pin nor a key in the keychain and iCloud off, turning nearby on generates
+  a key.
+- **Finding devices.** Each device advertises `_madegood-sync._tcp` under a random name
+  (`mg-` and 16 base-36 characters), new every time it starts listening and every 15
+  minutes, with no TXT record, and browses for the same type. On discovery the device with
+  the lower name connects; after a local change either may. A name whose handshake failed
+  (another person's iPhone, most likely) is left alone for 10 minutes. At most 8
+  connections. Peer-to-peer Wi-Fi and cellular are off: the same network only.
+- **Connections.** TLS 1.2 with the `nearby-psk` key as the pre-shared key and
+  `TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256` (ephemeral keys, so forward secrecy). After
+  the handshake `NearbyTLS.isAcceptable` checks the negotiated version and suite and
+  closes anything else. A device with another key fails the handshake and sees nothing.
+  Not TLS 1.3: Network.framework fails every TLS 1.3 handshake with an external PSK
+  (checked on macOS 27.2 with every TLS 1.3 suite and a PSK selection block), so TLS
+  1.3 isn't possible with it today.
+- **Limits.** Frame sizes and list lengths are bounded (formats.md), and so is what a
+  connection remembers of the names the peer's inventories list (250,000; what this
+  device serves doesn't count). A record too large for a frame (a recording's sealed size
+  is known from its file sizes before anything is read) is answered as absent and left out of this device's inventories until relaunch,
+  so the rest syncs and peers don't keep asking for it. A malformed,
+  oversized or unexpected frame (a record nobody asked for, a second hello, another
+  version) closes the connection; nothing a peer sends can crash the app. A connection
+  closes after 60 s without a byte either way while no local work runs.
+- **When.** Nearby runs while MadeGood is in the foreground: it starts when the app
+  becomes active and stops when it goes to the background. Sessions recorded meanwhile
+  sync the next time both are open.
+
+### Pairing with a QR code
+
+A device that has no iCloud Keychain copy of the key gets it from one that has:
+
+1. **Pair a Nearby Device** (on a device with a key) makes a `PairingInvitation`: a
+   random secret and a random service name (`pair-` and 12 characters), shown as a QR code
+   for 120 s. It listens for `_madegood-pair._tcp` under that name with the pairing PSK
+   derived from the secret.
+2. **Join with a QR Code** (on the other device) scans it with the camera
+   (`DataScannerViewController`), finds the service, completes the TLS handshake (which
+   needs the secret) and asks for the key.
+3. The inviter sends the sync key sealed with `PairingInvitation.seal` to the first
+   connection that completes the handshake, once, then stops listening. An expired or used
+   invitation can't connect.
+4. Both screens show the key's fingerprint (6 groups of 4 digits). The joiner holds the
+   key in memory only; it stores it in the Keychain (synchronizable) and uses it for
+   nearby sync only after the person taps **They Match**. They Don't Match, Cancel, a
+   failure or leaving the screen discards it. If the device uses another key with iCloud sync, the screen says
+   so first, and confirming turns iCloud sync off here (its data in iCloud is sealed
+   with the other key). Turning iCloud sync on again resolves the zone's key as before,
+   and nearby follows it (one key at a time), so the two iPhones need the same key in
+   iCloud too: in practice, the same iCloud account with iCloud Keychain.
+
+The raw key is never shown, logged or put in the QR code.
+
 ## Testing
 
 No iCloud account is needed for the automated tests:
@@ -112,13 +204,24 @@ No iCloud account is needed for the automated tests:
 - `Tests/iOS/SyncFormatTests.swift` checks the CloudKit record mapping (only the opaque
   name and one envelope field), the container and body formats, the demo flag and the
   Keychain store.
+- `Tests/iOS/NearbySyncTests.swift` runs simulated iPhones against each other over real
+  loopback connections with the real TLS-PSK parameters: convergence on create, edit,
+  delete and recover; only missing records travel; a restore pull served by a peer; iCloud
+  and nearby together without duplicates or loops; another key can't connect; the TLS
+  version and suite; malformed, oversized and fuzzed frames; pairing once, only with the
+  right secret, not after expiry.
 - `UITests/iOS/PhoneSyncSettingsUITests.swift` drives Settings → Sync with `-demoSync
   <state>` (Debug only; `off`, `settingUp`, `upToDate`, `syncing`, `waitingForKey`,
-  `keyChanged`, `quotaExceeded`, `noAccount`, `removed`). Demo and test launches never
-  start real sync.
+  `keyChanged`, `quotaExceeded`, `noAccount`, `removed`).
+  `UITests/iOS/PhoneNearbySyncUITests.swift` adds `-demoNearby <state>` (`off`,
+  `looking`, `synced`, `connected`, `waitingForKey`, `localNetworkDenied`) and
+  `-demoPairing <step>` (`code`, `codeSent`, `codeExpired`, `scan`, `scanMatch`,
+  `scanReplaces`, `scanFailed`; a fixed demo invitation and fingerprint). Demo and test
+  launches never start real sync or open the network.
 
 Run them as AGENTS.md describes (`-only-testing:MadeGoodTests` and
-`-only-testing:MadeGoodUITests/PhoneSyncSettingsUITests`).
+`-only-testing:MadeGoodUITests/PhoneSyncSettingsUITests`,
+`-only-testing:MadeGoodUITests/PhoneNearbySyncUITests`).
 
 ## Trying it with real iCloud
 
@@ -135,3 +238,24 @@ as your test account: `SealedRecord` records should have only 64-hex-character n
 `envelope` or `envelopeAsset` field, and the one `KeyCheck` record only `check`. Records
 need a queryable `recordName` index to be listed there; add it in the development schema
 if the console asks.
+
+## Trying nearby sync on two iPhones
+
+The simulator has no camera and one simulator can't see another's Bonjour service, so
+this needs two iPhones on the same Wi-Fi with a Debug or TestFlight build:
+
+1. On both, turn **Nearby Devices** on and allow Local Network access when asked. With
+   iCloud sync off on both, each generates its own key, so they don't connect yet: the
+   status stays "Looking for your devices…".
+2. On one, tap **Pair a Nearby Device**; on the other, **Join with a QR Code**, allow the
+   camera and scan. Check that both show the same 24 digits, then tap **They Match**.
+3. Within seconds both show "Connected to 1 device". Record or import a session on one;
+   it appears on the other. Edit its name, trim it, delete it, recover it, and check each
+   change reaches the other side.
+4. Turn Local Network access off for MadeGood in Settings → Privacy & Security on one: the
+   status says so. Turn it back on.
+5. Scan a code after 2 minutes, or a second time: the join fails and no key is stored.
+6. With iCloud sync on one device and nearby on both, a session from the nearby-only
+   device reaches iCloud (check a third device or the CloudKit console) without
+   duplicates.
+
