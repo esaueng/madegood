@@ -733,7 +733,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration)
+                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration, endSeconds: end * 60)
                     .frame(height: 140)
                 }
             }
@@ -924,7 +924,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration)
+                    .sessionTimeAxis(durationSeconds: replayData.timeline.duration, endSeconds: end * 60)
                     .chartYAxisLabel("spm")
                     .frame(height: 140)
                     .accessibilityIdentifier("chart.strokeRate")

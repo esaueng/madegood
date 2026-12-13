@@ -1598,7 +1598,20 @@ struct WatchStartNotice: View {
                     line.dismissFailedAtStart()
                 }
             }
-            if includesCue, let cue { cue.card }
+            if includesCue, let cue {
+                if Self.isShowing, cue.kind == .distanceAlert, cue.note == nil {
+                    // Leave the estimate visible below the start check and milestone.
+                    Text(cue.text)
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(Theme.brightPetrol)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityLabel(cue.accessibilityLabel)
+                        .accessibilityIdentifier(cue.accessibilityIdentifier)
+                } else {
+                    cue.card
+                }
+            }
         }
     }
 }
@@ -1671,15 +1684,22 @@ private struct MapPage: View {
         // Bottom right, clear of the page dots above it and the Legal link bottom left.
         .overlay(alignment: .bottomTrailing) {
             Button(action: showControls) {
-                // The controls' grid, not a pause glyph: it opens the page, it doesn't pause.
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .contentShape(.circle)
+                // Leave room for the route when a warning shortens the map.
+                HStack(spacing: 4) {
+                    Image(systemName: "square.grid.2x2.fill")
+                        .font(showingWarning ? .body : .caption2)
+                    if !showingWarning {
+                        Text("Controls").font(.caption2.weight(.semibold))
+                    }
+                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .padding(.horizontal, showingWarning ? 0 : 8)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.capsule)
             }
             .buttonStyle(.plain)
             .foregroundStyle(Theme.pearl)
-            .background(.black.opacity(0.6), in: .circle)
+            .background(.black.opacity(0.75), in: .capsule)
             .padding(.trailing, 12)
             .padding(.bottom, 2)
             .accessibilityLabel("Controls")

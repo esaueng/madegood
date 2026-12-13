@@ -45,6 +45,7 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertEqual(SessionTimeTicks.seconds(through: 24.8), [0, 5, 10, 15, 20])
         XCTAssertEqual(SessionTimeTicks.seconds(through: 4), [0, 1, 2, 3, 4])
         XCTAssertEqual(SessionTimeTicks.seconds(through: 119), [0, 30, 60, 90])
+        XCTAssertEqual(SessionTimeTicks.seconds(through: 100, endSeconds: 150), [0, 30, 60, 90, 120, 150])
         XCTAssertNil(SessionTimeTicks.seconds(through: 120))
         XCTAssertNil(SessionTimeTicks.seconds(through: 0))
     }

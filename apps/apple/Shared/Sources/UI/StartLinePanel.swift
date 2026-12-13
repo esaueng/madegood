@@ -231,6 +231,7 @@ struct OCSBanner: View {
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
         .background(reduced ? Color.black : Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
+        .overlay { if reduced { StartLineBanner.dimmedOutline } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ocs.banner")
     }
@@ -247,6 +248,7 @@ struct PingFailedBanner: View {
     var body: some View {
         HStack(spacing: 8) {
             if compact {
+                Image(systemName: "location.slash").font(.caption2).accessibilityHidden(true)
                 Text(end.failureMessage)
                     .font(.footnote.weight(.semibold))
                     .minimumScaleFactor(0.8)
@@ -269,6 +271,7 @@ struct PingFailedBanner: View {
         .padding(.horizontal, compact ? 8 : 12)
         .padding(.vertical, compact ? 2 : 12)
         .background(reduced ? Color.black : StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
+        .overlay { if reduced { StartLineBanner.dimmedOutline } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pingFailed.banner")
     }
@@ -277,6 +280,12 @@ struct PingFailedBanner: View {
 /// The start warnings' colors. Dark text: white on coral (2.8:1) and on gray fell short of
 /// the 4.5:1 that small text needs (simulator QA of #186).
 enum StartLineBanner {
+    static var dimmedOutline: some View {
+        RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(gray, lineWidth: 1)
+            .allowsHitTesting(false)
+    }
+
     static let ink = Color.black
     static let gray = Color(white: 0.56)
 }

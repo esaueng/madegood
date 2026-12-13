@@ -7,30 +7,39 @@ import WaterKit
 /// Chart positions and scrubbing stay in minutes. Use whole seconds for short outings.
 extension View {
     @ViewBuilder
-    func sessionTimeAxis(durationSeconds: Double) -> some View {
-        if let ticks = SessionTimeTicks.seconds(through: durationSeconds) {
+    func sessionTimeAxis(durationSeconds: Double, endSeconds: Double? = nil) -> some View {
+        if let ticks = SessionTimeTicks.seconds(through: durationSeconds, endSeconds: endSeconds) {
             self.chartXAxis {
                 AxisMarks(values: ticks.map { Double($0) / 60 }) { value in
                     AxisGridLine()
                     AxisTick()
                     if let minutes = value.as(Double.self) {
-                        AxisValueLabel { Text(String(Int((minutes * 60).rounded()))) }
+                        AxisValueLabel { Text("\(Int((minutes * 60).rounded())) s") }
                     }
                 }
             }
-            .chartXAxisLabel("s")
         } else {
-            self.chartXAxisLabel("min")
+            self.chartXAxis {
+                AxisMarks(values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine()
+                    AxisTick()
+                    if let minutes = value.as(Double.self) {
+                        AxisValueLabel { Text(minutes.formatted() + " min") }
+                    }
+                }
+            }
         }
     }
 }
 
 enum SessionTimeTicks {
-    static func seconds(through duration: Double) -> [Int]? {
+    static func seconds(through duration: Double, endSeconds: Double? = nil) -> [Int]? {
         // Use the replay duration for every chart, even if a sensor reports a late sample.
         guard duration > 0, duration < 120 else { return nil }
-        let step = [1, 2, 5, 10, 15, 30].first { Double($0 * 5) >= duration } ?? 30
-        return Array(stride(from: 0, through: Int(duration), by: step))
+        let end = max(duration, endSeconds ?? duration)
+        guard end.isFinite, end < Double(Int.max) else { return nil }
+        let step = [1, 2, 5, 10, 15, 30].first { Double($0 * 5) >= end } ?? Int(ceil(end / 150)) * 30
+        return Array(stride(from: 0, through: Int(end), by: step))
     }
 }
 

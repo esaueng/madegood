@@ -92,6 +92,9 @@ final class WatchStartLineUITests: XCTestCase {
                 let launchCue = waitForRest(cue, in: app)
                 XCTAssertTrue(app.windows.firstMatch.frame.contains(launchCue), "Launch clipped the cue: \(launchCue)")
                 XCTAssertLessThanOrEqual(banner.frame.maxY, launchCue.minY)
+                let home = element("launch.timeHome", in: app)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(home.frame), "Time home below the cue")
+                XCTAssertLessThanOrEqual(launchCue.maxY, home.frame.minY)
             }
             attachScreenshot("start warning on \(name)")
         }
