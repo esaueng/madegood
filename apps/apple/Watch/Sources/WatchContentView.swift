@@ -203,9 +203,10 @@ private struct SportCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(sport.displayName)
-            .accessibilityValue(detail.map { "Last session \($0)" } ?? "")
-            .accessibilityHint("Starts a session")
+            .accessibilityLabel("Start " + sport.displayName)
+            .accessibilityValue(
+                countdownMinutes > 0 ? "\(countdownMinutes) min countdown" : (detail.map { "Last session \($0)" } ?? "")
+            )
             .accessibilityIdentifier("sport.\(sport.rawValue)")
 
             // A hairline and the gear's own disc keep Settings apart from Start without
@@ -271,10 +272,10 @@ private struct SportCard: View {
     /// A second line only for a countdown or a previous outing.
     @ViewBuilder private var subtitle: some View {
         Group {
-            if let detail {
-                Text(detail).monospacedDigit()
-            } else if countdownMinutes > 0 {
+            if countdownMinutes > 0 {
                 Label("\(countdownMinutes) min", systemImage: "timer")
+            } else if let detail {
+                Text(detail).monospacedDigit()
             }
         }
         .font(.footnote)

@@ -30,6 +30,12 @@ final class PhoneStartLineUITests: XCTestCase {
         scrollTo(sync, in: app)
         sync.tap()
         app.buttons["countdown.cancel"].tap()
+        XCTAssertTrue(app.alerts.buttons["Keep Counting"].waitForExistence(timeout: 5))
+        attachScreenshot("stop timer confirmation")
+        app.alerts.buttons["Keep Counting"].tap()
+        XCTAssertTrue(element("countdown.time", in: app).exists)
+        app.buttons["countdown.cancel"].tap()
+        app.alerts.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["sport.sailing"].waitForExistence(timeout: 10))
     }
 
@@ -98,6 +104,7 @@ final class PhoneStartLineUITests: XCTestCase {
         let cancel = app.buttons["countdown.cancel"]
         scrollTo(cancel, in: app)
         cancel.tap()
+        app.alerts.buttons["Stop"].tap()
     }
 
     /// At the default size the countdown buttons and the ping buttons share a row, and the
@@ -119,6 +126,7 @@ final class PhoneStartLineUITests: XCTestCase {
         XCTAssertEqual(pin.frame.midY, boat.frame.midY, accuracy: 2)
         XCTAssertGreaterThanOrEqual(pin.frame.height, 44)
         cancel.tap()
+        app.alerts.buttons["Stop"].tap()
     }
 
     private func startSailing(_ app: XCUIApplication) {

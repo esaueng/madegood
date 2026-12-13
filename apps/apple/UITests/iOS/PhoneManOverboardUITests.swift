@@ -244,6 +244,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["countdown.cancel"].waitForExistence(timeout: 10))
         XCTAssertFalse(card.exists)
         app.buttons["countdown.cancel"].tap()
+        app.alerts.buttons["Stop"].tap()
     }
 
     /// MOB during a countdown, before any local recording, marks from the phone's own
@@ -265,6 +266,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         app.buttons["mob.done"].tap()
 
         app.buttons["countdown.cancel"].tap()
+        app.alerts.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["mob.newSession"].waitForExistence(timeout: 10))
         clearMark(app)
         XCTAssertTrue(kayak.waitForExistence(timeout: 10))

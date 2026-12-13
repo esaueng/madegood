@@ -9,9 +9,11 @@ final class PhoneSportCardsUITests: XCTestCase {
     /// Set a countdown and first screen from a card's gear, then start: countdown with
     /// Sync (sailing) → the session opens on distance.
     func testCardSettingsCountdownAndStart() {
-        let app = launchDemoApp()
+        let app = launchDemoHistory()
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        let history = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH 'Last session '"), object: sailing)
+        XCTAssertEqual(XCTWaiter.wait(for: [history], timeout: 10), .completed)
         attachScreenshot("cards")
 
         app.buttons["sportSettings.open.sailing"].tap()
@@ -28,7 +30,8 @@ final class PhoneSportCardsUITests: XCTestCase {
         app.buttons["sportSettings.done"].tap()
 
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
-        XCTAssertTrue(sailing.label.contains("Sailing"))
+        XCTAssertEqual(sailing.label, "Start Sailing")
+        XCTAssertEqual(sailing.value as? String, "1 min countdown")
         attachScreenshot("cards with countdown")
         sailing.tap()
 

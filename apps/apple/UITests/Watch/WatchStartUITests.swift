@@ -36,6 +36,8 @@ final class WatchStartUITests: XCTestCase {
         attachScreenshot("first screen distance")
         endWatchSession(app)
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
+        XCTAssertEqual(sailing.value as? String, "1 min countdown")
+        attachScreenshot("countdown after sailing")
     }
 
     /// Regression check from the design review: the countdown's Cancel, Sync and Start are
@@ -45,6 +47,9 @@ final class WatchStartUITests: XCTestCase {
         let app = launchDemoApp(extraArguments: ["-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240"])
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        XCTAssertEqual(sailing.label, "Start Sailing")
+        XCTAssertEqual(sailing.value as? String, "1 min countdown")
+        attachScreenshot("sailing countdown card")
         sailing.tap()
         let time = element("countdown.time", in: app)
         XCTAssertTrue(time.waitForExistence(timeout: 10))

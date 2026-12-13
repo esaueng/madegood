@@ -15,22 +15,35 @@ final class PhoneCueFeedbackUITests: XCTestCase {
     @MainActor
     func testRunCalloutBanner() {
         for size in sizes {
-            let app = launchDemoApp(
+            let app = launchDemoHistory(
                 extraArguments: [
                     "-demoOmitMapKit", "-app.appearance", "light",
                     "-demoRuns", "-demoSilentCues", "-settings.runCallouts.windsurfing", "1",
                 ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
+            // A system relaunch can reach Record without the demo arguments. Confirm
+            // the synthetic library is present before tapping a recording control.
             let start = app.buttons["sport.windsurfing"]
+            let seeded = NSPredicate(format: "value BEGINSWITH 'Last session 6.11 nm'")
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: seeded, object: start)], timeout: 8) != .completed {
+                launchFresh(app)
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: seeded, object: start)], timeout: 10), .completed)
+            }
             XCTAssertTrue(start.waitForExistence(timeout: 15))
             scrollTo(start, in: app)
+            waitForRest(start, in: app)
             start.tap()
 
             let status = element("live.cueStatus", in: app)
-            XCTAssertTrue(status.waitForExistence(timeout: 15))
+            guard status.waitForExistence(timeout: 15) else {
+                attachScreenshot("missing live cue status")
+                XCTFail("Expected live cue status after starting Windsurfing")
+                return
+            }
             XCTAssertEqual(status.label, "Spoken cues on")
 
             let speed = element("metric.speed", in: app)
             let originalY = speed.frame.minY
+            if size != nil { attachScreenshot("before run callout largest text") }
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
@@ -38,9 +51,8 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
             XCTAssertFalse(banner.frame.intersects(element("recordingBadge", in: app).frame))
             XCTAssertFalse(banner.frame.intersects(element("metric.speed", in: app).frame))
-            if size == nil {
-                XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
-            }
+            XCTAssertLessThanOrEqual(banner.frame.height, element("recordingBadge", in: app).frame.height, "Short run reading should fit one line")
+            XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 
             let lastRun = element("live.lastRun", in: app)
@@ -69,6 +81,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             let start = app.buttons["sport.kayak"]
             XCTAssertTrue(start.waitForExistence(timeout: 15))
             scrollTo(start, in: app)
+            waitForRest(start, in: app)
             start.tap()
 
             let status = element("live.cueStatus", in: app)

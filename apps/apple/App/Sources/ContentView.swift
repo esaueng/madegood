@@ -594,7 +594,7 @@ private struct StartBackground: View {
     }
 }
 
-/// One full-width row per sport: icon, name over the last session, and a settings
+/// One full-width row per sport: icon, name over the countdown or last session, and a settings
 /// button. Tapping the rest of the row starts the sport.
 private struct PhoneSportCard: View {
     let sport: Sport
@@ -626,10 +626,10 @@ private struct PhoneSportCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         Group {
-                            if let detail {
-                                Text(detail).monospacedDigit()
-                            } else if countdownMinutes > 0 {
+                            if countdownMinutes > 0 {
                                 Label("\(countdownMinutes) min countdown", systemImage: "timer")
+                            } else if let detail {
+                                Text(detail).monospacedDigit()
                             }
                         }
                         .font(.subheadline)
@@ -644,9 +644,10 @@ private struct PhoneSportCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(sport.displayName)
-            .accessibilityValue(detail.map { "Last session \($0)" } ?? "")
-            .accessibilityHint("Starts a session")
+            .accessibilityLabel("Start " + sport.displayName)
+            .accessibilityValue(
+                countdownMinutes > 0 ? "\(countdownMinutes) min countdown" : (detail.map { "Last session \($0)" } ?? "")
+            )
             .accessibilityIdentifier("sport.\(sport.rawValue)")
 
             Button(action: openSettings) {
@@ -692,6 +693,7 @@ private struct HiddenSportToast: View {
 
 /// The countdown before recording, on iPhone.
 private struct PhoneCountdownView: View {
+    @State private var confirmingStop = false
     let controller: SessionController
     let countdown: SessionController.Countdown
     let showManOverboard: () -> Void
@@ -775,12 +777,19 @@ private struct PhoneCountdownView: View {
             .background(Theme.canvas)
         }
         .navigationTitle("Countdown")
+        .alert("Stop timer?", isPresented: $confirmingStop) {
+            Button("Keep Counting", role: .cancel) {}
+            Button("Stop", role: .destructive) {
+                guard controller.countdown?.id == countdown.id else { return }
+                controller.cancelCountdown()
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder private var countdownButtons: some View {
         Button(role: .cancel) {
-            controller.cancelCountdown()
+            confirmingStop = true
         } label: {
             countdownLabel("Cancel", systemImage: "xmark")
         }
@@ -1120,6 +1129,7 @@ private struct LiveView: View {
 
     private struct RecordingCueSlot: View {
         @Environment(\.inlineCue) private var cue
+        @Environment(\.dynamicTypeSize) private var typeSize
         let lap: Int?
 
         var body: some View {
@@ -1128,6 +1138,9 @@ private struct LiveView: View {
             } else if let lap {
                 Text("Lap \(lap)")
                     .accessibilityIdentifier("metric.lap")
+            } else if typeSize.isAccessibilitySize {
+                // Reserve one feedback line without constraining the width of incoming cues.
+                Text("0").font(.caption.weight(.semibold)).hidden().accessibilityHidden(true)
             }
         }
     }
@@ -1550,7 +1563,7 @@ private struct LiveControls: View {
                 Button {
                     recorder.mark()
                 } label: {
-                    recordingActionLabel("Mark", systemImage: "flag")
+                    recordingActionLabel("Pin", systemImage: "mappin")
                 }
                 .accessibilityIdentifier("control.mark")
             }
