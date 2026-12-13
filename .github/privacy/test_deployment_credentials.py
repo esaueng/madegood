@@ -81,6 +81,10 @@ class DeploymentCredentialTests(unittest.TestCase):
         deploy = (WORKFLOWS / "deploy.yml").read_text()
         self.assertIn("python3 scripts/check-site-config site/wrangler.jsonc", deploy)
         self.assertLess(deploy.index("scripts/check-site-config"), deploy.index("wrangler deploy"))
+        # Wrangler deploys exactly the checked file, not a config it discovers itself (it
+        # prefers wrangler.json over wrangler.jsonc).
+        self.assertIn("wrangler deploy --config wrangler.jsonc", deploy)
+        self.assertEqual(deploy.count("wrangler deploy"), deploy.count("wrangler deploy --config wrangler.jsonc"))
         self.assertEqual(deploy.count("wrangler "), 1)
         self.assertIn("working-directory: site", deploy)
         for path in sorted(WORKFLOWS.glob("*.y*ml")):

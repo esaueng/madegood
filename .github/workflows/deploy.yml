@@ -55,7 +55,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
         run: |
           set -euo pipefail
-          pnpm exec wrangler deploy | tee "$RUNNER_TEMP/deploy.log"
+          # The checked file, explicitly: Wrangler would otherwise pick its own config and
+          # prefers wrangler.json over wrangler.jsonc.
+          pnpm exec wrangler deploy --config wrangler.jsonc | tee "$RUNNER_TEMP/deploy.log"
           url=$(grep -Eo 'https://madegood-site\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/deploy.log" | head -1)
           test -n "$url"
           printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"

@@ -74,8 +74,12 @@ The maintainer does these by hand; no workflow does them.
 
 1. In the preview account, create the Worker `madegood-site-preview` (for example a
    first deploy of `site/` under that name from a throwaway checkout, or Create Worker in
-   the dashboard). Then scope `CLOUDFLARE_PREVIEW_API_TOKEN` to that Worker. Until then,
-   **Preview publish** fails and PRs get no preview link.
+   the dashboard), and enable its Version URLs (`preview_urls: true` in that first
+   deploy's config, or Settings → Domains & Routes → Preview URLs in the dashboard):
+   `site/wrangler.jsonc` turns them off for production, and `versions upload` keeps the
+   Worker's setting, so without this the preview alias never gets a URL. Then scope
+   `CLOUDFLARE_PREVIEW_API_TOKEN` to that Worker. Until then, **Preview publish** fails and
+   PRs get no preview link.
 2. The first production deploy creates `madegood-site` with the existing production
    token. Afterwards, narrow that token to the `madegood-site` Worker (Workers Editor)
    and drop its D1 and Queues permissions.
