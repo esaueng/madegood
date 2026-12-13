@@ -97,14 +97,15 @@ to turn it off, set `"workers_dev": false` and point the deploy workflow's check
 
 The removed backend's Cloudflare resources were retired on 2026-12-13: the Workers
 `madegood` and `madegood-preview`, their D1 databases, R2 buckets, queues and secrets,
-and the GitHub environment secrets only they used. **Never deploy to the name
-`madegood`** from this repository. `scripts/check-site-config` refuses any other name,
-code or bindings, and a privacy test keeps `wrangler delete`, `deleted_classes`,
-`wrangler d1`, `wrangler r2`, `wrangler queues` and `wrangler secret` out of every
-workflow.
+and the GitHub environment secrets only they used.
+**Never deploy to the name `madegood`** from this repository.
+`scripts/check-site-config` refuses any other name, code or bindings, and a privacy test
+keeps `wrangler delete`, `deleted_classes`, `wrangler d1`, `wrangler r2`,
+`wrangler queues` and `wrangler secret` out of every workflow.
 
 Revoke the WeatherKit private key the old Worker's secrets held in Apple Developer:
-deleting a Worker secret does not invalidate a copied key.
+removing a Worker secret
+does not invalidate a copied key.
 
 ### Replacing a token
 
