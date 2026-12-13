@@ -30,10 +30,12 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   ledger (only once sync was set up on the device) and marks it pending. Deleting stamps a
   tombstone at the deletion time; recovering stamps a newer data version of the recording
   and sends its trim and details again at the versions the device holds, so a newer edit
-  made elsewhere meanwhile still wins; deleting for good (or the 30-day purge) keeps the
-  tombstone. A device that drops a session's trim and details (it deletes the session for
-  good, or first sees it already deleted) forgets their versions in the ledger
-  (`SyncLedger.forget`), so that re-send brings them back. Recordings that arrive from
+  made elsewhere meanwhile still wins (if one arrives first, that version is sent again
+  instead); deleting for good (or the 30-day purge) keeps the tombstone. A device that
+  drops a session's trim and details (it deletes the session for good, or first sees it
+  already deleted) forgets their versions in the ledger (`SyncLedger.forget`) before it
+  removes them, so the ledger never claims content that is gone and that re-send brings
+  them back. Recordings that arrive from
   the watch or a finished phone session are found by a scan after each library reload. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
@@ -61,15 +63,16 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
 - **Turning off.** Turning sync off or removing it from iCloud makes any key resolution
   still waiting on the network stale: it generates no key and creates no zone, key check
   or record after that. "Remove from iCloud" waits for a zone or key-check creation already
-  sent to land before it deletes the zone.
+  sent to land before it deletes the zone, and nothing connects or refreshes while it runs.
 - **Starting over.** A device without a pinned zone (first time on, after "Remove from
   iCloud", after the zone was removed elsewhere, after an account change) fetches the whole
   zone before it compares its library with it, so a session deleted elsewhere isn't sent
   back as new. Received versions that weren't written yet, and the stamps they were
   accepted at, are dropped with the old zone.
 - **Saving state.** CKSyncEngine's state (its fetch cursor) is saved only after the ledger
-  and state are saved. If they can't be, the old engine state stays, Settings shows a
-  problem, and a relaunch fetches the same changes again.
+  and state are saved. If either can't be, the old engine state stays on disk, the new
+  bytes are kept and saved on the next retry, Settings shows a problem, and a relaunch
+  before then fetches the same changes again.
 
 Nothing in this code logs keys, record IDs, opaque names or content. Keep it that way
 (AGENTS.md, "Sync crypto").

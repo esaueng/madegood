@@ -49,6 +49,10 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// Trims and details received for a session whose recording is deleted here for good,
     /// by record name, still sealed: written if the recording comes back (an undo elsewhere).
     var held: [String: WaitingRecord] = [:]
+    /// Trims and details of sessions recovered here, to send again at whatever version this
+    /// device holds once that version is saved in iCloud, even if it came from another
+    /// device meanwhile: a device that dropped them has forgotten them and needs it again.
+    var resend: Set<SyncRecordID> = []
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
@@ -75,6 +79,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         // were accepted at go too, or they would hold this device's versions back.
         unapplied = [:]
         held = [:]
+        resend = []
         ledger.discardUncommitted()
     }
 }
@@ -92,6 +97,7 @@ final class SyncStateStore: @unchecked Sendable {
     private var cached: SyncLocalState?
     private var dirty = false
     private var writeFailed = false
+    private var unsavedEngineState: Data?
 
     init(directory: URL) {
         self.directory = directory
@@ -162,15 +168,19 @@ final class SyncStateStore: @unchecked Sendable {
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
             for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
-                if let entry = state.ledger.entry(for: id), !entry.isTombstone { state.pending.insert(id) }
+                if let entry = state.ledger.entry(for: id), !entry.isTombstone {
+                    state.pending.insert(id)
+                    state.resend.insert(id)
+                }
             }
         }
         return true
     }
 
-    /// Forgets a session's trim and details in the ledger once this device dropped them (the
-    /// session is deleted here for good), so an undo elsewhere brings them back here. Call
-    /// under the storage lock, right after the removal.
+    /// Forgets a session's trim and details in the ledger because this device is about to drop
+    /// them (the session is deleted here for good), so an undo elsewhere brings them back
+    /// here. Call under the storage lock, before removing them: the ledger must never claim
+    /// a version whose content is gone, or an undo here would send an empty one under it.
     func forgetDroppedMetadata(of session: UUID) {
         guard exists else { return }
         update { state in
@@ -191,21 +201,41 @@ final class SyncStateStore: @unchecked Sendable {
     /// the transport's fetch cursor never gets ahead of changes this device hasn't saved: if
     /// the state can't be written, the old engine state stays and a relaunch fetches those
     /// changes again. Returns whether it was written. Removing it (nil) is always safe.
+    /// Bytes that couldn't be saved are kept and saved by `saveUnsavedEngineState`.
     @discardableResult
     func saveEngineState(_ data: Data?) -> Bool {
+        lock.withLock { saveEngineStateLocked(data) }
+    }
+
+    /// Saves engine state that couldn't be saved before. Returns whether nothing is left
+    /// unsaved.
+    @discardableResult
+    func saveUnsavedEngineState() -> Bool {
         lock.withLock {
-            let saved = writeLocked()
-            guard let data else {
-                try? FileManager.default.removeItem(at: engineStateURL)
-                return saved
-            }
-            return saved && write(data, to: engineStateURL)
+            guard let unsavedEngineState else { return writeLocked() }
+            return saveEngineStateLocked(unsavedEngineState)
         }
     }
 
-    /// The last attempt to save the state failed (and nothing has saved since).
+    private func saveEngineStateLocked(_ data: Data?) -> Bool {
+        let saved = writeLocked()
+        guard let data else {
+            unsavedEngineState = nil
+            try? FileManager.default.removeItem(at: engineStateURL)
+            return saved
+        }
+        if saved, write(data, to: engineStateURL) {
+            unsavedEngineState = nil
+            return true
+        }
+        unsavedEngineState = data
+        return false
+    }
+
+    /// The last attempt to save the state or the engine state failed (and nothing has saved
+    /// since).
     var lastWriteFailed: Bool {
-        lock.withLock { writeFailed }
+        lock.withLock { writeFailed || unsavedEngineState != nil }
     }
 
     // MARK: Files

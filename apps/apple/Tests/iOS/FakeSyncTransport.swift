@@ -140,6 +140,11 @@ actor FakeTransport: SyncTransport {
     private var holdNextCreation = false
     private var heldCreation: CheckedContinuation<Void, Never>?
     private var creationHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextDeletion = false
+    private var heldDeletion: CheckedContinuation<Void, Never>?
+    private var deletionHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Zone creations this device asked for.
+    private(set) var zoneCreations = 0
 
     init(cloud: FakeCloud) {
         self.cloud = cloud
@@ -178,6 +183,20 @@ actor FakeTransport: SyncTransport {
         heldCreation = nil
     }
 
+    /// Holds the next zone deletion after the zone is deleted and before the answer comes
+    /// back, until `releaseZoneDeletion`.
+    func holdNextZoneDeletion() { holdNextDeletion = true }
+
+    func waitUntilZoneDeletionHeld() async {
+        if heldDeletion != nil { return }
+        await withCheckedContinuation { deletionHeldWaiters.append($0) }
+    }
+
+    func releaseZoneDeletion() {
+        heldDeletion?.resume()
+        heldDeletion = nil
+    }
+
     private struct State: Codable {
         var token: Int
         var generation: Int?
@@ -199,6 +218,7 @@ actor FakeTransport: SyncTransport {
     }
 
     func createZone() async throws {
+        zoneCreations += 1
         if holdNextCreation {
             holdNextCreation = false
             await withCheckedContinuation { continuation in
@@ -294,6 +314,14 @@ actor FakeTransport: SyncTransport {
 
     func deleteZone() async throws {
         await cloud.deleteZone()
+        if holdNextDeletion {
+            holdNextDeletion = false
+            await withCheckedContinuation { continuation in
+                heldDeletion = continuation
+                deletionHeldWaiters.forEach { $0.resume() }
+                deletionHeldWaiters = []
+            }
+        }
     }
 
     var queued: [String] { queue }

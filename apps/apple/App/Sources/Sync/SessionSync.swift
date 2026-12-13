@@ -79,6 +79,8 @@ actor SessionSync: SyncTransportDelegate {
     /// ("Remove from iCloud" deletes the zone only after).
     private var mutationsInFlight = 0
     private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
+    /// "Remove from iCloud" is running: nothing connects, refreshes or scans meanwhile.
+    private var removing = false
 
     init(
         store: SyncStateStore, storage: SessionSyncStorage, keyStore: any SyncKeyStore, transport: any SyncTransport,
@@ -139,6 +141,8 @@ actor SessionSync: SyncTransportDelegate {
     /// the zone couldn't be deleted (sync is then as it was).
     func removeFromICloud() async throws {
         let wasEnabled = store.state.isEnabled
+        removing = true
+        defer { removing = false }
         attempt += 1
         await stopTransport()
         phase = .idle
@@ -174,7 +178,7 @@ actor SessionSync: SyncTransportDelegate {
 
     /// The app came to the foreground: catch up, and look for a key that may have arrived.
     func refresh() async {
-        guard store.exists, store.state.isEnabled else { return }
+        guard !removing, store.exists, store.state.isEnabled else { return }
         switch phase {
         case .running:
             await retryWaiting()
@@ -240,7 +244,7 @@ actor SessionSync: SyncTransportDelegate {
     // MARK: Key resolution
 
     private func connect() async {
-        guard store.state.isEnabled, phase != .connecting else { return }
+        guard !removing, store.state.isEnabled, phase != .connecting else { return }
         retryTask?.cancel()
         retryTask = nil
         attempt += 1
@@ -408,6 +412,7 @@ actor SessionSync: SyncTransportDelegate {
 
     private func retry() async {
         retryTask = nil
+        if !store.saveUnsavedEngineState() { publish() }
         if phase == .running {
             await retryWaiting()
             await enqueuePending()
@@ -614,10 +619,11 @@ actor SessionSync: SyncTransportDelegate {
         var recordingArrived = false
         for (_, item) in ordered {
             switch merge(item.record, name: item.name, retrying: retrying) {
-            case .applied(let deleted, let arrived):
+            case .applied(let deleted, let arrived, let resend):
                 batch.changed = true
                 batch.deleted += deleted
                 recordingArrived = recordingArrived || arrived
+                if resend { batch.keepLocal.append(item.name) }
                 forget(item.name, upTo: item.waiting.stamp)
             case .keepLocal:
                 batch.keepLocal.append(item.name)
@@ -674,7 +680,7 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     private enum MergeResult {
-        case applied(deleted: [RecordingStore.Entry], recordingArrived: Bool)
+        case applied(deleted: [RecordingStore.Entry], recordingArrived: Bool, resend: Bool)
         case keepLocal
         /// The write failed: kept, and tried again.
         case failed
@@ -704,6 +710,17 @@ actor SessionSync: SyncTransportDelegate {
                 let dropsMetadata =
                     record.isTombstone && record.id.kind == .sessionRecording && deletedEntry == nil
                     && storage.deletedEntry(for: session) == nil
+                if dropsMetadata {
+                    // Forgotten before they are removed, so the ledger never claims a trim or
+                    // details whose content is gone; an undo elsewhere that sends them again
+                    // at their versions brings them back here.
+                    store.update(persist: false) { state in
+                        for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                            state.ledger.forget(id)
+                            state.pending.remove(id)
+                        }
+                    }
+                }
                 let outcome: SessionSyncStorage.Outcome
                 do {
                     outcome = try storage.apply(record)
@@ -716,21 +733,17 @@ actor SessionSync: SyncTransportDelegate {
                     skipped += 1
                     return .none
                 }
-                store.update(persist: false) { state in
+                // A trim or details of a session recovered here goes again at this version.
+                let resend = store.update(persist: false) { state in
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
-                    if dropsMetadata {
-                        // Forgotten with them, so an undo elsewhere that sends them again at
-                        // their versions brings them back here.
-                        for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
-                            state.ledger.forget(id)
-                            state.pending.remove(id)
-                        }
-                    }
+                    guard state.resend.contains(record.id) else { return false }
+                    state.pending.insert(record.id)
+                    return true
                 }
-                if change == .none { return .none }
+                if change == .none { return resend ? .keepLocal : .none }
                 return .applied(
                     deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [],
-                    recordingArrived: change == .added || change == .restored)
+                    recordingArrived: change == .added || change == .restored, resend: resend)
             case .keepLocal:
                 // A kept version that is older than this device's: nothing to answer.
                 if retrying { return .none }
@@ -739,7 +752,10 @@ actor SessionSync: SyncTransportDelegate {
             case .alreadyCurrent:
                 // The zone holds the version this device holds.
                 if store.state.pending.contains(record.id), sealedStamps[name] == record.stamp {
-                    store.update(persist: false) { _ = $0.pending.remove(record.id) }
+                    store.update(persist: false) { state in
+                        state.pending.remove(record.id)
+                        state.resend.remove(record.id)
+                    }
                 }
                 return .none
             case .refused:
@@ -773,6 +789,7 @@ actor SessionSync: SyncTransportDelegate {
                     state.ledger.entry(for: id)?.stamp == stamp
                 else { continue }
                 state.pending.remove(id)
+                state.resend.remove(id)
             }
         }
         markSyncedIfDone()

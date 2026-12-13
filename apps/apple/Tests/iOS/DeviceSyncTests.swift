@@ -802,6 +802,131 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertNil(check)
         XCTAssertFalse(a.store.state.isEnabled)
     }
+
+    // MARK: Second re-check findings (#340)
+
+    /// Second re-check 1: "Delete Permanently" that fails partway (the details removed, the
+    /// trim not) and then an undo never uploads empty details under the version that held
+    /// the name; a new device gets the real details.
+    func testAPartlyFailedDeleteForGoodNeverUploadsEmptyDetails() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        await a.sync.turnOn()
+        let session = UUID()
+        try a.addRecording(session, track: "partly deleted")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Kept", notes: "Real notes")
+        try await a.trim(session, SessionTrim(start: 3, end: 30))
+        await a.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+
+        var failed = false
+        do {
+            try await a.withReadOnly(a.trimsDirectory) { try a.deleteForGood(session) }
+        } catch {
+            failed = true
+        }
+        XCTAssertTrue(failed, "the trim couldn't be removed")
+        XCTAssertNotNil(a.storage.deletedEntry(for: session), "still in Recently Deleted")
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+
+        let name = try XCTUnwrap(a.opaqueName(for: .init(.sessionDetails, session)))
+        let key = try XCTUnwrap(keychain.keys(preferring: a.store.state.pinnedKey).first)
+        let inZone = await cloud.records[name]?.envelope
+        let opened = try Envelope.open(XCTUnwrap(inZone), named: name, with: key)
+        XCTAssertEqual(try SessionRecordBodies.decodeDetails(opened.body)?.name, "Kept", "no empty details in iCloud")
+
+        let c = phone("C", keys: keychain)
+        await c.sync.turnOn()
+        XCTAssertEqual(try c.details(session), SessionDetails(name: "Kept", notes: "Real notes"))
+    }
+
+    /// Second re-check 2: coming to the foreground while "Remove from iCloud" runs starts
+    /// nothing: the zone stays deleted.
+    func testARefreshDuringRemovalDoesNotRecreateTheZone() async throws {
+        let b = phone("B", keys: MemorySyncKeyStore())
+        await b.sync.turnOn()
+        // A waits for B's key, so it has no pinned key.
+        let a = phone("A", keys: MemorySyncKeyStore())
+        await a.sync.turnOn()
+        let waiting = await a.status.status
+        XCTAssertEqual(waiting, .waitingForKey)
+
+        await a.transport.holdNextZoneDeletion()
+        let removing = Task { try await a.sync.removeFromICloud() }
+        await a.transport.waitUntilZoneDeletionHeld()
+        await a.sync.refresh()
+        await a.transport.releaseZoneDeletion()
+        try await removing.value
+
+        let zoneExists = await cloud.zoneExists
+        let check = await cloud.keyCheck
+        let creations = await a.transport.zoneCreations
+        XCTAssertFalse(zoneExists, "the zone stays deleted")
+        XCTAssertNil(check)
+        XCTAssertEqual(creations, 0, "A asked for no zone")
+        XCTAssertFalse(a.store.state.isEnabled)
+    }
+
+    /// Second re-check 3: B renames the session before it fetches A's deletion, then deletes
+    /// it for good. A undoes the deletion offline, then fetches B's rename. B gets the
+    /// recording back with its rename, although it fetched that rename long before.
+    func testUndoRestoresARenameThePurgingPhoneMadeBeforeTheDeletion() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "renamed then purged")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Original", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+
+        // A uploads its deletion and goes offline.
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        // B renames and sends that before fetching the deletion, then fetches it.
+        clock.advance(10)
+        try await b.editDetails(session, name: "Renamed on B", notes: "")
+        try await b.transport.sendChanges()
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.deletedEntry(for: session))
+        try b.deleteForGood(session)
+
+        // A reconnects and sends before it fetches (CKSyncEngine may): its details save
+        // conflicts with B's rename, which it applies.
+        clock.advance(10)
+        try await a.recover(session)
+        try await a.transport.sendChanges()
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try a.details(session)?.name, "Renamed on B")
+        XCTAssertEqual(try b.details(session)?.name, "Renamed on B")
+    }
+
+    /// Second re-check 4: when the engine state can't be written although the sync state
+    /// was, the failure shows.
+    func testAFailedEngineStateWriteCountsAsAFailure() throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        a.store.update { $0.lastSynced = clock.now }
+        let engineFile = a.store.directory.appendingPathComponent("engine-state.json")
+        try FileManager.default.createDirectory(
+            at: engineFile.appendingPathComponent("blocker"), withIntermediateDirectories: true)
+        XCTAssertFalse(a.store.saveEngineState(Data("cursor".utf8)))
+        XCTAssertTrue(a.store.lastWriteFailed)
+
+        // The bytes are kept and saved once they can be.
+        try FileManager.default.removeItem(at: engineFile)
+        XCTAssertTrue(a.store.saveUnsavedEngineState())
+        XCTAssertEqual(a.store.engineState, Data("cursor".utf8))
+        XCTAssertFalse(a.store.lastWriteFailed)
+    }
 }
 
 /// A flag a task sets and the test reads.
@@ -834,6 +959,7 @@ final class Phone: @unchecked Sendable {
     let clock: TestClock
     var trims: SessionTrimStore { storage.trims }
     let detailsDirectory: URL
+    let trimsDirectory: URL
     /// The last data version of a recording this phone sealed before deleting it.
     private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
 
@@ -846,6 +972,7 @@ final class Phone: @unchecked Sendable {
             staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock())
         store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
         detailsDirectory = directory.appendingPathComponent("Details")
+        trimsDirectory = directory.appendingPathComponent("Trims")
         self.keys = keys
         self.clock = clock
         transport = FakeTransport(cloud: cloud)
@@ -980,9 +1107,10 @@ final class Phone: @unchecked Sendable {
     func deleteForGood(_ session: UUID) throws {
         try storage.lock.withLock {
             let entry = try XCTUnwrap(storage.deletedEntry(for: session))
-            try storage.details.remove(sessionId: session)
-            try storage.trims.restoreOriginal(sessionId: session)
             store.forgetDroppedMetadata(of: session)
+            let details = Result { try storage.details.remove(sessionId: session) }
+            try storage.trims.restoreOriginal(sessionId: session)
+            try details.get()
             try storage.recentlyDeleted.remove(entry)
         }
     }
