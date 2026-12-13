@@ -275,7 +275,6 @@ final class PhoneStartHeaderUITests: XCTestCase {
     private func waitForStyle(_ style: String, in app: XCUIApplication) {
         let card = element("weather.card", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 15))
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", style), object: card)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
+        waitForExactValue(card, style, timeout: 5)
     }
 }
