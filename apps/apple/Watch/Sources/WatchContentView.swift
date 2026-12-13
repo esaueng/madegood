@@ -190,11 +190,20 @@ private struct SportCard: View {
                         // The same play cue on every card says what a tap does, so a
                         // previous outing below the name doesn't read as a link to it.
                         .overlay(alignment: .bottomTrailing) { playCue }
-                    VStack(alignment: .leading, spacing: 1) {
-                        title
-                        if detail != nil || countdownMinutes > 0 { subtitle }
+                    ZStack(alignment: .leading) {
+                        // Point sizes omit font leading. Measure the actual two-line
+                        // layout even on cards with just a centered sport name.
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("M").font(.system(size: titleSize * titleScale, weight: .semibold))
+                            Label("1 min", systemImage: "timer").font(.footnote).lineLimit(1)
+                        }
+                        .hidden()
+                        .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            title
+                            if detail != nil || countdownMinutes > 0 { subtitle }
+                        }
                     }
-                    // Reserve a two-line height but center single names in the row.
                     .frame(minHeight: max(32, titleSize + subtitleHeight))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

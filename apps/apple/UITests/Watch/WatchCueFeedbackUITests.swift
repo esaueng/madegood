@@ -68,15 +68,18 @@ final class WatchCueFeedbackUITests: XCTestCase {
         attachScreenshot(large ? "after long best" : "after long best default")
     }
 
-    func testLongPersonalBestAtLargestText() {
-        checkPersonalBest(long: true)
+    @MainActor
+    func testLongPersonalBestAtLargestText() throws {
+        try checkPersonalBest(long: true)
     }
 
-    func testPersonalBestAtLargestText() {
-        checkPersonalBest(long: false)
+    @MainActor
+    func testPersonalBestAtLargestText() throws {
+        try checkPersonalBest(long: false)
     }
 
-    private func checkPersonalBest(long: Bool) {
+    @MainActor
+    private func checkPersonalBest(long: Bool) throws {
         let app = launchDemoApp(extraArguments: [
             "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
@@ -84,13 +87,11 @@ final class WatchCueFeedbackUITests: XCTestCase {
         let sport = app.buttons["sport.windsurfing"]
         XCTAssertTrue(sport.waitForExistence(timeout: 15))
         scrollTo(sport, in: app)
+        let window = app.windows.firstMatch.frame
         sport.tap()
-        let banner = element("cue.runBanner", in: app)
-        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        let sample = try watchBanner("cue.runBanner", in: app, window: window, timeout: .seconds(60))
         let result = long ? "Run 12, 28.8 kilometers an hour." : "Run 1, 15.6 knots."
-        XCTAssertTrue(banner.label.hasPrefix("New top speed. " + result), banner.label)
-        waitForRest(banner, in: app)
-        XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+        XCTAssertTrue(sample.banner.label.hasPrefix("New top speed. " + result), sample.banner.label)
         attachScreenshot(long ? "long best largest text" : "new best largest text")
     }
 
