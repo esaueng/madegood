@@ -31,7 +31,7 @@ struct BackToLaunchPage: View {
     var body: some View {
         let display = UserSettings.display(for: sport)
         ScrollView {
-            VStack(spacing: hasStartNotice && alert == nil ? 1 : (alert == nil ? 3 : 2)) {
+            VStack(spacing: hasStartNotice && alert == nil ? 0 : (alert == nil ? 3 : 2)) {
                 if alert != nil {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward")
@@ -154,7 +154,7 @@ struct BackToLaunchPage: View {
         }
         // Right under the bearing, so it is on screen with it at every text size.
         NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
-            .padding(.vertical, 2)
+            .padding(.vertical, hasStartNotice && alert == nil ? 0 : 2)
         if alert == nil {
             WatchStartNotice(sport: sport, includesCue: true, pageIsDimmed: isLuminanceReduced)
             if let time = BackToLaunchText.timeHome(readings) {

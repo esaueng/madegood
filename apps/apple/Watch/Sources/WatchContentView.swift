@@ -1601,14 +1601,17 @@ struct WatchStartNotice: View {
             if includesCue, let cue {
                 if Self.isShowing, cue.kind == .distanceAlert, cue.note == nil {
                     // Leave the estimate visible below the start check and milestone.
-                    Label(cue.text, systemImage: cue.systemImage)
-                        .font(.caption2.bold().monospacedDigit())
-                        .foregroundStyle(pageIsDimmed || reduced ? Color.secondary : Theme.brightPetrol)
-                        .accessibilityElement(children: .ignore)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .accessibilityLabel(cue.accessibilityLabel)
-                        .accessibilityIdentifier(cue.accessibilityIdentifier)
+                    HStack(spacing: 3) {
+                        Image(systemName: cue.systemImage).font(.system(size: 10))
+                        Text(cue.text)
+                    }
+                    .font(.caption2.bold().monospacedDigit())
+                    .foregroundStyle(pageIsDimmed || reduced ? Color.secondary : Theme.brightPetrol)
+                    .accessibilityElement(children: .ignore)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel(cue.accessibilityLabel)
+                    .accessibilityIdentifier(cue.accessibilityIdentifier)
                 } else {
                     cue.card
                 }
