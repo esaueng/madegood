@@ -34,7 +34,8 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
             let sailing = rows.containing(.staticText, identifier: "Sailing").firstMatch
             // At the largest text sizes the row is taller than the screen: bring its middle in.
             dragUntil(in: app) { sailing.exists && app.windows.firstMatch.frame.contains(sailing.frame.center) }
-            sailing.swipeLeft()
+            // A fast swipe can register as a tap and open the detail on a busy simulator.
+            sailing.swipeLeft(velocity: .slow)
             let delete = app.buttons["session.row.delete"]
             XCTAssertTrue(delete.waitForExistence(timeout: 5))
             delete.tap()
@@ -44,7 +45,7 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
             XCTAssertTrue(sailing.exists)
             if look == .light {
                 // Swiping the card down backs out too, deletes nothing, and it opens again.
-                if !delete.exists { sailing.swipeLeft() }
+                if !delete.exists { sailing.swipeLeft(velocity: .slow) }
                 XCTAssertTrue(delete.waitForExistence(timeout: 5))
                 delete.tap()
                 let heading = app.staticTexts["confirmation.title"]
@@ -56,7 +57,7 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
             }
 
             // Deleted, it waits in Recently Deleted, where deleting for good asks again.
-            if !delete.exists { sailing.swipeLeft() }
+            if !delete.exists { sailing.swipeLeft(velocity: .slow) }
             XCTAssertTrue(delete.waitForExistence(timeout: 5))
             delete.tap()
             let confirm = app.buttons["session.confirmDelete"]
@@ -262,7 +263,8 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
     /// Drags the content up, at the window's side, until `done`.
     private func dragUntil(in app: XCUIApplication, _ done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch
-        for _ in 0..<12 where !done() {
+        for _ in 0..<12 {
+            if done() { return }
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.6))
                 .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.3)))
         }
