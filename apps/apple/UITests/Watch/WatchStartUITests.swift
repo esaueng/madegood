@@ -277,6 +277,8 @@ final class WatchStartUITests: XCTestCase {
         let headingBack = app.buttons["turnaround.headingBack"]
         // Tap once it has finished sliding in: a tap mid-slide is lost (#317).
         waitForRest(headingBack, in: app)
+        let armed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: headingBack)
+        XCTAssertEqual(XCTWaiter().wait(for: [armed], timeout: 3), .completed)
         XCTAssertTrue(headingBack.isHittable)
         headingBack.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

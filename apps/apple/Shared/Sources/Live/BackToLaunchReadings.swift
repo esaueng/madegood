@@ -270,3 +270,15 @@ extension Array where Element == Substring {
         stride(from: 0, to: count - 1, by: 2).map { (self[$0], self[$0 + 1]) }
     }
 }
+
+/// A Watch alert automatically moves to Launch. Let the page transition and a tap
+/// meant for the previous page finish before accepting a session-long dismissal.
+struct HeadingBackGuard: Equatable {
+    let readyAt: ContinuousClock.Instant
+
+    init(presentedAt: ContinuousClock.Instant) {
+        readyAt = presentedAt.advanced(by: .milliseconds(1500))
+    }
+
+    func acceptsTap(at time: ContinuousClock.Instant) -> Bool { time >= readyAt }
+}

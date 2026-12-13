@@ -82,16 +82,8 @@ struct WeatherCard: View {
             HStack(spacing: 12) {
                 Image(systemName: "cloud.sun")
                     .font(.title2)
-                HStack {
-                    Text("Local Conditions")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("Show " + style.title + " on Record")
-                        .accessibilityIdentifier("weather.offerStyle")
-                        .font(.caption)
-                        .foregroundStyle(Theme.caption)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+                Text("Local Conditions")
+                    .font(.subheadline.weight(.semibold))
             }
             Text(Self.locationDisclosure)
                 .font(.footnote)
@@ -107,7 +99,9 @@ struct WeatherCard: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
                 Button { weather.setEnabled(true) } label: {
-                    Text("Turn On").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
+                    Text("Turn On " + style.title)
+                        .foregroundStyle(Theme.canvas)
+                        .frame(maxWidth: .infinity)
                 }
                     .controlSize(.large)
                     .font(.subheadline.weight(.bold))

@@ -29,6 +29,8 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 15))
             XCTAssertEqual(status.label, "Spoken cues on")
 
+            let speed = element("metric.speed", in: app)
+            let originalY = speed.frame.minY
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
@@ -36,6 +38,9 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
             XCTAssertFalse(banner.frame.intersects(element("recordingBadge", in: app).frame))
             XCTAssertFalse(banner.frame.intersects(element("metric.speed", in: app).frame))
+            if size == nil {
+                XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
+            }
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 
             let lastRun = element("live.lastRun", in: app)

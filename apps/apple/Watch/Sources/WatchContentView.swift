@@ -536,6 +536,7 @@ private struct SessionPages: View {
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     /// The turnaround alert's banner is up (the recorder plays its haptic and speech).
     @State private var turnBackBanner = false
+    @State private var headingBackGuard: HeadingBackGuard?
     private let hero: LiveScreen
 
     // A swipe leaves the alert available on Launch for the rest of its lifetime.
@@ -579,7 +580,9 @@ private struct SessionPages: View {
             BackToLaunchPage(
                 recorder: recorder, sport: sport,
                 alert: turnBackBanner && !manOverboard.isActive ? .init(
+                    headingBackReady: headingBackGuard == nil,
                     headingBack: {
+                        guard headingBackGuard?.acceptsTap(at: .now) != false else { return }
                         recorder.headBackFromTurnaround()
                         turnBackBanner = false
                     },
@@ -678,6 +681,7 @@ private struct SessionPages: View {
         // man-overboard mark is showing its own (the recorder holds alerts back during one).
         .onChange(of: recorder.turnaroundAlerts) { old, new in
             guard let new, new > (old ?? 0), !manOverboard.isActive else { return }
+            headingBackGuard = HeadingBackGuard(presentedAt: .now)
             turnBackBanner = true
             page = .launch
         }
@@ -687,6 +691,12 @@ private struct SessionPages: View {
         // "Heading back" from a mirroring iPhone closes the banner here too.
         .onChange(of: recorder.turnaroundHeadedBack) { _, headedBack in
             if headedBack { turnBackBanner = false }
+        }
+        // Arm once per alert, independently of swipes away from and back to Launch.
+        .task(id: headingBackGuard) {
+            guard let pending = headingBackGuard else { return }
+            do { try await Task.sleep(until: pending.readyAt, clock: .continuous) } catch { return }
+            if headingBackGuard == pending { headingBackGuard = nil }
         }
         .task(id: turnBackBanner) {
             guard turnBackBanner else { return }
@@ -836,22 +846,20 @@ private struct MetricsPage: View {
     private func extras(display: LiveDisplay, metrics: LiveMetrics?, zone: HeartRateZones.Zone?) -> [MiniReadings.Item] {
         var items = [
             MiniReadings.Item(
-                id: "Avg", title: "Avg speed", value: MiniReadings.speed(metrics?.averageSpeed, display: display),
-                color: Theme.Metric.speed)
+                id: "Avg", title: "Avg speed", value: MiniReadings.speed(metrics?.averageSpeed, display: display))
         ]
         // As before: with the speed or heart rate large, where it is the one speed best.
         if !UserSettings.profile(for: sport).tracksSpeedCategories, hero == .speed || hero == .heartRate {
             items.append(
                 MiniReadings.Item(
                     id: "Max 10 s", title: "Max 10 s",
-                    value: MiniReadings.speed(metrics?.maxSpeed10s, display: display), color: Theme.Metric.speed))
+                    value: MiniReadings.speed(metrics?.maxSpeed10s, display: display)))
         }
         if hero != .heartRate, !supporting.contains(.heartRate) {
             let rate = LiveDisplay.heartRate(metrics?.heartRate)
             items.append(
                 MiniReadings.Item(
-                    id: "HR", title: "HR", value: zone.map { "\(rate) Z\($0.rawValue)" } ?? rate,
-                    color: Theme.Metric.heartRate))
+                    id: "HR", title: "HR", value: zone.map { "\(rate) Z\($0.rawValue)" } ?? rate))
         }
         return items
     }
@@ -993,7 +1001,7 @@ private struct StrokesPage: View {
                 let rate = HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(strokes?.strokeRate.map { "\(Int($0.rounded()))" } ?? "–")
                         .heroNumber(size: heroSize, rowSize: rowSize)
-                    Text("spm").font(.footnote).foregroundStyle(.secondary)
+                    Text("spm").font(.system(size: rowSize, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
                 }
                 // The target state beside the rate, or below it when the line is full
                 // (large text sizes).
@@ -1075,7 +1083,7 @@ private enum HeroValueText {
 }
 
 /// The smaller readings under a metrics page's supporting rows: one short line each, the
-/// name in its metric color and the value with its unit. Each is one VoiceOver element,
+/// name in secondary text and the value with its unit. Each is one VoiceOver element,
 /// `field.<id>`, as a `Field` is.
 private struct MiniReadings: View {
     struct Item: Identifiable {
@@ -1083,7 +1091,6 @@ private struct MiniReadings: View {
         let id: String
         let title: String
         let value: String
-        let color: Color
     }
 
     let items: [Item]
@@ -1098,12 +1105,12 @@ private struct MiniReadings: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(items) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(item.title).foregroundStyle(item.color.opacity(0.9)).lineLimit(1)
+                    Text(item.title).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(item.value)
                         .fontDesign(.rounded)
                         .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .layoutPriority(1)

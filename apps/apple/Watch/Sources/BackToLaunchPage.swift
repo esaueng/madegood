@@ -13,6 +13,7 @@ import WaterKit
 /// give way to "Raise wrist for direction".
 struct BackToLaunchPage: View {
     struct AlertActions {
+        let headingBackReady: Bool
         let headingBack: () -> Void
         let later: () -> Void
     }
@@ -69,6 +70,8 @@ struct BackToLaunchPage: View {
                                 .background(Theme.coral, in: .capsule)
                                 .foregroundStyle(Theme.deepSea)
                         }
+                        .disabled(!alert.headingBackReady)
+                        .opacity(alert.headingBackReady ? 1 : 0.55)
                         .accessibilityHint("Stops the turnaround alert for this session.")
                         .accessibilityIdentifier("turnaround.headingBack")
                         Button(action: alert.later) {

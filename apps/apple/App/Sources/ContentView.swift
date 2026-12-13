@@ -817,6 +817,7 @@ private struct PhoneCountdownView: View {
 
 /// The live session: the numbers that matter at a glance, a small map, and controls.
 private struct LiveView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let recorder: SessionRecorder?
     let startedAt: Date?
     let watchWorkout: WorkoutMirrorSnapshot?
@@ -1091,19 +1092,17 @@ private struct LiveView: View {
                 .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
             if let recorder { LiveCueStatus(recorder: recorder) }
         }
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                status.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                RecordingCueSlot(lap: readings.lap).fixedSize(horizontal: true, vertical: false)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                status
-                RecordingCueSlot(lap: readings.lap)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        // Wrap the reading in its own column. The arrival of a cue must not change
+        // the layout axis or trade away the recording state.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            status.fixedSize(horizontal: true, vertical: false)
+            RecordingCueSlot(lap: readings.lap)
+                .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
         }
-        .frame(minHeight: 40)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .font(.subheadline.weight(.semibold))
     }
 

@@ -1414,14 +1414,16 @@ the backstop.
 ### Repeats and "Heading back"
 
 - The alert says "Turn back" (spoken as a safety cue), plays a safety haptic and shows a
-  banner with a large **Heading back** button and a **Later** button.
+  banner with a large **Heading back** button and a **Later** button. When the Watch
+  automatically switches to Launch, **Heading back** stays dimmed for 1.5 s so a tap
+  intended for the previous page cannot silence later reminders. **Later** works at once.
 - **Once it has fired it stays due.** After any alert, from the estimate or the backstop,
   it repeats every 2 min until **Heading back**, whatever the estimate or the GPS does
   afterward: a better accuracy that puts the boat at launch, a slow return or drift does
   not cancel a repeat, and nothing infers that the boat is heading home
   (`onceFiredItRepeatsUntilHeadingBack`).
-- **Later** (**2 min** on Watch) snoozes it for 2 min on the recording device. Tapping the title does nothing. It then repeats as
-  above. After a dismissal it fires again by every second, from the end of the snooze, at
+- **Later** snoozes it for 2 min on the recording device. Tapping the title does nothing.
+  The alert then repeats as above. After a dismissal it fires again by every second, from the end of the snooze, at
   which a continuous 1 Hz record of the same outing is due, whatever fixes were lost
   (`aSnoozeNeverHidesAnAlertTheRecordSupports`).
 - **Heading back**, on the watch or on a mirroring iPhone, ends the alert for the rest of

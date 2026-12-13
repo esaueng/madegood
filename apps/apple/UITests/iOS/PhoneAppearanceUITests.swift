@@ -152,9 +152,8 @@ final class PhoneStartHeaderUITests: XCTestCase {
         }
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(element("weather.offerStyle", in: app).label, "Show Minimal on Record")
         let disclosure = element("weather.locationDisclosure", in: app)
-        XCTAssertEqual(app.buttons["weather.enable"].label, "Turn On")
+        XCTAssertEqual(app.buttons["weather.enable"].label, "Turn On Minimal")
         XCTAssertTrue(disclosure.label.contains("Apple Weather"))
         XCTAssertTrue(disclosure.label.contains("~11 km"))
         XCTAssertTrue(disclosure.label.contains("Not a marine forecast"))

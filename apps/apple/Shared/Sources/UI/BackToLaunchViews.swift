@@ -15,7 +15,7 @@ struct TurnBackBanner: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Label(BackToLaunchText.turnBack, systemImage: "arrow.uturn.backward")
+            Label("Time to turn back", systemImage: "arrow.uturn.backward")
                 .font(.headline)
                 .foregroundStyle(.black)
                 .accessibilityLabel("Turnaround alert. Turn back toward launch.")

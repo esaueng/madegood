@@ -31,6 +31,10 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
             sleep(1)  // let it finish sliding in
+            if size == nil {
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+                XCTAssertLessThanOrEqual(banner.frame.height, 36, "one run fits on a single line")
+            }
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
 
             // Pages: controls, metrics, speed bests, back to launch, map.

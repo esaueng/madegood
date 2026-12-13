@@ -242,7 +242,7 @@ enum AlertsSummary {
             parts.append("Targets")
         }
         // On by default, so it is named only when nothing else is on, instead of "Off".
-        if parts.isEmpty, settings.recordAlert { return "Records" }
+        if parts.isEmpty, settings.recordAlert { return "Personal bests" }
         return parts.isEmpty ? "Off" : parts.joined(separator: " · ")
     }
 }
@@ -635,7 +635,7 @@ struct DistanceAlertBanner: View {
     var identifier = "distanceAlert.banner"
 
     var body: some View {
-        // Solid, not glass: it must stay readable over numbers, in sunlight and in water lock.
+        // Keep the cue and any muted-audio explanation together.
         Label {
             VStack(alignment: .leading, spacing: 0) {
                 Text(text)
@@ -644,17 +644,23 @@ struct DistanceAlertBanner: View {
         } icon: {
             Image(systemName: systemImage)
         }
-        .font(.headline.monospacedDigit())
-        .foregroundStyle(Theme.pearl)
-        // A run or target banner wraps rather than lose its value (40 mm watch, large text).
-        .lineLimit(2)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Theme.petrol, in: .capsule)
+        // On iPhone this is a reading beside the recording status. On Watch it may
+        // sit over the map and needs a solid background.
         #if os(watchOS)
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Theme.pearl)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(Theme.petrol, in: .capsule)
             .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
             .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        #else
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
         #endif
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)

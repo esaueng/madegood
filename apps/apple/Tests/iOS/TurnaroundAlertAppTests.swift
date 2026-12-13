@@ -8,6 +8,17 @@ import XCTest
 /// #273): its text, the optional mirror fields, and showing each alert once on the iPhone.
 @MainActor
 final class TurnaroundAlertAppTests: XCTestCase {
+    func testHeadingBackRejectsATapAcrossTheAutomaticPageChange() {
+        let start = ContinuousClock.now
+        let alert = HeadingBackGuard(presentedAt: start)
+        XCTAssertFalse(alert.acceptsTap(at: start))
+        XCTAssertFalse(alert.acceptsTap(at: start.advanced(by: .milliseconds(600))))
+        XCTAssertTrue(alert.acceptsTap(at: start.advanced(by: .milliseconds(1500))))
+        let repeatTime = start.advanced(by: .seconds(120))
+        XCTAssertTrue(alert.acceptsTap(at: repeatTime))
+        XCTAssertFalse(HeadingBackGuard(presentedAt: repeatTime).acceptsTap(at: repeatTime))
+    }
+
     private func estimate(distance: Double = 600, atLaunch: Bool = false) -> ReturnToLaunch.Estimate {
         ReturnToLaunch.Estimate(
             t: 1200, distance: distance, isAtLaunch: atLaunch, bearing: atLaunch ? nil : 270,
@@ -314,7 +325,7 @@ final class TurnaroundAlertAppTests: XCTestCase {
     func testAlertsSummaryShowsTheBudget() {
         var settings = SportSettings.standard(for: .kayak)
         // The new record alert is on by default: named only while nothing else is on.
-        XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Records")
+        XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Personal bests")
         settings.recordAlert = false
         XCTAssertEqual(AlertsSummary.text(settings, sport: .kayak), "Off")
         settings.recordAlert = true
