@@ -157,7 +157,8 @@ struct StartLinePanel: View {
 }
 
 private extension StartLineEnd {
-    var failureMessage: String { self == .pin ? "Pin end: no GPS" : "Boat end: no GPS" }
+    var endName: String { self == .pin ? "Pin end" : "Boat end" }
+    var failureMessage: String { endName + ": no GPS" }
 }
 
 /// The start check's warning after the gun: over ("OCS: return"), possibly over, or
@@ -249,9 +250,11 @@ struct PingFailedBanner: View {
         HStack(spacing: 8) {
             if compact {
                 Image(systemName: "location.slash").font(.caption2).accessibilityHidden(true)
-                Text(end.failureMessage)
-                    .font(.footnote.weight(.semibold))
+                Text(end.endName + "\nNo GPS")
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(2)
                     .minimumScaleFactor(0.8)
+                    .accessibilityLabel(end.failureMessage)
             } else {
                 Image(systemName: "location.slash")
                 Text(end.failureMessage)
