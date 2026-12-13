@@ -11,6 +11,23 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testPersonalBestAtLargestText() {
+        let app = launchDemoApp(extraArguments: [
+            "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        let banner = element("cue.runBanner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        XCTAssertTrue(banner.label.hasPrefix("New top speed. Run 1, 15.6 knots."), banner.label)
+        waitForRest(banner, in: app)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+        attachScreenshot("new best largest text")
+    }
+
     /// `-demoRuns` stops the demo board every half minute, so each run ends and is called out.
     func testRunCalloutBanner() {
         for size in sizes {
@@ -43,6 +60,9 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(lastRun.waitForExistence(timeout: 10))
             waitForRest(lastRun, in: app)
             XCTAssertEqual(lastRun.label, "Last run, run 1, 15.6 kn")
+            if size != nil {
+                XCTAssertGreaterThanOrEqual(lastRun.frame.minY, element("page.speed", in: app).frame.maxY)
+            }
             XCTAssertGreaterThanOrEqual(lastRun.frame.minY, 20, "leave room for the system clock")
             XCTAssertTrue(app.windows.firstMatch.frame.contains(lastRun.frame))
             if size == nil {

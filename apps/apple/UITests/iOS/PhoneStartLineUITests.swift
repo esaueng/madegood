@@ -130,11 +130,13 @@ final class PhoneStartLineUITests: XCTestCase {
         XCTAssertTrue(mob.isHittable)
         XCTAssertLessThanOrEqual(app.buttons["startLine.ping.boat"].frame.maxY, mob.frame.minY)
         XCTAssertEqual(mob.frame.midY, mobY, accuracy: 2)
+        XCTAssertGreaterThanOrEqual(app.buttons["countdown.cancel"].frame.minY, pinnedTime.frame.maxY)
         attachScreenshot("largest text countdown")
         app.buttons["startLine.ping.pin"].tap()
         let pin = app.buttons["startLine.ping.pin"]
         let set = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Set'"), object: pin)
         XCTAssertEqual(XCTWaiter.wait(for: [set], timeout: 15), .completed)
+        XCTAssertTrue(app.staticTexts["Ping the boat"].waitForExistence(timeout: 3))
         attachScreenshot("largest text pin set")
         let cancel = app.buttons["countdown.cancel"]
         scrollTo(cancel, in: app)

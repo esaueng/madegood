@@ -40,7 +40,14 @@ struct StartLinePanel: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {
-                Text(compact ? "Ping both ends" : "Ping each end as you pass.")
+                let hint = if startLine.ping(.pin) != nil {
+                    "Ping the boat"
+                } else if startLine.ping(.boat) != nil {
+                    "Ping the pin"
+                } else {
+                    "Ping both ends"
+                }
+                Text(hint)
                     .font(compact ? .caption2 : .footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

@@ -457,6 +457,7 @@ private struct CountdownTimerPage: View {
                 }
                 .buttonStyle(.glass)
                 .controlSize(.regular)
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // The question closes at zero, when the session starts under it.
@@ -1195,6 +1196,7 @@ private struct FittingRows<Content: View>: View {
 /// Windsurfing: the speedsurfing categories (docs/metrics.md), two columns so all eight
 /// fit at default size. Larger text can scroll from the top of the grid.
 private struct SpeedPage: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.inlineCue) private var cue
     let recorder: SessionRecorder
     let sport: Sport
@@ -1210,7 +1212,10 @@ private struct SpeedPage: View {
         let small = height <= 200
         let valueSize: CGFloat = small ? 16 : (height <= 230 ? 18 : 22)
         let grid = VStack(alignment: .leading, spacing: height <= 230 ? 1 : 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            let header = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 4))
+            header {
                 Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
                     .accessibilityLabel("Speed bests")
                     .font(.footnote.weight(.semibold))
@@ -1219,12 +1224,12 @@ private struct SpeedPage: View {
                     .accessibilityIdentifier("page.speed")
                 // The last run called out, so a callout's tap can be read back later.
                 if let run = LastRunText(recorder.runCallout, display: display) {
-                    Spacer(minLength: 2)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 2) }
                     Text(run.short)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.6)
                         .accessibilityLabel(run.spoken)
                         .padding(.trailing, 6)
                         .accessibilityIdentifier("live.lastRun")

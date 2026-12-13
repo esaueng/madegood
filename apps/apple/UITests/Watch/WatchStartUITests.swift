@@ -40,6 +40,23 @@ final class WatchStartUITests: XCTestCase {
         attachScreenshot("countdown after sailing")
     }
 
+    func testCountdownAtLargestText() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        XCTAssertTrue(app.buttons["countdown.sync"].waitForExistence(timeout: 10))
+        for id in ["countdown.cancel", "countdown.sync", "countdown.startNow"] {
+            let button = app.buttons[id]
+            XCTAssertTrue(button.isHittable && app.windows.firstMatch.frame.contains(button.frame))
+            XCTAssertGreaterThanOrEqual(min(button.frame.height, button.frame.width), 44)
+        }
+        attachScreenshot("countdown largest text")
+    }
+
     /// Regression check from the design review: the countdown's Cancel, Sync and Start are
     /// tapped with wet fingers at the gun, so each is at least 44 pt tall, on screen, and
     /// below the ring.
