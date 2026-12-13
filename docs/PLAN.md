@@ -1,7 +1,7 @@
 # Build Plan
 
-An open-source (Apache 2.0) app for time on the water: iPhone + Apple Watch apps and
-a website. Two modes share one tracking engine:
+An open-source (Apache 2.0) app for time on the water: iPhone + Apple Watch apps, with
+everything kept on the user's own devices. Two modes share one tracking engine:
 
 - **Sessions** (watch-first): workout-style tracking for sailing, windsurfing,
   motorboating, kayak, canoe, and SUP, with sport-specific metrics.
@@ -9,7 +9,14 @@ a website. Two modes share one tracking engine:
   planned routes and waypoints, live position sharing, and boat instrument data (NMEA).
 
 Sessions ship first (Phases 0–4); Voyages build on the same engine, storage, and
-backend (Phases 5–6).
+device sync (Phases 5–6).
+
+**On-device decision (#ISSUE).** MadeGood runs no backend. Recordings, analysis and
+history live on the user's devices; there are no MadeGood accounts, no API and no web
+app. A user's own devices sync with each other end-to-end encrypted (§7): through their
+private iCloud database, where Apple stores only ciphertext, or directly between nearby
+devices. madegood.app is a static site (landing, privacy policy, support) with no
+server code. This replaces the Cloudflare backend and website of Phase 3.
 
 Name: **MadeGood** · domain **madegood.app** · App Store name
 "MadeGood: Sail & Kayak Tracker" (the App Store caps names at 30 characters) ·
@@ -26,10 +33,13 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 - Start/stop from Apple Watch or iPhone; either device can run a session alone.
 - Sport-specific metrics: tacks/gybes, VMG, speedsurfing categories, stroke rate,
   distance per stroke, anchor alarm, man-overboard.
-- Local-first: works offline with no account. Sync and the website are optional.
-- Website to browse, replay, and share sessions.
+- On-device: works offline with no account. Nothing leaves the user's devices except
+  what they share themselves (GPX, images, raw recordings) and their own end-to-end
+  encrypted sync.
+- Sync between the user's own devices, end-to-end encrypted, through iCloud or directly
+  between nearby devices (§7).
 - Voyages: multi-day passage log, routes and waypoints with live navigation data,
-  live position sharing on the web, and boat instruments over Wi-Fi (NMEA 0183 / Signal K).
+  and boat instruments over Wi-Fi (NMEA 0183 / Signal K).
 - Easy for contributors and coding agents to work on.
 
 **Non-goals (v1)**
@@ -40,6 +50,8 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
   "not for navigation". No official (ENC/S-63) chart licensing.
 - Weather routing, AIS, satellite (offshore) tracking.
 - Social feed, comments, likes.
+- A MadeGood server, accounts, web app, public session pages or live position sharing
+  for people ashore (#ISSUE). Sharing is a file or image through the share sheet.
 
 ---
 
@@ -50,27 +62,13 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 | iOS + watchOS apps | Swift 6, SwiftUI, HealthKit, CoreLocation, CoreMotion, Swift Charts, MapKit (sessions are stored as files, see §8 Phase 1 task 4) |
 | Xcode project | Tuist (generated project; no `.xcodeproj` merge conflicts) |
 | Shared algorithms | `WaterKit` Swift package (pure Swift, no Apple-only frameworks, so it tests on Linux CI) |
-| Website + API | TypeScript, one Cloudflare Worker: React (Vite + `@cloudflare/vite-plugin`) SPA + Hono API under `/api` |
-| UI kit | Tailwind, shadcn/ui, TanStack Router, TanStack Query |
-| Maps / charts (web) | MapLibre GL (`react-map-gl`), Protomaps tiles in R2, OpenSeaMap overlay, Recharts |
-| Data | D1 (Drizzle ORM) for metadata, R2 for track files, Queues for post-upload jobs |
-| API contract | Zod schemas → OpenAPI (`@hono/zod-openapi`) → Swift client (`swift-openapi-generator`) |
-| Auth | Sign in with Apple (iOS + web), our own JWT access + refresh tokens |
-| Weather | Apple WeatherKit on iPhone and for shared-session views in the Worker |
-| Tooling | pnpm workspaces, Biome, Vitest + `@cloudflare/vitest-pool-workers`, swift-format, GitHub Actions |
+| Device sync | CloudKit private database (iCloud) and Network framework (nearby, TLS 1.3 with a pre-shared key); records sealed on device with CryptoKit (AES-256-GCM, HKDF-SHA256) under a key kept in the Keychain (§7) |
+| Website | Static HTML and CSS in `site/`, served as Cloudflare static assets: no Worker code, API, database or cookies |
+| Weather | Apple WeatherKit on iPhone |
+| Tooling | pnpm + Biome (site), swift-format, GitHub Actions |
 | Minimum OS | iOS 26 / watchOS 26 (needed for iPhone-only workout sessions) |
 
-**Weather provider decision.** Apple WeatherKit is the sole weather provider. The
-Worker uses WeatherKit REST on session detail views for Public and Unlisted sessions
-when the deployment has Apple credentials. It sends only the 0.1° cell of the
-privacy-cut bounds center and the UTC-hour window of the visible fixes, along with
-the request settings and credentials described in [self-hosting](self-hosting.md#what-is-sent-to-apple-weather).
-The owner chose view-time lookup with a three-hour Workers Cache API TTL solely to
-speed repeat views. WeatherKit wind stays out of D1, R2, KV, and account exports.
-Migration 0013 clears earlier wind values and retains the empty column for rollout
-compatibility.
-
-The iPhone uses Apple WeatherKit for local conditions and the optional sailing wind
+**Weather provider decision.** Apple WeatherKit is the sole weather provider. The iPhone uses Apple WeatherKit for local conditions and the optional sailing wind
 comparison. It sends a fixed 0.1° × 0.1° grid cell (about 11 km per side at the equator)
 instead of an exact GPS fix.
 
@@ -87,12 +85,7 @@ apps/apple/                 Tuist project
   Shared/                   code shared by iOS + watch (session engine, sensors, storage)
   Config/                   xcconfigs; Local.xcconfig (gitignored) holds team ID + bundle prefix
 packages/WaterKit/          Swift package: models, filters, analyzers, track codec, replay CLI
-web/                        Vite + React + Hono Worker
-  src/client/               React app
-  src/server/               Hono API, queue consumer, D1 schema (Drizzle)
-  migrations/               D1 migrations
-  wrangler.jsonc
-openapi/                    generated openapi.json (committed; Swift client builds from it)
+site/                       static landing, privacy and support pages (no server code)
 fixtures/                   small anonymized sessions + ground-truth labels (see §9)
 scripts/                    fetch-fixtures, anonymize-track, codegen
 docs/                       this plan, architecture notes, metric definitions
@@ -113,21 +106,19 @@ Watch sensors ──► Session engine (Shared) ──► live analyzers ──�
       ▼                                   │
 iPhone (live view / standalone session)   │ on finish: post-analysis (WaterKit)
                                           ▼
-                              upload queue (background URLSession)
-                                          ▼
-                    Worker /api ──► D1 (summary) + R2 (track.json.gz)
-                                          ▼
-                              Queue job: bbox/geohash and fix times
-                                          ▼
-                                   Website (React)
+                         device sync: seal each record on the device (§7)
+                                 │                          │
+                    CloudKit private database      nearby devices (TLS-PSK)
+                     (ciphertext only)                      │
+                                 └──────► your other iPhones/iPads: open, merge
 ```
 
-- The **watch never calls the API**. It hands finished sessions to the phone
+- The **watch never talks to the network for sync**. It hands finished sessions to the phone
   (`WCSession.transferFile`, large files in parts; see [watch-transfer.md](watch-transfer.md)). During a session, live data goes to the phone through
   HealthKit workout mirroring (`startMirroringToCompanionDevice`, `sendToRemoteWorkoutSession`).
 - The **iPhone can run sessions alone** (`HKWorkoutSession` on iOS 26), which matters
   for motorboating and phone-in-a-drybag use.
-- **Device-generated UUIDs** for sessions, so uploads are idempotent and retryable.
+- **Device-generated UUIDs** for sessions, so sync is idempotent and retryable.
 
 ### 4.2 Sensors
 
@@ -170,7 +161,7 @@ protocol PostAnalyzer {            // non-causal, runs on the whole track after 
 per stream (`gps.ndjson`, `motion.ndjson`, `hr.ndjson`, `events.ndjson`, `meta.json`),
 zipped for export. Large (~50 MB/h at 100 Hz) but trivial to read and inspect.
 
-**Track v1 (stored + uploaded):** gzipped JSON, column-oriented:
+**Track v1 (stored + synced):** gzipped JSON, column-oriented:
 
 ```json
 {
@@ -185,7 +176,8 @@ zipped for export. Large (~50 MB/h at 100 Hz) but trivial to read and inspect.
 }
 ```
 
-Raw motion data is **not** uploaded by default (only with an opt-in "contribute data" setting).
+Raw recordings sync between the user's own devices with the rest of the session, sealed
+like every other record.
 
 Exports: GPX (all), FIT and TCX (Phase 3+).
 
@@ -248,7 +240,7 @@ Metric definitions get their own doc (`docs/metrics.md`) as each one is built.
 
 A **Voyage** (e.g. "Summer cruise to Catalina") groups **Legs** (one departure to one
 arrival). Each leg has a track, log entries, and optionally a planned **Route** (ordered
-waypoints). Voyages reuse the Sessions engine, track format, sync, and backend.
+waypoints). Voyages reuse the Sessions engine, track format, and device sync.
 
 ### Passage log
 - iPhone records (iPad later); the watch is a companion for glances, MOB, and quick log
@@ -264,20 +256,16 @@ waypoints). Voyages reuse the Sessions engine, track format, sync, and backend.
   nights at sea, average/max speed. Export the log as PDF/CSV and the track as GPX.
 
 ### Routes and waypoints
-- Plan routes on the phone or the website (synced), import/export GPX routes.
+- Plan routes on the phone (synced between the user's devices), import/export GPX routes.
 - Following a route: active waypoint, bearing and distance to it, cross-track error,
   velocity made good on course, ETA / time to go, auto-advance on arrival radius,
   laylines to the waypoint when wind is known.
 - Maps: MapKit + OpenSeaMap seamark overlay; NOAA chart tiles as an optional US layer;
   offline region downloads. Clearly labeled "not for navigation".
 
-### Live position sharing
-- The phone posts positions in batches (e.g. every 5 min) when it has a connection;
-  offshore, positions queue and backfill when back in range.
-- Public page `/v/:slug` shows the boat live, the track, and log highlights. Options: share
-  link only, delayed position (e.g. 1 hour), hide while in home port.
-- One Durable Object per active voyage holds recent positions and pushes updates to
-  viewers over WebSockets; D1/R2 keep the history.
+### Sharing a voyage
+- No live tracking for people ashore (§1 non-goals). A voyage or leg is shared as a GPX
+  file, a PDF/CSV log or a summary image through the share sheet.
 
 ### Boat instruments (NMEA)
 - Connect over the local network to a Wi-Fi gateway: **NMEA 0183** over TCP/UDP
@@ -309,91 +297,72 @@ waypoints). Voyages reuse the Sessions engine, track format, sync, and backend.
 - **Tabs:** Sessions, Voyages, History, Settings.
 - **Voyages tab (Phase 5):** active voyage dashboard (speed, COG, next waypoint, XTE,
   ETA, wind/depth when instruments are connected), log entry buttons, route planner,
-  share-link controls, instrument connection.
+  instrument connection.
 - **Home:** start button, sport picker, recent sessions.
 - **Live:** mirrored from the watch or standalone; Live Activity on the Lock Screen.
 - **Session detail:** map colored by speed, maneuver/stroke markers, stats, Swift Charts
-  (speed, HR, SPM), maneuver list, splits, share/export.
+  (speed, HR, SPM), maneuver list, splits, share (GPX, summary image) and export.
 - **History:** list + simple totals.
 - **Settings:** units (kn / km/h / mph, m / nm / mi), per-sport fields, auto-pause,
-  privacy zones, account, Health permissions, data export, delete account.
+  Health permissions, device sync (iCloud and nearby, §7), data export.
 
 ### Website
-- `/` landing (what it is, download, GitHub).
-- `/s/:id` session page: map + replay scrubber + stats + charts + maneuvers.
-  The Worker adds Open Graph tags to the HTML so shared links show a preview.
-- `/v/:slug` voyage page: live boat position, legs, track, log highlights (Phase 5).
-- `/routes` route planner that syncs to the phone (Phase 5).
-- `/u/:profileKey` opt-in public profile with a random ID and an optional `@username` prefix.
-- `/sessions` dashboard (my sessions, totals), `/settings` (privacy zones, visibility
-  default, export all data, delete account).
+Static pages only: `/` landing (what it is, download, GitHub), `/privacy`, `/support`.
+No sign-in, no session pages, no API.
 
 ---
 
-## 7. Backend (Cloudflare)
+## 7. Device sync (#ISSUE)
 
-### D1 schema (first draft)
+Sync is off until the user turns it on, and it only ever connects the user's own
+devices. MadeGood has no server; the user's data never reaches anyone in a form they
+can read.
 
-```
-users          id, apple_sub (unique), handle (unique), display_name, units,
-               default_visibility, public_profile_id (unique, null while off),
-               public_profile_username (unique, optional), public_profile_display_name,
-               created_at, deleted_at
-refresh_tokens id, user_id, token_hash, expires_at, created_at, revoked_at
-sessions       id (device UUID), user_id, sport, title, notes, visibility
-               (private|unlisted|public), started_at, ended_at, duration_s, moving_s,
-               distance_m, max_speed_mps, avg_speed_mps, min_lat, min_lon, max_lat,
-               max_lon, start_geohash, summary_json, analyzer_version, track_key,
-               created_at, updated_at, deleted_at
-privacy_zones  id, user_id, lat, lon, radius_m
+### Records
+- Everything that syncs is a **record** with a stable logical ID: a session's recording
+  (raw streams + `track.json.gz`), its trim, its details (name, notes, wind), a voyage
+  (index entry and log), a leg's position journal, settings, and **tombstones** for
+  deletions. Session, voyage and leg IDs stay the device-generated UUIDs.
+- Each record carries a hybrid-logical-clock stamp `[revision ms, device ID]`, as the
+  settings sync does. Merges are last-writer-wins per record; recordings are immutable,
+  so only small records (trims, details, voyage metadata) ever conflict. A tombstone
+  wins over any older stamp, and Recently Deleted keeps its 30-day undo on every device.
 
--- Phase 5 (Voyages)
-voyages        id, user_id, title, boat_name, visibility, share_slug, share_delay_s,
-               started_at, ended_at, summary_json, created_at, updated_at, deleted_at
-legs           id, voyage_id, from_name, to_name, started_at, ended_at, distance_m,
-               track_key, route_id, summary_json
-log_entries    id, leg_id, t, type, lat, lon, data_json
-routes         id, user_id, name, created_at, updated_at
-waypoints      id, route_id, seq, name, lat, lon, arrival_radius_m
-```
+### Encryption
+- One 256-bit **sync key** per person, generated on the first device that turns sync on.
+  HKDF-SHA256 derives separate keys from it: one seals records, one names them, one
+  authenticates nearby connections, and one fingerprints the key.
+- A record leaves the device only as an **envelope**: AES-256-GCM in 1 MiB chunks, each
+  with a fresh random nonce and authenticated data that binds the key ID, the record's
+  logical ID, its stamp, the chunk index and the final-chunk flag. Chunks can't be
+  reordered, truncated, replayed into another record or rolled back undetected.
+- The transport sees an **opaque name** (HMAC-SHA256 of the logical ID under the naming
+  key), the envelope's size and coarse timing; never the sport, dates, names or places.
 
-Sessions are **private by default**. Public/unlisted views have privacy zones cut out on
-the server before the track is returned.
+### Transports
+- **iCloud (default):** the CloudKit private database of the user's iCloud account, one
+  custom zone, one record type holding the opaque name and the envelope (as a `CKAsset`
+  above 512 KiB), fetched with zone change tokens and pushed with silent CloudKit
+  subscriptions. The sync key lives in the **iCloud Keychain** (synchronizable item),
+  which is end-to-end encrypted, so it reaches the user's other devices without Apple
+  being able to read it. Neither depends on Advanced Data Protection. A key-check record
+  in the zone, created with a conditional save, decides which key wins when two devices
+  turn sync on at once.
+- **Nearby:** devices on the same network find each other with Bonjour and connect over
+  TLS 1.3 with a pre-shared key derived from the sync key, so only the user's own devices
+  can connect. Pairing a device that has no iCloud Keychain copy of the key uses a QR
+  code shown on a device that has it (scanned with the camera), and both screens show the
+  key fingerprint. Envelopes are exchanged as they are stored for iCloud, so each record
+  is still end-to-end encrypted inside the connection.
+- Both transports can be on together. A device that has the key can always read what the
+  other transport delivered.
 
-### API (v1)
-
-```
-POST   /api/auth/apple            Apple identity token → access + refresh token
-POST   /api/auth/refresh
-GET    /api/me   PATCH /api/me   DELETE /api/me     (delete = D1 rows + R2 objects)
-GET    /api/me/export                               (zip of all data)
-GET    /api/sessions?cursor=
-PUT    /api/sessions/:id           upsert metadata + summary (idempotent)
-PUT    /api/sessions/:id/track     gzipped track v1 → R2, enqueue post-processing
-GET    /api/sessions/:id           respects visibility
-GET    /api/sessions/:id/track     privacy zones applied for non-owners
-PATCH  /api/sessions/:id           title, notes, visibility
-DELETE /api/sessions/:id
-GET    /api/users/:profileKey      enabled public profile + public sessions
-GET    /api/health
-
--- Phase 5 (Voyages)
-CRUD   /api/voyages, /api/voyages/:id/legs, /api/legs/:id/log, /api/routes
-POST   /api/voyages/:id/positions  batch of live positions → Durable Object + D1
-GET    /api/live/:slug             WebSocket for viewers (respects share delay)
-```
-
-- Auth: verify the Apple identity token against Apple's public keys with `jose`; issue a
-  15-minute access JWT plus a rotating refresh token (stored hashed). The web uses an
-  HttpOnly cookie.
-- Queue consumer: compute bbox/geohash and fix times from uploaded tracks.
-- Workers rate limiting bindings protect auth, uploads, and view-time WeatherKit cache misses.
-
-### Environments
-- `production` and per-PR **preview** versions through Workers Builds; separate D1/R2 for
-  preview. Secrets (`JWT_SIGNING_KEY`, Apple Services ID/keys) live only in Wrangler secrets.
-- `wrangler.jsonc` in the repo has placeholder IDs, so a fork can deploy its own copy by
-  following `docs/self-hosting.md`.
+### Turning it off and losing the key
+- Turning sync off stops both transports. "Remove from iCloud" deletes the zone. Neither
+  touches local recordings.
+- Losing every device and the iCloud Keychain loses the key: the ciphertext in iCloud
+  can't be recovered by anyone, including MadeGood. Settings says so before sync starts,
+  and data export (zip) stays available as a backup.
 
 ---
 
@@ -440,34 +409,38 @@ Each phase ends with a checkable exit criterion. Tasks are sized for one agent P
 
 **Exit:** every metric meets its accuracy target on the fixture set in CI.
 
-### Phase 3: Cloudflare backend + website
-1. D1 schema + migrations, Drizzle, OpenAPI generation, Swift client codegen.
-2. Sign in with Apple (iOS + web), tokens, account deletion, data export.
-3. iPhone sync: upload queue in a background URLSession, retries, status in the UI.
-4. Upload endpoints, R2 storage, queue consumer (bounds, fix times).
-5. Web: dashboard, session page (map, replay, charts), profile, settings.
-6. Visibility + privacy zones, Open Graph tags for shared links.
+### Phase 3: Device sync (replaces the Cloudflare backend and website, #ISSUE)
+The Cloudflare backend and website that first filled this phase were removed in favor of
+on-device storage and end-to-end encrypted sync (§7).
+1. Remove the Worker, API, OpenAPI client, accounts and server uploads; replace the
+   website with static landing, privacy and support pages.
+2. Sync core: records, stamps and merge, the sealed envelope and opaque names, key
+   handling, and tests that run on Linux.
+3. iCloud transport: CloudKit zone, change tokens, subscriptions, the key in iCloud
+   Keychain, the key-check record.
+4. Nearby transport: Bonjour + TLS-PSK, QR pairing with fingerprints.
+5. Settings and status UI (on/off per transport, last synced, pairing, remove from
+   iCloud), privacy policy and App Store privacy answers.
 
-**Exit:** sign in on both sides, a session recorded on the watch shows up on the web within a minute of finishing, shared links preview correctly, privacy zones verified.
+**Exit:** a session recorded on the watch appears on a second iPhone or iPad signed in to
+the same iCloud account within a minute of reaching the first iPhone, and on a nearby
+device with iCloud off; the CloudKit dashboard shows only opaque names and ciphertext.
 
 ### Phase 4: Public launch (Sessions)
 - App Store review: privacy nutrition label, HealthKit and background location
   justifications, account deletion, screenshots.
-- Landing page, docs (`self-hosting.md`, `metrics.md`), roadmap issues for contributors.
+- Landing page, docs (`metrics.md`), roadmap issues for contributors.
 
 ### Phase 5: Voyages
 1. Voyage/leg/log-entry models, adaptive multi-day recording on iPhone, auto departure/arrival.
 2. Log entry UI (one-tap buttons, hourly automatic entries, barometer), voyage stats, PDF/CSV export.
-3. Voyages sync + D1 tables + web voyage page.
-4. Routes and waypoints: planner on phone and web, GPX import/export, navigation
+3. Voyages through device sync (voyage, log and leg-journal records).
+4. Routes and waypoints: planner on phone, GPX import/export, navigation
    data (bearing, distance, XTE, ETA), OpenSeaMap overlay, offline regions.
-5. Live sharing: positions endpoint, Durable Object per voyage, live web page, share
-   delay and home-port hiding, offshore queue + backfill.
-6. Watch companion: voyage glance, next waypoint, MOB, quick log entry.
+5. Watch companion: voyage glance, next waypoint, MOB, quick log entry.
 
 **Exit:** a real overnight passage recorded with ≤ 25 % phone battery per 24 h
-(screen off), followed live on the web by someone ashore, and a route followed with
-correct XTE/ETA.
+(screen off), synced to a second device, and a route followed with correct XTE/ETA.
 
 ### Phase 6: Boat instruments
 1. NMEA 0183 (TCP/UDP) and Signal K clients, connection UI, Local Network permission.
@@ -505,8 +478,9 @@ outrigger, dragon boat).
 - **WaterKit:** unit tests per filter/analyzer + accuracy tests over all fixtures with
   thresholds (§5). Runs on Linux CI.
 - **Apps:** simulator location playback from GPX for UI flows; snapshot tests for key screens later.
-- **Web/API:** Vitest in the Workers runtime (real D1/R2 bindings locally), API contract
-  tests against the OpenAPI spec.
+- **Device sync:** the sync core's tests (envelope, merge, tamper and rollback cases)
+  run on Linux; transports are tested against in-memory fakes, and on real devices for
+  the Phase 3 exit.
 
 ---
 
@@ -524,11 +498,13 @@ outrigger, dragon boat).
 - **Battery** with GPS + 100 Hz motion + screen. Mitigate by lowering the motion rate when not paddling and using always-on display dimming.
 - **Stroke detection varies** with paddle style and which wrist the watch is on. Mitigate with a varied fixture set and a short in-app calibration.
 - **App Store review** of background location for motorboat/anchor use. Justify clearly; anchor alarm is a recognized safety use.
-- **D1 has no geospatial index.** Bbox + geohash covers v1; revisit for segments.
+- **Losing the sync key** loses the iCloud copy. Mitigate with iCloud Keychain, QR
+  pairing to more devices, a clear warning and the zip export.
+- **CloudKit quotas** count against the user's iCloud storage; raw recordings are large.
+  Show the size and let the user leave raw streams out of sync.
 - **Navigation liability.** Routes and charts must be labeled "not for navigation", with a
   first-run disclaimer; never present OpenSeaMap data as official charts.
 - **Multi-day background recording** on iPhone can be killed by iOS or drain the battery.
   Mitigate with adaptive sampling, recovery after relaunch, and a dropout indicator.
-- **No coverage offshore** for live sharing. Queue and backfill; satellite trackers are out of scope.
 - **Instrument variety.** NMEA output differs across gateways; rely on recorded logs from
   real boats and Signal K as the common format.
