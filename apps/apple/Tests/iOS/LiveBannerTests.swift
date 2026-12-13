@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import WaterKit
 import XCTest
 
@@ -37,6 +38,36 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertNotEqual(spoken.id, muted.id)
     }
 
+    func testStopConfirmationCannotCancelAtTheGunOrCancelAnotherTimer() {
+        let timer = SessionController.Countdown(
+            sport: .sailing, timer: StartCountdown(duration: 60, startingAt: 100), canSync: true)
+        XCTAssertTrue(timer.canStop(requestedID: timer.id, at: 159.99))
+        XCTAssertFalse(timer.canStop(requestedID: timer.id, at: 160))
+        XCTAssertFalse(timer.canStop(requestedID: timer.id, at: 160.01))
+        XCTAssertFalse(timer.canStop(requestedID: UUID(), at: 150))
+    }
+
+    func testDropPinIsDistinctFromStartLinePinAndManOverboard() {
+        XCTAssertEqual(ActionButtonAction.mark.title, "Drop pin")
+        XCTAssertNotEqual(ActionButtonAction.mark.title, ActionButtonAction.manOverboard.title)
+    }
+
+    func testMutedMultiRunBestFitsTheLargeTextFeedbackSlot() throws {
+        let banner = try XCTUnwrap(LiveBanner.runs(
+            .init(id: 1, callouts: [callout(6, top: 12.9, best2s: true), callout(7, top: 12)],
+                  cue: .muted(.waterLock)), display: knots))
+        XCTAssertEqual(banner.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
+        XCTAssertTrue(banner.accessibilityLabel.contains("Cue muted: water lock"))
+        for (size, width) in [(DynamicTypeSize.large, 190.0), (.xxxLarge, 155.0), (.accessibility2, 340.0)] {
+            let font = (size.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold)
+            let slot = DistanceAlertBanner.feedbackSpace(spoken: true).font(font).frame(width: width)
+            let height = try XCTUnwrap(ImageRenderer(content: slot.background(Color.black).dynamicTypeSize(size)).cgImage).height
+            let reading = banner.reading.font(font).frame(width: width).dynamicTypeSize(size)
+            let image = try XCTUnwrap(ImageRenderer(content: reading).cgImage)
+            XCTAssertLessThanOrEqual(image.height, height, "\(size)")
+        }
+    }
+
     func testRunBanners() throws {
         let one = try XCTUnwrap(
             LiveBanner.runs(.init(id: 1, callouts: [callout(7, top: 12.76)], cue: .spoken), display: knots))
@@ -67,7 +98,6 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertEqual(record.reading.runSpeed, "25.1 kn")
         XCTAssertEqual(record.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
         XCTAssertEqual(best.reading.runWithoutPrefix, "Run 8 · 27.2 kn")
-        XCTAssertEqual(record.reading.stackedText, "New best\nRuns 6 and 7\n25.1 kn")
         XCTAssertEqual(record.systemImage, "trophy.fill")
 
         XCTAssertNil(LiveBanner.runs(.init(id: 4, callouts: [], cue: .spoken), display: knots))

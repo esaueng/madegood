@@ -6,11 +6,13 @@ extension XCTestCase {
     func goToPage(_ page: Int, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let indicator = app.descendants(matching: .any)
             .matching(NSPredicate(format: "value BEGINSWITH 'page '")).firstMatch
-        for _ in 0..<8 {
+        // Check the final drag too, even when earlier drags scrolled page content.
+        for attempt in 0...8 {
             guard let value = indicator.value as? String,
                 let current = Int(value.split(separator: " ").dropFirst().first ?? "")
             else { break }
             if current == page { return }
+            if attempt == 8 { break }
             // A slow drag, like a finger: up for the next page, down for the previous one.
             let window = app.windows.firstMatch
             let high = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))

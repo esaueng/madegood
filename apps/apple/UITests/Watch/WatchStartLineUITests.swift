@@ -48,7 +48,7 @@ final class WatchStartLineUITests: XCTestCase {
     @MainActor
     func testOverTheLineAtTheGunWarnsOCS() {
         let app = launchDemoApp(extraArguments: [
-            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "40", "-demoOCS",
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "40", "-demoOCS", "-settings.distanceAlert.sailing", "0.02",
         ])
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
@@ -68,6 +68,44 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
         XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
         attachScreenshot("3 OCS")
+        let cue = element("distanceAlert.banner", in: app)
+        XCTAssertTrue(cue.waitForExistence(timeout: 30))
+        waitForRest(cue, in: app)
+        XCTAssertTrue(banner.exists)
+        XCTAssertLessThanOrEqual(banner.frame.maxY, cue.frame.minY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(cue.frame))
+        attachScreenshot("start warning with distance cue")
+        goToPage(3, app)
+        let sailingTitle = element("page.sailing", in: app)
+        waitForRest(sailingTitle, in: app)
+        XCTAssertLessThanOrEqual(sailingTitle.frame.maxY, banner.frame.minY)
+        attachScreenshot("start warning on sailing")
+        for (page, name) in [(4, "launch"), (5, "mark")] {
+            goToPage(page, app)
+            let label = element("\(name).notForNavigation", in: app)
+            waitForRest(label, in: app)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(label.frame))
+            XCTAssertLessThanOrEqual(label.frame.maxY, banner.frame.minY)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(dismiss.frame), "\(name) clipped the close button")
+            attachScreenshot("start warning on \(name)")
+        }
+        let ping = app.buttons["mark.ping"]
+        scrollTo(ping, in: app)
+        ping.tap()
+        XCTAssertTrue(element("wind.value", in: app).waitForExistence(timeout: 20))
+        XCTAssertTrue(banner.exists)
+        XCTAssertTrue(dismiss.isHittable)
+        attachScreenshot("start warning while choosing wind")
+        let skip = app.buttons["wind.skip"]
+        let direction = app.buttons["wind.next"]
+        let y = direction.frame.midY
+        XCTAssertTrue(cue.waitForExistence(timeout: 30))
+        XCTAssertGreaterThanOrEqual(cue.frame.minY, skip.frame.maxY)
+        XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
+        XCTAssertTrue(cue.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
+        scrollTo(skip, in: app)
+        skip.tap()
         goToPage(6, app)
         let notice = element("map.notForNavigation", in: app)
         waitForRest(notice, in: app)
@@ -79,7 +117,38 @@ final class WatchStartLineUITests: XCTestCase {
         attachScreenshot("OCS on map")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        waitForRest(controls, in: app)
+        controls.tap()
+        XCTAssertTrue(app.buttons["control.end"].waitForExistence(timeout: 10))
         endWatchSession(app)
+    }
+
+    @MainActor
+    func testDismissingStartWarningKeepsWindControlsStill() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "35", "-demoOCS",
+            "-settings.firstScreen.sailing", "map",
+        ])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
+        goToPage(2, app)
+        pingBothEnds(app)
+        let dismiss = app.buttons["ocs.dismiss"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 50))
+        goToPage(5, app)
+        let ping = app.buttons["mark.ping"]
+        scrollTo(ping, in: app)
+        ping.tap()
+        let direction = app.buttons["wind.next"]
+        waitForRest(direction, in: app)
+        let y = direction.frame.midY
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+        waitForRest(direction, in: app)
+        XCTAssertEqual(direction.frame.midY, y, accuracy: 2)
+        attachScreenshot("wind after dismissing start warning")
     }
 
     @MainActor
@@ -128,7 +197,8 @@ final class WatchStartLineUITests: XCTestCase {
         let banner = element("pingFailed.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 40))
         XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
-        XCTAssertFalse(element("field.Distance", in: app).exists)
+        XCTAssertTrue(element("metric.speed", in: app).label.hasSuffix("kn"))
+        XCTAssertGreaterThanOrEqual(element("field.Distance", in: app).frame.minY, banner.frame.maxY)
         attachScreenshot("4 ping failed at start")
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

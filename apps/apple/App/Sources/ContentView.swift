@@ -627,7 +627,10 @@ private struct PhoneSportCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                         Group {
                             if countdownMinutes > 0 {
-                                Label("\(countdownMinutes) min countdown", systemImage: "timer")
+                                HStack(spacing: 4) {
+                                    Image(systemName: "timer")
+                                    Text("\(countdownMinutes) min countdown")
+                                }
                             } else if let detail {
                                 Text(detail).monospacedDigit()
                             }
@@ -780,7 +783,7 @@ private struct PhoneCountdownView: View {
         .alert("Stop timer?", isPresented: $confirmingStop) {
             Button("Keep Counting", role: .cancel) {}
             Button("Stop", role: .destructive) {
-                guard controller.countdown?.id == countdown.id else { return }
+                guard controller.countdown?.canStop(requestedID: countdown.id, at: SessionController.now) == true else { return }
                 controller.cancelCountdown()
             }
         }
@@ -791,7 +794,7 @@ private struct PhoneCountdownView: View {
         Button(role: .cancel) {
             confirmingStop = true
         } label: {
-            countdownLabel("Cancel", systemImage: "xmark")
+            countdownLabel("Stop", systemImage: "xmark")
         }
         .buttonStyle(.glass)
         .accessibilityIdentifier("countdown.cancel")
@@ -1119,7 +1122,7 @@ private struct LiveView: View {
             : AnyLayout(HStackLayout(spacing: 6))
         return layout {
             status.fixedSize(horizontal: true, vertical: false)
-            RecordingCueSlot(lap: readings.lap)
+            RecordingCueSlot(lap: readings.lap, spoken: recorder?.hasSpokenCues == true)
                 .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
         }
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
@@ -1131,16 +1134,23 @@ private struct LiveView: View {
         @Environment(\.inlineCue) private var cue
         @Environment(\.dynamicTypeSize) private var typeSize
         let lap: Int?
+        let spoken: Bool
 
         var body: some View {
+            let alignment: Alignment = typeSize.isAccessibilitySize ? .leading : .trailing
+            // Reserve the same reading and optional mute line at every text size.
+            DistanceAlertBanner.feedbackSpace(spoken: spoken)
+                .frame(maxWidth: .infinity, alignment: alignment)
+                .overlay(alignment: alignment) { feedback }
+                .font((typeSize.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold))
+        }
+
+        @ViewBuilder private var feedback: some View {
             if let cue {
                 cue.card
             } else if let lap {
                 Text("Lap \(lap)")
                     .accessibilityIdentifier("metric.lap")
-            } else if typeSize.isAccessibilitySize {
-                // Reserve one feedback line without constraining the width of incoming cues.
-                Text("0").font(.caption.weight(.semibold)).hidden().accessibilityHidden(true)
             }
         }
     }

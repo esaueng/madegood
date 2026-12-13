@@ -26,10 +26,15 @@ struct BackToLaunchPage: View {
     /// The arrow grows with the text, as man overboard's 44 pt arrow does at the default size.
     @ScaledMetric(relativeTo: .title2) private var arrowBase = 44.0
 
+    private var hasStartNotice: Bool {
+        let line = StartLineController.shared
+        return !ManOverboard.shared.isActive && (line.warning != nil || line.failedAtStart != nil)
+    }
+
     var body: some View {
         let display = UserSettings.display(for: sport)
         ScrollView {
-            VStack(spacing: alert == nil ? 3 : 2) {
+            VStack(spacing: hasStartNotice && alert == nil ? 1 : (alert == nil ? 3 : 2)) {
                 if alert != nil {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.uturn.backward")
@@ -61,6 +66,7 @@ struct BackToLaunchPage: View {
                     NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
                         .padding(.top, 2)
                 }
+                if alert == nil, recorder.backToLaunch == nil { WatchStartNotice(sport: sport, includesCue: true) }
                 if let alert {
                     HStack(spacing: 6) {
                         Button(action: alert.headingBack) {
@@ -116,7 +122,7 @@ struct BackToLaunchPage: View {
                 BackToLaunchText.spokenDistance(readings, display: display, showsDirection: showsDirection)
             )
             .accessibilityIdentifier("launch.distance")
-        if dynamicTypeSize.isAccessibilitySize || alert != nil {
+        if dynamicTypeSize.isAccessibilitySize || alert != nil || hasStartNotice {
             // Side by side at the largest sizes, so the bearing and "Not for navigation"
             // stay on the first screen.
             HStack(spacing: 4) {
@@ -147,6 +153,7 @@ struct BackToLaunchPage: View {
         NotForNavigationLabel(inset: 0, identifier: "launch.notForNavigation")
             .padding(.vertical, 2)
         if alert == nil {
+            WatchStartNotice(sport: sport, includesCue: true)
             if let time = BackToLaunchText.timeHome(readings) {
                 timeHome(time, readings: readings)
             }

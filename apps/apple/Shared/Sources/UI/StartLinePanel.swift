@@ -188,7 +188,7 @@ struct OCSBanner: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .font(compact ? .subheadline.bold() : .headline.bold())
+                    .font(compact ? .footnote.bold() : .headline.bold())
                     .minimumScaleFactor(0.85)
                 if compact, case .over(let distance) = warning.check {
                     Text("\(display.lineDistance(distance)) over")
@@ -215,7 +215,8 @@ struct OCSBanner: View {
             .accessibilityIdentifier("ocs.dismiss")
         }
         .foregroundStyle(StartLineBanner.ink)
-        .padding(compact ? 8 : 12)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.vertical, compact ? 2 : 12)
         .background(Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ocs.banner")
@@ -252,7 +253,8 @@ struct PingFailedBanner: View {
             .accessibilityIdentifier("pingFailed.dismiss")
         }
         .foregroundStyle(StartLineBanner.ink)
-        .padding(compact ? 8 : 12)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.vertical, compact ? 2 : 12)
         .background(StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pingFailed.banner")

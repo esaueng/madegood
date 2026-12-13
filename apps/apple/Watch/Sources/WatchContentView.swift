@@ -374,8 +374,7 @@ private struct CountdownTimerPage: View {
                             confirmCancel = nil
                             // Only a countdown still running: once the session has started,
                             // cancelling would throw away the recording.
-                            guard let running = controller.countdown,
-                                running.timer.remaining(at: SessionController.now) > 0 else { return }
+                            guard controller.countdown?.canStop(requestedID: countdown.id, at: SessionController.now) == true else { return }
                             controller.cancelCountdown()
                         },
                         onKeep: { confirmCancel = nil }, compactMessage: true)
@@ -556,22 +555,6 @@ private struct SessionPages: View {
         hero = first == .map ? .speed : first
     }
 
-    // Inside each page so a vertical swipe starting on a warning still reaches the pager.
-    private func startWarnings(on location: Page) -> some View {
-        let showWarning = !manOverboard.isActive && !(location == .launch && turnBackBanner)
-        return VStack(spacing: 4) {
-            if showWarning, let warning = startLine.warning {
-                OCSBanner(
-                    warning: warning, display: UserSettings.display(for: sport), compact: true,
-                    failedPing: startLine.failedAtStart, dismiss: startLine.dismissStartBanner)
-            }
-            if showWarning, startLine.warning == nil, let failed = startLine.failedAtStart {
-                PingFailedBanner(end: failed, compact: true) { startLine.dismissFailedAtStart() }
-            }
-        }
-        .clearOfPageIndicator()
-    }
-
     var body: some View {
         TabView(selection: $page) {
             if manOverboard.isActive {
@@ -584,22 +567,18 @@ private struct SessionPages: View {
                 .tag(Page.metrics)
             if sport.isPaddling {
                 StrokesPage(recorder: recorder, startedAt: startedAt, sport: sport)
-                    .overlay(alignment: .bottom) { startWarnings(on: .strokes) }
                     .tag(Page.strokes)
             }
             if UserSettings.profile(for: sport).tracksSpeedCategories {
                 SpeedPage(recorder: recorder, sport: sport)
-                    .overlay(alignment: .bottom) { startWarnings(on: .speed) }
                     .tag(Page.speed)
             }
             if UserSettings.profile(for: sport).tracksSailing {
                 SailingPage(recorder: recorder, sport: sport)
-                    .overlay(alignment: .bottom) { startWarnings(on: .sailing) }
                     .tag(Page.sailing)
             }
             if sport == .motorboating {
                 MotorboatPage(recorder: recorder, sport: sport)
-                    .overlay(alignment: .bottom) { startWarnings(on: .motorboat) }
                     .tag(Page.motorboat)
             }
             // Before the map: the safety aid is one swipe nearer than the display-only map.
@@ -617,12 +596,10 @@ private struct SessionPages: View {
                         turnBackBanner = false
                     }) : nil
             )
-            .overlay(alignment: .bottom) { startWarnings(on: .launch) }
             .tag(Page.launch)
             // After back to launch, so the safety aid stays one swipe from the sailing page.
             if UserSettings.profile(for: sport).tracksSailing {
                 WindwardMarkPage(recorder: recorder, sport: sport)
-                    .overlay(alignment: .bottom) { startWarnings(on: .mark) }
                     .tag(Page.mark)
             }
             // The map can be the first page, several swipes from Pause: a button goes
@@ -630,7 +607,7 @@ private struct SessionPages: View {
             VStack(spacing: 0) {
                 // A failed ping can coincide with the start check. Reserve room for the
                 // map notice and Controls even when the warnings need to scroll.
-                let warnings = startWarnings(on: .map)
+                let warnings = WatchStartNotice(sport: sport).clearOfPageIndicator()
                 ViewThatFits(in: .vertical) {
                     warnings.fixedSize(horizontal: false, vertical: true)
                     ScrollView { warnings }
@@ -665,8 +642,9 @@ private struct SessionPages: View {
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .bottom,
                 suppressed: manOverboard.isActive || page == .controls || showingTurnaround,
-                obscured: startLine.warning != nil || startLine.failedAtStart != nil,
-                drawsInline: [.metrics, .speed, .strokes, .map].contains(page),
+                // Only the reduced map viewport has no room for simultaneous feedback.
+                obscured: page == .map && (startLine.warning != nil || startLine.failedAtStart != nil),
+                drawsInline: [.metrics, .speed, .strokes, .map, .sailing, .mark, .launch].contains(page),
                 showsTargetBadge: showsTargetBadge)
         )
         .animation(.snappy, value: turnBackBanner)
@@ -810,14 +788,10 @@ private struct MetricsPage: View {
                 }
                 // Two supporting readings at full size; the rest smaller below, so live
                 // updates there don't compete with the hero.
-                if let startWarning {
-                    OCSBanner(
-                        warning: startWarning, display: display, compact: true,
-                        failedPing: failedPing,
-                        dismiss: StartLineController.shared.dismissStartBanner)
-                } else if let failedPing {
-                    PingFailedBanner(end: failedPing, compact: true) {
-                        StartLineController.shared.dismissFailedAtStart()
+                if startWarning != nil || failedPing != nil {
+                    WatchStartNotice(sport: sport)
+                    if cue == nil, let first = supporting.first {
+                        supportingRow(first, display: display, metrics: metrics, zone: zone)
                     }
                 } else if !largeText || cue == nil {
                     // At accessibility sizes, put a short-lived cue directly under the hero.
@@ -989,7 +963,7 @@ private struct MetricsPage: View {
             if let value = UserDefaults.standard.string(forKey: "uiTestHeroValue") { return value }
         #endif
         return switch hero {
-        case .speed, .map: display.speed(metrics?.speed)
+        case .speed, .map: MiniReadings.speed(metrics?.speed, display: display)
         case .distance: display.distance(metrics?.distance ?? 0)
         case .time: time
         case .heartRate: LiveDisplay.heartRate(metrics?.heartRate)
@@ -1102,7 +1076,7 @@ private enum HeroValueText {
         guard let space = value.lastIndex(of: " ") else { return (value, nil) }
         let number = value[..<space]
         let unit = value[value.index(after: space)...]
-        guard !unit.isEmpty, !unit.contains(where: \.isNumber), number.contains(where: \.isNumber) else {
+        guard !unit.isEmpty, !unit.contains(where: \.isNumber), (number == "–" || number.contains(where: \.isNumber)) else {
             return (value, nil)
         }
         return (String(number), String(unit))
@@ -1298,6 +1272,7 @@ private struct SpeedPage: View {
 /// gives an estimate, and the maneuver count (docs/metrics.md, "Sailing wind and VMG").
 /// Until there is an estimate, a note in place of VMG says when it comes.
 private struct SailingPage: View {
+    @Environment(\.inlineCue) private var cue
     let recorder: SessionRecorder
     let sport: Sport
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
@@ -1325,10 +1300,13 @@ private struct SailingPage: View {
                         .opacity(isLuminanceReduced ? 0.6 : 1)
                 }
             }
-            if sailing?.windFrom == nil {
+            if sailing?.windFrom == nil { WatchStartNotice(sport: sport) }
+            if let cue, sailing?.windFrom == nil {
+                cue.card
+            } else if sailing?.windFrom == nil {
                 // An empty state rather than a lone dash: VMG needs the wind.
                 Label {
-                    Text("Wind appears after a tack, once both tacks have some time.")
+                    Text("Sail both tacks to estimate wind.")
                 } icon: {
                     Image(systemName: "wind")
                 }
@@ -1344,6 +1322,10 @@ private struct SailingPage: View {
                     .accessibilityLabel(sailing?.vmgTitle ?? "VMG")
                     .accessibilityValue(sailing?.vmg == nil ? "Unavailable" : display.vmg(sailing?.vmg))
                     .accessibilityIdentifier("metric.vmg")
+            }
+            if sailing?.windFrom != nil {
+                WatchStartNotice(sport: sport)
+                if let cue { cue.card }
             }
             Field(label: "Heading", value: LiveDisplay.course(metrics?.course))
             if let sailing, sailing.windFrom != nil {
@@ -1535,6 +1517,27 @@ extension View {
 extension EnvironmentValues {
     /// Session pages with room to spare show their rows' values larger.
     @Entry fileprivate var largeFieldValues = false
+}
+
+/// Part of each sailing page's content, so the close target never floats over guidance.
+struct WatchStartNotice: View {
+    let sport: Sport
+    var includesCue = false
+    @Environment(\.inlineCue) private var cue
+
+    var body: some View {
+        let line = StartLineController.shared
+        if !ManOverboard.shared.isActive {
+            if let warning = line.warning {
+                OCSBanner(
+                    warning: warning, display: UserSettings.display(for: sport), compact: true,
+                    failedPing: line.failedAtStart, dismiss: line.dismissStartBanner)
+            } else if let failed = line.failedAtStart {
+                PingFailedBanner(end: failed, compact: true) { line.dismissFailedAtStart() }
+            }
+            if includesCue, let cue { cue.card }
+        }
+    }
 }
 
 private extension StartLineController {

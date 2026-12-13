@@ -636,13 +636,22 @@ struct DistanceAlertBanner: View {
     var runSpeed: String?
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    #if os(iOS)
+        /// Two separate caption lines round differently from a single multiline Text.
+        /// Measure the same label and optional note as the incoming cue.
+        static func feedbackSpace(spoken: Bool) -> some View {
+            DistanceAlertBanner(text: "0", systemImage: "trophy.fill", note: spoken ? "0" : nil)
+                .padding(.vertical, 2)  // Allow for differing symbol ascents.
+                .hidden()
+                .accessibilityHidden(true)
+        }
+    #endif
+
     // The trophy already identifies a personal best on a narrow Watch.
     var runWithoutPrefix: String? {
         guard runSpeed != nil, text.hasPrefix("New best · ") else { return nil }
         return String(text.dropFirst("New best · ".count))
     }
-
-    var stackedText: String { text.replacingOccurrences(of: " · ", with: "\n") }
 
     var body: some View {
         // Keep the cue and any muted-audio explanation together.
@@ -660,16 +669,24 @@ struct DistanceAlertBanner: View {
                         Text(text)
                     }
                 #else
-                    if text.contains(" · ") {
-                        ViewThatFits(in: .horizontal) {
-                            Text(text).fixedSize()
-                            Text(stackedText)
+                    ViewThatFits(in: .horizontal) {
+                        Text(text).fixedSize()
+                        if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
+                        if let runSpeed {
+                            let run = runWithoutPrefix ?? text
+                            Text(run.hasPrefix("Run ") ? run : "Runs · \(runSpeed)")
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                        } else {
+                            Text(text).lineLimit(1).minimumScaleFactor(0.7)
                         }
-                    } else {
-                        Text(text)
                     }
                 #endif
-                if let note { Text(note).font(.caption.weight(.semibold)) }
+                if let note {
+                    Text(note).font(.caption.weight(.semibold))
+                        #if os(iOS)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        #endif
+                }
             }
         } icon: {
             Image(systemName: systemImage)
@@ -701,7 +718,7 @@ extension ActionButtonAction {
     var title: String {
         switch self {
         case .lap: "Lap"
-        case .mark: "Mark"
+        case .mark: "Drop pin"
         case .manOverboard: "Man overboard"
         }
     }

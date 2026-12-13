@@ -43,7 +43,12 @@ final class PhoneCueFeedbackUITests: XCTestCase {
 
             let speed = element("metric.speed", in: app)
             let originalY = speed.frame.minY
-            if size != nil { attachScreenshot("before run callout largest text") }
+            if size != nil {
+                app.buttons["control.lap"].tap()
+                XCTAssertTrue(element("metric.lap", in: app).waitForExistence(timeout: 5))
+                XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2)
+                attachScreenshot("before run callout largest text")
+            }
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")

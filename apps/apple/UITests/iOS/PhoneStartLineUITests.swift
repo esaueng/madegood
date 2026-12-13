@@ -9,6 +9,20 @@ final class PhoneStartLineUITests: XCTestCase {
     }
 
     @MainActor
+    func testOpenStopQuestionExpiresAtTheGun() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "10",
+        ])
+        startSailing(app)
+        app.buttons["countdown.cancel"].tap()
+        let question = app.alerts["Stop timer?"]
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        XCTAssertTrue(question.waitForNonExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["control.pause"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["countdown.cancel"].exists)
+    }
+
+    @MainActor
     func testPingBothEndsShowsDistanceTimeAndBias() {
         let app = launchDemoApp(extraArguments: [
             "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240", "-app.appearance", "light",
