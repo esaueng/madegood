@@ -1,7 +1,8 @@
 # Contributing to MadeGood
 
 Thanks for helping. MadeGood is an open-source (Apache 2.0) app for time on the
-water: iPhone and Apple Watch apps plus a website. [docs/PLAN.md](docs/PLAN.md) is
+water: iPhone and Apple Watch apps that keep everything on your own devices, plus a
+static website. [docs/PLAN.md](docs/PLAN.md) is
 the source of truth for scope, stack, layout, and the roadmap. Read it before
 starting anything larger than a small fix.
 
@@ -51,7 +52,7 @@ Each area builds on its own. You only need the tools for the part you change.
 |---|---|---|
 | Algorithms | `packages/WaterKit` | Swift 6.2 toolchain (macOS or Linux) |
 | iPhone + Watch apps | `apps/apple` | macOS, Xcode 26, [Tuist](https://tuist.dev) |
-| Website + API | `web` | Node 24, pnpm 10 |
+| Website | `site` | Node 24, pnpm 10 (Biome and Wrangler only) |
 
 The exact commands are in [AGENTS.md](AGENTS.md#commands); they apply to people too.
 
@@ -62,16 +63,16 @@ The bundle ID prefix (`app.madegood`) and signing team come from
 `Local.xcconfig.example`, set your own team ID and, for a fork, your own prefix.
 Never commit a team ID, certificate, provisioning profile, or API key.
 
-### Website and API
+### Website
 
-`web/wrangler.jsonc` uses placeholder resource IDs. Local development runs against
-local D1 and R2 emulation, so no Cloudflare account is needed. Secrets go in
-`web/.dev.vars`, which is gitignored.
+`site/public/` is plain HTML and CSS with no build step; `pnpm -C site dev` serves it
+locally without a Cloudflare account. Keep it free of scripts, cookies and third-party
+requests, and keep `site/wrangler.jsonc` assets-only ([docs/site.md](docs/site.md)).
 
 ## Pull requests
 
 - One focused change per pull request, branched from `main`.
-- Include tests: unit tests for WaterKit and the API, accuracy fixtures for metric
+- Include tests: unit tests for WaterKit and the apps, accuracy fixtures for metric
   changes. Bug fixes need a regression test.
 - Run the checks for the area you touched (see AGENTS.md) before pushing.
 - Keep units SI internally (m, s, m/s, degrees true); convert only for display.

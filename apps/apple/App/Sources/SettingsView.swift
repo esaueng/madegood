@@ -1,12 +1,9 @@
 import SwiftUI
 import WaterKit
 
-/// Customize Record, adjust individual sports, and manage safety, sync and data.
+/// Customize Record, adjust individual sports, and manage safety and data.
 struct SettingsView: View {
     let library: SessionLibrary
-    #if MADEGOOD_VOYAGES
-        @Environment(PrivateVoyageSync.self) private var voyageSync: PrivateVoyageSync?
-    #endif
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
     @AppStorage(UserSettings.Key.startHeader) private var startHeader: StartHeaderStyle = .horizon
@@ -81,8 +78,6 @@ struct SettingsView: View {
                     }
                 }
 
-                SessionSyncSection()
-
                 Section {
                     Button {
                         exportAll()
@@ -106,15 +101,9 @@ struct SettingsView: View {
                 } header: {
                     Text("Your Data")
                 } footer: {
-                    Text("ZIP includes precise locations and times. Export account data on the website.")
+                    Text("ZIP includes precise locations and times.")
                         .foregroundStyle(Theme.caption)
                 }
-
-                #if MADEGOOD_VOYAGES
-                    if voyageSync != nil {
-                        PrivateVoyageAccountSection()
-                    }
-                #endif
 
                 Section("About") {
                     LabeledContent {

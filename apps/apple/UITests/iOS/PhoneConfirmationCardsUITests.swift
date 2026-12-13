@@ -210,33 +210,6 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
         return status.label
     }
 
-    func testTurnOffSharingCard() throws {
-        // Settings hides the Sharing screen while sharing is unavailable (SessionSharing.isAvailable).
-        try XCTSkipIf(true, "Sharing is unavailable for now.")
-        for look in Look.allCases {
-            let app = launchDemoHistory(extraArguments: ["-demoSessionSync"] + look.arguments)
-            app.tabBars.buttons["Settings"].tap()
-            let signIn = app.buttons["sessionSync.demoSignIn"]
-            scrollTo(signIn, in: app)
-            signIn.tap()
-            XCTAssertTrue(element("sessionSync.signedIn", in: app).waitForExistence(timeout: 10))
-            let sharing = app.buttons["sessionSync.sharing"]
-            scrollTo(sharing, in: app)
-            sharing.tap()
-            let toggle = app.switches["sharing.enabled"]
-            XCTAssertTrue(toggle.waitForExistence(timeout: 10))
-            let loaded = XCTNSPredicateExpectation(
-                predicate: NSPredicate(format: "isEnabled == true AND value == '1'"), object: toggle)
-            XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed)
-            let confirm = app.buttons["sharing.confirmOff"]
-            tapSwitch(toggle, in: app, until: { confirm.exists })
-            checkCard(
-                "Turn off sharing?", confirm: "sharing.confirmOff", backOut: "sharing.keepOn",
-                screenshot: "turn off sharing", look: look, in: app)
-            XCTAssertEqual(toggle.value as? String, "1")
-        }
-    }
-
     // MARK: Helpers
 
     /// Checks the open card, saves a screenshot, and backs out with `backOut`. `also` lists

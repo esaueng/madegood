@@ -17,12 +17,12 @@ and release notes unless you ask us not to.
 ## Scope
 
 - The iPhone and Apple Watch apps.
-- The website and API at madegood.app (one Cloudflare Worker).
-- The code in this repository, including the self-hosting setup.
+- The static website at madegood.app.
+- The code in this repository, including the deploy workflows.
 
-Of particular interest: access to another person's sessions, tracks, or location
-(including bypassing privacy zones or visibility settings), authentication and
-token handling, and data that survives account deletion.
+Of particular interest: anything that sends a person's sessions, tracks, location or
+health data off their devices without their action, data that survives deletion, and
+weaknesses in how recordings are stored or exported.
 
 ## Out of scope
 

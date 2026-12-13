@@ -106,9 +106,6 @@ private struct VoyageDetailView: View {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
                 }
-                if let sharing = recorder.liveSharing, !voyage.legs.isEmpty {
-                    LiveVoyageSharingSection(service: sharing, voyage: voyage)
-                }
                 #if MADEGOOD_VOYAGES
                     VoyageLogSection(voyage: voyage, log: log)
                 #endif
@@ -178,7 +175,6 @@ private struct VoyageDetailView: View {
 }
 
 private struct SavedVoyageLegView: View {
-    @Environment(PrivateVoyageSync.self) private var voyageSync: PrivateVoyageSync?
     let voyage: Voyage
     let leg: VoyageLeg
     let recorder: VoyageRecorder
@@ -210,9 +206,6 @@ private struct SavedVoyageLegView: View {
                 Label(loadError, systemImage: "exclamationmark.triangle")
             } else {
                 ProgressView()
-            }
-            if voyageSync != nil {
-                SavedVoyageLegSyncSection(voyage: voyage, leg: leg, recorder: recorder)
             }
         }
         .navigationTitle("Saved Leg")

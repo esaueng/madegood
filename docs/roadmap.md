@@ -10,11 +10,12 @@ Legend: ✅ done · 🟡 partly done · ⬜ not started
 
 ## Summary
 
-The code for Phases 0–3 is merged, and 1.0.0 is scoped for the App Store (Phase 4):
-session sharing is switched off for now (#202) and Voyages are hidden in Release (#138).
-Before 1.0.0, a design overhaul (iPhone #172–#185, web #234–#239), design-review fixes
-(#225, #229, #232) and a metric accuracy pass (#219, #221, #223, #224, #226–#228, #231)
-merged.
+The code for Phases 0–2 is merged, and 1.0.0 is scoped for the App Store (Phase 4) with
+Voyages hidden in Release (#138). Phase 3 changed (#336): MadeGood dropped its Cloudflare
+backend and web app for on-device storage, with end-to-end encrypted sync between the
+user's own devices to follow. Before 1.0.0, a design overhaul (iPhone #172–#185),
+design-review fixes (#225, #229, #232) and a metric accuracy pass (#219, #221, #223,
+#224, #226–#228, #231) merged.
 
 What stands between the phases and their exit criteria is real-world verification and
 App Store work, which only the owner can do:
@@ -27,8 +28,8 @@ App Store work, which only the owner can do:
    transfers, so the handoff cannot be checked there. Transfers were reworked in
    #165–#170, #176 and #222 and still need a device check.
 4. The anchor alarm on a locked physical iPhone over several hours.
-5. The end-to-end check on production: sign in on both sides, a watch session on the
-   web within a minute, privacy zones (Phase 3).
+5. Device sync (Phase 3) and its exit check on real devices: a watch session on a second
+   iPhone or iPad within a minute, over iCloud and nearby.
 6. App Store submission: a public TestFlight link, the App Store Connect listing and
    the remaining items in docs/app-store.md (Phase 4).
 
@@ -45,7 +46,7 @@ callouts. So have the turnaround alert, personal records and the sailing windwar
 | 3. WaterKit skeleton, track v1 codec, raw reader | ✅ | #4 |
 | 4. Raw recorder app (watch + phone, NDJSON, transfer, share) | ✅ | #6; raw format 2: #87, #91; smaller files: #169; format 3 (motion as arrays): #175; 50 Hz motion: #178; format 4 (monotonic times, transfer manifest): #222 |
 | 5. `waterkit-replay` CLI | ✅ | #7 |
-| 6. Web skeleton (Worker, D1, R2, preview deploy) | ✅ | #9, #33; shared staging previews and credential boundaries: #209 |
+| 6. Web skeleton (Worker, D1, R2, preview deploy) | ✅ | #9, #33; shared staging previews and credential boundaries: #209; replaced by the static site in Phase 3 task 1 |
 | 7. CI (WaterKit Linux, Apple build, web) | ✅ | #3, #5, #10, #29, #47, #48, #89; iPhone unit tests on pull requests: #199 |
 | 8. `scripts/anonymize-track` and fixtures layout | ✅ | #8; stroke labeling and scoring (`scripts/label-strokes`): #177 |
 
@@ -110,49 +111,46 @@ Also merged: heart-rate zones for every sport (#97).
   radius with good GPS, and AlarmKit has no atomic cancel.
 - ⬜ Windsurf planing and gybe accuracy on real recordings (#114). **Unverified.**
 
-## Phase 3: Cloudflare backend and website
+## Phase 3: Device sync (#336)
+
+The Cloudflare backend and website first built here (#34–#239: D1, R2 and queues, the
+OpenAPI client, Sign in with Apple, uploads, the web dashboard, sharing and privacy
+zones) were removed in favor of on-device storage and end-to-end encrypted sync between
+the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) stays.
 
 | Task | Status | Pull requests |
 |---|---|---|
-| 1. D1 schema, Drizzle, OpenAPI, Swift client codegen | ✅ | #34, #37 |
-| 2. Sign in with Apple (iOS + web), tokens, account deletion, data export | ✅ | #36, #63, #76; deletion: #78, #135; export: #79 |
-| 3. iPhone sync: background upload queue, retries, status | ✅ | #65; deletes while queued: #196, #197 |
-| 4. Upload endpoints, R2, queue consumer (bounds, fix times) | ✅ | #37; consumer: #72; long sessions: #222 |
-| 5. Web dashboard, session page, profile, settings | ✅ | #63, #64, #86; profile `/u/:handle`: #95, #149, #152; Night Water overhaul: #234, #236, #237, #238, #239; route previews (migration 0019): #235; MapLibre 6: #214 |
-| 6. Visibility, privacy zones, Open Graph | ✅ | #64; route images: #96; sharing switch and shared-sessions list: #154. **Sharing is off** in production (#202, migration 0018): every session is private, and the `SHARING` var turns it back on |
-
-Also merged: settings sync between devices (#62), rate limits on auth and uploads (#98),
-one public address at madegood.app (#85), Cloudflare IDs from secrets (#84), shared-session
-WeatherKit wind (#140), redacted Worker diagnostics (#135), web launch fixes (#225).
+| 1. Remove the Worker, API, OpenAPI client, accounts and uploads; static landing, privacy and support pages | 🟡 | this change (part 2 of 5 of #336) |
+| 2. Sync core: records, stamps and merge, sealed envelope, opaque names, key handling | ⬜ | |
+| 3. iCloud transport: CloudKit zone, change tokens, subscriptions, key in iCloud Keychain | ⬜ | |
+| 4. Nearby transport: Bonjour + TLS-PSK, QR pairing with fingerprints | ⬜ | |
+| 5. Settings and status UI, privacy policy and App Store privacy answers | ⬜ | |
 
 **Left**
 
-- ⬜ **Exit criterion:** sign in on both sides, a watch session on the web within a
-  minute, privacy zones verified (#115). **Unverified** on production. Shared-link
-  previews wait until sharing returns.
-- ⬜ Measure route-image CPU on a deployed preview (#116). Images render on a cache miss
-  (capped input), and simultaneous misses each render (#96). Only shared sessions use
-  them, so this can wait until sharing returns.
-- ⬜ Check the rate limits against real Cloudflare behavior (#117).
+- ⬜ Move madegood.app to the static site's Worker and decide how to retire the old
+  backend and the data test users uploaded (docs/site.md; maintainers, by hand).
+- ⬜ **Exit criterion:** a session recorded on the watch appears on a second iPhone or
+  iPad on the same iCloud account within a minute, and on a nearby device with iCloud
+  off; the CloudKit dashboard shows only opaque names and ciphertext.
 
 ## Phase 4: Public launch (Sessions)
 
 | Task | Status | Pull requests |
 |---|---|---|
-| Landing page & support | ✅ | #69; runtime `DOWNLOAD_URL`: #105; `/support`: #136; Night Water pages: #239 |
-| Docs: self-hosting, metrics, App Store review materials | ✅ | #70, #133 |
+| Landing page & support | ✅ | #69, #136, #239; static pages in `site/` since Phase 3 task 1 |
+| Docs: own builds, metrics, App Store review materials | ✅ | #70, #133 |
 | Roadmap for contributors | ✅ | this file; issues created (#106–#132) |
-| Account deletion in the app and on the web | ✅ | #78, #135 |
-| Privacy policy, privacy manifests, purpose strings | ✅ | #82, #93, #133, #135, #149; sharing-off update: #202; dated 5 December 2026: #245 |
+| Privacy policy, privacy manifests, purpose strings | ✅ | #82, #93, #133, #135, #149; rewritten for on-device storage in Phase 3 task 1 |
 | App Store screenshots & Release scoping | ✅ | Voyages hidden in Release (#138); repeatable iPhone + Watch screenshots (#139, #204); sharing off (#202); version 1.0.0 (#203) |
 
 **Left** (details in docs/app-store.md, "Open items")
 
-- ⬜ Public TestFlight link (#119), then set `DOWNLOAD_URL` once 1.0.0 is on sale
-  (runtime config shipped in #105; app-store.md item 18).
+- ⬜ Public TestFlight link (#119), then add the App Store link to `site/public/index.html`
+  once 1.0.0 is on sale (app-store.md item 18).
 - ⬜ App Store Connect listing, nutrition label, review notes, submission (owner; #120).
-  Remaining app-store.md items: 14 (screen recording of a real session), 15 (Cloudflare
-  production settings), 16 (WeatherKit secrets), 18 (`DOWNLOAD_URL`).
+  Remaining app-store.md items: 14 (screen recording of a real session), 18 (the App
+  Store link).
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
   reviewer (left open in #209).
 
@@ -206,10 +204,12 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 |---|---|---|
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Voyages are hidden in Release builds until Phase 5 ships (#138) |
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310 |
-| 3. Voyages sync, D1 tables, web voyage page | 🟡 | private sync of completed legs, local opt-in only: #55 (docs/private-voyage-sync.md) |
+| 3. Voyages through device sync (voyage, log and leg-journal records) | ⬜ | the server-based private voyage sync (#55) was removed in Phase 3 task 1 |
 | 4. Routes and waypoints, navigation data, OpenSeaMap, offline regions | ⬜ | |
-| 5. Live sharing (positions, Durable Object, live page, delay, backfill) | 🟡 | loopback-only prototype: #56 (docs/voyage-sharing.md, docs/local-voyage-transport.md); live links unregistered while sharing is off (#202) |
-| 6. Watch companion | ⬜ | |
+| 5. Watch companion | ⬜ | |
+
+Live position sharing for people ashore is out of scope (PLAN §1, #336); its loopback
+prototype (#56) was removed in Phase 3 task 1. A voyage is shared as a file.
 
 **Left**
 
@@ -218,16 +218,12 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
   recorder, with device checks, is open in #216.
 - ⬜ Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export
   (#122).
-- ⬜ Turn on private voyage sync in production (now behind `VOYAGE_PRIVATE_LOCAL`),
-  and the `/v/:slug` web voyage page (#123).
-- ⬜ Routes and waypoints on phone and web, GPX routes, XTE/ETA, OpenSeaMap overlay
+- ⬜ Voyages through device sync, after Phase 3 (#123).
+- ⬜ Routes and waypoints on the phone, GPX routes, XTE/ETA, OpenSeaMap overlay
   labeled "not for navigation", offline regions (#124).
-- ⬜ Live sharing beyond loopback (now behind `VOYAGE_LIVE_LOCAL`): share delay,
-  home-port hiding, offshore queue and backfill, Durable Object migrations on preview
-  (#125). It also needs sharing back on (#202).
 - ⬜ Watch companion: voyage glance, next waypoint, MOB, quick log entry (#126).
-- ⬜ **Exit criterion:** overnight passage at ≤ 25 % battery per 24 h, followed live
-  ashore, a route followed with correct XTE/ETA (#127).
+- ⬜ **Exit criterion:** overnight passage at ≤ 25 % battery per 24 h, synced to a second
+  device, a route followed with correct XTE/ETA (#127).
 
 ## Phase 6: Boat instruments
 
@@ -253,9 +249,8 @@ Outside the phase plan, open on `main`:
   after it.
 - #272: spoken cues activate the audio session on the main thread.
 - #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
-- #275: flaky iPhone Sync UI tests on `main` (an app crash, or a test with no result).
-- #240: sharing-on wording and demo-library sync gaps (self-hosted `SHARING=on`, Debug
-  demo flags).
+- #275 and #240 were about the removed session sync and sharing; they can be closed with
+  Phase 3 task 1.
 
 ## Later
 

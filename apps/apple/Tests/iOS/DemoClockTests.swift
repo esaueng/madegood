@@ -68,7 +68,7 @@ final class DemoClockTests: XCTestCase {
 }
 
 /// Regression (review of #239): `-demoHistory` alone seeded demo sessions into the real
-/// library, where sync and Upload Earlier Sessions could pick them up.
+/// library, where they mixed with real sessions.
 final class DemoHistorySeedingTests: XCTestCase {
     func testSeedsOnlyIntoAnIsolatedDemoLibrary() throws {
         let namespace = UUID()

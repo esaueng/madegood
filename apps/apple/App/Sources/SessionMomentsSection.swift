@@ -407,7 +407,7 @@ private struct SessionWindEditor: View {
                     }
                 } footer: {
                     Text(
-                        "Enter degrees clockwise from true north. The saved track and synced session use this direction. Leave it blank to clear."
+                        "Enter degrees clockwise from true north. The saved track uses this direction. Leave it blank to clear."
                     )
                 }
             }

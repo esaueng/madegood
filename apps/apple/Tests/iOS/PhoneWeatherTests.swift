@@ -264,7 +264,7 @@ final class PhoneWeatherTests: XCTestCase {
         }
     }
 
-    func testSailingWeatherComparisonLeavesGPXAndUploadInputsUnchanged() async throws {
+    func testSailingWeatherComparisonLeavesGPXAndTrackUnchanged() async throws {
         let now = start + 100 * hour
         let provider = StubWeather()
         provider.windDirection = 10
@@ -291,22 +291,20 @@ final class PhoneWeatherTests: XCTestCase {
 
         let originalGPX = GPXWriter().data(for: selection)
         let originalTrack = selection.analyzedTrack()
-        let originalPayload = SessionUploadSnapshot(track: originalTrack, endedAt: end)
         let originalTrackBytes = try TrackCodec.encodeJSON(originalTrack)
 
         let weather = try await client.wind(for: query)
         XCTAssertFalse(selection.sailingAnalysis().windResolved)
         XCTAssertTrue(selection.sailingAnalysis(windPrior: weather.wind.fromDegrees).windResolved)
 
-        let uploadedTrack = selection.analyzedTrack()
-        XCTAssertEqual(try TrackCodec.encodeJSON(uploadedTrack), originalTrackBytes)
-        XCTAssertEqual(SessionUploadSnapshot(track: uploadedTrack, endedAt: end), originalPayload)
+        let reanalyzedTrack = selection.analyzedTrack()
+        XCTAssertEqual(try TrackCodec.encodeJSON(reanalyzedTrack), originalTrackBytes)
+        XCTAssertEqual(reanalyzedTrack.summary, originalTrack.summary)
         XCTAssertEqual(GPXWriter().data(for: selection), originalGPX)
 
         let enteredTrack = selection.analyzedTrack(windFromDegreesTrue: 10)
-        let enteredPayload = SessionUploadSnapshot(track: enteredTrack, endedAt: end)
-        guard case .object(let summary) = enteredPayload.summary else {
-            return XCTFail("Expected a sailing summary in the upload")
+        guard case .object(let summary) = enteredTrack.summary else {
+            return XCTFail("Expected a sailing summary in the track")
         }
         XCTAssertEqual(summary["windFrom"], .number(10))
         XCTAssertEqual(summary["windSource"], .string("user"))

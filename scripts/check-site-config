@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check that site/wrangler.jsonc describes an assets-only Worker named madegood-site.
+
+The deploy workflow runs this before `wrangler deploy`, and scripts/prepare-preview.py
+builds the preview's config from the checked file. The old `madegood` Worker (the
+removed API) holds a Durable Object class, queue consumers and a cron: deploying a config
+with its name, or with code, bindings, routes or an account ID, could replace it or
+expose secrets, so anything beyond the keys below is refused (docs/site.md).
+
+Usage: scripts/check-site-config [path]   (default: site/wrangler.jsonc)
+"""
+import json
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+NAME = "madegood-site"
+ALLOWED_KEYS = {
+    "$schema",
+    "name",
+    "compatibility_date",
+    "workers_dev",
+    "preview_urls",
+    "observability",
+    "logpush",
+    "assets",
+}
+ALLOWED_ASSET_KEYS = {"directory", "html_handling", "not_found_handling"}
+
+
+def load(path: Path) -> dict:
+    """The JSONC file, which may use full-line `//` comments only."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return json.loads("\n".join(line for line in lines if not line.lstrip().startswith("//")))
+
+
+def problems(config: dict) -> list[str]:
+    found = []
+    if config.get("name") != NAME:
+        found.append(f"name must be {NAME!r}")
+    extra = sorted(set(config) - ALLOWED_KEYS)
+    if extra:
+        found.append(f"unexpected keys (no code, bindings, routes or IDs): {', '.join(extra)}")
+    assets = config.get("assets")
+    if not isinstance(assets, dict) or assets.get("directory") != "./public":
+        found.append("assets.directory must be ./public")
+    elif set(assets) - ALLOWED_ASSET_KEYS:
+        found.append(f"unexpected assets keys: {', '.join(sorted(set(assets) - ALLOWED_ASSET_KEYS))}")
+    if config.get("observability") != {"enabled": False} or config.get("logpush") is not False:
+        found.append("observability and logpush must stay off")
+    return found
+
+
+def main() -> int:
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "site/wrangler.jsonc"
+    try:
+        config = load(path)
+    except (OSError, ValueError) as error:
+        print(f"Could not read {path}: {error}", file=sys.stderr)
+        return 1
+    found = problems(config) if isinstance(config, dict) else ["the config must be an object"]
+    for problem in found:
+        print(f"{path}: {problem}", file=sys.stderr)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

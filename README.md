@@ -5,19 +5,20 @@
 <h1 align="center">MadeGood</h1>
 
 <p align="center">
-  Open-source tracking for time on the water, on iPhone, Apple Watch, and the web.
+  Open-source tracking for time on the water, on iPhone and Apple Watch.
 </p>
 
 <p align="center">
   <a href="https://github.com/esaueng/madegood/actions/workflows/ci.yml"><img src="https://github.com/esaueng/madegood/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache 2.0"></a>
-  <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20watchOS%20%7C%20web-lightgrey" alt="Platforms: iOS, watchOS, web">
+  <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20watchOS-lightgrey" alt="Platforms: iOS, watchOS">
 </p>
 
 MadeGood records sailing, windsurfing, motorboating, kayak, canoe, and SUP sessions
 from your wrist or your phone and turns them into sport-specific numbers: tacks and
 gybes, VMG, speedsurfing bests, stroke rate. It also keeps a log of longer
-passages. It works offline with no account; sync and the website are optional.
+passages. Everything stays on your own devices: there are no accounts and no MadeGood
+server, and it works offline.
 
 The name comes from navigation: *course made good* and *speed made good* describe
 where you actually went over the ground, not where you were pointed.
@@ -46,11 +47,14 @@ where you actually went over the ground, not where you were pointed.
 
 - A passage log over hours or days, with automatic and one-tap log entries.
 - Routes and waypoints with bearing, distance, cross-track error, and ETA.
-- Live position sharing on the web for people ashore.
 - Boat instruments over NMEA 0183 or Signal K.
 
-**Website** (madegood.app): browse and replay your sessions. Sessions are private;
-sharing is unavailable for now.
+**Sync between your own devices** (planned, #336): end-to-end encrypted, through your
+private iCloud database or directly between nearby devices. Sharing is a file (GPX or
+the raw recording) through the share sheet.
+
+**Website** ([madegood.app](https://madegood.app)): static landing, privacy and support
+pages in [`site/`](site).
 
 See [docs/PLAN.md](docs/PLAN.md) for the full scope, the accuracy targets, and the
 roadmap.
@@ -61,10 +65,10 @@ roadmap.
 |---|---|
 | [`apps/apple/`](apps/apple) | iOS and watchOS apps (SwiftUI, Tuist project) |
 | [`packages/WaterKit/`](packages/WaterKit) | Pure-Swift package: models, filters, analyzers, track format, CLIs. Builds on Linux. |
-| [`web/`](web) | One Cloudflare Worker: React website and Hono API under `/api` |
+| [`site/`](site) | Static website: landing, privacy and support pages (no server code) |
 | [`fixtures/`](fixtures) | Small anonymized sessions with ground-truth labels |
 | [`scripts/`](scripts) | Track anonymizer and CI helpers |
-| [`docs/`](docs) | Plan, [metric definitions](docs/metrics.md), [file formats](docs/formats.md), [self-hosting](docs/self-hosting.md), [App Store drafts](docs/app-store.md) |
+| [`docs/`](docs) | Plan, [metric definitions](docs/metrics.md), [file formats](docs/formats.md), [website](docs/site.md), [own builds](docs/self-hosting.md), [App Store drafts](docs/app-store.md) |
 
 ## Getting started
 
@@ -75,12 +79,12 @@ swift test --package-path packages/WaterKit
 swift run --package-path packages/WaterKit waterkit-replay <session-folder>
 ```
 
-Website and API (Node.js and pnpm; no Cloudflare account needed locally):
+Website (Node.js and pnpm; no Cloudflare account needed locally):
 
 ```sh
 pnpm install
-pnpm -C web db:migrate:local
-pnpm -C web dev
+pnpm check
+pnpm -C site dev
 ```
 
 Apple apps (macOS with Xcode):
@@ -91,8 +95,8 @@ cd apps/apple && tuist install && tuist generate
 ```
 
 Put your Apple team ID in `apps/apple/Config/Local.xcconfig` (copy
-`Local.xcconfig.example`) to build to a device. To run your own copy of the website,
-see [docs/self-hosting.md](docs/self-hosting.md).
+`Local.xcconfig.example`) to build to a device. To build under your own bundle IDs, see
+[docs/self-hosting.md](docs/self-hosting.md).
 
 ## Contributing
 

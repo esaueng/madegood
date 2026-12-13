@@ -87,8 +87,6 @@ final class SessionLibrary {
     private(set) var deleted: [DeletedItem] = []
     /// Recordings are being analyzed: summaries, and so totals and records, are incomplete.
     private(set) var isAnalyzing = false
-    /// Posted on the main actor after a trim or wind override is saved or removed.
-    static let didChangeAnalysisInputs = Notification.Name("SessionLibrary.didChangeAnalysisInputs")
     enum SavedTrim: Hashable, Sendable {
         case original
         case trimmed(SessionTrim)
@@ -287,7 +285,6 @@ final class SessionLibrary {
             cache[source.entry.folder] = (updated, summary)
         }
         reload()
-        NotificationCenter.default.post(name: Self.didChangeAnalysisInputs, object: nil)
         return updated
     }
 
@@ -304,7 +301,6 @@ final class SessionLibrary {
         try editDetails(sessionId: sessionId, folder: folder) { current in
             SessionDetails(name: current.name, notes: current.notes, windFromDegreesTrue: wind)
         }
-        NotificationCenter.default.post(name: Self.didChangeAnalysisInputs, object: nil)
     }
 
     private func editDetails(

@@ -9,8 +9,8 @@ enum DemoHistory {
     static let launchArgument = "-demoHistory"
 
     /// Whether a launch with these arguments seeds demo sessions: only into an isolated demo
-    /// library, never the real one, where they could be synced or offered by Upload Earlier
-    /// Sessions. Always false in Release.
+    /// library, never the real one, where they would mix with real sessions and exports.
+    /// Always false in Release.
     static func seeds(arguments: [String]) -> Bool {
         (arguments.contains(launchArgument) || arguments.contains("-demoMoments"))
             && RecordingStore.demoNamespace(arguments: arguments) != nil

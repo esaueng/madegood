@@ -1,6 +1,6 @@
 import Foundation
 
-/// A recorded session as stored on device and uploaded: GPS, heart rate, events, and the
+/// A recorded session as stored on device and exported: GPS, heart rate, events, and the
 /// analysis summary. Raw motion data is not part of a track (see `RawSession`).
 public struct Track: Sendable, Hashable {
     public var sessionId: UUID

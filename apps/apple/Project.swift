@@ -32,7 +32,6 @@ let healthKitEntitlements: [String: Plist.Value] = [
 let healthKit: Entitlements = .dictionary(healthKitEntitlements)
 let iPhoneEntitlements: Entitlements = .dictionary(
     healthKitEntitlements.merging([
-        "com.apple.developer.applesignin": ["Default"],
         "com.apple.developer.weatherkit": true,
     ]) { _, new in new }
 )
@@ -100,8 +99,6 @@ let project = Project(
                 // Recordings in Documents are visible in the Files app.
                 "UIFileSharingEnabled": true,
                 "LSSupportsOpeningDocumentsInPlace": true,
-                // Session sync's API root (Config/MadeGood.xcconfig); empty turns sync off.
-                "MadeGoodAPIURL": "$(MADEGOOD_API_URL)",
                 // The website, for the privacy policy link in Settings (Config/MadeGood.xcconfig).
                 "MadeGoodSiteURL": "$(MADEGOOD_SITE_URL)",
                 // Only standard HTTPS, so App Store Connect needs no export compliance answer.
@@ -114,9 +111,6 @@ let project = Project(
                 .target(name: "MadeGoodWatch"),
                 .target(name: "MadeGoodWidgets"),
                 .external(name: "WaterKit"),
-                .external(name: "OpenAPIRuntime"),
-                .external(name: "HTTPTypes"),
-                .external(name: "HTTPTypesFoundation"),
             ],
             settings: .settings(configurations: [
                 .debug(name: .debug, settings: voiceLogUsageSettings),
