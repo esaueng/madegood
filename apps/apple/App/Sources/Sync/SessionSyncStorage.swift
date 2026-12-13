@@ -71,12 +71,21 @@ struct SessionSyncStorage: Sendable {
     }
 
     /// The content of a record as this device holds it, or nil when it has none to send (a
-    /// recording that is not in History). Call under `lock`.
+    /// recording that is not in History). Throws when it is there but can't be read now (so
+    /// it is sent later, not dropped). Call under `lock`.
     func body(for id: SyncRecordID) throws -> Data? {
         guard let session = id.entity else { return nil }
         switch id.kind {
         case .sessionRecording:
-            guard let folder = historyFolder(for: session) else { return nil }
+            guard let folder = historyFolder(for: session) else {
+                // A folder whose meta.json can't be read (yet) is there, not gone.
+                let path = recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true)
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: path.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                return nil
+            }
             return try RecordingContainer.pack(folder: folder)
         case .sessionTrim:
             return try SessionRecordBodies.encode(trims.load(sessionId: session))
@@ -100,16 +109,6 @@ struct SessionSyncStorage: Sendable {
 
     private func hasTrim(_ id: UUID) -> Bool { (try? trims.load(sessionId: id)) != nil }
     private func hasDetails(_ id: UUID) -> Bool { (try? details.load(sessionId: id)) != nil }
-
-    /// Whether this device holds a trim or details for the record's session.
-    func holdsContent(_ id: SyncRecordID) -> Bool {
-        guard let session = id.entity else { return false }
-        switch id.kind {
-        case .sessionTrim: return hasTrim(session)
-        case .sessionDetails: return hasDetails(session)
-        default: return false
-        }
-    }
 
     // MARK: Applying
 

@@ -29,8 +29,11 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   in the same critical section, calls `recordSyncChange`, which stamps the record in the
   ledger (only once sync was set up on the device) and marks it pending. Deleting stamps a
   tombstone at the deletion time; recovering stamps a newer data version of the recording
-  and of its trim and details (a device that first saw the session deleted dropped them);
-  deleting for good (or the 30-day purge) keeps the tombstone. Recordings that arrive from
+  and sends its trim and details again at the versions the device holds, so a newer edit
+  made elsewhere meanwhile still wins; deleting for good (or the 30-day purge) keeps the
+  tombstone. A device that drops a session's trim and details (it deletes the session for
+  good, or first sees it already deleted) forgets their versions in the ledger
+  (`SyncLedger.forget`), so that re-send brings them back. Recordings that arrive from
   the watch or a finished phone session are found by a scan after each library reload. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
@@ -38,7 +41,8 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
 - **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
   coordinator reads the body and the ledger's stamp together under the lock and seals
   them. A save confirms the version only if the ledger still holds that stamp. A record
-  that can't be read now stays pending and is tried again with backoff; one whose newer
+  that can't be read now (including a recording whose `meta.json` can't be read) stays
+  pending and is tried again with backoff; one whose newer
   version from another device isn't written here yet is never sealed.
 - **Receive.** `Envelope.open` (anything that fails is skipped and counted, never
   applied), then `SyncLedger.decide`: `.apply` writes through the stores under the lock
@@ -56,11 +60,16 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   pinned once it is in use, and after the person confirms a change.
 - **Turning off.** Turning sync off or removing it from iCloud makes any key resolution
   still waiting on the network stale: it generates no key and creates no zone, key check
-  or record after that.
+  or record after that. "Remove from iCloud" waits for a zone or key-check creation already
+  sent to land before it deletes the zone.
 - **Starting over.** A device without a pinned zone (first time on, after "Remove from
   iCloud", after the zone was removed elsewhere, after an account change) fetches the whole
   zone before it compares its library with it, so a session deleted elsewhere isn't sent
-  back as new.
+  back as new. Received versions that weren't written yet, and the stamps they were
+  accepted at, are dropped with the old zone.
+- **Saving state.** CKSyncEngine's state (its fetch cursor) is saved only after the ledger
+  and state are saved. If they can't be, the old engine state stays, Settings shows a
+  problem, and a relaunch fetches the same changes again.
 
 Nothing in this code logs keys, record IDs, opaque names or content. Keep it that way
 (AGENTS.md, "Sync crypto").

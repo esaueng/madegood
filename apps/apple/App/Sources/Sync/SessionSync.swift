@@ -75,6 +75,10 @@ actor SessionSync: SyncTransportDelegate {
     /// Counts connection attempts: turning off, removing from iCloud or starting again makes
     /// any attempt still waiting on the network stale, and a stale one does nothing more.
     private var attempt = 0
+    /// Zone and key-check creations still waiting on iCloud, and who waits for them to land
+    /// ("Remove from iCloud" deletes the zone only after).
+    private var mutationsInFlight = 0
+    private var mutationWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(
         store: SyncStateStore, storage: SessionSyncStorage, keyStore: any SyncKeyStore, transport: any SyncTransport,
@@ -138,6 +142,8 @@ actor SessionSync: SyncTransportDelegate {
         attempt += 1
         await stopTransport()
         phase = .idle
+        // A creation already sent would land after the deletion and bring the zone back.
+        await mutationsSettled()
         do {
             try await transport.deleteZone()
         } catch {
@@ -210,6 +216,27 @@ actor SessionSync: SyncTransportDelegate {
         attempt == mine && store.state.isEnabled
     }
 
+    /// Runs a change to the zone (creating it or its key check), counted while in flight.
+    private func mutating<T: Sendable>(_ body: () async throws -> T) async throws -> T {
+        mutationsInFlight += 1
+        defer {
+            mutationsInFlight -= 1
+            if mutationsInFlight == 0 {
+                let waiters = mutationWaiters
+                mutationWaiters = []
+                waiters.forEach { $0.resume() }
+            }
+        }
+        return try await body()
+    }
+
+    /// Returns once no zone change is in flight.
+    private func mutationsSettled() async {
+        while mutationsInFlight > 0 {
+            await withCheckedContinuation { mutationWaiters.append($0) }
+        }
+    }
+
     // MARK: Key resolution
 
     private func connect() async {
@@ -244,10 +271,11 @@ actor SessionSync: SyncTransportDelegate {
                 case .publish(let id):
                     guard let key = available.first(where: { $0.id == id }) else { return fail(.other) }
                     if lookup == .zoneMissing {
-                        try await transport.createZone()
+                        try await mutating { try await transport.createZone() }
                         guard isCurrent(mine) else { return }
                     }
-                    let winner = try await transport.createKeyCheck(KeyCheck(key: key).serialized)
+                    let check = KeyCheck(key: key).serialized
+                    let winner = try await mutating { try await transport.createKeyCheck(check) }
                     guard isCurrent(mine) else { return }
                     if let winner {
                         // Another device turned sync on first: resolve again with its check.
@@ -671,6 +699,11 @@ actor SessionSync: SyncTransportDelegate {
                 store.update(persist: false) { _ = $0.pending.remove(record.id) }
                 if record.id.kind != .sessionRecording, recordingIsGone(session) { return .held }
                 let deletedEntry = record.isTombstone ? storage.historyFolder(for: session).map(RecordingStore.entry(in:)) : nil
+                // A deletion of a session that is neither in History nor in Recently Deleted
+                // here drops its trim and details (`SessionSyncStorage.apply`).
+                let dropsMetadata =
+                    record.isTombstone && record.id.kind == .sessionRecording && deletedEntry == nil
+                    && storage.deletedEntry(for: session) == nil
                 let outcome: SessionSyncStorage.Outcome
                 do {
                     outcome = try storage.apply(record)
@@ -685,6 +718,14 @@ actor SessionSync: SyncTransportDelegate {
                 }
                 store.update(persist: false) { state in
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
+                    if dropsMetadata {
+                        // Forgotten with them, so an undo elsewhere that sends them again at
+                        // their versions brings them back here.
+                        for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                            state.ledger.forget(id)
+                            state.pending.remove(id)
+                        }
+                    }
                 }
                 if change == .none { return .none }
                 return .applied(
@@ -763,7 +804,12 @@ actor SessionSync: SyncTransportDelegate {
 
     func transportStateChanged(_ state: Data?) async {
         guard transportStarted else { return }
-        store.saveEngineState(state)
+        // The sync state couldn't be saved, so neither was the transport's: say so, and try
+        // again (a relaunch before then fetches the same changes again).
+        if !store.saveEngineState(state) {
+            publish()
+            scheduleRetry(after: nextRetryDelay())
+        }
     }
 
     func activity(_ activity: SyncActivity) async {
@@ -799,6 +845,8 @@ actor SessionSync: SyncTransportDelegate {
         case .running:
             if let problem = state.problem {
                 snapshot.status = .problem(problem)
+            } else if store.lastWriteFailed {
+                snapshot.status = .problem(.other)
             } else if !state.pending.isEmpty || !state.unapplied.isEmpty || activity == .fetching {
                 snapshot.status = .syncing(remaining: state.pending.count + state.unapplied.count)
             } else {

@@ -644,6 +644,172 @@ final class DeviceSyncTests: XCTestCase {
         await b.syncNow()
         XCTAssertNil(b.storage.historyFolder(for: session), "still deleted on B")
     }
+
+    // MARK: Re-check findings (#340)
+
+    /// Re-check 1: the transport's state (its fetch cursor) is never saved ahead of a sync
+    /// state that failed to save, so what it fetched is fetched again after a relaunch.
+    func testTheFetchCursorIsNotSavedAheadOfAFailedStateWrite() throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        a.store.update { $0.lastSynced = clock.now }
+        a.store.saveEngineState(Data("before".utf8))
+        XCTAssertEqual(a.store.engineState, Data("before".utf8))
+
+        // The state can't be written (a full disk leaves room for the small engine file but
+        // not the larger state); the engine state stays where it was.
+        let stateFile = a.store.directory.appendingPathComponent("state.json")
+        try FileManager.default.removeItem(at: stateFile)
+        try FileManager.default.createDirectory(
+            at: stateFile.appendingPathComponent("blocker"), withIntermediateDirectories: true)
+        clock.advance(10)
+        a.store.update(persist: false) { $0.lastSynced = clock.now }
+        a.store.saveEngineState(Data("after".utf8))
+        XCTAssertEqual(a.store.engineState, Data("before".utf8), "the cursor didn't move past unsaved changes")
+
+        // Once the state saves, the engine state follows.
+        try FileManager.default.removeItem(at: stateFile)
+        a.store.saveEngineState(Data("after".utf8))
+        XCTAssertEqual(a.store.engineState, Data("after".utf8))
+    }
+
+    /// Re-check 2: A deletes offline, B renames the session, and A undoes the deletion before
+    /// it reconnects. Nobody edited the name on A, so B's rename wins everywhere.
+    func testUndoingADeletionNeverOverwritesANewerEditElsewhere() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "renamed while deleted")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Original", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(10)
+        _ = try await a.delete(session)
+        clock.advance(10)
+        try await b.editDetails(session, name: "Renamed on B", notes: "")
+        await b.syncNow()
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(a.storage.historyFolder(for: session))
+        XCTAssertEqual(try a.details(session)?.name, "Renamed on B")
+        XCTAssertEqual(try b.details(session)?.name, "Renamed on B")
+    }
+
+    /// Re-check 2: a phone that deleted the session for good (or whose 30 days ran out) gets
+    /// its name back when another phone undoes the deletion.
+    func testUndoAfterAnotherPhonePurgedTheSessionBringsBackItsDetails() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "purged on B")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Kept name", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+        XCTAssertNil(try b.details(session))
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Kept name")
+    }
+
+    /// Re-check 3: a version that failed to apply doesn't outlive the zone it came from.
+    /// After "Remove from iCloud", turning on again sends this device's details to the new
+    /// zone.
+    func testStartingOverSendsWhatAFailedApplyHeldBack() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "starting over")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        try await a.editDetails(session, name: "Mine", notes: "")
+        clock.advance(10)
+        try await b.editDetails(session, name: "Theirs", notes: "")
+        await b.syncNow()
+        try await a.withReadOnly(a.detailsDirectory) {
+            await a.syncNow()
+        }
+
+        try await a.sync.removeFromICloud()
+        await b.sync.turnOff()
+        await a.sync.turnOn()
+
+        let name = try XCTUnwrap(a.opaqueName(for: .init(.sessionDetails, session)))
+        let key = try XCTUnwrap(a.keys.keys(preferring: a.store.state.pinnedKey).first)
+        let inZone = await cloud.records[name]?.envelope
+        let stored = try XCTUnwrap(inZone, "A's details went to the new zone")
+        let opened = try Envelope.open(stored, named: name, with: key)
+        XCTAssertEqual(try SessionRecordBodies.decodeDetails(opened.body)?.name, "Mine")
+        XCTAssertTrue(a.store.state.pending.isEmpty)
+    }
+
+    /// Re-check 4: a recording whose meta.json can't be read when it is sent stays pending.
+    func testARecordingWhoseMetaCannotBeReadYetStaysPending() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "meta read later")
+        await a.sync.scanNow()
+        let folder = try XCTUnwrap(a.storage.historyFolder(for: session))
+        let id = SyncRecordID(.sessionRecording, session)
+        try await a.withUnreadable(folder.appendingPathComponent(RawFormat.metaFileName)) {
+            await a.syncNow()
+        }
+        XCTAssertTrue(a.store.state.pending.contains(id), "still waiting to go up")
+        let records = await cloud.records
+        XCTAssertTrue(records.isEmpty)
+
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertEqual(try b.rawFiles(session), try a.rawFiles(session))
+    }
+
+    /// Re-check 5: a zone creation still in flight when "Remove from iCloud" starts lands
+    /// before the zone is deleted, never after it.
+    func testRemovingFromICloudWaitsForAZoneCreationInFlight() async throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        try a.addRecording(UUID(), track: "in flight")
+        await a.transport.holdNextZoneCreation()
+        let turningOn = Task { await a.sync.turnOn() }
+        await a.transport.waitUntilZoneCreationHeld()
+
+        let removed = Flag()
+        let removing = Task {
+            try await a.sync.removeFromICloud()
+            removed.set()
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(removed.isSet, "removal waits for the creation in flight")
+
+        await a.transport.releaseZoneCreation()
+        try await removing.value
+        await turningOn.value
+        XCTAssertTrue(removed.isSet)
+        let zoneExists = await cloud.zoneExists
+        let check = await cloud.keyCheck
+        XCTAssertFalse(zoneExists, "the zone ends up deleted")
+        XCTAssertNil(check)
+        XCTAssertFalse(a.store.state.isEnabled)
+    }
+}
+
+/// A flag a task sets and the test reads.
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 
 /// A clock the test moves on.
@@ -809,11 +975,23 @@ final class Phone: @unchecked Sendable {
         }
     }
 
+    /// Deletes a session from Recently Deleted for good, as `SessionLibrary.removePermanently`
+    /// does: its name, notes and trim, then the recording.
+    func deleteForGood(_ session: UUID) throws {
+        try storage.lock.withLock {
+            let entry = try XCTUnwrap(storage.deletedEntry(for: session))
+            try storage.details.remove(sessionId: session)
+            try storage.trims.restoreOriginal(sessionId: session)
+            store.forgetDroppedMetadata(of: session)
+            try storage.recentlyDeleted.remove(entry)
+        }
+    }
+
     func recover(_ session: UUID) async throws {
         try storage.lock.withLock {
             let entry = try XCTUnwrap(storage.deletedEntry(for: session))
             try storage.recentlyDeleted.restore(entry, to: storage.recordingsRoot)
-            store.recordRecovery(of: session, in: storage, now: clock.now)
+            store.recordRecovery(of: session, now: clock.now)
         }
         await sync.localChangesRecorded()
     }

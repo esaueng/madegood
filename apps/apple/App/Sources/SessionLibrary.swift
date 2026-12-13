@@ -418,7 +418,7 @@ final class SessionLibrary {
     /// after the restore.
     nonisolated static func recordSyncRecovery(of sessionId: UUID) {
         guard !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments),
-            SyncStateStore.app.recordRecovery(of: sessionId, in: .app)
+            SyncStateStore.app.recordRecovery(of: sessionId)
         else { return }
         SyncModel.recordedLocalChange()
     }
@@ -464,6 +464,10 @@ final class SessionLibrary {
                 activityCache.remove(sessionId: sessionId)
                 try trimStore.restoreOriginal(sessionId: sessionId)
                 try details.get()
+                // An undo on another device sends them again: take them back then.
+                if !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments) {
+                    SyncStateStore.app.forgetDroppedMetadata(of: sessionId)
+                }
             }
             try store.remove(entry)
         }

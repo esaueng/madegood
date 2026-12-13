@@ -71,9 +71,11 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         pinnedKey = nil
         hasFetchedZone = false
         pending = Set(ledger.entries.keys)
-        // Sealed for the zone being left; the new one sends what it holds.
+        // Sealed for the zone being left; the new one sends what it holds. The stamps they
+        // were accepted at go too, or they would hold this device's versions back.
         unapplied = [:]
         held = [:]
+        ledger.discardUncommitted()
     }
 }
 
@@ -89,6 +91,7 @@ final class SyncStateStore: @unchecked Sendable {
     private let lock = NSLock()
     private var cached: SyncLocalState?
     private var dirty = false
+    private var writeFailed = false
 
     init(directory: URL) {
         self.directory = directory
@@ -146,21 +149,36 @@ final class SyncStateStore: @unchecked Sendable {
     }
 
     /// Records that a session came back from Recently Deleted on this device, if sync was ever
-    /// set up here: its recording, and its trim and details if it has them, as new versions.
-    /// A device that first saw the session deleted dropped its trim and details, so they go
-    /// again with the recording. Call under the storage lock, right after the restore.
+    /// set up here: its recording as a new version, and its trim and details sent again at
+    /// the versions this device holds. A device that dropped them when it saw the session
+    /// deleted forgot those versions (`forgetDroppedMetadata`), so it applies them again; a
+    /// newer edit made elsewhere meanwhile still wins, as nobody changed them here. Call
+    /// under the storage lock, right after the restore.
     @discardableResult
-    func recordRecovery(of session: UUID, in storage: SessionSyncStorage, now: Date = .now) -> Bool {
+    func recordRecovery(of session: UUID, now: Date = .now) -> Bool {
         guard exists else { return false }
-        let ids = [SyncRecordID(.sessionRecording, session)]
-            + [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)].filter(storage.holdsContent)
         update { state in
-            for id in ids {
-                state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
-                state.pending.insert(id)
+            let recording = SyncRecordID(.sessionRecording, session)
+            state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
+            state.pending.insert(recording)
+            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                if let entry = state.ledger.entry(for: id), !entry.isTombstone { state.pending.insert(id) }
             }
         }
         return true
+    }
+
+    /// Forgets a session's trim and details in the ledger once this device dropped them (the
+    /// session is deleted here for good), so an undo elsewhere brings them back here. Call
+    /// under the storage lock, right after the removal.
+    func forgetDroppedMetadata(of session: UUID) {
+        guard exists else { return }
+        update { state in
+            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                state.ledger.forget(id)
+                state.pending.remove(id)
+            }
+        }
     }
 
     // MARK: Sync engine state
@@ -169,17 +187,25 @@ final class SyncStateStore: @unchecked Sendable {
         lock.withLock { try? Data(contentsOf: engineStateURL) }
     }
 
-    /// Writes the transport's state after the ledger, so the ledger never lags behind the
-    /// changes the transport has marked as fetched.
-    func saveEngineState(_ data: Data?) {
+    /// Writes the transport's state after the ledger, and only once the ledger is written, so
+    /// the transport's fetch cursor never gets ahead of changes this device hasn't saved: if
+    /// the state can't be written, the old engine state stays and a relaunch fetches those
+    /// changes again. Returns whether it was written. Removing it (nil) is always safe.
+    @discardableResult
+    func saveEngineState(_ data: Data?) -> Bool {
         lock.withLock {
-            writeLocked()
-            if let data {
-                write(data, to: engineStateURL)
-            } else {
+            let saved = writeLocked()
+            guard let data else {
                 try? FileManager.default.removeItem(at: engineStateURL)
+                return saved
             }
+            return saved && write(data, to: engineStateURL)
         }
+    }
+
+    /// The last attempt to save the state failed (and nothing has saved since).
+    var lastWriteFailed: Bool {
+        lock.withLock { writeFailed }
     }
 
     // MARK: Files
@@ -207,13 +233,17 @@ final class SyncStateStore: @unchecked Sendable {
         return loaded
     }
 
-    private func writeLocked() {
-        guard dirty, let cached else { return }
+    /// Writes the state if it changed. Returns whether it is now saved.
+    @discardableResult
+    private func writeLocked() -> Bool {
+        guard dirty, let cached else { return true }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .secondsSince1970
-        guard let data = try? encoder.encode(cached) else { return }
-        if write(data, to: stateURL) { dirty = false }
+        let saved = (try? encoder.encode(cached)).map { write($0, to: stateURL) } ?? false
+        if saved { dirty = false }
+        writeFailed = !saved
+        return saved
     }
 
     @discardableResult

@@ -137,6 +137,9 @@ actor FakeTransport: SyncTransport {
     private var holdNextLookup = false
     private var heldLookup: CheckedContinuation<Void, Never>?
     private var lookupHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextCreation = false
+    private var heldCreation: CheckedContinuation<Void, Never>?
+    private var creationHeldWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(cloud: FakeCloud) {
         self.cloud = cloud
@@ -161,6 +164,20 @@ actor FakeTransport: SyncTransport {
         heldLookup = nil
     }
 
+    /// Holds the next zone creation after it was sent and before it reaches the zone, until
+    /// `releaseZoneCreation`: a request in flight that lands later.
+    func holdNextZoneCreation() { holdNextCreation = true }
+
+    func waitUntilZoneCreationHeld() async {
+        if heldCreation != nil { return }
+        await withCheckedContinuation { creationHeldWaiters.append($0) }
+    }
+
+    func releaseZoneCreation() {
+        heldCreation?.resume()
+        heldCreation = nil
+    }
+
     private struct State: Codable {
         var token: Int
         var generation: Int?
@@ -181,7 +198,17 @@ actor FakeTransport: SyncTransport {
         return await cloud.lookup()
     }
 
-    func createZone() async throws { await cloud.createZone() }
+    func createZone() async throws {
+        if holdNextCreation {
+            holdNextCreation = false
+            await withCheckedContinuation { continuation in
+                heldCreation = continuation
+                creationHeldWaiters.forEach { $0.resume() }
+                creationHeldWaiters = []
+            }
+        }
+        await cloud.createZone()
+    }
 
     func createKeyCheck(_ check: Data) async throws -> Data? { try await cloud.createKeyCheck(check) }
 
