@@ -15,25 +15,66 @@ final class PhoneCueFeedbackUITests: XCTestCase {
     @MainActor
     func testRunCalloutBanner() {
         for size in sizes {
-            let app = launchDemoApp(
+            let app = launchDemoHistory(
                 extraArguments: [
                     "-demoOmitMapKit", "-app.appearance", "light",
                     "-demoRuns", "-demoSilentCues", "-settings.runCallouts.windsurfing", "1",
                 ] + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? []))
+            // A system relaunch can reach Record without the demo arguments. Confirm
+            // the synthetic library is present before tapping a recording control.
             let start = app.buttons["sport.windsurfing"]
+            let seeded = NSPredicate(format: "value BEGINSWITH 'Last session 6.11 nm'")
+            if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: seeded, object: start)], timeout: 8) != .completed {
+                launchFresh(app)
+                XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: seeded, object: start)], timeout: 10), .completed)
+            }
             XCTAssertTrue(start.waitForExistence(timeout: 15))
             scrollTo(start, in: app)
+            waitForRest(start, in: app)
             start.tap()
 
             let status = element("live.cueStatus", in: app)
-            XCTAssertTrue(status.waitForExistence(timeout: 15))
+            guard status.waitForExistence(timeout: 15) else {
+                attachScreenshot("missing live cue status")
+                XCTFail("Expected live cue status after starting Windsurfing")
+                return
+            }
             XCTAssertEqual(status.label, "Spoken cues on")
+
+            let speed = element("metric.speed", in: app)
+            let originalY = speed.frame.minY
+            let lap = app.buttons["control.lap"]
+            let currentLap = app.staticTexts["metric.lap"]
+            lap.tap()
+            waitForLabel(currentLap, "Lap 2")
+            XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2)
+            let window = app.windows.firstMatch.frame
+            let badge = element("recordingBadge", in: app).frame
+            attachScreenshot("before run callout \(size == nil ? "default" : "largest") text")
 
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
-            sleep(1)  // let it finish sliding in
+            // Sample the simultaneous readings before tapping. XCTest can wait for
+            // quiescence after the tap longer than the five-second banner lasts.
+            Thread.sleep(forTimeInterval: 0.5)  // Allow the entrance transition to finish.
+            let frame = banner.frame
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(window.contains(frame))
+            XCTAssertFalse(frame.intersects(badge))
+            XCTAssertFalse(frame.intersects(speed.frame))
+            XCTAssertLessThanOrEqual(frame.height, badge.height, "Short run reading should fit one line")
+            XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
+            XCTAssertEqual(currentLap.label, "Lap 2")
+            XCTAssertTrue(window.contains(currentLap.frame))
+            XCTAssertFalse(frame.intersects(currentLap.frame))
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
+            XCTAssertFalse(element("live.lastRun", in: app).exists, "Run already appears beside Recording")
+            XCTAssertTrue(banner.exists, "Lap feedback must be visible during a cue")
+            lap.tap()
+            waitForLabel(currentLap, "Lap 3")
+            XCTAssertEqual(lap.label, "Lap")
+            XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2)
 
             let lastRun = element("live.lastRun", in: app)
             XCTAssertTrue(lastRun.waitForExistence(timeout: 10))
@@ -61,6 +102,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             let start = app.buttons["sport.kayak"]
             XCTAssertTrue(start.waitForExistence(timeout: 15))
             scrollTo(start, in: app)
+            waitForRest(start, in: app)
             start.tap()
 
             let status = element("live.cueStatus", in: app)

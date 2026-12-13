@@ -9,21 +9,29 @@ final class PhoneSportCardsUITests: XCTestCase {
     /// Set a countdown and first screen from a card's gear, then start: countdown with
     /// Sync (sailing) → the session opens on distance.
     func testCardSettingsCountdownAndStart() {
-        let app = launchDemoApp()
+        let app = launchDemoHistory()
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        let history = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value BEGINSWITH 'Last session '"), object: sailing)
+        XCTAssertEqual(XCTWaiter.wait(for: [history], timeout: 10), .completed)
         attachScreenshot("cards")
 
         app.buttons["sportSettings.open.sailing"].tap()
         let countdown = app.buttons["sportSettings.countdown"]
         XCTAssertTrue(countdown.waitForExistence(timeout: 10))
         attachScreenshot("card settings sheet")
+        // How the countdown behaves shows only once one is set (touch review 08).
+        let countdownFooter = element("sportSettings.countdownFooter", in: app)
+        XCTAssertFalse(countdownFooter.exists)
         choose("1 min", from: countdown, app)
+        XCTAssertTrue(countdownFooter.waitForExistence(timeout: 5))
+        XCTAssertTrue(countdownFooter.label.hasPrefix("Taps each minute"), countdownFooter.label)
         choose("Distance", from: app.buttons["sportSettings.firstScreen"], app)
         app.buttons["sportSettings.done"].tap()
 
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
-        XCTAssertTrue(sailing.label.contains("Sailing"))
+        XCTAssertEqual(sailing.label, "Start Sailing")
+        XCTAssertEqual(sailing.value as? String, "1 min countdown")
         attachScreenshot("cards with countdown")
         sailing.tap()
 

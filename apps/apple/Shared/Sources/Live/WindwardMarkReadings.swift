@@ -277,7 +277,7 @@ enum WindwardMarkText {
     static func reason(_ gate: LaylineGate) -> String? {
         switch gate {
         case .windNotSet: "Set the wind to show laylines."
-        case .noWind: "The wind appears after a few tacks."
+        case .noWind: "Laylines need a few tacks."
         case .lightAir: "Light air: the wind estimate is too rough."
         case .lowConfidence: "The wind estimate is not sure enough yet."
         case .windShifted: "Wind has shifted. Set wind again."

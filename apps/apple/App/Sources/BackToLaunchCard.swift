@@ -14,6 +14,7 @@ import SwiftUI
 struct BackToLaunchCard: View {
     let card: BackToLaunchCardModel.Card
     let display: LiveDisplay
+    var showingTurnBackBanner = false
     @ScaledMetric(relativeTo: .title) private var arrowSize = 44.0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -40,7 +41,7 @@ struct BackToLaunchCard: View {
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("launch.waiting")
             }
-            Text("Straight line from where the session started. Not\u{00A0}for\u{00A0}navigation.")
+            Text("Straight line · Not\u{00A0}for\u{00A0}navigation.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .dynamicTypeSize(...Self.secondaryLimit)
@@ -59,7 +60,7 @@ struct BackToLaunchCard: View {
     /// The arrow, grown with the text, up to 72 pt.
     private var arrow: CGFloat { min(arrowSize, 72) }
 
-    /// Within 50 m: the house and the distance, "At launch" once, no time or bearing.
+    /// Within 50 m: the house and the distance, "Near launch" once, no time or bearing.
     private func atLaunch(_ launch: BackToLaunchReadings) -> some View {
         HStack(alignment: .center, spacing: 14) {
             BackToLaunchArrow(readings: launch, size: arrow)
@@ -106,18 +107,18 @@ struct BackToLaunchCard: View {
                 }
             }
             if let bearing = BackToLaunchText.bearingValue(launch) {
-                bearingLine(bearing, mode: BackToLaunchText.arrowMode(launch))
+                bearingLine(bearing, mode: launch.arrow == nil ? nil : (launch.isCourseRelative ? "Course up" : "North up"))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Bearing")
                     .accessibilityValue(BackToLaunchText.spokenBearing(launch) ?? "")
                     .accessibilityIdentifier("launch.bearing")
                     .accessibilitySortPriority(1)
             }
-            if let basis = BackToLaunchText.basis(launch) {
-                // Spoken with the time home. Primary when rough, so it survives glare.
+            if !rough, let basis = BackToLaunchText.basis(launch) {
+                // The rough tag already flags a conservative estimate. VoiceOver includes the basis.
                 Text(basis)
-                    .font(.caption.weight(rough ? .semibold : .regular))
-                    .foregroundStyle(rough ? .primary : .secondary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                     .dynamicTypeSize(...Self.secondaryLimit)
                     .accessibilityHidden(true)
             }
@@ -130,7 +131,7 @@ struct BackToLaunchCard: View {
             }
             // The turnaround alert's own, more cautious margin (docs/metrics.md "Turnaround
             // alert"), when it is on.
-            if let turnaround = BackToLaunchText.turnaround(launch) {
+            if !showingTurnBackBanner, let turnaround = BackToLaunchText.turnaround(launch) {
                 let due = launch.isTurnaroundDue == true
                 Label(turnaround, systemImage: due ? "arrow.uturn.backward.circle.fill" : "timer")
                     .font(.subheadline.weight(.semibold).monospacedDigit())
@@ -143,7 +144,7 @@ struct BackToLaunchCard: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// "Bearing 271° true · Arrow relative to your course", wrapping only between the two;
+    /// "Bearing 271° true · Course up", wrapping only between the two;
     /// on two lines at the accessibility sizes.
     @ViewBuilder
     private func bearingLine(_ bearing: String, mode: String?) -> some View {

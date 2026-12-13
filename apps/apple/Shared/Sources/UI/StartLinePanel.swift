@@ -27,9 +27,9 @@ struct StartLinePanel: View {
                 }
             }
             if let failed = startLine.lastPingFailed {
-                Text("No GPS fix for the \(failed == .pin ? "pin" : "boat")")
+                Text(failed.failureMessage)
                     .font(compact ? .caption2 : .footnote)
-                    .foregroundStyle(Theme.coral)
+                    .foregroundStyle(Theme.startWarning)
                     .accessibilityIdentifier("startLine.pingFailed")
             }
             if reading.line != nil {
@@ -40,7 +40,14 @@ struct StartLinePanel: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             } else {
-                Text(compact ? "Ping both ends" : "Ping each end of the line as you pass it.")
+                let hint = if startLine.ping(.pin) != nil {
+                    "Ping the boat"
+                } else if startLine.ping(.boat) != nil {
+                    "Ping the pin"
+                } else {
+                    "Ping both ends"
+                }
+                Text(hint)
                     .font(compact ? .caption2 : .footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -58,14 +65,14 @@ struct StartLinePanel: View {
             VStack(spacing: 0) {
                 Text(display.lineDistance(position.distance))
                     .font(.system(size: compact ? 30 : 44, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(position.isOver ? Theme.coral : .primary)
+                    .foregroundStyle(position.isOver ? Theme.startWarning : .primary)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text(
                     position.isOver ? "Over the line" : (position.isBetweenEnds ? "to line" : "to line (outside ends)")
                 )
                 .font(compact ? .caption2 : .footnote.weight(.semibold))
-                .foregroundStyle(position.isOver ? Theme.coral : .secondary)
+                .foregroundStyle(position.isOver ? Theme.startWarning : .secondary)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
@@ -80,7 +87,7 @@ struct StartLinePanel: View {
                     id: "startLine.timeToLine")
                 value(
                     title: (reading.timeToBurn ?? 0) < -0.5 ? "Late" : "Burn",
-                    text: reading.timeToBurn.map(LiveDisplay.signedTime) ?? "–", id: "startLine.burn",
+                    text: reading.timeToBurn.map { Formatting.elapsed(abs($0).rounded()) } ?? "–", id: "startLine.burn",
                     warning: (reading.timeToBurn ?? 0) < -0.5)
             }
         } else {
@@ -109,7 +116,7 @@ struct StartLinePanel: View {
                 .foregroundStyle(.secondary)
             Text(text)
                 .font((compact ? Font.body : .title3).weight(.semibold).monospacedDigit())
-                .foregroundStyle(warning ? Theme.coral : .primary)
+                .foregroundStyle(warning ? Theme.startWarning : .primary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) \(text)")
@@ -123,15 +130,16 @@ struct StartLinePanel: View {
         return Button {
             startLine.startPing(end)
         } label: {
-            HStack(spacing: 4) {
+            let layout = compact ? AnyLayout(VStackLayout(spacing: 1)) : AnyLayout(HStackLayout(spacing: 4))
+            layout {
                 if isPending {
                     ProgressView().controlSize(.mini)
                 } else {
                     Image(systemName: isSet ? "checkmark.circle.fill" : (end == .pin ? "flag" : "ferry"))
                 }
-                Text(name)
+                Text(end == .pin ? "Pin end" : name)
             }
-            .font((compact ? Font.footnote : .headline).weight(.semibold))
+            .font((compact ? Font.caption2 : .headline).weight(.semibold))
             .lineLimit(1)
             .fixedSize()
             // 44 pt on both devices: these are tapped with wet hands at the gun.
@@ -148,18 +156,25 @@ struct StartLinePanel: View {
     }
 }
 
+private extension StartLineEnd {
+    var endName: String { self == .pin ? "Pin end" : "Boat end" }
+    var failureMessage: String { endName + ": no GPS" }
+}
+
 /// The start check's warning after the gun: over ("OCS: return"), possibly over, or
 /// unknown (no GPS at the gun). Shown on the session screens until the boat is back
 /// behind the line, the user dismisses it, or it times out.
 struct OCSBanner: View {
-    /// Coral for a start over or near the line, gray when the start could not be checked.
+    /// Amber for a start over or near the line, gray when the start could not be checked.
     static func fill(for check: StartCheck) -> Color {
-        check == .unknown ? StartLineBanner.gray : Theme.coral
+        check == .unknown ? StartLineBanner.gray : Theme.startWarningFill
     }
 
     let warning: OCSWarning
     let display: LiveDisplay
     var compact = false
+    var reduced = false
+    var failedPing: StartLineEnd? = nil
     let dismiss: () -> Void
 
     private var title: String {
@@ -181,25 +196,43 @@ struct OCSBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: warning.check == .unknown ? "location.slash" : "exclamationmark.triangle.fill")
+        HStack(spacing: compact ? 2 : 8) {
+            if !compact {
+                Image(systemName: warning.check == .unknown ? "location.slash" : "exclamationmark.triangle.fill")
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .font((compact ? Font.footnote : .headline).weight(.bold))
-                Text(detail)
-                    .font(compact ? .caption2 : .footnote)
+                    .font(compact ? .footnote.bold() : .headline.bold())
+                    .minimumScaleFactor(0.85)
+                if compact, case .over(let distance) = warning.check {
+                    Text("\(display.lineDistance(distance)) over")
+                        .font(.caption2)
+                        .accessibilityLabel(detail)
+                } else {
+                    Text(detail).font(compact ? .caption2 : .footnote)
+                }
+                if let failedPing {
+                    Text(failedPing.failureMessage)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                        .font(.caption2.bold())
+                        .accessibilityIdentifier("ocs.failedPing")
+                }
             }
             Spacer(minLength: 0)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss start warning")
             .accessibilityIdentifier("ocs.dismiss")
         }
-        .foregroundStyle(StartLineBanner.ink)
-        .padding(compact ? 8 : 12)
-        .background(Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
+        .foregroundStyle(reduced ? Self.fill(for: warning.check) : StartLineBanner.ink)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.vertical, compact ? 2 : 12)
+        .background(reduced ? Color.black : Self.fill(for: warning.check), in: .rect(cornerRadius: compact ? 12 : 16))
+        .overlay { if reduced { StartLineBanner.dimmedOutline(compact: compact) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ocs.banner")
     }
@@ -210,24 +243,38 @@ struct OCSBanner: View {
 struct PingFailedBanner: View {
     let end: StartLineEnd
     var compact = false
+    var reduced = false
     let dismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "location.slash")
-            Text("\(end == .pin ? "Pin" : "Boat") ping failed: no GPS")
-                .font((compact ? Font.footnote : .subheadline).weight(.semibold))
+            if compact {
+                Image(systemName: "location.slash").font(.caption2).accessibilityHidden(true)
+                Text(end.endName + "\nNo GPS")
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel(end.failureMessage)
+            } else {
+                Image(systemName: "location.slash")
+                Text(end.failureMessage)
+                    .font(.subheadline.weight(.semibold))
+            }
             Spacer(minLength: 0)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")
             .accessibilityIdentifier("pingFailed.dismiss")
         }
-        .foregroundStyle(StartLineBanner.ink)
-        .padding(compact ? 8 : 12)
-        .background(StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
+        .foregroundStyle(reduced ? StartLineBanner.gray : StartLineBanner.ink)
+        .padding(.horizontal, compact ? 8 : 12)
+        .padding(.vertical, compact ? 2 : 12)
+        .background(reduced ? Color.black : StartLineBanner.gray, in: .rect(cornerRadius: compact ? 12 : 16))
+        .overlay { if reduced { StartLineBanner.dimmedOutline(compact: compact) } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pingFailed.banner")
     }
@@ -236,6 +283,12 @@ struct PingFailedBanner: View {
 /// The start warnings' colors. Dark text: white on coral (2.8:1) and on gray fell short of
 /// the 4.5:1 that small text needs (simulator QA of #186).
 enum StartLineBanner {
+    static func dimmedOutline(compact: Bool) -> some View {
+        RoundedRectangle(cornerRadius: compact ? 12 : 16)
+            .strokeBorder(gray, lineWidth: 1)
+            .allowsHitTesting(false)
+    }
+
     static let ink = Color.black
     static let gray = Color(white: 0.56)
 }

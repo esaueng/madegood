@@ -833,8 +833,8 @@ final class PersonalRecordsAppTests: XCTestCase {
             PersonalRecordAlert(kinds: [.paddle1km], values: [.paddle1km: 301.4]).accessibilityText(
                 display: .standard(for: .kayak)),
             "New personal best. 1 km, 5:01")
-        // On by default, it reads as "Records" rather than "Off"; other alerts lead.
-        XCTAssertEqual(AlertsSummary.text(.standard(for: .sup), sport: .sup), "Records")
+        // On by default, it reads as "Personal bests" rather than "Off"; other alerts lead.
+        XCTAssertEqual(AlertsSummary.text(.standard(for: .sup), sport: .sup), "Personal bests")
         var off = SportSettings.standard(for: .sup)
         off.recordAlert = false
         XCTAssertEqual(AlertsSummary.text(off, sport: .sup), "Off")

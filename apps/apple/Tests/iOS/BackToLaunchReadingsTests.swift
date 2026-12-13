@@ -60,10 +60,10 @@ final class BackToLaunchReadingsTests: XCTestCase {
             BackToLaunchText.spokenBearing(relative), "0 degrees true, arrow relative to your course")
     }
 
-    /// Design review BTL-8 / X-13: "At launch" once; no time home, basis or bearing value.
+    /// Design review BTL-8 / X-13: "Near launch" once; no time home, basis or bearing value.
     func testAtLaunchIsSaidOnce() {
         let home = BackToLaunchReadings(estimate(distance: 32, bearing: nil, timeHome: 0), elapsed: 1200)
-        XCTAssertEqual(BackToLaunchText.bearing(home), "At launch")
+        XCTAssertEqual(BackToLaunchText.bearing(home), "Near launch")
         XCTAssertNil(BackToLaunchText.bearingValue(home))
         XCTAssertNil(BackToLaunchText.arrowMode(home))
         XCTAssertNil(BackToLaunchText.timeHome(home))

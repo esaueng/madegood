@@ -8,8 +8,9 @@ final class PhoneManOverboardUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Until the setting is changed, the button shows for sailing and motorboating only
-    /// (design review #8); Settings says so, and how MOB works on each device.
+    /// Until a choice is made, the button shows for sailing and motorboating only (design
+    /// review #8). Settings offers three explicit choices (touch review 07), each applies
+    /// to the right sports, and the boat-sports default can be chosen again after a change.
     func testPhoneButtonDefaultsToBoatSportsAndCanBeToggled() {
         let immediateStart = ["-settings.countdown.kayak", "0", "-settings.countdown.sailing", "0"]
         var app = launchDemoApp(extraArguments: immediateStart)
@@ -25,23 +26,25 @@ final class PhoneManOverboardUITests: XCTestCase {
         attachScreenshot("sailing with MOB by default")
         endSession(app)
         leaveSavedSession(app)
+        waitForRest(sailing, in: app)
+        XCTAssertFalse((sailing.value as? String ?? "").contains("0.00 nm"))
+        attachScreenshot("short sailing outing")
         startKayak(app, waitForSpeed: false)
         XCTAssertFalse(element("control.mob", in: app).exists)
         endSession(app)
         leaveSavedSession(app)
 
-        var toggle = openButtonSetting(app)
-        XCTAssertEqual(toggle.value as? String, "1")
+        let setting = openButtonSetting(app)
+        assertManOverboardChoice("boatSports", in: app)
+        XCTAssertEqual(setting.value as? String, "Sailing & Motorboating")
         let footer = element("settings.manOverboardFooter", in: app)
         scrollFullyIntoView(footer, in: app)
-        XCTAssertTrue(footer.label.contains("The button starts on for sailing and motorboating."), footer.label)
-        XCTAssertTrue(
-            footer.label.contains("Hold the button to mark a position. Always available in Watch controls."),
-            footer.label)
-        attachScreenshot("safety footer")
-        // Any change applies to every sport from then on.
-        turnOnForAllSports(toggle, in: app)
-        XCTAssertFalse(footer.label.contains("The button starts on for sailing and motorboating."), footer.label)
+        // The choice names the sports, so the footer keeps only how MOB works and the Watch note.
+        XCTAssertEqual(footer.label, "Hold MOB on iPhone to mark a position. On Watch, tap MOB in Controls.")
+        attachScreenshot("safety choices")
+        // All Sports applies to every sport from then on, including the start screen.
+        chooseManOverboard("allSports", in: app)
+        XCTAssertEqual(setting.value as? String, "All Sports")
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("control.mob", in: app).waitForExistence(timeout: 5))
 
@@ -49,9 +52,9 @@ final class PhoneManOverboardUITests: XCTestCase {
         let mob = element("control.mob", in: app)
         XCTAssertTrue(mob.waitForExistence(timeout: 15))
 
-        toggle = openButtonSetting(app)
-        XCTAssertEqual(toggle.value as? String, "1")
-        setSwitch(toggle, on: false, in: app)
+        _ = openButtonSetting(app)
+        assertManOverboardChoice("allSports", in: app)
+        chooseManOverboard("off", in: app)
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 5))
         XCTAssertTrue(mob.waitForNonExistence(timeout: 5))
@@ -63,6 +66,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(mob.exists)
         save.tap()
+        confirmSessionSave(app)
         leaveSavedSession(app)
 
         // Turned off, it stays off for sailing too.
@@ -71,13 +75,42 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["control.pause"].waitForExistence(timeout: 15))
         XCTAssertFalse(mob.exists)
         endSession(app)
+        leaveSavedSession(app)
+
+        // Choosing Sailing & Motorboating again restores the default exactly: not every sport.
+        _ = openButtonSetting(app)
+        chooseManOverboard("boatSports", in: app)
+        app.tabBars.buttons["Record"].tap()
+        XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 5))
+        XCTAssertFalse(mob.exists)
+        scrollTo(sailing, in: app)
+        sailing.tap()
+        XCTAssertTrue(app.buttons["control.pause"].waitForExistence(timeout: 15))
+        XCTAssertTrue(mob.waitForExistence(timeout: 5))
+        endSession(app)
+        leaveSavedSession(app)
+        startKayak(app, waitForSpeed: false)
+        XCTAssertFalse(mob.exists)
+        endSession(app)
     }
 
-    /// Turns the button on for every sport: until the setting is changed it already reads
-    /// on (for the boat sports), so turn it off first.
-    private func turnOnForAllSports(_ toggle: XCUIElement, in app: XCUIApplication) {
-        if toggle.value as? String == "1" { setSwitch(toggle, on: false, in: app) }
-        setSwitch(toggle, on: true, in: app)
+    /// Exactly one of the three choices is selected.
+    private func assertManOverboardChoice(
+        _ choice: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for option in ["boatSports", "allSports", "off"] {
+            let button = app.buttons["settings.manOverboard." + option]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), option, file: file, line: line)
+            XCTAssertEqual(button.isSelected, option == choice, option, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, option, file: file, line: line)
+        }
+    }
+
+    private func chooseManOverboard(_ choice: String, in app: XCUIApplication) {
+        let button = app.buttons["settings.manOverboard." + choice]
+        scrollFullyIntoView(button, in: app)
+        button.tap()
+        assertManOverboardChoice(choice, in: app)
     }
 
     func testHoldToMarkShowsTheWayBackAndSurvivesRelaunch() {
@@ -214,6 +247,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(app.buttons["countdown.cancel"].waitForExistence(timeout: 10))
         XCTAssertFalse(card.exists)
         app.buttons["countdown.cancel"].tap()
+        app.alerts.buttons["Stop"].tap()
     }
 
     /// MOB during a countdown, before any local recording, marks from the phone's own
@@ -235,6 +269,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         app.buttons["mob.done"].tap()
 
         app.buttons["countdown.cancel"].tap()
+        app.alerts.buttons["Stop"].tap()
         XCTAssertTrue(app.buttons["mob.newSession"].waitForExistence(timeout: 10))
         clearMark(app)
         XCTAssertTrue(kayak.waitForExistence(timeout: 10))
@@ -325,18 +360,22 @@ final class PhoneManOverboardUITests: XCTestCase {
         attachScreenshot("16 watch mark replaced the card")
     }
 
+    /// Opens Settings at the man-overboard choices and returns their heading, whose value
+    /// is the current choice.
     private func openButtonSetting(_ app: XCUIApplication) -> XCUIElement {
         let settings = app.tabBars.buttons["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 15))
         settings.tap()
-        let toggle = app.switches["settings.showManOverboardButton"]
-        scrollFullyIntoView(toggle, in: app)
-        return toggle
+        let heading = element("settings.showManOverboardButton", in: app)
+        scrollFullyIntoView(heading, in: app)
+        if !app.buttons["settings.manOverboard.boatSports"].exists { heading.tap() }
+        return heading
     }
 
     private func launchWithPhoneButton(countdownMinutes: Int = 0, extraArguments: [String]) -> XCUIApplication {
         let app = launchDemoApp(extraArguments: ["-settings.countdown.kayak", String(countdownMinutes)] + extraArguments)
-        turnOnForAllSports(openButtonSetting(app), in: app)
+        _ = openButtonSetting(app)
+        chooseManOverboard("allSports", in: app)
         app.tabBars.buttons["Record"].tap()
         return app
     }

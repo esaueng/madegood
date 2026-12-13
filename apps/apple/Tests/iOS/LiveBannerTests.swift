@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import WaterKit
 import XCTest
 
@@ -24,24 +25,57 @@ final class LiveBannerTests: XCTestCase {
 
     func testDistanceAlertBannerCarriesAMutedNoteAndAnnouncesWhenNotSpoken() {
         let spoken = LiveBanner.distanceAlert(.init(id: 1, distance: 1_000, cue: .spoken), display: metric)
-        XCTAssertEqual(spoken.text, "1.00 km")
+        XCTAssertEqual(spoken.text, "Passed 1.00 km")
+        XCTAssertEqual(spoken.systemImage, "ruler")
         XCTAssertNil(spoken.note)
-        XCTAssertEqual(spoken.accessibilityLabel, "Distance alert, 1.00 km")
+        XCTAssertEqual(spoken.accessibilityLabel, "Passed 1.00 km")
         XCTAssertEqual(spoken.accessibilityIdentifier, "distanceAlert.banner")
         XCTAssertFalse(spoken.announces, "the cue already said it")
 
         let muted = LiveBanner.distanceAlert(.init(id: 2, distance: 1_000, cue: .muted(.waterLock)), display: metric)
         XCTAssertEqual(muted.note, "Cue muted: water lock")
-        XCTAssertEqual(muted.accessibilityLabel, "Distance alert, 1.00 km. Cue muted: water lock")
+        XCTAssertEqual(muted.accessibilityLabel, "Passed 1.00 km. Cue muted: water lock")
         XCTAssertTrue(muted.announces)
         XCTAssertNotEqual(spoken.id, muted.id)
+    }
+
+    func testStopConfirmationCannotCancelAtTheGunOrCancelAnotherTimer() {
+        let timer = SessionController.Countdown(
+            sport: .sailing, timer: StartCountdown(duration: 60, startingAt: 100), canSync: true)
+        XCTAssertTrue(timer.canStop(requestedID: timer.id, at: 159.99))
+        XCTAssertFalse(timer.canStop(requestedID: timer.id, at: 160))
+        XCTAssertFalse(timer.canStop(requestedID: timer.id, at: 160.01))
+        XCTAssertFalse(timer.canStop(requestedID: UUID(), at: 150))
+    }
+
+    func testDropPinIsDistinctFromStartLinePinAndManOverboard() {
+        XCTAssertEqual(ActionButtonAction.mark.title, "Drop pin")
+        XCTAssertNotEqual(ActionButtonAction.mark.title, ActionButtonAction.manOverboard.title)
+    }
+
+    func testMutedMultiRunBestFitsTheLargeTextFeedbackSlot() throws {
+        let banner = try XCTUnwrap(LiveBanner.runs(
+            .init(id: 1, callouts: [callout(6, top: 12.9, best2s: true), callout(7, top: 12)],
+                  cue: .muted(.waterLock)), display: knots))
+        XCTAssertEqual(banner.reading.compactRunTitle, "Runs")
+        XCTAssertEqual(banner.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
+        XCTAssertTrue(banner.accessibilityLabel.contains("Cue muted: water lock"))
+        for (size, width) in [(DynamicTypeSize.large, 190.0), (.xxxLarge, 155.0), (.accessibility2, 340.0)] {
+            let font = (size.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold)
+            let slot = DistanceAlertBanner.feedbackSpace(spoken: true).font(font).frame(width: width)
+            let height = try XCTUnwrap(ImageRenderer(content: slot.background(Color.black).dynamicTypeSize(size)).cgImage).height
+            let reading = banner.reading.font(font).frame(width: width).dynamicTypeSize(size)
+            let image = try XCTUnwrap(ImageRenderer(content: reading).cgImage)
+            XCTAssertLessThanOrEqual(image.height, height, "\(size)")
+        }
     }
 
     func testRunBanners() throws {
         let one = try XCTUnwrap(
             LiveBanner.runs(.init(id: 1, callouts: [callout(7, top: 12.76)], cue: .spoken), display: knots))
+        XCTAssertEqual(one.reading.compactRunTitle, "Run 7")
         XCTAssertEqual(one.text, "Run 7 · 24.8 kn")
-        XCTAssertEqual(one.systemImage, "wind")
+        XCTAssertEqual(one.systemImage, "speedometer")
         XCTAssertEqual(one.accessibilityIdentifier, "cue.runBanner")
         XCTAssertFalse(one.announces)
         XCTAssertTrue(one.accessibilityLabel.hasPrefix("Run 7, top 24.8 knots."), one.accessibilityLabel)
@@ -49,6 +83,7 @@ final class LiveBannerTests: XCTestCase {
         let best = try XCTUnwrap(
             LiveBanner.runs(
                 .init(id: 2, callouts: [callout(8, top: 14, best2s: true)], cue: .muted(.waterLock)), display: knots))
+        XCTAssertEqual(best.reading.compactRunTitle, "Run 8")
         XCTAssertEqual(best.text, "New best · Run 8 · 27.2 kn")
         XCTAssertEqual(best.systemImage, "trophy.fill")
         XCTAssertEqual(best.note, "Cue muted: water lock")
@@ -60,6 +95,14 @@ final class LiveBannerTests: XCTestCase {
             LiveBanner.runs(
                 .init(id: 3, callouts: [callout(6, top: 12.9), callout(7, top: 12)], cue: .spoken), display: knots))
         XCTAssertEqual(two.text, "Runs 6 and 7 · 25.1 kn")
+        let record = try XCTUnwrap(LiveBanner.runs(
+            .init(id: 4, callouts: [callout(6, top: 12.9, best2s: true), callout(7, top: 12)], cue: .spoken),
+            display: knots))
+        XCTAssertEqual(record.text, "New best · Runs 6 and 7 · 25.1 kn")
+        XCTAssertEqual(record.reading.runSpeed, "25.1 kn")
+        XCTAssertEqual(record.reading.runWithoutPrefix, "Runs 6 and 7 · 25.1 kn")
+        XCTAssertEqual(best.reading.runWithoutPrefix, "Run 8 · 27.2 kn")
+        XCTAssertEqual(record.systemImage, "trophy.fill")
 
         XCTAssertNil(LiveBanner.runs(.init(id: 4, callouts: [], cue: .spoken), display: knots))
     }
@@ -145,12 +188,22 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertNil(model.banner)
         let muted = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
         model.offer(muted)
-        try await Task.sleep(for: .milliseconds(400))
+        await model.announcement?.value
         XCTAssertEqual(model.banner, muted)
         XCTAssertEqual(posted, [muted.id])
         // A routine banner stays up when the latch sets.
         model.setRecordsSilenced(true)
         XCTAssertEqual(model.banner, muted)
+    }
+
+    func testStartWarningOnlyRevealsACueThatIsStillCurrent() {
+        let model = LiveBannerModel(post: { _ in })
+        let cue = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
+        model.offer(cue)
+        XCTAssertNil(model.drawn(by: nil, obscured: true))
+        XCTAssertEqual(model.drawn(by: nil), cue)
+        model.dismiss(cue.id)
+        XCTAssertNil(model.drawn(by: nil))
     }
 
     func testLastRun() {

@@ -37,6 +37,11 @@ final class SessionController {
         var timer: StartCountdown
         /// Rounding to the minute matters at race starts (sailing).
         var canSync: Bool
+
+        /// A confirmation may arrive between the deadline and the next timer tick.
+        func canStop(requestedID: UUID, at time: Double) -> Bool {
+            id == requestedID && timer.remaining(at: time) > 0
+        }
     }
 
     private var ticker: Task<Void, Never>?

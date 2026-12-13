@@ -22,6 +22,7 @@ struct WindwardMarkPage: View {
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .title2) private var arrowBase = 40.0
+    @Environment(\.inlineCue) private var cue
     @State private var question: Question?
     @State private var pingSpan: ClosedRange<CGFloat>?
     @State private var clearSpan: ClosedRange<CGFloat>?
@@ -36,7 +37,7 @@ struct WindwardMarkPage: View {
     var body: some View {
         if let prompt = recorder.windPrompt, !ManOverboard.shared.isActive {
             WindPicker(
-                suggested: prompt.suggested, hasSetting: recorder.markStatus.windSetting != nil,
+                sport: sport, suggested: prompt.suggested, hasSetting: recorder.markStatus.windSetting != nil,
                 onSet: { recorder.setWind($0) }, onSkip: { recorder.skipWind() }
             )
             .id(prompt.id)
@@ -68,15 +69,18 @@ struct WindwardMarkPage: View {
                         Text(WindwardMarkText.waiting)
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("mark.waiting")
-                        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+                        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
                     }
                 } else {
-                    Text(WindwardMarkText.empty)
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("mark.empty")
-                    NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+                    if !WatchStartNotice.isShowing {
+                        Text(WindwardMarkText.empty)
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("mark.empty")
+                    }
+                    NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
                 }
+                WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                 if status.pingFailed {
                     Text(WindwardMarkText.pingFailed)
                         .font(.caption2.weight(.semibold))
@@ -86,6 +90,7 @@ struct WindwardMarkPage: View {
                 }
                 buttons(status)
                     .padding(.top, 4)
+                if let cue { cue.card }
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
@@ -157,7 +162,7 @@ struct WindwardMarkPage: View {
                 .accessibilityIdentifier("mark.bearing")
         }
         // Right under the bearing, so it is on screen with it at every text size.
-        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: true)
+        NotForNavigationLabel(inset: 0, identifier: "mark.notForNavigation", wraps: dynamicTypeSize.isAccessibilitySize)
             .padding(.vertical, 2)
         laylineBlock(readings)
         // One tap from the reason when the laylines need the wind; any time to change it.
@@ -304,16 +309,21 @@ struct MarkArrow: View {
 /// setting) leaves no wind: the mark's readings work without it, the laylines do not. The
 /// crown's detents play no haptic: every haptic goes through `HapticGate`.
 struct WindPicker: View {
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
+    let sport: Sport
     let hasSetting: Bool
     let onSet: (Double) -> Void
     let onSkip: () -> Void
+    @Environment(\.inlineCue) private var cue
+    @State private var headerHeight: CGFloat = 0
     @State private var index: Int?
     @State private var crown = 0.0
     @FocusState private var crownFocused: Bool
 
     init(
-        suggested: Double?, hasSetting: Bool, onSet: @escaping (Double) -> Void, onSkip: @escaping () -> Void
+        sport: Sport, suggested: Double?, hasSetting: Bool, onSet: @escaping (Double) -> Void, onSkip: @escaping () -> Void
     ) {
+        self.sport = sport
         self.hasSetting = hasSetting
         self.onSet = onSet
         self.onSkip = onSkip
@@ -323,24 +333,37 @@ struct WindPicker: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 4) {
-                Text("Wind from")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.isHeader)
+                // Keep the controls under the same finger when the start check clears.
+                // Each new prompt has its own identity and measures its own header.
+                Group {
+                    if WatchStartNotice.isShowing {
+                        WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
+                    } else {
+                        Text("Wind from")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    headerHeight = max(headerHeight, height)
+                }
+                .frame(minHeight: headerHeight)
                 HStack(spacing: 2) {
                     arrow("chevron.left", by: -1, id: "wind.previous", label: "Turn left")
                     VStack(spacing: 0) {
-                        Text(index.map { WindDirection.names[$0] } ?? "–")
-                            .font(.system(.title, design: .rounded).weight(.bold))
+                        Text(index.map { WindDirection.names[$0] } ?? (WatchStartNotice.isShowing ? "Wind" : "–"))
+                            .font(.system(index == nil ? .headline : .title2, design: .rounded).weight(.bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Text(
                             index.map { "\(Int(WindDirection.degrees(at: $0).rounded()))°\u{00A0}true" }
-                                ?? "Turn the crown"
+                                ?? "Turn Crown"
                         )
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(index == nil ? 2 : 1)
                         .minimumScaleFactor(0.7)
                     }
                     .frame(maxWidth: .infinity)
@@ -353,22 +376,33 @@ struct WindPicker: View {
                     .accessibilityIdentifier("wind.value")
                     arrow("chevron.right", by: 1, id: "wind.next", label: "Turn right")
                 }
-                Button {
-                    if let index { onSet(WindDirection.degrees(at: index)) }
-                } label: {
-                    Text("Set Wind").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                HStack(spacing: 6) {
+                    Button {
+                        if let index { onSet(WindDirection.degrees(at: index)) }
+                    } label: {
+                        Text("Set")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Theme.petrol, in: .capsule)
+                    }
+                    .disabled(index == nil)
+                    .opacity(index == nil ? 0.55 : 1)
+                    .accessibilityLabel("Set Wind")
+                    .accessibilityIdentifier("wind.set")
+                    Button(action: onSkip) {
+                        Text(hasSetting ? "Clear" : "Skip")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.white.opacity(0.18), in: .capsule)
+                    }
+                    .accessibilityLabel(hasSetting ? "Clear Wind" : "Skip")
+                    .accessibilityHint("No laylines until you set the wind. Mark readings work without it")
+                    .accessibilityIdentifier("wind.skip")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(Theme.petrol)
-                .disabled(index == nil)
-                .accessibilityIdentifier("wind.set")
-                Button {
-                    onSkip()
-                } label: {
-                    Text(hasSetting ? "Clear Wind" : "Skip").frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .accessibilityHint("No laylines until you set the wind. Mark readings work without it")
-                .accessibilityIdentifier("wind.skip")
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.pearl)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                if let cue { cue.card }
             }
             .padding(.horizontal, 6)
         }
@@ -392,7 +426,7 @@ struct WindPicker: View {
         } label: {
             Image(systemName: symbol)
                 .font(.title3.weight(.bold))
-                .frame(width: 40, height: 52)
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

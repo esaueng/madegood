@@ -13,24 +13,9 @@ struct SportSettingsForm: View {
     var body: some View {
         let settings = store[sport]
         ThemedForm {
-            Section {
-                Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
-                    Text("Automatic (\(SpeedUnit.automatic(for: sport).symbol))").tag(SpeedUnit?.none)
-                    ForEach(SpeedUnit.allCases, id: \.self) { unit in
-                        Text(unit.symbol).tag(SpeedUnit?.some(unit))
-                    }
-                }
-                .accessibilityIdentifier("sportSettings.speedUnit")
-                Picker("Distance", selection: store.binding(sport, \.distanceUnit)) {
-                    Text("Automatic (\(DistanceUnit.automatic(for: sport).symbol))").tag(DistanceUnit?.none)
-                    ForEach(DistanceUnit.allCases, id: \.self) { unit in
-                        Text(unit.name).tag(DistanceUnit?.some(unit))
-                    }
-                }
-                .accessibilityIdentifier("sportSettings.distanceUnit")
-            } header: {
-                Text("Units")
-            }
+            #if os(iOS)
+                units
+            #endif
 
             Section {
                 Picker("Opens on", selection: store.binding(sport, \.firstScreen)) {
@@ -54,7 +39,12 @@ struct SportSettingsForm: View {
                     }
                 }
                 .accessibilityIdentifier("sportSettings.countdown")
-                Picker("Action button", selection: store.binding(sport, \.actionButton)) {
+                #if os(iOS)
+                    let actionTitle = "Watch Ultra Action button"
+                #else
+                    let actionTitle = "Action button"
+                #endif
+                Picker(actionTitle, selection: store.binding(sport, \.actionButton)) {
                     ForEach(ActionButtonAction.allCases, id: \.self) { action in
                         Text(action.title).tag(action)
                     }
@@ -63,14 +53,10 @@ struct SportSettingsForm: View {
             } header: {
                 Text("Start")
             } footer: {
-                if sport == .sailing {
-                    Text(
-                        "Taps each minute and over the last 10 s. Sync rounds to the nearest minute at a start signal. On Apple Watch Ultra, the Action button syncs the countdown, then does the action above."
-                    )
-                } else {
-                    Text(
-                        "Taps each minute and over the last 10 s. Recording begins at zero. On Apple Watch Ultra, the Action button skips the countdown, then does the action above."
-                    )
+                // How the countdown behaves matters only once one is set.
+                if settings.countdownMinutes > 0 {
+                    Text(Self.countdownFooter(sport))
+                        .accessibilityIdentifier("sportSettings.countdownFooter")
                 }
             }
 
@@ -91,6 +77,10 @@ struct SportSettingsForm: View {
                 }
                 .accessibilityIdentifier("sportSettings.alertsAndCues")
             }
+
+            #if os(watchOS)
+                units
+            #endif
 
             if sport == .windsurfing {
                 let unit = settings.resolvedSpeedUnit(for: sport)
@@ -128,16 +118,59 @@ struct SportSettingsForm: View {
                 .disabled(!store[sport].isHidden && !store.canHide(sport))
                 .accessibilityIdentifier("sportSettings.visible")
             } footer: {
-                if !store[sport].isHidden && !store.canHide(sport) {
-                    Text("At least one sport stays on the start screen.")
-                } else {
-                    Text("Sessions stay in MadeGood whether or not they are saved to Health.")
+                Group {
+                    if !store[sport].isHidden && !store.canHide(sport) {
+                        Text("At least one sport stays on the start screen.")
+                    } else {
+                        Text(Self.healthFooter)
+                    }
                 }
+                .accessibilityIdentifier("sportSettings.healthFooter")
             }
         }
         .tint(.accentColor)
         .navigationTitle(sport.displayName)
     }
+
+    private var units: some View {
+        Section {
+            Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
+                Text("Automatic (\(SpeedUnit.automatic(for: sport).symbol))").tag(SpeedUnit?.none)
+                ForEach(SpeedUnit.allCases, id: \.self) { unit in
+                    Text(unit.symbol).tag(SpeedUnit?.some(unit))
+                }
+            }
+            .accessibilityIdentifier("sportSettings.speedUnit")
+            Picker("Distance", selection: store.binding(sport, \.distanceUnit)) {
+                Text("Automatic (\(DistanceUnit.automatic(for: sport).symbol))").tag(DistanceUnit?.none)
+                ForEach(DistanceUnit.allCases, id: \.self) { unit in
+                    Text(unit.name).tag(DistanceUnit?.some(unit))
+                }
+            }
+            .accessibilityIdentifier("sportSettings.distanceUnit")
+        } header: {
+            Text("Units")
+        }
+    }
+
+    static func countdownFooter(_ sport: Sport) -> String {
+        #if os(watchOS)
+            sport == .sailing
+                ? "Taps each minute and the last 10 s. Sync rounds to the nearest minute."
+                : "Taps each minute and the last 10 s. Recording starts at zero."
+        #else
+            sport == .sailing
+                ? "Taps each minute and over the last 10 s. Sync rounds to the nearest minute at a start signal. On Apple Watch Ultra, the Action button syncs the countdown, then does the action above."
+                : "Taps each minute and over the last 10 s. Recording begins at zero. On Apple Watch Ultra, the Action button skips the countdown, then does the action above."
+        #endif
+    }
+
+    #if os(watchOS)
+        /// Short enough to read beside the switches on a 40 mm watch.
+        static let healthFooter = "MadeGood also saves your session."
+    #else
+        static let healthFooter = "Sessions stay in MadeGood whether or not they are saved to Health."
+    #endif
 }
 
 /// The in-session alerts of one sport, one tap below `SportSettingsForm`: the distance
@@ -209,7 +242,7 @@ enum AlertsSummary {
             parts.append("Targets")
         }
         // On by default, so it is named only when nothing else is on, instead of "Off".
-        if parts.isEmpty, settings.recordAlert { return "Records" }
+        if parts.isEmpty, settings.recordAlert { return "Personal bests" }
         return parts.isEmpty ? "Off" : parts.joined(separator: " · ")
     }
 }
@@ -574,7 +607,14 @@ enum ShortNumber {
 /// "4.20 nm · Tue": the last session of a sport, for its start card.
 enum LastSessionText {
     static func text(distance: Double, date: Date, unit: DistanceUnit, now: Date = DemoClock.now) -> String {
-        "\(unit.display(distance).text) · \(day(date, now: now))"
+        let when = day(date, now: now)
+        let result = unit.display(distance)
+        // Show the smallest display interval rather than implying no movement.
+        if result.value == 0 {
+            let limit = unit == .metric ? "1 m" : "0.01 " + unit.symbol
+            return "<" + limit + " · " + when
+        }
+        return "\(result.text) · \(when)"
     }
 
     static func day(_ date: Date, now: Date = DemoClock.now) -> String {
@@ -600,27 +640,102 @@ struct DistanceAlertBanner: View {
     /// A second, smaller line: "Cue muted: water lock".
     var note: String?
     var identifier = "distanceAlert.banner"
+    var runSpeed: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    #if os(iOS)
+        /// Two separate caption lines round differently from a single multiline Text.
+        /// Measure the same label and optional note as the incoming cue.
+        static func feedbackSpace(spoken: Bool) -> some View {
+            DistanceAlertBanner(text: "0", systemImage: "trophy.fill", note: spoken ? "0" : nil)
+                .padding(.vertical, 2)  // Allow for differing symbol ascents.
+                .hidden()
+                .accessibilityHidden(true)
+        }
+    #endif
+
+    // The trophy already identifies a personal best on a narrow Watch.
+    var runWithoutPrefix: String? {
+        guard runSpeed != nil, text.hasPrefix("New best · ") else { return nil }
+        return String(text.dropFirst("New best · ".count))
+    }
+
+    var compactRunTitle: String {
+        let title = (runWithoutPrefix ?? text).components(separatedBy: " · ")[0]
+        return title.hasPrefix("Run ") ? title : "Runs"
+    }
 
     var body: some View {
-        // Solid, not glass: it must stay readable over numbers, in sunlight and in water lock.
+        // Keep the cue and any muted-audio explanation together.
         Label {
             VStack(alignment: .leading, spacing: 0) {
-                Text(text)
-                if let note { Text(note).font(.caption.weight(.semibold)) }
+                #if os(watchOS)
+                    if let runSpeed {
+                        ViewThatFits(in: .horizontal) {
+                            Text(text).fixedSize()
+                            if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
+                            // Keep the run and speed on one line above the small Watch's lower edge.
+                            Text("\(compactRunTitle) · \(runSpeed)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .dynamicTypeSize(...(runWithoutPrefix == nil ? DynamicTypeSize.accessibility5 : .xxLarge))
+                        }
+                    } else if identifier == "distanceAlert.banner" {
+                        Text(text).lineLimit(1).minimumScaleFactor(0.7)
+                    } else {
+                        Text(text)
+                    }
+                #else
+                    ViewThatFits(in: .horizontal) {
+                        Text(text).fixedSize()
+                        if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
+                        if let runSpeed {
+                            let run = runWithoutPrefix ?? text
+                            Text(run.hasPrefix("Run ") ? run : "Runs · \(runSpeed)")
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                        } else {
+                            Text(text).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
+                #endif
+                if let note {
+                    Text(note).font(.caption.weight(.semibold))
+                        #if os(iOS)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        #endif
+                }
             }
         } icon: {
-            Image(systemName: systemImage)
+            #if os(watchOS)
+                // Leave room for the run number. A trophy still identifies a new best.
+                if runWithoutPrefix != nil {
+                    Image(systemName: systemImage).font(.system(size: 14, weight: .semibold))
+                } else if identifier != "distanceAlert.banner" && (runSpeed == nil || !typeSize.isAccessibilitySize) {
+                    Image(systemName: systemImage)
+                }
+            #else
+                Image(systemName: systemImage)
+            #endif
         }
-        .font(.headline.monospacedDigit())
-        .foregroundStyle(Theme.pearl)
-        // A run or target banner wraps rather than lose its value (40 mm watch, large text).
-        .lineLimit(2)
-        .minimumScaleFactor(0.7)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Theme.petrol, in: .capsule)
-        .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        // On iPhone this is a reading beside the recording status. On Watch it may
+        // sit over the map and needs a solid background.
+        #if os(watchOS)
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .foregroundStyle(Theme.pearl)
+            .lineLimit(2)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+            .background(Theme.petrol, in: .capsule)
+            .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        #else
+            .font((typeSize.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold).monospacedDigit())
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+        #endif
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }
@@ -630,7 +745,7 @@ extension ActionButtonAction {
     var title: String {
         switch self {
         case .lap: "Lap"
-        case .mark: "Mark"
+        case .mark: "Drop pin"
         case .manOverboard: "Man overboard"
         }
     }

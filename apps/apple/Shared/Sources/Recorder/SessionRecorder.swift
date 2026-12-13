@@ -1058,7 +1058,16 @@ final class SessionRecorder {
         liveTargets?.observe(snapshot.pauseState)
         if isRecording {
             if let runs = cues?.update(metrics: snapshot) {
-                runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: runs.callouts, cue: runs.cue)
+                var callouts = runs.callouts
+                #if DEBUG && os(watchOS) && targetEnvironment(simulator)
+                    if DemoFeed.runsEnabled, ProcessInfo.processInfo.arguments.contains("-demoRunBest"), !callouts.isEmpty {
+                        callouts[0].isNewBest2s = true
+                        if ProcessInfo.processInfo.arguments.contains("-demoDoubleDigitRun") {
+                            callouts[0].number = 12
+                        }
+                    }
+                #endif
+                runCallout = RunCalloutEvent(id: nextCueEvent(), callouts: callouts, cue: runs.cue)
             }
             var accepted: GPSFix?
             if case .gps(let fix) = sample, let acceptedBefore, snapshot.acceptedFixes > acceptedBefore {

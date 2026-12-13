@@ -92,7 +92,8 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         let editor = app.buttons["settings.startScreen"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.label.contains("Off on Record"), editor.label)
+        // The layout and whether weather is on are two choices, named apart (touch review 07).
+        XCTAssertTrue(editor.label.contains("Horizon · Weather off"), editor.label)
         attachScreenshot(appearance + " overview")
         editor.tap()
         let weather = app.switches["settings.localWeather"]
@@ -101,7 +102,12 @@ final class PhoneStartHeaderUITests: XCTestCase {
         XCTAssertTrue(initial.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(initial.frame.maxY, app.tabBars.firstMatch.frame.minY)
         XCTAssertTrue(app.navigationBars.buttons.firstMatch.isHittable)
-        let toggleY = weather.frame.midY
+        // The Apple Weather disclosure stays attached to the switch that grants access.
+        let switchDisclosure = element("settings.weatherDisclosure", in: app)
+        XCTAssertTrue(switchDisclosure.exists)
+        XCTAssertTrue(switchDisclosure.label.contains("Apple Weather"), switchDisclosure.label)
+        XCTAssertLessThanOrEqual(weather.frame.maxY, switchDisclosure.frame.minY)
+        XCTAssertLessThan(switchDisclosure.frame.minY - weather.frame.maxY, 20)
         for style in ["horizon", "wind", "lastOuting", "minimal"] {
             let button = app.buttons["settings.header." + style]
             XCTAssertTrue(button.isHittable)
@@ -114,14 +120,14 @@ final class PhoneStartHeaderUITests: XCTestCase {
             XCTAssertLessThanOrEqual(button.frame.maxY, preview.frame.minY)
             XCTAssertGreaterThanOrEqual(button.frame.height, 44)
             XCTAssertGreaterThanOrEqual(button.frame.width, 44)
-            XCTAssertLessThanOrEqual(button.frame.maxY, weather.frame.minY)
-            XCTAssertLessThanOrEqual(weather.frame.maxY, preview.frame.minY)
+            // The sample sits right below its choices, before any weather control, so Last
+            // Outing's preview never follows a weather notice.
+            XCTAssertLessThanOrEqual(preview.frame.maxY, weather.frame.minY)
             XCTAssertLessThanOrEqual(weather.frame.maxY, app.tabBars.firstMatch.frame.minY)
             let offline = style == "lastOuting"
             let hint = offline ? "Last Outing works without location" : "Turn on to show " + button.label + " on Record"
             XCTAssertTrue(weather.label.contains(hint), weather.label)
             XCTAssertEqual(button.value as? String, offline ? "On Record" : "Saved. Turn on Local Conditions to show on Record.")
-            XCTAssertEqual(weather.frame.midY, toggleY, accuracy: 2, "The switch should stay in place")
             if style == "horizon" {
                 let center = CGVector(dx: preview.frame.midX, dy: preview.frame.midY)
                 app.coordinate(withNormalizedOffset: .zero).withOffset(center).press(forDuration: 0.8)
@@ -135,6 +141,8 @@ final class PhoneStartHeaderUITests: XCTestCase {
             attachScreenshot(appearance + " " + style)
             if !offline {
                 let samples = app.segmentedControls["settings.sampleWeather"]
+                XCTAssertLessThanOrEqual(preview.frame.maxY, samples.frame.minY)
+                XCTAssertLessThanOrEqual(samples.frame.maxY, weather.frame.minY)
                 samples.buttons["Warning"].tap()
                 XCTAssertTrue((preview.value as? String)?.contains("Sample weather warning") == true)
                 XCTAssertEqual(weather.value as? String, "0")
@@ -144,9 +152,9 @@ final class PhoneStartHeaderUITests: XCTestCase {
         }
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(element("weather.offer", in: app).waitForExistence(timeout: 5))
-        XCTAssertEqual(element("weather.offerStyle", in: app).label, "Turn on to show Minimal on Record")
         let disclosure = element("weather.locationDisclosure", in: app)
-        XCTAssertEqual(app.buttons["weather.enable"].label, "Turn On")
+        XCTAssertEqual(app.buttons["weather.enable"].label, "Show Weather")
+        XCTAssertEqual(app.buttons["weather.enable"].value as? String, "Minimal on Record")
         XCTAssertTrue(disclosure.label.contains("Apple Weather"))
         XCTAssertTrue(disclosure.label.contains("~11 km"))
         XCTAssertTrue(disclosure.label.contains("Not a marine forecast"))
@@ -163,8 +171,7 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(element("settings.preview.minimal", in: app).waitForNonExistence(timeout: 5))
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.label.contains("Minimal"), editor.label)
-        XCTAssertTrue(editor.label.contains("On Record"), editor.label)
+        XCTAssertTrue(editor.label.contains("Minimal · Weather on"), editor.label)
         attachScreenshot(appearance + " updated overview")
         editor.tap()
         XCTAssertTrue(minimal.waitForExistence(timeout: 5))
@@ -185,10 +192,19 @@ final class PhoneStartHeaderUITests: XCTestCase {
         app.tabBars.buttons["Settings"].tap()
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        XCTAssertTrue(editor.label.contains("Minimal · Off on Record"), editor.label)
+        XCTAssertTrue(editor.label.contains("Minimal · Weather off"), editor.label)
         attachScreenshot(appearance + " minimal off overview")
         scrollTo(element("settings.manOverboardFooter", in: app), in: app)
         attachScreenshot(appearance + " safety")
+        // Storage stays directly above Export in Your Data.
+        let storage = element("settings.storage", in: app)
+        scrollFullyIntoView(storage, in: app)
+        XCTAssertTrue(storage.label.contains("Storage"), storage.label)
+        XCTAssertTrue(storage.label.contains("On this iPhone"), storage.label)
+        XCTAssertFalse(storage.label.contains("without account sync"), storage.label)
+        let exportAll = app.buttons["settings.exportAll"]
+        XCTAssertTrue(exportAll.exists)
+        XCTAssertLessThanOrEqual(storage.frame.maxY, exportAll.frame.minY)
         scrollTo(element("settings.privacyPolicy", in: app), in: app)
         attachScreenshot(appearance + " data")
     }
@@ -236,7 +252,12 @@ final class PhoneStartHeaderUITests: XCTestCase {
         // Record exposes the List row, including its 4 pt top and bottom insets.
         let recordedCard = outing.frame.insetBy(dx: 0, dy: 4)
         app.tabBars.buttons["Settings"].tap()
-        app.buttons["settings.startScreen"].tap()
+        // Last Outing needs no weather, so its summary says nothing about it.
+        let editor = app.buttons["settings.startScreen"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.label.contains("Last Outing"), editor.label)
+        XCTAssertFalse(editor.label.contains("Weather"), editor.label)
+        editor.tap()
         let sample = element("settings.preview.lastOuting", in: app)
         XCTAssertTrue(sample.waitForExistence(timeout: 5))
         XCTAssertEqual(sample.label, "Last Outing preview")

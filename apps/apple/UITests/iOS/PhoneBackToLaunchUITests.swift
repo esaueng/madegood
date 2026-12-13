@@ -46,8 +46,7 @@ final class PhoneBackToLaunchUITests: XCTestCase {
 
     /// The turnaround alert (#273) with a 1 min budget: half the budget passes at 0:30, so
     /// the backstop fires then (the estimate cannot, in the first minute). The banner shows
-    /// with a large Heading back button, the card says "Turn back now", and Later dismisses
-    /// it.
+    /// with a large Heading back button, and Later leaves the reminder on the card.
     func testTurnBackBanner() {
         let app = startTurnaroundDemo()
         let banner = element("turnaround.banner", in: app)
@@ -58,7 +57,7 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
         let card = element("live.launch", in: app)
         scrollFullyIntoView(card, in: app, column: 0.1)
-        waitForLabel(element("launch.turnaround", in: app), "Turn back now", timeout: 15)
+        XCTAssertFalse(element("launch.turnaround", in: app).exists, "the banner already gives the warning")
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
         // Wait for the banner to finish sliding in: a tap mid-slide is lost (#317).
         let later = app.buttons["turnaround.later"]
@@ -66,6 +65,7 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         attachScreenshot("turn back")
         later.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
+        waitForLabel(element("launch.turnaround", in: app), "Turn back now", timeout: 15)
         endSession(app)
         leaveSavedSession(app)
     }

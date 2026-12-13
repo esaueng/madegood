@@ -571,6 +571,28 @@ struct SessionDetailView: View {
         if replayHighlight?.range.contains(time) == false { replayHighlight = nil }
     }
 
+    /// The summary leads the panel except at the replay height, where it follows the replay.
+    static func leadsWithSummary(_ detent: PanelDetent) -> Bool { detent != .low }
+
+    /// The session's completed totals: shown once, here, not again in the stats below.
+    private func summarySection(_ metrics: LiveMetrics, display: LiveDisplay, duration: Double) -> some View {
+        Section {
+            let count = dynamicTypeSize.isAccessibilitySize ? 1 : (dynamicTypeSize > .large ? 2 : 4)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: count), spacing: 12) {
+                MetricValue(title: "Distance", value: display.distance(metrics.distance),
+                    color: Theme.Metric.distance, size: .medium, identifier: "session.summary.distance")
+                MetricValue(title: "Total time", value: Formatting.elapsed(duration),
+                    color: Theme.Metric.time, size: .medium, identifier: "stat.Total time")
+                MetricValue(title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
+                    color: Theme.Metric.time, size: .medium, identifier: "session.summary.moving")
+                MetricValue(title: "Average", value: display.speed(metrics.averageSpeed),
+                    color: Theme.Metric.speed, size: .medium, identifier: "session.summary.average")
+            }
+        }
+        .listSectionSpacing(10)
+        .id("session.summary")
+    }
+
     @ViewBuilder
     private func content(_ analysis: Analysis, scroll: ScrollViewProxy) -> some View {
         let sport = analysis.session.meta.sport
@@ -580,23 +602,19 @@ struct SessionDetailView: View {
         let metrics = analysis.current.selection.replay.metrics
         let replayData = analysis.current.replayData
         let strokeIntervals = analysis.strokes?.strokeIntervals ?? []
+        let timeAxis = SessionTimeTicks(
+            duration: replayData.timeline.duration,
+            latestSample: max(
+                ChartSeries.visibleEnd(selectedTrack.hr, time: \.t),
+                analysis.hasMotion ? ChartSeries.visibleEnd(analysis.strokes?.rateSeries ?? [], time: \.t) : 0
+            )
+        )
+        let summaryFirst = Self.leadsWithSummary(panelDetent)
         ThemedList {
-            // Lead with the completed outing. The low detent keeps playback within reach.
-            if panelDetent != .low {
-                Section {
-                    let layout = dynamicTypeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                        : AnyLayout(HStackLayout(spacing: 12))
-                    layout {
-                        MetricValue(title: "Distance", value: display.distance(metrics.distance),
-                            color: Theme.Metric.distance, size: .medium, identifier: "session.summary.distance")
-                        MetricValue(title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
-                            color: Theme.Metric.time, size: .medium, identifier: "session.summary.moving")
-                        MetricValue(title: "Average", value: display.speed(metrics.averageSpeed),
-                            color: Theme.Metric.speed, size: .medium, identifier: "session.summary.average")
-                    }
-                }
-                .listSectionSpacing(10)
+            // Lead with the completed outing. The low detent keeps playback within reach and
+            // moves the totals just below it, so they stay one scroll away at every height.
+            if summaryFirst {
+                summarySection(metrics, display: display, duration: selectedTrackDuration)
             }
 
             if !current.details.notes.isEmpty {
@@ -629,7 +647,7 @@ struct SessionDetailView: View {
             if !replayData.timeline.points.isEmpty || !strokeIntervals.isEmpty {
                 SessionReplayView(
                     data: replayData, display: display, elapsed: $selectedReplayElapsed, isPlaying: $isPlaying,
-                    highlight: replayHighlight, showsMap: false
+                    highlight: replayHighlight, showsMap: false, showsReadingsOnlyWhenActive: true, timeAxis: timeAxis
                 ) { time in
                     if replayHighlight?.range.contains(time) == false { replayHighlight = nil }
                 }
@@ -637,24 +655,13 @@ struct SessionDetailView: View {
                 .id("session.replay")
             }
 
+            if !summaryFirst {
+                summarySection(metrics, display: display, duration: selectedTrackDuration)
+            }
+
+            // Individual peaks below the replay link to their time windows.
             Section {
                 Grid(horizontalSpacing: 16, verticalSpacing: 14) {
-                    GridRow {
-                        StatTile(
-                            title: "Distance", value: display.distance(metrics.distance),
-                            titleColor: Theme.Metric.distance)
-                        StatTile(
-                            title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
-                            titleColor: Theme.Metric.time)
-                    }
-                    GridRow {
-                        StatTile(
-                            title: "Average", value: display.speed(metrics.averageSpeed),
-                            titleColor: Theme.Metric.speed)
-                        StatTile(
-                            title: "Total time", value: Formatting.elapsed(selectedTrackDuration),
-                            titleColor: Theme.Metric.time)
-                    }
                     GridRow {
                         speedTile(
                             "Max 10 s", value: metrics.maxSpeed10s, range: metrics.maxSpeed10sRange,
@@ -731,7 +738,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxisLabel("min")
+                    .sessionTimeAxis(timeAxis, endSeconds: end * 60)
                     .frame(height: 140)
                 }
             }
@@ -757,7 +764,7 @@ struct SessionDetailView: View {
             }
 
             if let strokes = analysis.strokes {
-                strokeSection(strokes, analysis: analysis, replayData: replayData)
+                strokeSection(strokes, analysis: analysis, replayData: replayData, timeAxis: timeAxis)
             }
 
             SessionMomentsSection(
@@ -864,7 +871,7 @@ struct SessionDetailView: View {
     /// Paddling: stroke totals and the stroke rate over time (docs/metrics.md "Strokes").
     @ViewBuilder
     private func strokeSection(
-        _ strokes: StrokeAnalysis, analysis: Analysis, replayData: SessionReplayView.Data
+        _ strokes: StrokeAnalysis, analysis: Analysis, replayData: SessionReplayView.Data, timeAxis: SessionTimeTicks
     ) -> some View {
         let display = analysis.display
         let distance = analysis.current.selection.replay.metrics.distance
@@ -922,7 +929,7 @@ struct SessionDetailView: View {
                     }
                     .chartXScale(domain: start...end)
                     .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxisLabel("min")
+                    .sessionTimeAxis(timeAxis, endSeconds: end * 60)
                     .chartYAxisLabel("spm")
                     .frame(height: 140)
                     .accessibilityIdentifier("chart.strokeRate")
@@ -976,6 +983,12 @@ struct SessionDetailView: View {
 
 /// Chart points, averaged into at most ~300 buckets so long sessions stay light.
 enum ChartSeries {
+    /// A single sample cannot draw a line, so it must not change other charts' units.
+    static func visibleEnd<Sample>(_ samples: [Sample], time: KeyPath<Sample, Double>) -> Double {
+        guard samples.count > 1, let last = samples.last else { return 0 }
+        return last[keyPath: time]
+    }
+
     struct Point: Identifiable {
         var id: Double { minutes }
         var minutes: Double

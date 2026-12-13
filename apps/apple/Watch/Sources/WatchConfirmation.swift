@@ -21,6 +21,7 @@ struct WatchConfirmation: View {
     let opener: ClosedRange<CGFloat>?
     let onConfirm: () -> Void
     let onKeep: () -> Void
+    var compactMessage = false
 
     var body: some View {
         // Full screen: the cover's safe area keeps room for a navigation bar it doesn't
@@ -36,7 +37,7 @@ struct WatchConfirmation: View {
                     // VoiceOver reads the title, the consequence, then the choices, wherever
                     // the layout puts them.
                     titleBlock.accessibilitySortPriority(4)
-                    if let message {
+                    if let message, !compactMessage {
                         Text(message)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -89,12 +90,22 @@ struct WatchConfirmation: View {
     }
 
     private var titleText: some View {
-        Text(title)
-            .font(.headline)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
-            .accessibilityIdentifier("confirmation.title")
+        VStack(spacing: 0) {
+            Text(title)
+                .font(compactMessage ? .footnote.bold() : .headline)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("confirmation.title")
+            if compactMessage, let message {
+                Text(message)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("confirmation.message")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

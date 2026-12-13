@@ -38,6 +38,7 @@ final class PhoneMotorboatUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 10))
         assertFuel(fuel, matches: engine)
         save.tap()
+        confirmSessionSave(app)
         // Save opens the session it just recorded.
         let detailFuel = element("motor.fuel", in: app)
         XCTAssertTrue(element("session.panel", in: app).waitForExistence(timeout: 30))

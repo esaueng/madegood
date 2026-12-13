@@ -58,12 +58,19 @@ extension XCTestCase {
             extraArguments: ["-demoHistory", "-demoHistoryNamespace", UUID().uuidString] + extraArguments)
     }
 
-    /// Ends an iPhone recording the way a user does: Pause, then Save.
+    /// Ends an iPhone recording the way a user does: Pause, Save, then confirm.
     func endSession(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.buttons["control.pause"].tap()
         let save = app.buttons["control.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10), file: file, line: line)
         save.tap()
+        confirmSessionSave(app, file: file, line: line)
+    }
+
+    func confirmSessionSave(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let confirm = app.alerts.buttons["End and Save"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), file: file, line: line)
+        confirm.tap()
     }
 
     /// After Save, the new session opens with its map and stats (the watch shows a summary
@@ -348,15 +355,34 @@ extension XCTestCase {
         }
     #endif
 
+    /// A transient cue may expire between exists and frame. Sample it atomically and
+    /// wait through a gap for the next milestone if this one is already leaving.
+    @MainActor
+    func settledCueFrame(_ cue: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+        let window = app.windows.firstMatch.frame
+        let deadline = ContinuousClock.now + .seconds(30)
+        var previous: CGRect?
+        repeat {
+            let frame = try? cue.snapshot().frame
+            if let frame, !frame.isEmpty, window.contains(frame), frame == previous { return frame }
+            previous = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while ContinuousClock.now < deadline
+        XCTFail("Cue did not settle in the window", file: file, line: line)
+        return .null
+    }
+
     /// Waits until `element` has finished moving: its frame lies inside the window and is the
     /// same on two checks in a row. Use it before tapping something that slides in, like a
     /// banner. XCUITest reads an element's frame where it is drawn at that moment, and a
     /// sliver of it on screen already counts as hittable, so a tap mid-transition goes to that
     /// sliver and lands after the element has moved on: the tap is lost (#317).
+    /// Return the settled frame so transient banners need no further queries after they expire.
+    @discardableResult
     func waitForRest(
         _ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 10,
         file: StaticString = #filePath, line: UInt = #line
-    ) {
+    ) -> CGRect {
         let window = app.windows.firstMatch.frame
         var last: CGRect?
         let atRest = XCTNSPredicateExpectation(
@@ -376,6 +402,7 @@ extension XCTestCase {
             XCTWaiter().wait(for: [atRest], timeout: timeout), .completed,
             "\(element) never came to rest inside \(window); last frame: \(String(describing: last))",
             file: file, line: line)
+        return last ?? .null
     }
 
     /// Waits until the element's label equals `label`.

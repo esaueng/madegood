@@ -22,13 +22,33 @@ final class WatchSessionUITests: XCTestCase {
         XCTAssertTrue(speed.waitForExistence(timeout: 15))
         waitForLabel(speed, "9.0 km/h")
         XCTAssertTrue(app.staticTexts["field.Distance"].exists)
+        // Only two supporting readings by default. The other speeds are one tap away.
+        XCTAssertTrue(app.staticTexts["field.HR"].exists)
+        let average = app.staticTexts["field.Avg"]
+        XCTAssertFalse(average.exists)
+        XCTAssertFalse(app.staticTexts["field.Max 10 s"].exists)
+        let more = app.buttons["metrics.switch"]
+        XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(more.frame))
         attachScreenshot("2 metrics")
+        more.tap()
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
+        XCTAssertEqual(average.label, "Avg speed")
+        XCTAssertTrue((average.value as? String)?.hasSuffix(" km/h") == true, "\(String(describing: average.value))")
+        XCTAssertTrue(app.staticTexts["field.Max 10 s"].exists)
+        XCTAssertGreaterThan(speed.frame.height, average.frame.height * 1.5, "hero \(speed.frame), avg \(average.frame)")
+        attachScreenshot("more stats")
+        more.tap()
+        XCTAssertTrue(app.staticTexts["field.Distance"].waitForExistence(timeout: 5))
 
         // Controls sit above the metrics.
         goToPage(1, app)
         let pause = app.buttons["control.pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
         attachScreenshot("3 controls")
+        // "Pin" for the everyday flag, so only MOB is a mark; the identifier is unchanged.
+        let pin = app.buttons["control.mark"]
+        XCTAssertTrue(pin.label.contains("Pin") && !pin.label.contains("Mark"), pin.label)
         pause.tap()
         let resume = app.buttons["control.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
@@ -70,6 +90,9 @@ final class WatchSessionUITests: XCTestCase {
         app.buttons["control.mob"].tap()
         XCTAssertTrue(app.staticTexts["mob.distance"].waitForExistence(timeout: 10))
         attachScreenshot("6 man overboard")
+        // Design review: the page names itself on its own line and the bearing reads plainly.
+        XCTAssertEqual(app.staticTexts["mob.title"].label, "Man overboard")
+        XCTAssertTrue(app.staticTexts["mob.bearing"].label.hasPrefix("Bearing "), app.staticTexts["mob.bearing"].label)
         // Design review: the time since the mark reads as a sentence, not a bare "4sec".
         let markedAt = app.staticTexts["mob.markedAt"]
         XCTAssertTrue(markedAt.waitForExistence(timeout: 5))

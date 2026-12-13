@@ -23,8 +23,15 @@ final class PhoneWindsurfUITests: XCTestCase {
         XCTAssertTrue(bests.waitForExistence(timeout: 10))
         waitForValue("15.6 knots", on: "speed.100m", in: app, timeout: 40)
         XCTAssertEqual(element("speed.2s", in: app).value as? String, "15.6 knots")
-        XCTAssertEqual(element("speed.alpha500", in: app).value as? String, "Unavailable")
-        scrollTo(element("speed.alpha500", in: app), in: app)
+        XCTAssertFalse(element("speed.alpha500", in: app).exists)
+        let hundred = element("speed.100m", in: app)
+        // The first three results and hero must fit together without scrolling.
+        let lap = app.buttons["control.lap"]
+        XCTAssertGreaterThanOrEqual(speed.frame.minY, element("recordingBadge", in: app).frame.maxY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(speed.frame))
+        waitForRest(hundred, in: app)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(hundred.frame))
+        XCTAssertLessThanOrEqual(hundred.frame.maxY + 12, lap.frame.minY)
         attachScreenshot("1 live speed bests")
         endSession(app)
     }

@@ -41,6 +41,60 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
+    func testHiddenSensorSeriesKeepsShortReplayInSeconds() {
+        let end = ChartSeries.visibleEnd([155.0], time: \.self)
+        XCTAssertEqual(SessionTimeTicks(duration: 30, latestSample: end).seconds(), [0, 10, 20, 30])
+        XCTAssertEqual(ChartSeries.visibleEnd([10.0, 155.0], time: \.self), 155)
+    }
+
+    func testLiveBestsAddOnlyQualifyingLongerResults() {
+        var readings = SpeedCategoryReadings(SpeedCategories())
+        XCTAssertEqual(readings.liveRows.map(\.id), ["speed.2s", "speed.10s"])
+        readings.best100m = 8
+        readings.alpha500 = 6
+        XCTAssertEqual(readings.liveRows.map(\.id), ["speed.2s", "speed.10s", "speed.100m", "speed.alpha500"])
+        XCTAssertNil(readings.rows.first { $0.id == "speed.nm" }?.value)
+    }
+
+    func testLateSampleSwitchesAllChartsToMinutes() {
+        let axis = SessionTimeTicks(duration: 100, latestSample: 200)
+        XCTAssertNil(axis.seconds())
+        XCTAssertNil(axis.seconds(endSeconds: 110))
+        XCTAssertNil(axis.seconds(endSeconds: 200))
+    }
+
+    func testShortOutingsUseWholeSecondTicks() {
+        XCTAssertEqual(SessionTimeTicks(duration: 24.8).seconds(), [0, 5, 10, 15, 20])
+        XCTAssertEqual(SessionTimeTicks(duration: 4).seconds(), [0, 1, 2, 3, 4])
+        XCTAssertEqual(SessionTimeTicks(duration: 119).seconds(), [0, 30, 60, 90])
+        XCTAssertEqual(SessionTimeTicks(duration: 100).seconds(endSeconds: 150), [0, 30, 60, 90, 120, 150])
+        XCTAssertNil(SessionTimeTicks(duration: 100).seconds(endSeconds: 1_200))
+        XCTAssertNil(SessionTimeTicks(duration: 120).seconds())
+        XCTAssertNil(SessionTimeTicks(duration: 0).seconds())
+    }
+
+    func testStartCardShowsUpperBoundForDistancesThatRoundToZero() {
+        let now = Date()
+        XCTAssertEqual(LastSessionText.text(distance: 5, date: now, unit: .nauticalMiles, now: now), "<0.01 nm · Today")
+        XCTAssertEqual(LastSessionText.text(distance: 10, date: now, unit: .nauticalMiles, now: now), "0.01 nm · Today")
+        XCTAssertEqual(LastSessionText.text(distance: 0.1, date: now, unit: .metric, now: now), "<1 m · Today")
+        XCTAssertEqual(LastSessionText.text(distance: 5, date: now, unit: .metric, now: now), "5 m · Today")
+    }
+
+    func testStartWarningTextOnCardAndCanvas() {
+        for dark in [false, true] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = dark ? .dark : .light
+            // The amber warning has more green relative to red than the coral speed label.
+            let warning = Theme.startWarning.resolve(in: environment)
+            let speed = Theme.Metric.speed.resolve(in: environment)
+            XCTAssertGreaterThan(warning.green / warning.red - speed.green / speed.red, 0.15)
+            for background in [Theme.card, Theme.canvas] {
+                XCTAssertGreaterThanOrEqual(contrast(Theme.startWarning, background, dark: dark), 4.5)
+            }
+        }
+    }
+
     func testLiveRecordingPaletteContrast() {
         XCTAssertGreaterThanOrEqual(contrast(Theme.deepSea, Theme.coral, dark: true), 4.5)
         for background in [Theme.deepSea, Theme.petrol] {

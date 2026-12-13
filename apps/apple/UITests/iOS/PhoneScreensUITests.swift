@@ -27,7 +27,7 @@ final class PhoneScreensUITests: XCTestCase {
         // (The compact header and top cards scroll out of the list, so follow See All.)
         let card = app.buttons["recent.seeAll"]
         let restingY = card.frame.minY
-        let start = app.cells.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
         XCTAssertLessThan(card.frame.minY, restingY - 20, "the start list should scroll")
         attachScreenshot("\(appearance) record scrolled")
@@ -50,18 +50,20 @@ final class PhoneScreensUITests: XCTestCase {
         scrollTo(sailing, in: app)
         sailing.tap()
         XCTAssertTrue(element("replay.map", in: app).waitForExistence(timeout: 20))
-        let elapsed = element("stat.Elapsed", in: app)
-        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
+        let play = app.buttons["replay.playPause"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10))
+        // The replay readings wait for Play or a scrub.
+        XCTAssertFalse(element("stat.Elapsed", in: app).exists)
         for metric in ["distance", "moving", "average"] {
             let value = element("session.summary." + metric, in: app)
             XCTAssertTrue(value.isHittable)
-            XCTAssertLessThan(value.frame.maxY, elapsed.frame.minY)
+            XCTAssertLessThan(value.frame.maxY, play.frame.minY)
         }
         XCTAssertEqual(element("session.summary.moving", in: app).label, "48:00")
         sleep(2)  // map tiles
         attachScreenshot("\(appearance) detail top")
         scrollTo(element("chart.speed", in: app), in: app)
-        scrollTo(app.staticTexts["stat.Distance"], in: app)
+        scrollTo(app.staticTexts["stat.Total time"], in: app)
         attachScreenshot("\(appearance) detail charts")
         scrollTo(app.buttons["replay.lap.1"], in: app)
         attachScreenshot("\(appearance) detail laps")

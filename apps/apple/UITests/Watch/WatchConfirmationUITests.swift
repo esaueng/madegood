@@ -95,6 +95,71 @@ final class WatchConfirmationUITests: XCTestCase {
         XCTAssertTrue(app.buttons["sport.kayak"].waitForExistence(timeout: 10))
     }
 
+    /// Design review: Cancel dropped the countdown on one
+    /// tap beside Sync. It now asks, with Keep Counting under the finger, and the time left
+    /// keeps running under the question.
+    @MainActor
+    func testCountdownCancelAsksAndKeepsCounting() {
+        let app = launchDemoApp(extraArguments: ["-settings.countdown.sailing", "1", "-demoCountdownSeconds", "240"])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        let time = element("countdown.time", in: app)
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        let cancel = app.buttons["countdown.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        let opener = cancel.frame
+        let finger = center(of: cancel)
+        cancel.tap()
+        let keep = app.buttons["countdown.cancelKeep"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        let confirm = app.buttons["countdown.cancelConfirm"]
+        XCTAssertEqual(app.staticTexts["confirmation.title"].label, "Stop timer?")
+        XCTAssertEqual(keep.label, "Keep Counting")
+        XCTAssertEqual(confirm.label, "Stop")
+        assertSafeUnderFinger(keep: keep, confirm: confirm, opener: opener)
+        // The time left stays live. Cancelling does not delete completed line marks.
+        let message = app.staticTexts["confirmation.message"]
+        XCTAssertTrue(message.label.contains(":"), message.label)
+        XCTAssertLessThanOrEqual(message.frame.maxY, confirm.frame.minY)
+        XCTAssertTrue(message.label.hasSuffix(" remaining"), message.label)
+        let shown = message.label
+        let ticked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", shown), object: message)
+        XCTAssertEqual(XCTWaiter().wait(for: [ticked], timeout: 5), .completed, "the time left stopped at \(shown)")
+        attachScreenshot("cancel countdown confirmation")
+
+        // A second tap where Cancel was keeps counting.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: finger.x, dy: finger.y)).tap()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(time.waitForExistence(timeout: 5), "the countdown was cancelled")
+        XCTAssertFalse(sailing.exists)
+
+        cancel.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(sailing.waitForExistence(timeout: 10))
+    }
+
+    /// The cancel question closes when the countdown reaches zero, and the session starts
+    /// rather than being thrown away by a late Cancel.
+    @MainActor
+    func testCountdownCancelQuestionClosesAtZero() {
+        let app = launchDemoApp(extraArguments: ["-settings.countdown.kayak", "1", "-demoCountdownSeconds", "6"])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        let cancel = app.buttons["countdown.cancel"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        cancel.tap()
+        let keep = app.buttons["countdown.cancelKeep"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5))
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 15), "the question outlived the countdown")
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15), "recording didn't start")
+        endWatchSession(app)
+        XCTAssertTrue(kayak.waitForExistence(timeout: 10))
+    }
+
     /// A press still waiting for a position is canceled, not "cleared": its own words, and
     /// Keep Waiting under the finger.
     func testWaitingPressAsksToCancel() {

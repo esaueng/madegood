@@ -27,8 +27,8 @@ final class WatchWindsurfUITests: XCTestCase {
         waitForValue(hundred, "15.6 kn", timeout: 40)
         XCTAssertEqual(tenSeconds.value as? String, "15.6 kn")
         // The demo runs in a straight line and is too short for these.
-        XCTAssertEqual(element("speed.nm", in: app).value as? String, "–")
-        XCTAssertEqual(element("speed.alpha500", in: app).value as? String, "–")
+        XCTAssertFalse(element("speed.nm", in: app).exists)
+        XCTAssertFalse(element("speed.alpha500", in: app).exists)
         attachScreenshot("1 speed bests")
 
         goToPage(5, app)
@@ -44,6 +44,8 @@ final class WatchWindsurfUITests: XCTestCase {
         let summaryHundred = app.staticTexts["field.100 m"]
         scrollTo(summaryHundred, in: app)
         XCTAssertEqual(summaryHundred.label, "15.6 kn")
+        XCTAssertFalse(app.staticTexts["field.Nautical mile"].exists)
+        XCTAssertFalse(app.staticTexts["field.Alpha 500"].exists)
         attachScreenshot("2 summary")
         scrollTo(done, in: app)
         done.tap()

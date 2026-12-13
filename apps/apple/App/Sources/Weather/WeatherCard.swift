@@ -75,22 +75,15 @@ struct WeatherCard: View {
         }
     }
 
-    static let locationDisclosure = "Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast."
+    static let locationDisclosure = "When on, Apple Weather gets location rounded to ~11 km. Not a marine forecast."
 
     private var offer: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "cloud.sun")
                     .font(.title2)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Local Conditions")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Turn on to show " + style.title + " on Record")
-                        .accessibilityIdentifier("weather.offerStyle")
-                        .font(.caption)
-                        .foregroundStyle(Theme.caption)
-                }
-                .fixedSize(horizontal: false, vertical: true)
+                Text("Local Conditions")
+                    .font(.subheadline.weight(.semibold))
             }
             Text(Self.locationDisclosure)
                 .font(.footnote)
@@ -106,12 +99,15 @@ struct WeatherCard: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("weather.notNow")
                 Button { weather.setEnabled(true) } label: {
-                    Text("Turn On").foregroundStyle(Theme.canvas).frame(maxWidth: .infinity)
+                    Text("Show Weather")
+                        .foregroundStyle(Theme.canvas)
+                        .frame(maxWidth: .infinity)
                 }
                     .controlSize(.large)
                     .font(.subheadline.weight(.bold))
                     .buttonStyle(.glassProminent)
                     .tint(Theme.weatherAction)
+                    .accessibilityValue(style.title + " on Record")
                     .accessibilityIdentifier("weather.enable")
             }
         }

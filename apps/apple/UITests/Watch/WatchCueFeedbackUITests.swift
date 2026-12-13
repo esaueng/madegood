@@ -11,6 +11,89 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
+    func testDistanceCueKeepsSpeedBestsInPlace() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.distanceAlert.windsurfing", "0.1",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(3, app)
+        let peak = element("speed.2s", in: app)
+        waitForRest(peak, in: app)
+        let top = peak.frame.minY
+        let cue = element("distanceAlert.banner", in: app)
+        XCTAssertTrue(cue.waitForExistence(timeout: 45))
+        let cueFrame = settledCueFrame(cue, in: app)
+        XCTAssertLessThanOrEqual(cueFrame.maxY, peak.frame.minY)
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        attachScreenshot("distance cue on bests")
+        XCTAssertTrue(cue.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+    }
+
+    func testLongBestAtDefaultText() {
+        checkBestPosition(large: false)
+    }
+
+    func testLongBestKeepsSpeedsInPlace() {
+        checkBestPosition(large: true)
+    }
+
+    private func checkBestPosition(large: Bool) {
+        let app = launchDemoApp(extraArguments: [
+            "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
+            "-settings.speedUnit.windsurfing", "kmh", "-demoDoubleDigitRun",
+        ] + (large ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : []))
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(3, app)
+        let peak = element("speed.2s", in: app)
+        waitForRest(peak, in: app)
+        let top = peak.frame.minY
+        attachScreenshot(large ? "before long best" : "before long best default")
+        let run = element("live.lastRun", in: app)
+        XCTAssertTrue(run.waitForExistence(timeout: 60))
+        waitForRest(run, in: app)
+        XCTAssertEqual(run.label, "New best. Last run, run 12, 28.8 km/h")
+        XCTAssertLessThanOrEqual(run.frame.maxY, peak.frame.minY)
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        attachScreenshot(large ? "after long best" : "after long best default")
+    }
+
+    func testLongPersonalBestAtLargestText() {
+        checkPersonalBest(long: true)
+    }
+
+    func testPersonalBestAtLargestText() {
+        checkPersonalBest(long: false)
+    }
+
+    private func checkPersonalBest(long: Bool) {
+        let app = launchDemoApp(extraArguments: [
+            "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ] + (long ? ["-settings.speedUnit.windsurfing", "kmh", "-demoDoubleDigitRun"] : []))
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        let banner = element("cue.runBanner", in: app)
+        XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        let result = long ? "Run 12, 28.8 kilometers an hour." : "Run 1, 15.6 knots."
+        XCTAssertTrue(banner.label.hasPrefix("New top speed. " + result), banner.label)
+        waitForRest(banner, in: app)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+        attachScreenshot(long ? "long best largest text" : "new best largest text")
+    }
+
     /// `-demoRuns` stops the demo board every half minute, so each run ends and is called out.
     func testRunCalloutBanner() {
         for size in sizes {
@@ -32,12 +115,31 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
             sleep(1)  // let it finish sliding in
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+            if size == nil {
+                XCTAssertLessThanOrEqual(banner.frame.height, 36, "one run fits on a single line")
+            }
 
             // Pages: controls, metrics, speed bests, back to launch, map.
             goToPage(3, app)
             let lastRun = element("live.lastRun", in: app)
             XCTAssertTrue(lastRun.waitForExistence(timeout: 10))
+            waitForRest(lastRun, in: app)
             XCTAssertEqual(lastRun.label, "Last run, run 1, 15.6 kn")
+            if size != nil {
+                let peak = element("speed.2s", in: app)
+                let sustained = element("speed.10s", in: app)
+                XCTAssertGreaterThanOrEqual(sustained.frame.minY, peak.frame.maxY)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(peak.frame))
+                XCTAssertGreaterThanOrEqual(lastRun.frame.minY, element("page.speed", in: app).frame.maxY)
+            }
+            XCTAssertGreaterThanOrEqual(lastRun.frame.minY, 20, "leave room for the system clock")
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(lastRun.frame))
+            if size == nil {
+                XCTAssertFalse(element("speed.alpha500", in: app).exists)
+                let lastBest = element("speed.10s", in: app)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(lastBest.frame), "last row: \(lastBest.frame)")
+            }
             attachScreenshot("last run \(size == nil ? "default" : "largest") text")
             endWatchSession(app)
         }

@@ -22,7 +22,7 @@ final class WatchSailingUITests: XCTestCase {
         // the wind comes, rather than showing a lone dash for VMG.
         let empty = element("sailing.empty", in: app)
         XCTAssertTrue(empty.waitForExistence(timeout: 5))
-        XCTAssertTrue(empty.label.contains("Wind appears after a tack"), "empty state: \(empty.label)")
+        XCTAssertTrue(empty.label.contains("Sail both tacks to estimate wind."), "empty state: \(empty.label)")
         XCTAssertFalse(app.staticTexts["metric.vmg"].exists)
         // Only the axis is known live: both ends, and one maneuver count.
         let wind = app.staticTexts["field.Wind axis"]
@@ -36,6 +36,10 @@ final class WatchSailingUITests: XCTestCase {
 
         goToPage(6, app)
         XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 10))
+        // Returning through the scrolling mark and launch pages can take more than
+        // one drag per page. Verify the metrics stop before the final swipe.
+        goToPage(2, app)
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 5))
         goToPage(1, app)
         app.buttons["control.end"].tap()
         let confirm = app.buttons["control.endConfirm"]

@@ -16,7 +16,7 @@ final class PhoneSessionDebriefUITests: XCTestCase {
 
         // Below the stats, further down than the panel shows at first.
         let first = app.staticTexts["debrief.observation.0"]
-        XCTAssertTrue(app.staticTexts["stat.Moving time"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["stat.Total time"].waitForExistence(timeout: 20))
         scrollTo(first, in: app, column: 0.025)
         XCTAssertTrue(first.label.hasPrefix("Distance: "), first.label)
         // The app writes the sentence around the comparison the fake model chose.
@@ -85,7 +85,7 @@ final class PhoneSessionDebriefUITests: XCTestCase {
     @MainActor
     private func assertNoDebrief(in app: XCUIApplication) {
         expandSessionPanel(in: app)
-        XCTAssertTrue(app.staticTexts["stat.Moving time"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["stat.Total time"].waitForExistence(timeout: 20))
         scrollTo(app.staticTexts["Heart rate (bpm)"], in: app, column: 0.025)
         for identifier in ["debrief.writing", "debrief.observation.0", "debrief.unavailable"] {
             XCTAssertFalse(element(identifier, in: app).exists, identifier)

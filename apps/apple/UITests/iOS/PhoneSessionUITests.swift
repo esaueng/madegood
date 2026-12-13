@@ -17,6 +17,10 @@ final class PhoneSessionUITests: XCTestCase {
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         reveal(start, above: app.tabBars.firstMatch, in: app)
+        let settings = app.buttons["sportSettings.open.kayak"]
+        XCTAssertGreaterThanOrEqual(settings.frame.width, 44)
+        XCTAssertFalse(start.frame.intersects(settings.frame))
+        XCTAssertFalse(app.staticTexts["Tap to start"].exists)
         attachScreenshot("1 home")
         start.tap()
 
@@ -65,6 +69,14 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(summary.waitForExistence(timeout: 5))
         XCTAssertTrue(summary.label.hasSuffix(" moving"), summary.label)
         attachScreenshot("3 paused")
+        // A second touch can land on Save where Pause used to be.
+        app.buttons["control.save"].tap()
+        let stay = app.alerts.buttons["Stay Paused"]
+        XCTAssertTrue(stay.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("session.panel", in: app).exists)
+        attachScreenshot("confirm session save")
+        stay.tap()
+        XCTAssertTrue(pauseBadge.waitForExistence(timeout: 5))
         app.buttons["control.pause"].tap()
         XCTAssertTrue(pauseBadge.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["control.save"].waitForNonExistence(timeout: 5))
@@ -83,7 +95,7 @@ final class PhoneSessionUITests: XCTestCase {
         // Save opens the new session, map first with its stats in the panel, as the watch
         // shows a summary (design review #1); Back returns to the start screen.
         XCTAssertTrue(app.navigationBars["Kayak"].waitForExistence(timeout: 20))
-        let distanceStat = app.staticTexts["stat.Distance"]
+        let distanceStat = element("session.summary.distance", in: app)
         XCTAssertTrue(distanceStat.waitForExistence(timeout: 20))
         XCTAssertTrue(element("label.notForNavigation", in: app).exists)
         attachScreenshot("5 saved session")
@@ -143,7 +155,11 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(save.isHittable)
         XCTAssertTrue(pause.isHittable)
         attachScreenshot("large text paused")
+        XCTAssertFalse(pause.frame.intersects(save.frame))
+        XCTAssertGreaterThanOrEqual(save.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(pause.frame.height, 44)
         save.tap()
+        confirmSessionSave(app)
         leaveSavedSession(app)
         XCTAssertTrue(sailing.waitForExistence(timeout: 20))
     }

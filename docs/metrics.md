@@ -777,7 +777,8 @@ Not for navigation: the GPS is on the wrist or phone, a few meters from the bow.
 - **Time to the line.** Distance ÷ the velocity component towards the line from the
   current Doppler speed and course. None when over, not closing, or below 0.3 m/s.
 - **Time to burn.** Countdown time left − time to the line: positive is early, negative
-  late.
+  late. The countdown shows the magnitude alongside “Burn” or “Late”, so a boat
+  three seconds late sees “Late 0:03”.
 - **Bias.** With a wind estimate, degrees the line is off square to the wind at its
   middle, and which end is upwind (favored); within 2° it is square. The countdown's
   estimate comes from its own sailing (the course histogram of "Sailing wind and VMG"),
@@ -1058,8 +1059,9 @@ These are cues, not metrics, but they follow fixed rules:
     countdown, man overboard, the anchor alarm, or a spoken voyage log entry being
     captured (Debug builds; docs/voyage-log.md) (`CueSpeaker.muteReason`, checked each
     second). A target sign shows when paddling targets are set.
-  - **Banners**, in the distance alert's banner for 5 s (watch: bottom, and never on the
-    controls page, so nothing covers the MOB button; iPhone: top): a run
+  - **Banners** appear for 5 s beside the iPhone recording status. On Watch they use
+    the secondary readings on metrics pages, the middle of the map or the bottom of
+    other pages. They never cover the controls page or the MOB button. They show a run
     callout ("Run 7 · 24.8 kn", "New best · Run 8 · 27.2 kn"), a paddling target cue
     ("Stroke rate high · 64 spm", "Speed on target"), a sailing layline ("Port layline ·
     0.23 nm") and, for a lap or timed cue held back by one of those blockers, "Cue muted:
@@ -1228,9 +1230,10 @@ mark it as rough.
   always degrees true; only the arrow turns with the course, and a line says which way it
   is drawn: "Arrow relative to your course" or "Arrow points from north" (watch: "Arrow:
   your course" / "Arrow: north up").
-- **At launch:** the house, the distance and "At launch" once, with no time home or basis.
+- **At launch:** the house, the distance and "Near launch" once, with no time home or basis.
 - **Basis line:** "From your speed toward launch" (return travel), "Estimate: 80% of your
-  speed out" (outbound), "Assumes a slow pace" (conservative).
+  speed out" (outbound). The Watch also shows "Assumes a slow pace" for a conservative estimate.
+  The iPhone uses the rough tag and speaks the assumption with the time.
 - **Rough time home** (the conservative estimate only): "~" before the value, a "Rough"
   tag beside it, and "about … rough guess" in VoiceOver. It is **rounded up, never
   down**, so a guess does not look computed and doubt still only makes it longer: to the
@@ -1404,14 +1407,16 @@ the backstop.
 ### Repeats and "Heading back"
 
 - The alert says "Turn back" (spoken as a safety cue), plays a safety haptic and shows a
-  banner with a large **Heading back** button and a **Later** button.
+  banner with a large **Heading back** button and a **Later** button. When the Watch
+  automatically switches to Launch, **Heading back** stays dimmed for 1.5 s so a tap
+  intended for the previous page cannot silence later reminders. **Later** works at once.
 - **Once it has fired it stays due.** After any alert, from the estimate or the backstop,
   it repeats every 2 min until **Heading back**, whatever the estimate or the GPS does
   afterward: a better accuracy that puts the boat at launch, a slow return or drift does
   not cancel a repeat, and nothing infers that the boat is heading home
   (`onceFiredItRepeatsUntilHeadingBack`).
-- **Later**, or a tap anywhere else on the banner, snoozes it for 2 min; it then repeats as
-  above. After a dismissal it fires again by every second, from the end of the snooze, at
+- **Later** snoozes it for 2 min on the recording device. Tapping the title does nothing.
+  The alert then repeats as above. After a dismissal it fires again by every second, from the end of the snooze, at
   which a continuous 1 Hz record of the same outing is due, whatever fixes were lost
   (`aSnoozeNeverHidesAnAlertTheRecordSupports`).
 - **Heading back**, on the watch or on a mirroring iPhone, ends the alert for the rest of
@@ -1484,7 +1489,7 @@ events, docs/formats.md). Session detail does not draw it yet.
 big arrows either side. It opens on the end of the current estimate's axis nearer the
 user's last choice (on the last choice itself without an estimate); with no earlier choice,
 or once the hold on the wind has ended (below), nothing is preselected, so the user must pick. Skip
-("Clear Wind" when a wind is set) leaves no wind, after a new ping too: the mark's distance,
+("Clear" when a wind is set, spoken as "Clear Wind") leaves no wind, after a new ping too: the mark's distance,
 bearing, time and VMG need no wind, only the laylines and their cue do. The wind button on
 the Mark page ("Wind NE", or "Set Wind") asks again any time. The question takes the Mark
 page's place rather than covering the session, so a swipe still reaches the controls' MOB
@@ -1607,7 +1612,7 @@ says why ("No layline" and the reason):
 | Gate | Condition | Reason shown |
 |---|---|---|
 | Wind not set | the user has not set the wind | "Set the wind to show laylines." |
-| No wind | no live wind estimate yet | "The wind appears after a few tacks." |
+| No wind | no live wind estimate yet | "Laylines need a few tacks." |
 | Wind shifted | a turn measured the wind 30° or more off the user's (above) | "Wind has shifted. Set wind again." |
 | Wind expired | 5 minutes since the user set the wind (above) | "Laylines last 5 min. Set wind again." |
 | Light air | the estimate is a light-air one | "Light air: the wind estimate is too rough." |

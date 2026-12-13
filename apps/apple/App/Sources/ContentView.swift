@@ -588,7 +588,7 @@ private struct StartBackground: View {
     }
 }
 
-/// One full-width row per sport: icon, name over the last session, and a settings
+/// One full-width row per sport: icon, name over the countdown or last session, and a settings
 /// button. Tapping the rest of the row starts the sport.
 private struct PhoneSportCard: View {
     let sport: Sport
@@ -602,6 +602,15 @@ private struct PhoneSportCard: View {
             Button(action: start) {
                 HStack(spacing: 12) {
                     SportBadge(sport: sport, diameter: 44)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Theme.deepSea)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.coral, in: .circle)
+                                .overlay(Circle().stroke(Theme.card, lineWidth: 2))
+                                .accessibilityHidden(true)
+                        }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sport.displayName)
                             .font(.headline)
@@ -611,12 +620,13 @@ private struct PhoneSportCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         Group {
-                            if let detail {
+                            if countdownMinutes > 0 {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "timer")
+                                    Text("\(countdownMinutes) min countdown")
+                                }
+                            } else if let detail {
                                 Text(detail).monospacedDigit()
-                            } else if countdownMinutes > 0 {
-                                Label("\(countdownMinutes) min countdown", systemImage: "timer")
-                            } else {
-                                Text("Tap to start")
                             }
                         }
                         .font(.subheadline)
@@ -631,19 +641,22 @@ private struct PhoneSportCard: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(sport.displayName)
-            .accessibilityValue(detail.map { "Last session \($0)" } ?? "")
-            .accessibilityHint("Starts a session")
+            .accessibilityLabel("Start " + sport.displayName)
+            .accessibilityValue(
+                countdownMinutes > 0 ? "\(countdownMinutes) min countdown" : (detail.map { "Last session \($0)" } ?? "")
+            )
             .accessibilityIdentifier("sport.\(sport.rawValue)")
 
             Button(action: openSettings) {
                 Image(systemName: "gearshape.fill")
                     .font(.body)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .padding(.trailing, 10)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .background(Theme.canvas, in: .circle)
+            .padding(.horizontal, 8)
             .accessibilityLabel("\(sport.displayName) settings")
             .accessibilityIdentifier("sportSettings.open.\(sport.rawValue)")
         }
@@ -677,6 +690,9 @@ private struct HiddenSportToast: View {
 
 /// The countdown before recording, on iPhone.
 private struct PhoneCountdownView: View {
+    @State private var confirmingStop = false
+    @State private var ringVisible = true
+    @Environment(\.dynamicTypeSize) private var typeSize
     let controller: SessionController
     let countdown: SessionController.Countdown
     let showManOverboard: () -> Void
@@ -698,37 +714,43 @@ private struct PhoneCountdownView: View {
                 countdown.timer.duration > 0 ? countdown.timer.remaining(at: now) / countdown.timer.duration : 0
             let isFinal = seconds <= 10
             ScrollView {
-                VStack(spacing: hasStartLine ? 18 : 28) {
-                    Label {
-                        Text(countdown.sport.displayName)
-                    } icon: {
-                        SportIcon(sport: countdown.sport, size: 22)
-                    }
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    ZStack {
-                        // In the time color, as on every screen; coral for the final ten seconds.
-                        Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 14)
-                        Circle()
-                            .trim(from: 0, to: min(1, max(0, fraction)))
-                            .stroke(
-                                isFinal ? Theme.coral : Theme.Metric.time,
-                                style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                            )
-                            .rotationEffect(.degrees(-90))
-                        Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : .primary)
-                            .minimumScaleFactor(0.5)
-                            .lineLimit(1)
-                            .padding(.horizontal, 28)
-                            .accessibilityLabel("\(seconds) seconds to start")
-                            .accessibilityIdentifier("countdown.time")
-                    }
-                    .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
-                    Text("Recording starts at zero")
-                        .font(.footnote)
+                VStack(spacing: typeSize.isAccessibilitySize ? 10 : (hasStartLine ? 18 : 28)) {
+                    if !typeSize.isAccessibilitySize {
+                        Label {
+                            Text(countdown.sport.displayName)
+                        } icon: {
+                            SportIcon(sport: countdown.sport, size: 22)
+                        }
+                        .font(.headline)
                         .foregroundStyle(.secondary)
+                        ZStack {
+                            // In the time color, as on every screen; coral for the final ten seconds.
+                            Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 14)
+                            Circle()
+                                .trim(from: 0, to: min(1, max(0, fraction)))
+                                .stroke(
+                                    isFinal ? Theme.startWarning : Theme.Metric.time,
+                                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
+                                )
+                                .rotationEffect(.degrees(-90))
+                            Text(Formatting.elapsed(Double(seconds)))
+                                .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
+                                .foregroundStyle(isFinal ? Theme.startWarning : .primary)
+                                .minimumScaleFactor(0.5)
+                                .lineLimit(1)
+                                .padding(.horizontal, 28)
+                                .accessibilityLabel("\(seconds) seconds to start")
+                                .accessibilityIdentifier("countdown.time")
+                        }
+                        // Preserve scroll geometry while the toolbar owns the countdown.
+                        .opacity(ringVisible ? 1 : 0)
+                        .accessibilityHidden(!ringVisible)
+                        .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
+                        .onScrollVisibilityChange(threshold: 0.6) { ringVisible = $0 }
+                        Text("Recording starts at zero")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     // Side by side, or stacked when large text doesn't fit on one line (at
                     // the largest sizes each label broke one letter per line).
                     ViewThatFits(in: .horizontal) {
@@ -737,10 +759,7 @@ private struct PhoneCountdownView: View {
                     }
                     .font(.headline)
                     .labelStyle(.titleAndIcon)
-                    if showManOverboardButton {
-                        // Above the start line panel, so it is always in reach.
-                        PhoneManOverboardControl(show: showManOverboard)
-                    } else if manOverboard.isActive {
+                    if !showManOverboardButton && manOverboard.isActive {
                         ManOverboardCard(manOverboard: manOverboard, sport: countdown.sport, open: showManOverboard)
                     }
                     if hasStartLine {
@@ -748,26 +767,89 @@ private struct PhoneCountdownView: View {
                             startLine: startLine, remaining: countdown.timer.remaining(at: now),
                             display: UserSettings.display(for: countdown.sport)
                         )
-                        .padding()
+                        .padding(.horizontal)
+                        .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 16)
                         .glassEffect(.regular, in: .rect(cornerRadius: 24))
                     }
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.vertical, typeSize.isAccessibilitySize ? 10 : 16)
                 .frame(maxWidth: .infinity)
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if typeSize.isAccessibilitySize {
+                    // A single fixed clock leaves the scroll view for the actions and line readings.
+                    HStack(spacing: 24) {
+                        ZStack {
+                            Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 5)
+                            Circle().trim(from: 0, to: min(1, max(0, fraction)))
+                                .stroke(isFinal ? Theme.startWarning : Theme.Metric.time,
+                                        style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            SportIcon(sport: countdown.sport, size: 30)
+                        }
+                        .frame(width: 58, height: 58)
+                        .accessibilityHidden(true)
+                        Text(Formatting.elapsed(Double(seconds)))
+                            .font(.system(size: 80, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(isFinal ? Theme.startWarning : .primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .accessibilityLabel("\(countdown.sport.displayName), \(seconds) seconds to start")
+                            .accessibilityIdentifier("countdown.time")
+                    }
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.canvas)
+                }
+            }
             .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center)
+            .defaultScrollAnchor(.center, for: .alignment)
             .background(Theme.canvas)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if showManOverboardButton {
+                PhoneManOverboardControl(show: showManOverboard)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(Theme.canvas)
+                    .overlay(alignment: .top) { Divider() }
+            }
+        }
+        .toolbar(.hidden, for: .tabBar)
         .navigationTitle("Countdown")
+        .toolbar(typeSize.isAccessibilitySize ? .hidden : .automatic, for: .navigationBar)
+        .toolbarBackground(Theme.canvas, for: .navigationBar)
+        .toolbarBackground(ringVisible ? .automatic : .visible, for: .navigationBar)
+        .toolbar {
+            if !typeSize.isAccessibilitySize && !ringVisible {
+                ToolbarItem(placement: .principal) {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        let seconds = countdown.timer.displaySeconds(at: SessionController.now)
+                        Text(Formatting.elapsed(Double(seconds)))
+                            .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(seconds <= 10 ? Theme.startWarning : .primary)
+                            .accessibilityLabel("\(seconds) seconds to start")
+                            .accessibilityIdentifier("countdown.pinnedTime")
+                    }
+                }
+            }
+        }
+        .alert("Stop timer?", isPresented: $confirmingStop) {
+            Button("Keep Counting", role: .cancel) {}
+            Button("Stop", role: .destructive) {
+                guard controller.countdown?.canStop(requestedID: countdown.id, at: SessionController.now) == true else { return }
+                controller.cancelCountdown()
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder private var countdownButtons: some View {
         Button(role: .cancel) {
-            controller.cancelCountdown()
+            confirmingStop = true
         } label: {
-            countdownLabel("Cancel", systemImage: "xmark")
+            countdownLabel("Stop", systemImage: "xmark")
         }
         .buttonStyle(.glass)
         .accessibilityIdentifier("countdown.cancel")
@@ -802,6 +884,7 @@ private struct PhoneCountdownView: View {
 
 /// The live session: the numbers that matter at a glance, a small map, and controls.
 private struct LiveView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let recorder: SessionRecorder?
     let startedAt: Date?
     let watchWorkout: WorkoutMirrorSnapshot?
@@ -863,8 +946,6 @@ private struct LiveView: View {
             VStack(spacing: 16) {
                 if let watchWorkout {
                     WatchWorkoutStatus(snapshot: watchWorkout, connected: true)
-                } else {
-                    localStatus(readings)
                 }
                 if sport == .motorboating {
                     AnchorAlarmLink()
@@ -913,7 +994,7 @@ private struct LiveView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let recorder {
                 LiveControls(
-                    recorder: recorder, sport: sport, display: display, showManOverboard: showManOverboard,
+                    recorder: recorder, display: display, showManOverboard: showManOverboard,
                     showManOverboardButton: showManOverboardButton)
             } else if showManOverboardButton {
                 // The watch owns a mirrored recording, but MOB still works from here.
@@ -934,16 +1015,46 @@ private struct LiveView: View {
         }
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle(sport.displayName)
+        .toolbar {
+            if watchWorkout == nil, let lap = readings.lap {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Text(sport.displayName)
+                        Text("Lap \(lap)")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("metric.lap")
+                    }
+                    .font(.headline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if watchWorkout == nil {
+                localStatus(readings)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+                    .background(Theme.canvas)
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(colors: [Theme.canvas, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 12)
+                            .offset(y: 12)
+                            .allowsHitTesting(false)
+                    }
+            }
+        }
         // Distance alerts, run callouts, target cues and muted cues from this phone's
         // recording (docs/metrics.md, "On screen"); never over a man-overboard mark or the
         // anchor alarm, nor under the turnaround alert's banner.
         .modifier(
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .top,
-                suppressed: turnaroundHeld || turnBackBanner)
+                suppressed: turnaroundHeld || turnBackBanner, drawsInline: true)
         )
-        .overlay(alignment: .top) {
+        .safeAreaInset(edge: .top, spacing: 0) {
             // Never over a man-overboard mark or the anchor alarm.
             if turnBackBanner, !turnaroundHeld {
                 TurnBackBanner(snoozes: recorder != nil) {
@@ -954,6 +1065,8 @@ private struct LiveView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .padding(.top, 8)
+                .padding(.bottom, 4)
+                .background(Theme.canvas)
             }
         }
         .animation(.snappy, value: turnBackBanner)
@@ -1063,25 +1176,44 @@ private struct LiveView: View {
 
     private func localStatus(_ readings: LiveReadings) -> some View {
         let pause = LiveDisplay.pauseLabel(readings.pauseState)
-        return HStack {
-            Label {
-                Text(pause ?? "Recording")
-            } icon: {
-                Image(systemName: pause == nil ? "record.circle.fill" : "pause.circle.fill")
-                    .foregroundStyle(pause == nil ? Color.red : Color.orange)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Theme.card, in: .capsule)
-            .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
-            if let recorder { LiveCueStatus(recorder: recorder) }
-            Spacer(minLength: 8)
-            if let lap = readings.lap {
-                Text("Lap \(lap)")
-                    .accessibilityIdentifier("metric.lap")
+        let status = HStack(spacing: 0) {
+            RecordingStatusBadge(text: pause ?? "Recording", paused: pause != nil)
+                .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
+            if let recorder {
+                LiveCueStatus(recorder: recorder)
+                    .font(.caption)
+                    .padding(.trailing, 8)
             }
         }
+        .background(Theme.card, in: .capsule)
+        // Wrap the reading in its own column. The arrival of a cue must not change
+        // the layout axis or trade away the recording state.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            status.fixedSize(horizontal: true, vertical: false)
+            RecordingCueSlot(spoken: recorder?.hasSpokenCues == true)
+                .frame(maxWidth: .infinity, alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing)
+        }
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .font(.subheadline.weight(.semibold))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    private struct RecordingCueSlot: View {
+        @Environment(\.inlineCue) private var cue
+        @Environment(\.dynamicTypeSize) private var typeSize
+        let spoken: Bool
+
+        var body: some View {
+            let alignment: Alignment = typeSize.isAccessibilitySize ? .leading : .trailing
+            // Reserve the same reading and optional mute line at every text size.
+            DistanceAlertBanner.feedbackSpace(spoken: spoken)
+                .frame(maxWidth: .infinity, alignment: alignment)
+                .overlay(alignment: alignment) { cue?.card }
+                .font((typeSize.isAccessibilitySize ? Font.caption : .subheadline).weight(.semibold))
+        }
     }
 
     private func metricCards(display: LiveDisplay, readings: LiveReadings, elapsed: TimeInterval) -> some View {
@@ -1111,7 +1243,9 @@ private struct LiveView: View {
             }
             // A safety aid: straight after the headline metrics, above the sport cards and
             // More metrics, so opening either never pushes it down.
-            BackToLaunchCard(card: backToLaunch.card, display: display)
+            BackToLaunchCard(
+                card: backToLaunch.card, display: display,
+                showingTurnBackBanner: turnBackBanner && !turnaroundHeld)
             if let error = recorder?.lastError {
                 Label {
                     Text(error).fixedSize(horizontal: false, vertical: true)
@@ -1135,7 +1269,7 @@ private struct LiveView: View {
                 speedBests(categories, display: display)
             }
             if let sailing = readings.sailing {
-                sailingCard(sailing, course: readings.course, display: display)
+                sailingCard(sailing, course: readings.course, display: display, paused: readings.pauseState == .manuallyPaused)
             }
             // The watch's windward mark, while it has one (stale readings say so).
             if backToLaunch.card.mark != nil || backToLaunch.card.markIsStale {
@@ -1231,29 +1365,44 @@ private struct LiveView: View {
         }
     }
 
-    /// Windsurfing: the speedsurfing categories (docs/metrics.md), two to a row.
+    private struct BestsHeader: View {
+        @Environment(\.inlineCue) private var cue
+        let run: LastRunText?
+
+        var body: some View {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) { labels.fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { labels }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+
+        @ViewBuilder private var labels: some View {
+            Text("Speed bests").foregroundStyle(.secondary)
+            if let run, cue?.kind != .run {
+                Text(run.text)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.Metric.speed)
+                    .accessibilityLabel(run.spoken)
+                    .accessibilityIdentifier("live.lastRun")
+            }
+        }
+    }
+
+    /// Keep the short windows and first distance together at standard text sizes.
     private func speedBests(_ categories: SpeedCategoryReadings, display: LiveDisplay) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Speed bests")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            BestsHeader(run: LastRunText(recorder?.runCallout, display: display))
+            let count = dynamicTypeSize.isAccessibilitySize ? 1 : (dynamicTypeSize > .large ? 2 : 3)
             let column = GridItem(.flexible(), alignment: .leading)
-            LazyVGrid(columns: [column, column], alignment: .leading, spacing: 12) {
-                ForEach(categories.rows) { row in
+            LazyVGrid(columns: Array(repeating: column, count: count), alignment: .leading, spacing: 12) {
+                ForEach(categories.liveRows) { row in
                     let metric = LiveMetric(id: row.id, title: row.title, text: display.speed(row.value))
                     VStack(alignment: .leading, spacing: 2) {
                         metric.caption.font(.caption)
                         metric.reading(numberFont: .title3.weight(.semibold), unitFont: .footnote)
                     }
                 }
-            }
-            // The last run called out, so a callout's tap can be read back later.
-            if let run = LastRunText(recorder?.runCallout, display: display) {
-                Text(run.text)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Theme.Metric.speed)
-                    .accessibilityLabel(run.spoken)
-                    .accessibilityIdentifier("live.lastRun")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1265,7 +1414,9 @@ private struct LiveView: View {
 
     /// The sailing sport page (PLAN §6): VMG, heading, the wind arrow once the track gives
     /// an estimate, and tacks and gybes (docs/metrics.md, "Sailing wind and VMG").
-    private func sailingCard(_ sailing: SailingReadings, course: Double?, display: LiveDisplay) -> some View {
+    private func sailingCard(
+        _ sailing: SailingReadings, course: Double?, display: LiveDisplay, paused: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 Text("Sailing")
@@ -1285,15 +1436,17 @@ private struct LiveView: View {
                     }
                 }
             }
-            Text(
-                sailing.windFrom == nil
-                    ? "Wind appears after a tack, once both tacks have some time."
-                    : sailing.resolved
-                        ? "Wind estimated from your tacks. Not for navigation."
-                        : "Wind axis from your legs; which side the wind is on is not known yet. Not for navigation."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if !paused || sailing.windFrom != nil {
+                Text(
+                    sailing.windFrom == nil
+                        ? "Sail both tacks to estimate wind."
+                        : sailing.resolved
+                            ? "Wind estimated from your tacks. Not for navigation."
+                            : "Wind axis only. Side unknown. Not for navigation."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -1448,16 +1601,16 @@ private struct LiveMetric: Identifiable {
 }
 
 /// The recording controls, pinned to the bottom within thumb reach. While recording:
-/// Lap and Mark, over a full-width Pause. After a pause: a summary with Resume and Save,
-/// so ending a session always takes two deliberate taps. Auto-pause keeps the recording
+/// Lap and Pin, over a full-width Pause. After a pause: a summary with Resume and Save,
+/// with confirmation before ending the session. Auto-pause keeps the recording
 /// controls; tapping Pause from there pauses for real.
 private struct LiveControls: View {
     let recorder: SessionRecorder
-    let sport: Sport
     let display: LiveDisplay
     let showManOverboard: () -> Void
     let showManOverboardButton: Bool
     @State private var saving = false
+    @State private var confirmingSave = false
 
     var body: some View {
         Group {
@@ -1472,7 +1625,14 @@ private struct LiveControls: View {
         .padding(.horizontal)
         .padding(.top, 12)
         .padding(.bottom, 8)
-        .background(Theme.canvas)
+        // Extend only the backdrop below the bar. Clipping the scroll view interferes
+        // with its automatic inset and can leave the last reading behind the controls.
+        .background {
+            GeometryReader { bar in
+                Theme.canvas.frame(height: bar.size.height * 2)
+            }
+            .allowsHitTesting(false)
+        }
         .overlay(alignment: .top) { Divider() }
         .animation(.snappy, value: recorder.metrics?.pauseState == .manuallyPaused)
     }
@@ -1485,11 +1645,12 @@ private struct LiveControls: View {
                 } label: {
                     recordingActionLabel("Lap", systemImage: "stopwatch")
                 }
+                .accessibilityHint("Starts the next lap")
                 .accessibilityIdentifier("control.lap")
                 Button {
                     recorder.mark()
                 } label: {
-                    recordingActionLabel("Mark", systemImage: "flag")
+                    recordingActionLabel("Pin", systemImage: "mappin")
                 }
                 .accessibilityIdentifier("control.mark")
             }
@@ -1532,9 +1693,9 @@ private struct LiveControls: View {
         }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
-        // Keep MOB the only warm filled control when it is present.
-        .tint(showManOverboardButton ? Theme.petrol : Theme.coral)
-        .foregroundStyle(showManOverboardButton ? Theme.pearl : Theme.deepSea)
+        // A consistent Pause across sports keeps the warm fill exclusive to MOB.
+        .tint(Theme.petrol)
+        .foregroundStyle(Theme.pearl)
         .accessibilityIdentifier("control.pause")
     }
 
@@ -1560,10 +1721,11 @@ private struct LiveControls: View {
                 .frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(.borderedProminent)
+        .tint(Theme.petrol)
+        .foregroundStyle(Theme.pearl)
         .accessibilityIdentifier("control.pause")
         Button {
-            saving = true
-            Task { await recorder.stop() }
+            confirmingSave = true
         } label: {
             Label("Save", systemImage: "checkmark")
                 .lineLimit(1)
@@ -1572,7 +1734,7 @@ private struct LiveControls: View {
         }
         .buttonStyle(.bordered)
         .disabled(saving)
-        .accessibilityHint("Ends and saves the session")
+        .accessibilityHint("Asks before ending and saving the session")
         .accessibilityIdentifier("control.save")
     }
 
@@ -1580,10 +1742,9 @@ private struct LiveControls: View {
         let metrics = recorder.metrics
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Paused").font(.title3.weight(.bold))
                 // Named, so it isn't read as a second elapsed time.
                 Text(
-                    "\(sport.displayName) · \(display.distance(metrics?.distance ?? 0)) · \(Formatting.elapsed(metrics?.movingTime ?? 0)) moving"
+                    "\(display.distance(metrics?.distance ?? 0)) · \(Formatting.elapsed(metrics?.movingTime ?? 0)) moving"
                 )
                 .font(.subheadline.monospacedDigit())
                 .foregroundStyle(.secondary)
@@ -1592,6 +1753,9 @@ private struct LiveControls: View {
             // Side by side, or stacked when large text doesn't fit on one line.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) { pausedButtons }
+                HStack(spacing: 10) { pausedButtons }
+                    .labelStyle(.titleOnly)
+                    .font(.headline)
                 VStack(spacing: 10) { pausedButtons }
             }
             .buttonBorderShape(.capsule)
@@ -1602,6 +1766,14 @@ private struct LiveControls: View {
         }
         .padding(16)
         .background(Theme.card, in: .rect(cornerRadius: 24, style: .continuous))
+        .alert("End and save this session?", isPresented: $confirmingSave) {
+            Button("Stay Paused", role: .cancel) {}
+            Button("End and Save") {
+                guard !saving, recorder.metrics?.pauseState == .manuallyPaused else { return }
+                saving = true
+                Task { await recorder.stop() }
+            }
+        }
     }
 }
 

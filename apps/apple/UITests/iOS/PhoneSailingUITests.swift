@@ -74,6 +74,13 @@ final class PhoneSailingUITests: XCTestCase {
         let axis = element("moments.vmg.axis", in: app)
         scrollTo(axis, in: app)
         XCTAssertTrue(axis.label.hasPrefix("VMG along the wind axis, "), axis.label)
+        // One short note on the estimate, not the axis statistics (touch review 08).
+        let windNote = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Wind estimated from your two most-sailed courses, ±")
+        ).firstMatch
+        scrollTo(windNote, in: app)
+        XCTAssertTrue(windNote.label.hasSuffix(" Add a wind direction to tell tacks from gybes."), windNote.label)
+        XCTAssertFalse(windNote.label.contains("confidence"), windNote.label)
 
         // The demo build answers for Apple Weather without the network (10° at 6 m/s). The
         // button says what is sent before the tap.
@@ -87,15 +94,20 @@ final class PhoneSailingUITests: XCTestCase {
         let resolvedTack = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'moments.maneuver.' AND label BEGINSWITH 'Tack · '")
         ).firstMatch
-        XCTAssertTrue(resolvedTack.waitForExistence(timeout: 15))
         let result = element("moments.appleWeather.result", in: app)
-        scrollTo(result, in: app)
+        // Wait for the in-place replacement before scrolling the lazy list past it.
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        scrollTo(result, in: app, unloaded: .above)
         XCTAssertTrue(result.label.contains("10°"), result.label)
 
         // 10° is within 60° of north, so the side is chosen: tacks and upwind VMG now.
         let upwind = element("moments.vmg.upwind", in: app)
+        scrollUpTo(upwind, in: app)
         XCTAssertTrue(upwind.waitForExistence(timeout: 5))
         XCTAssertTrue(upwind.label.hasPrefix("VMG upwind, "), upwind.label)
+        // The disclosure can put all maneuvers above the lazy list viewport.
+        scrollUpTo(last, in: app)
+        XCTAssertTrue(resolvedTack.waitForExistence(timeout: 15))
         XCTAssertTrue(last.waitForExistence(timeout: 5))
         XCTAssertTrue(last.label.hasPrefix("Tack · 44:0"), last.label)
         attachScreenshot("3 apple weather comparison")
