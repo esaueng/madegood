@@ -10,7 +10,12 @@ protocol NearbyPeer: AnyObject, Sendable {
     func sealForPeer(named name: String, key: SyncKey) async -> SealedRecord?
     func peerConnected(key: SyncKey) async
     func receivedFromPeer(_ records: [TransportRecord], key: SyncKey) async
-    func peerExchangeFinished(key: SyncKey) async
+    /// The names of records this device must ask for whatever the other side listed: the
+    /// trims and details of restored sessions it is pulling.
+    func nearbyPulls(key: SyncKey) async -> [String]
+    /// A round ended: everything asked for was answered. `answered`: the names the other
+    /// side answered in it, with a record or as absent.
+    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async
 }
 
 extension SessionSync: NearbyPeer {}
@@ -39,6 +44,9 @@ actor NearbyExchange {
     nonisolated let key: SyncKey
     private let peer: any NearbyPeer
     private let idleTimeout: Duration
+    /// The most names of the other side's records this side keeps track of; more closes
+    /// the connection.
+    private let maximumPeerNames: Int
     private(set) var counts = Counts()
     /// Called after each finished round, on whatever executor.
     private let onRound: @Sendable () -> Void
@@ -53,6 +61,8 @@ actor NearbyExchange {
     /// Requests sent and not yet answered with `served`, and the names they asked for.
     private var unanswered = 0
     private var asked: Set<String> = []
+    /// Names the other side answered (a record or absent) in this round.
+    private var answered: Set<String> = []
     private var batch: [TransportRecord] = []
     private var batchBytes = 0
     private var toServe: [[String]] = []
@@ -75,12 +85,13 @@ actor NearbyExchange {
 
     init(
         channel: any NearbyChannel, key: SyncKey, peer: any NearbyPeer, idleTimeout: Duration = .seconds(60),
-        onRound: @escaping @Sendable () -> Void = {}
+        maximumPeerNames: Int = NearbyWire.maximumItems, onRound: @escaping @Sendable () -> Void = {}
     ) {
         self.channel = channel
         self.key = key
         self.peer = peer
         self.idleTimeout = idleTimeout
+        self.maximumPeerNames = maximumPeerNames
         self.onRound = onRound
     }
 
@@ -160,12 +171,14 @@ actor NearbyExchange {
             }
         case .record(let name, let envelope):
             guard asked.remove(name) != nil else { throw NearbyProtocolError.unexpected }
+            answered.insert(name)
             batch.append(TransportRecord(name: name, envelope: envelope))
             batchBytes += envelope.count
             counts.recordsReceived += 1
             if batch.count >= Self.batchCount || batchBytes >= Self.batchBytesLimit { await applyBatch() }
         case .absent(let name):
             guard asked.remove(name) != nil else { throw NearbyProtocolError.unexpected }
+            answered.insert(name)
             counts.absent += 1
         case .served:
             guard unanswered > 0 else { throw NearbyProtocolError.unexpected }
@@ -174,7 +187,7 @@ actor NearbyExchange {
             if unanswered == 0 {
                 // Anything not answered is treated as absent: asked for again next time.
                 asked = []
-                try await roundFinished()
+                try await finishRound()
             }
         case .hello, .pairingRequest, .pairingKey:
             throw NearbyProtocolError.unexpected
@@ -185,6 +198,9 @@ actor NearbyExchange {
     private func inventoryReceived() async throws {
         let items = incomingInventory
         incomingInventory = []
+        // What the other side holds is kept for the connection: bounded, as one inventory is.
+        let added = Set(items.lazy.map(\.name).filter { self.peerHolds[$0] == nil }).count
+        guard peerHolds.count + added <= maximumPeerNames else { throw NearbyProtocolError.oversized }
         for item in items where peerHolds[item.name].map({ $0 < item.stamp }) ?? true {
             peerHolds[item.name] = item.stamp
         }
@@ -198,15 +214,30 @@ actor NearbyExchange {
             wanted.append(item.name)
         }
         guard !wanted.isEmpty else {
-            if unanswered == 0 { try await roundFinished() }
+            if unanswered == 0 { try await finishRound() }
             return
         }
-        asked.formUnion(wanted)
+        request(wanted)
+    }
+
+    private func request(_ names: [String]) {
+        asked.formUnion(names)
         unanswered += 1
-        for start in stride(from: 0, to: wanted.count, by: NearbyWire.maximumItemsPerFrame) {
-            let end = min(start + NearbyWire.maximumItemsPerFrame, wanted.count)
-            enqueue(.request(Array(wanted[start..<end]), final: end == wanted.count))
+        for start in stride(from: 0, to: names.count, by: NearbyWire.maximumItemsPerFrame) {
+            let end = min(start + NearbyWire.maximumItemsPerFrame, names.count)
+            enqueue(.request(Array(names[start..<end]), final: end == names.count))
         }
+    }
+
+    /// Everything asked for was answered. A restored session's trim and details are asked
+    /// for by name, as from the iCloud zone, unless this round answered them already: the
+    /// other side may have listed them before on this connection (it lists a version once),
+    /// so its inventory alone can't be relied on. Then the round ends.
+    private func finishRound() async throws {
+        let pulls = await working { await peer.nearbyPulls(key: key) }
+        let missing = Array(Set(pulls).subtracting(answered).subtracting(asked)).sorted()
+        guard missing.isEmpty else { return request(missing) }
+        try await roundFinished()
     }
 
     private func applyBatch() async {
@@ -218,7 +249,9 @@ actor NearbyExchange {
     }
 
     private func roundFinished() async throws {
-        await working { await peer.peerExchangeFinished(key: key) }
+        let answered = self.answered
+        self.answered = []
+        await working { await peer.peerExchangeFinished(key: key, answered: answered) }
         counts.rounds += 1
         if !finishedOnce {
             finishedOnce = true
@@ -265,7 +298,12 @@ actor NearbyExchange {
             for name in ordered + requested where answered.insert(name).inserted {
                 if closed || Task.isCancelled { return }
                 await waitForRoom()
-                if let sealed = await working({ await peer.sealForPeer(named: name, key: key) }) {
+                // A record too large for one frame is answered as absent: the rest of the
+                // exchange goes on (the other side doesn't wait for it or ask again on this
+                // connection).
+                if let sealed = await working({ await peer.sealForPeer(named: name, key: key) }),
+                    sealed.envelope.count <= NearbyWire.maximumEnvelopeLength
+                {
                     enqueue(.record(name: name, envelope: sealed.envelope))
                     counts.recordsSent += 1
                     if let stamp = listed[name], peerHolds[name].map({ $0 < stamp }) ?? true { peerHolds[name] = stamp }

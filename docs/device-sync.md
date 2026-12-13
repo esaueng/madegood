@@ -45,7 +45,11 @@ iPhone app links `packages/SyncKit`.
   forgotten. A trim or
   details that arrives for a session deleted here for good is neither written, kept nor
   stamped. Recordings that arrive from
-  the watch or a finished phone session are found by a scan after each library reload. A
+  the watch or a finished phone session are found by a scan after each library reload.
+  The scan stamps a recording the ledger doesn't know at the time it ended, not now: it
+  may be one restored from a backup without the sync state, and a deletion of it on
+  another device (always after it ended) must win, while a new recording still syncs
+  because nothing elsewhere holds it. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
   when it was deleted elsewhere.
@@ -117,10 +121,11 @@ network, with or without iCloud. The wire format is "Nearby sync v1" in
   holds for nearby too: `unapplied` retries, never sealing a version older than an
   accepted one that isn't written yet, the `removing` guard, file and ledger dropped
   together, tombstones kept. Envelopes travel exactly as iCloud stores them.
-- **Restore pulls.** A nearby peer's inventory lists every record it holds, so a session in
-  `toPull` gets its trim and details from a peer like any other record. With iCloud off,
-  a finished nearby round completes the pulls (`completePulls`) as a zone fetch would; with
-  iCloud on, the zone still decides them.
+- **Restore pulls.** Each round asks the peer for the trim and details of every session in
+  `toPull` by name (`nearbyPulls`), as `fetchRecords(named:)` does for the zone, whatever
+  the peer listed: on a connection that stays open, the peer listed them once already and
+  won't again. With iCloud off, a session's pull completes (`completePulls`) once the peer
+  answered both names, with the record or as absent; with iCloud on, the zone still decides.
 - **Beside iCloud.** A device with both on relays: a record applied from a nearby peer
   is marked pending for iCloud (`WaitingRecord.relay` keeps that across `unapplied`
   retries), so a third iPhone with only iCloud gets it. The same version arriving the
@@ -146,7 +151,10 @@ network, with or without iCloud. The wire format is "Nearby sync v1" in
   Not TLS 1.3: Network.framework fails every TLS 1.3 handshake with an external PSK
   (checked on macOS 27.2 with every TLS 1.3 suite and a PSK selection block), so TLS
   1.3 isn't possible with it today.
-- **Limits.** Frame sizes and list lengths are bounded (formats.md). A malformed,
+- **Limits.** Frame sizes and list lengths are bounded (formats.md), and so is what a
+  connection remembers of the peer's records (250,000 names). A record too large for a
+  frame is answered as absent and left out of this device's inventories until relaunch,
+  so the rest syncs and peers don't keep asking for it. A malformed,
   oversized or unexpected frame (a record nobody asked for, a second hello, another
   version) closes the connection; nothing a peer sends can crash the app. A connection
   closes after 60 s without a byte either way while no local work runs.
@@ -168,9 +176,10 @@ A device that has no iCloud Keychain copy of the key gets it from one that has:
 3. The inviter sends the sync key sealed with `PairingInvitation.seal` to the first
    connection that completes the handshake, once, then stops listening. An expired or used
    invitation can't connect.
-4. Both screens show the key's fingerprint (6 groups of 4 digits). The joiner stores the
-   key in the Keychain (synchronizable) and uses it for nearby sync only after the person
-   taps **They Match**. If the device uses another key with iCloud sync, the screen says
+4. Both screens show the key's fingerprint (6 groups of 4 digits). The joiner holds the
+   key in memory only; it stores it in the Keychain (synchronizable) and uses it for
+   nearby sync only after the person taps **They Match**. They Don't Match, Cancel, a
+   failure or leaving the screen discards it. If the device uses another key with iCloud sync, the screen says
    so first, and confirming turns iCloud sync off here (its data in iCloud is sealed
    with the other key). Turning iCloud sync on again resolves the zone's key as before,
    and nearby follows it (one key at a time), so the two iPhones need the same key in

@@ -787,7 +787,10 @@ payload. Integers are big-endian; a name is an opaque name, 64 lowercase hex cha
 record they hold, tombstones included, in frames of at most 4096 items, the last marked
 final. Each side then requests the names where the other's stamp is newer than its own (or
 it has none), and the other answers each request with record frames (recordings first),
-`absent` for any it no longer has newer, then `served`. Received envelopes are opened and
+`absent` for any it has nothing of now or whose envelope is over the frame limit (it then
+leaves that version out of its inventories), then `served`. A device restoring a session
+also requests the session's trim and details by name in each round, whether listed or not,
+and ends the restore once both were answered. Received envelopes are opened and
 merged exactly as from iCloud. After that, either side may send more inventory frames
 listing versions that changed since; a version is listed once per connection.
 
@@ -797,7 +800,8 @@ handshake, within the invitation's 120 s.
 
 **Limits.** A frame other than a record is at most 1 MiB; a record frame's envelope at
 most 256 MiB (larger records don't sync nearby); an inventory or request lists at most
-4096 items per frame and 250,000 in all; a pairing key frame is at most 256 bytes. An
+4096 items per frame and 250,000 in all, and the inventories of one connection together
+name at most 250,000 records; a pairing key frame is at most 256 bytes. An
 unknown type, a frame over its limit, a bad length or name, another version, a second
 hello, or a record nobody asked for closes the connection. So does 60 s with no byte
 either way while the device has no work for the connection.

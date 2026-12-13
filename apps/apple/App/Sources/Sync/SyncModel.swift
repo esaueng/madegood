@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Observation
 import SyncKit
 import UIKit
@@ -192,19 +193,24 @@ final class SyncModel {
         return (invitation.qrPayload, inviter)
     }
 
-    /// Joins with a scanned invitation: gets the key from the inviting device, stores it in
-    /// the keychain (iCloud Keychain, as iCloud sync's key), and says what adopting it would
-    /// change. Nothing syncs with it until `adoptPairedKey`.
-    func join(_ invitation: PairingInvitation) async throws -> (key: SyncKey, impact: SessionSync.PairingImpact) {
+    /// Joins with a scanned invitation: gets the key from the inviting device and says what
+    /// adopting it would change. The key stays in memory only: nothing stores or syncs with
+    /// it until the person confirms the fingerprints (`adoptPairedKey`), so a rejected,
+    /// cancelled or abandoned pairing leaves nothing behind. `endpoint`: the inviting device
+    /// (tests); by default, the invitation's Bonjour service.
+    func join(
+        _ invitation: PairingInvitation, endpoint: NWEndpoint? = nil
+    ) async throws -> (key: SyncKey, impact: SessionSync.PairingImpact) {
         guard let engine else { throw NearbyPairing.JoinError.unreachable }
-        let key = try await PairingJoiner.join(invitation)
-        try engine.keyStore.save(key)
+        let key = try await PairingJoiner.join(invitation, endpoint: endpoint)
         return (key, await engine.pairingImpact(of: key))
     }
 
-    /// The person confirmed the fingerprints match: sync nearby with the key.
-    func adoptPairedKey(_ key: SyncKey) async {
+    /// The person confirmed the fingerprints match: store the key in the keychain (iCloud
+    /// Keychain, as iCloud sync's key) and sync nearby with it.
+    func adoptPairedKey(_ key: SyncKey) async throws {
         guard let engine else { return demo { $0.setEnabled(true) } }
+        try engine.keyStore.save(key)
         nearby.isEnabled = true
         await engine.adoptPairedKey(key)
     }

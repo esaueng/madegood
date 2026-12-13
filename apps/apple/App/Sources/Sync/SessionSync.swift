@@ -89,6 +89,9 @@ actor SessionSync: SyncTransportDelegate {
     private var nearbyKeyInUse: SyncKey?
     /// Opaque names under `nearbyKeyInUse`, to find what a nearby device asks for.
     private var peerNames: [String: SyncRecordID] = [:]
+    /// Versions too large for one nearby frame (`NearbyWire.maximumEnvelopeLength`): left
+    /// out of inventories, so nearby devices don't ask for them again. Kept until relaunch.
+    private var tooLargeForNearby: [SyncRecordID: SyncStamp] = [:]
     private var onNearbyKeyChange: @Sendable () -> Void = {}
 
     init(
@@ -512,7 +515,28 @@ actor SessionSync: SyncTransportDelegate {
                     stamp(.init(.sessionRecording, session.sessionId), tombstone: true, at: deletedAt.timeIntervalSince1970)
                 }
                 for session in sessions {
-                    if session.deletedAt == nil { stamp(.init(.sessionRecording, session.sessionId), at: now) }
+                    // A recording sync hasn't seen is stamped when it ended, not now: it may
+                    // be one restored from a backup without the ledger, and a deletion of it
+                    // elsewhere (always after it ended) must win over that stamp, as it does
+                    // over any copy of it. A new recording still syncs: nothing elsewhere
+                    // holds it.
+                    if session.deletedAt == nil {
+                        let id = SyncRecordID(.sessionRecording, session.sessionId)
+                        if state.ledger.entry(for: id) == nil {
+                            let ended = min(session.endedAt?.timeIntervalSince1970 ?? now, now)
+                            let revision = Int64(max(0, ended * 1000).rounded(.down))
+                            // `commit` takes the stamp as it is, where a local change would
+                            // move it past the clock (to now).
+                            state.ledger.commit(
+                                SyncStamp(revision: revision, device: state.ledger.device), isTombstone: false,
+                                for: id, now: now)
+                            if state.ledger.entry(for: id) == nil {
+                                state.ledger.recordLocalChange(to: id, now: now)
+                            }
+                            state.pending.insert(id)
+                            stamped = true
+                        }
+                    }
                     // A restored session's trim and details are decided by its pull.
                     guard !state.toPull.contains(session.sessionId) else { continue }
                     if session.hasTrim { stamp(.init(.sessionTrim, session.sessionId), at: now) }
@@ -1036,9 +1060,25 @@ actor SessionSync: SyncTransportDelegate {
         for (id, entry) in store.state.ledger.entries {
             let name = key.opaqueName(for: id)
             peerNames[name] = id
+            if tooLargeForNearby[id] == entry.stamp { continue }
             inventory[name] = entry.stamp
         }
         return inventory
+    }
+
+    /// The names of restored sessions' trims and details, which a nearby exchange asks for
+    /// whatever the other side listed (as `pullRestored` fetches them from the zone).
+    func nearbyPulls(key: SyncKey) -> [String] {
+        guard nearbyIsCurrent(key) else { return [] }
+        var names: [String] = []
+        for session in store.state.toPull.sorted(by: { $0.uuidString < $1.uuidString }) {
+            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
+                let name = key.opaqueName(for: id)
+                peerNames[name] = id
+                names.append(name)
+            }
+        }
+        return names
     }
 
     /// The names a nearby device asked for, recordings first, so a session's trim and details
@@ -1052,10 +1092,16 @@ actor SessionSync: SyncTransportDelegate {
 
     /// The record a nearby device asked for, sealed exactly as for iCloud; nil when there is
     /// nothing (newer) to send under that name or it can't be read now (the device asks
-    /// again on a later exchange).
+    /// again on a later exchange), or when it is too large for a frame (then this version is
+    /// left out of later inventories).
     func sealForPeer(named name: String, key: SyncKey) -> SealedRecord? {
         guard nearbyIsCurrent(key), let id = peerNames[name] else { return nil }
-        guard case .sealed(let sealed) = seal(id, with: key).0 else { return nil }
+        let (sealing, stamp) = seal(id, with: key)
+        guard case .sealed(let sealed) = sealing else { return nil }
+        guard sealed.envelope.count <= NearbyWire.maximumEnvelopeLength else {
+            tooLargeForNearby[id] = stamp
+            return nil
+        }
         return sealed
     }
 
@@ -1074,12 +1120,19 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     /// An exchange with a nearby device under `key` finished: everything this device asked
-    /// for was answered and merged. With iCloud sync off, that answer ends the pulls of
-    /// restored sessions, as the zone's does; then the library is compared with the ledger.
-    func peerExchangeFinished(key: SyncKey) async {
+    /// for was answered and merged. With iCloud sync off, the answer for a restored session's
+    /// trim and details (`answered`, a record or absent) ends its pull, as the zone's does;
+    /// then the library is compared with the ledger.
+    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async {
         guard nearbyIsCurrent(key) else { return }
         let state = store.state
-        if !state.isEnabled, !state.toPull.isEmpty { completePulls(of: state.toPull) }
+        if !state.isEnabled, !state.toPull.isEmpty {
+            let done = state.toPull.filter { session in
+                [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)]
+                    .allSatisfy { answered.contains(key.opaqueName(for: $0)) }
+            }
+            if !done.isEmpty { completePulls(of: done) }
+        }
         scanLibrary(afterPeerExchange: true)
         store.update { $0.nearbyLastSynced = now() }
         if phase == .running { await enqueuePending() }

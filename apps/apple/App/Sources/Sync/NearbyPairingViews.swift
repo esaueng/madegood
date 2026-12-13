@@ -229,12 +229,17 @@ final class PairJoinModel {
     /// The fingerprints match: sync with the key.
     func confirm() {
         let key = self.key
+        self.key = nil
         step = .done
         Task {
-            if let key {
-                await sync.adoptPairedKey(key)
-            } else if sync.demoPairing != nil {
-                await sync.adoptPairedKey(SyncKey.generate())
+            do {
+                if let key {
+                    try await sync.adoptPairedKey(key)
+                } else if sync.demoPairing != nil {
+                    try await sync.adoptPairedKey(SyncKey.generate())
+                }
+            } catch {
+                step = .failed
             }
         }
     }

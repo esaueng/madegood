@@ -430,6 +430,149 @@ final class NearbySyncTests: XCTestCase {
         XCTAssertNil(status.notice)
     }
 
+    // MARK: Review findings (#342)
+
+    /// "They Don't Match" leaves nothing behind: the received key was never stored, so
+    /// turning nearby on later doesn't pick it, and the inviting phone can't connect.
+    func testARejectedPairingKeyIsNeitherStoredNorUsed() async throws {
+        let theirs = SyncKey.generate()
+        let invitation = try PairingInvitation(service: NearbyPairing.randomServiceName())
+        let inviter = PairingInviter(key: theirs, invitation: invitation, advertise: false)
+        let port = try await inviter.start()
+        let b = phone("B", keys: MemorySyncKeyStore())
+        let model = await MainActor.run { SyncModel(engine: b.sync) }
+        let (received, _) = try await model.join(invitation, endpoint: .loopback(port))
+        XCTAssertEqual(received, theirs)
+        // The person taps They Don't Match: the sheet closes, the key goes with it.
+        XCTAssertFalse(try b.keys.keys(preferring: nil).contains(theirs), "the key wasn't stored")
+
+        let used = try await b.nearbyOn()
+        XCTAssertNotEqual(used, theirs, "turning nearby on doesn't pick the rejected key")
+        XCTAssertNotEqual(b.store.state.nearbyKey, theirs.id)
+        let a = phone("A", keys: MemorySyncKeyStore())
+        try a.keys.save(theirs)
+        let keyA = try await a.nearbyOn()
+        XCTAssertEqual(keyA, theirs)
+        let result = try await link(server: a.sync, serverKey: keyA, client: b.sync, clientKey: used)
+        XCTAssertFalse(result.serverOpened || result.clientOpened, "no handshake with the rejected phone")
+
+        // They Match stores and uses it.
+        try await model.adoptPairedKey(received)
+        XCTAssertTrue(try b.keys.keys(preferring: nil).contains(theirs))
+        let adopted = await b.sync.activateNearby()
+        XCTAssertEqual(adopted, theirs)
+    }
+
+    /// A recording restored from a backup without the ledger doesn't come back on a phone
+    /// that deleted it: it is stamped when it ended, so the deletion (later) wins.
+    func testARestoredRecordingDoesNotOutliveADeletionElsewhere() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let c = phone("C", keys: keychain)
+        let key = try await c.nearbyOn()
+        let session = UUID()
+        try c.addRecording(session, track: "deleted on C")
+        let backup = try c.copyOfRecording(session)
+        clock.advance(10)
+        _ = try await c.delete(session)
+
+        // A is restored from a backup that has the recording but not the sync state.
+        clock.advance(10)
+        try a.receiveFromWatch(backup, session: session)
+        let keyA = try await a.nearbyOn()
+        let keyB = try await b.nearbyOn()
+        XCTAssertEqual(keyA, key)
+        XCTAssertEqual(keyB, key)
+        try await syncNearby(a, b)
+        XCTAssertNotNil(b.storage.historyFolder(for: session), "a phone that never had it gets it")
+
+        clock.advance(10)
+        try await syncNearby(a, c)
+        XCTAssertNil(c.storage.historyFolder(for: session), "the deletion on C holds")
+        XCTAssertNotNil(c.storage.deletedEntry(for: session))
+        XCTAssertNil(a.storage.historyFolder(for: session), "A takes the deletion")
+        XCTAssertNotNil(a.storage.deletedEntry(for: session), "into Recently Deleted, for undo")
+        try await syncNearby(a, b)
+        XCTAssertNil(b.storage.historyFolder(for: session))
+    }
+
+    /// What a peer's inventories name is kept for the connection, but bounded: inventories
+    /// that together name more than the limit close the connection.
+    func testAPeerCannotGrowWhatThisSideHoldsWithoutBound() async throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        let key = try await a.nearbyOn()
+        func names(_ range: Range<Int>) -> [NearbyItem] {
+            range.map { NearbyItem(name: String(format: "%064x", $0), stamp: SyncStamp(revision: 1, device: "peer")) }
+        }
+        var bytes = try NearbyWire.encode(.hello(version: 1))
+        bytes += try NearbyWire.encode(.inventory(names(0..<10), final: true))
+        // The same names again add nothing.
+        bytes += try NearbyWire.encode(.inventory(names(0..<10), final: true))
+        bytes += try NearbyWire.encode(.inventory(names(10..<11), final: true))
+        let error = try await sendRaw(bytes, to: SpyPeer(a.sync), key: key, maximumPeerNames: 10)
+        XCTAssertEqual(error, .oversized)
+    }
+
+    /// A record too large for one frame doesn't end the exchange: it is answered as absent,
+    /// the other records sync, and it isn't asked for again.
+    func testARecordTooLargeForAFrameDoesNotStopTheExchange() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let large = UUID()
+        let small = UUID()
+        try a.addRecording(large, track: "large")
+        // A sparse file: over the frame limit once read, without writing it out.
+        let folder = try XCTUnwrap(a.storage.historyFolder(for: large))
+        let big = folder.appendingPathComponent("motion.ndjson")
+        XCTAssertTrue(FileManager.default.createFile(atPath: big.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(NearbyWire.maximumEnvelopeLength) + 1)
+        try handle.close()
+        try a.addRecording(small, track: "small")
+        try await a.editDetails(large, name: "Long one", notes: "")
+
+        let first = try await syncNearby(a, b)
+        XCTAssertNotNil(b.storage.historyFolder(for: small), "the other records synced")
+        XCTAssertEqual(try b.details(large)?.name, "Long one")
+        XCTAssertNil(b.storage.historyFolder(for: large))
+        XCTAssertEqual(first.b.absent, 1, "answered as absent")
+
+        let again = try await syncNearby(a, b)
+        XCTAssertEqual(again.b.absent + again.a.recordsSent, 0, "not asked for again")
+    }
+
+    /// One connection stays open while A deletes a session, B deletes it for good, and A
+    /// undoes: B gets the recording back and pulls its details by name, though A listed
+    /// them before on this connection.
+    func testARestoreOnAnOpenConnectionPullsTheDetails() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "open connection")
+        let live = try await LiveLink.open(a, b, idle: .seconds(30))
+        await live.settle()
+        try await a.editDetails(session, name: "Kept name", notes: "")
+        await live.server.localChange()
+        await live.settle()
+        XCTAssertEqual(try b.details(session)?.name, "Kept name")
+
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await live.server.localChange()
+        await live.settle()
+        XCTAssertNotNil(b.storage.deletedEntry(for: session))
+        try b.deleteForGood(session)
+        XCTAssertNil(try b.details(session))
+
+        clock.advance(10)
+        try await a.recover(session)
+        await live.server.localChange()
+        await live.settle()
+        await live.close()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Kept name", "B pulled the details")
+        XCTAssertTrue(b.store.state.toPull.isEmpty, "and only then ended the pull")
+    }
+
     // MARK: App
 
     func testInfoPlistDeclaresLocalNetworkBonjourAndCamera() {
@@ -562,7 +705,9 @@ final class NearbySyncTests: XCTestCase {
 
     /// Opens a connection with `key` to an exchange for `peer`, sends `bytes` as they are,
     /// and returns the error that ended the exchange.
-    private func sendRaw(_ bytes: Data, to peer: any NearbyPeer, key: SyncKey) async throws -> NearbyProtocolError? {
+    private func sendRaw(
+        _ bytes: Data, to peer: any NearbyPeer, key: SyncKey, maximumPeerNames: Int = NearbyWire.maximumItems
+    ) async throws -> NearbyProtocolError? {
         let listener = try NearbyListener(parameters: NearbyTLS.parameters(for: key), service: nil)
         defer { listener.stop() }
         let accepted = AsyncStream<NWConnection>.makeStream()
@@ -576,8 +721,71 @@ final class NearbySyncTests: XCTestCase {
         try await server.open(timeout: .seconds(5))
         try await opened
         client.connection.send(content: bytes, completion: .idempotent)
-        let exchange = NearbyExchange(channel: server, key: key, peer: peer, idleTimeout: .seconds(5))
+        let exchange = NearbyExchange(
+            channel: server, key: key, peer: peer, idleTimeout: .seconds(5), maximumPeerNames: maximumPeerNames)
         return await exchange.run()
+    }
+}
+
+/// Two phones on one nearby connection that stays open: `settle` waits until both sides
+/// have gone quiet.
+final class LiveLink: @unchecked Sendable {
+    let listener: NearbyListener
+    let server: NearbyExchange
+    let client: NearbyExchange
+    private let tasks: [Task<NearbyProtocolError?, Never>]
+
+    private init(listener: NearbyListener, server: NearbyExchange, client: NearbyExchange) {
+        self.listener = listener
+        self.server = server
+        self.client = client
+        tasks = [Task { await server.run() }, Task { await client.run() }]
+    }
+
+    static func open(_ a: Phone, _ b: Phone, idle: Duration) async throws -> LiveLink {
+        let activeA = await a.sync.activateNearby()
+        let activeB = await b.sync.activateNearby()
+        let keyA = try XCTUnwrap(activeA)
+        let keyB = try XCTUnwrap(activeB)
+        let listener = try NearbyListener(parameters: NearbyTLS.parameters(for: keyA), service: nil)
+        let accepted = AsyncStream<NWConnection>.makeStream()
+        let port = try await listener.start(accept: { accepted.continuation.yield($0) })
+        let clientChannel = NWFrameChannel(
+            connection: NWConnection(to: .loopback(port), using: NearbyTLS.parameters(for: keyB)))
+        async let opened: Void = clientChannel.open(timeout: .seconds(5))
+        var connections = accepted.stream.makeAsyncIterator()
+        let next = await connections.next()
+        let serverChannel = NWFrameChannel(connection: try XCTUnwrap(next))
+        try await serverChannel.open(timeout: .seconds(5))
+        try await opened
+        return LiveLink(
+            listener: listener,
+            server: NearbyExchange(channel: serverChannel, key: keyA, peer: a.sync, idleTimeout: idle),
+            client: NearbyExchange(channel: clientChannel, key: keyB, peer: b.sync, idleTimeout: idle))
+    }
+
+    /// Waits until neither side's counts changed for a while (or 10 s passed).
+    func settle() async {
+        var last: [NearbyExchange.Counts] = []
+        var quiet = 0
+        for _ in 0..<200 {
+            try? await Task.sleep(for: .milliseconds(50))
+            let now = [await server.counts, await client.counts]
+            if now == last, now.allSatisfy({ $0.rounds > 0 }) {
+                quiet += 1
+                if quiet >= 8 { return }
+            } else {
+                quiet = 0
+            }
+            last = now
+        }
+    }
+
+    func close() async {
+        await server.close()
+        await client.close()
+        for task in tasks { _ = await task.value }
+        listener.stop()
     }
 }
 
@@ -621,9 +829,14 @@ final class SpyPeer: NearbyPeer, @unchecked Sendable {
         await sync.receivedFromPeer(records, key: key)
     }
 
-    func peerExchangeFinished(key: SyncKey) async {
+    func nearbyPulls(key: SyncKey) async -> [String] {
         called()
-        await sync.peerExchangeFinished(key: key)
+        return await sync.nearbyPulls(key: key)
+    }
+
+    func peerExchangeFinished(key: SyncKey, answered: Set<String>) async {
+        called()
+        await sync.peerExchangeFinished(key: key, answered: answered)
     }
 }
 
