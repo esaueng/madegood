@@ -28,6 +28,12 @@ final class PhoneReplayUITests: XCTestCase {
         // Completed totals show once, in the summary; the replay readings wait for Play or a
         // scrub instead of showing zeros beside them (touch review 08).
         XCTAssertTrue(element("session.summary.distance", in: app).waitForExistence(timeout: 10))
+        let total = app.staticTexts["stat.Total time"]
+        XCTAssertTrue(total.waitForExistence(timeout: 10))
+        XCTAssertTrue(total.isHittable)
+        XCTAssertEqual(total.label, "48:00")
+        XCTAssertLessThanOrEqual(total.frame.maxY, chart.frame.minY)
+        attachScreenshot("completed totals")
         XCTAssertFalse(app.staticTexts["stat.Distance"].exists)
         XCTAssertFalse(app.staticTexts["stat.Moving time"].exists)
         XCTAssertFalse(app.staticTexts["stat.Average"].exists)
@@ -91,10 +97,9 @@ final class PhoneReplayUITests: XCTestCase {
         scrollStart.press(
             forDuration: 0.05, thenDragTo: scrollStart.withOffset(CGVector(dx: 0, dy: -260)),
             withVelocity: .slow, thenHoldForDuration: 0.25)
-        let total = app.staticTexts["stat.Total time"]
-        XCTAssertTrue(total.waitForExistence(timeout: 10))
-        XCTAssertTrue(total.isHittable)
-        XCTAssertEqual(total.label, "48:00")
+        let peak = app.buttons["replay.Max 10 s"]
+        XCTAssertTrue(peak.waitForExistence(timeout: 10))
+        XCTAssertTrue(peak.isHittable)
     }
 
     private static func reading(_ value: String, between start: String, and end: String?) -> String {

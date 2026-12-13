@@ -1361,14 +1361,37 @@ private struct LiveView: View {
         }
     }
 
-    /// Windsurfing: the speedsurfing categories (docs/metrics.md), two to a row.
+    private struct BestsHeader: View {
+        @Environment(\.inlineCue) private var cue
+        let run: LastRunText?
+
+        var body: some View {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) { labels.fixedSize() }
+                VStack(alignment: .leading, spacing: 4) { labels }
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+
+        @ViewBuilder private var labels: some View {
+            Text("Speed bests").foregroundStyle(.secondary)
+            if let run, cue?.kind != .run {
+                Text(run.text)
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.Metric.speed)
+                    .accessibilityLabel(run.spoken)
+                    .accessibilityIdentifier("live.lastRun")
+            }
+        }
+    }
+
+    /// Keep the short windows and first distance together at standard text sizes.
     private func speedBests(_ categories: SpeedCategoryReadings, display: LiveDisplay) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Speed bests")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            BestsHeader(run: LastRunText(recorder?.runCallout, display: display))
+            let count = dynamicTypeSize.isAccessibilitySize ? 1 : (dynamicTypeSize > .large ? 2 : 3)
             let column = GridItem(.flexible(), alignment: .leading)
-            LazyVGrid(columns: [column, column], alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: Array(repeating: column, count: count), alignment: .leading, spacing: 12) {
                 ForEach(categories.liveRows) { row in
                     let metric = LiveMetric(id: row.id, title: row.title, text: display.speed(row.value))
                     VStack(alignment: .leading, spacing: 2) {
@@ -1376,14 +1399,6 @@ private struct LiveView: View {
                         metric.reading(numberFont: .title3.weight(.semibold), unitFont: .footnote)
                     }
                 }
-            }
-            // The last run called out, so a callout's tap can be read back later.
-            if let run = LastRunText(recorder?.runCallout, display: display) {
-                Text(run.text)
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(Theme.Metric.speed)
-                    .accessibilityLabel(run.spoken)
-                    .accessibilityIdentifier("live.lastRun")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

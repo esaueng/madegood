@@ -22,16 +22,24 @@ final class WatchSessionUITests: XCTestCase {
         XCTAssertTrue(speed.waitForExistence(timeout: 15))
         waitForLabel(speed, "9.0 km/h")
         XCTAssertTrue(app.staticTexts["field.Distance"].exists)
-        // Design review: two supporting rows, then the speed extras smaller, named as
-        // speeds and with their unit (a bare "–" read as no unit at all).
+        // Only two supporting readings by default. The other speeds are one tap away.
         XCTAssertTrue(app.staticTexts["field.HR"].exists)
         let average = app.staticTexts["field.Avg"]
-        XCTAssertTrue(average.exists)
+        XCTAssertFalse(average.exists)
+        XCTAssertFalse(app.staticTexts["field.Max 10 s"].exists)
+        let more = app.buttons["metrics.switch"]
+        XCTAssertGreaterThanOrEqual(more.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(more.frame))
+        attachScreenshot("2 metrics")
+        more.tap()
+        XCTAssertTrue(average.waitForExistence(timeout: 5))
         XCTAssertEqual(average.label, "Avg speed")
         XCTAssertTrue((average.value as? String)?.hasSuffix(" km/h") == true, "\(String(describing: average.value))")
         XCTAssertTrue(app.staticTexts["field.Max 10 s"].exists)
         XCTAssertGreaterThan(speed.frame.height, average.frame.height * 1.5, "hero \(speed.frame), avg \(average.frame)")
-        attachScreenshot("2 metrics")
+        attachScreenshot("more stats")
+        more.tap()
+        XCTAssertTrue(app.staticTexts["field.Distance"].waitForExistence(timeout: 5))
 
         // Controls sit above the metrics.
         goToPage(1, app)

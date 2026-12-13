@@ -25,15 +25,10 @@ final class PhoneWindsurfUITests: XCTestCase {
         XCTAssertEqual(element("speed.2s", in: app).value as? String, "15.6 knots")
         XCTAssertFalse(element("speed.alpha500", in: app).exists)
         let hundred = element("speed.100m", in: app)
-        scrollTo(hundred, in: app)
+        // The first three results and hero must fit together without scrolling.
         let lap = app.buttons["control.lap"]
-        if hundred.frame.maxY + 12 > lap.frame.minY {
-            let window = app.windows.firstMatch
-            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
-            from.press(
-                forDuration: 0.1, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -110)),
-                withVelocity: .slow, thenHoldForDuration: 0.2)
-        }
+        XCTAssertGreaterThanOrEqual(speed.frame.minY, element("recordingBadge", in: app).frame.maxY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(speed.frame))
         waitForRest(hundred, in: app)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(hundred.frame))
         XCTAssertLessThanOrEqual(hundred.frame.maxY + 12, lap.frame.minY)

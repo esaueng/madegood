@@ -70,7 +70,7 @@ final class WatchStartLineUITests: XCTestCase {
         attachScreenshot("3 OCS")
         let cue = element("distanceAlert.banner", in: app)
         XCTAssertTrue(cue.waitForExistence(timeout: 30))
-        let metricsCue = waitForRest(cue, in: app)
+        let metricsCue = settledCueFrame(cue, in: app)
         attachScreenshot("start warning with distance cue")
         XCTAssertTrue(banner.exists)
         XCTAssertLessThanOrEqual(banner.frame.maxY, metricsCue.minY)
@@ -89,7 +89,7 @@ final class WatchStartLineUITests: XCTestCase {
             XCTAssertTrue(app.windows.firstMatch.frame.contains(dismiss.frame), "\(name) clipped the close button")
             if name == "launch" {
                 XCTAssertTrue(cue.waitForExistence(timeout: 30))
-                let launchCue = waitForRest(cue, in: app)
+                let launchCue = settledCueFrame(cue, in: app)
                 XCTAssertTrue(app.windows.firstMatch.frame.contains(launchCue), "Launch clipped the cue: \(launchCue)")
                 XCTAssertLessThanOrEqual(banner.frame.maxY, launchCue.minY)
                 let home = element("launch.timeHome", in: app)
@@ -176,7 +176,7 @@ final class WatchStartLineUITests: XCTestCase {
         let warning = element("ocs.banner", in: app)
         XCTAssertTrue(warning.waitForExistence(timeout: 45))
         goToPage(4, app)
-        let title = element("launch.title", in: app)
+        let title = app.staticTexts["launch.title"]
         waitForRest(title, in: app)
         XCTAssertEqual(title.label, "Back to launch")
         XCTAssertTrue(element("launch.raiseWrist", in: app).waitForExistence(timeout: 30))

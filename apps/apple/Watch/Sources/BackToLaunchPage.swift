@@ -48,13 +48,15 @@ struct BackToLaunchPage: View {
                 } else if !hasStartNotice || recorder.backToLaunch == nil || isLuminanceReduced {
                     // The bearing already names Launch. Make room for the start check
                     // and its accompanying cue on the smallest display.
-                    Label(dynamicTypeSize.isAccessibilitySize && !compactDimmed ? "Launch" : "Back to launch", systemImage: "house.fill")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.Launch.direction)
-                        .lineLimit(1)
-                        .accessibilityLabel("Back to launch")
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("launch.title")
+                    HStack(spacing: 4) {
+                        Image(systemName: "house.fill").accessibilityHidden(true)
+                        Text(dynamicTypeSize.isAccessibilitySize && !compactDimmed ? "Launch" : "Back to launch")
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("launch.title")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.Launch.direction)
+                    .lineLimit(1)
                 }
                 if let readings = recorder.backToLaunch {
                     reading(readings, display: display)

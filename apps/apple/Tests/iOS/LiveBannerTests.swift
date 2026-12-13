@@ -188,7 +188,7 @@ final class LiveBannerTests: XCTestCase {
         XCTAssertNil(model.banner)
         let muted = LiveBanner.mutedCue(.init(id: 2, reason: .waterLock))
         model.offer(muted)
-        try await Task.sleep(for: .milliseconds(400))
+        await model.announcement?.value
         XCTAssertEqual(model.banner, muted)
         XCTAssertEqual(posted, [muted.id])
         // A routine banner stays up when the latch sets.

@@ -355,6 +355,23 @@ extension XCTestCase {
         }
     #endif
 
+    /// A transient cue may expire between exists and frame. Sample it atomically and
+    /// wait through a gap for the next milestone if this one is already leaving.
+    @MainActor
+    func settledCueFrame(_ cue: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> CGRect {
+        let window = app.windows.firstMatch.frame
+        let deadline = ContinuousClock.now + .seconds(30)
+        var previous: CGRect?
+        repeat {
+            let frame = try? cue.snapshot().frame
+            if let frame, !frame.isEmpty, window.contains(frame), frame == previous { return frame }
+            previous = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while ContinuousClock.now < deadline
+        XCTFail("Cue did not settle in the window", file: file, line: line)
+        return .null
+    }
+
     /// Waits until `element` has finished moving: its frame lies inside the window and is the
     /// same on two checks in a row. Use it before tapping something that slides in, like a
     /// banner. XCUITest reads an element's frame where it is drawn at that moment, and a

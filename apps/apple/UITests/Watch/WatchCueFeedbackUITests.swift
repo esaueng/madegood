@@ -11,6 +11,7 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    @MainActor
     func testDistanceCueKeepsSpeedBestsInPlace() {
         let app = launchDemoApp(extraArguments: [
             "-settings.distanceAlert.windsurfing", "0.1",
@@ -27,8 +28,8 @@ final class WatchCueFeedbackUITests: XCTestCase {
         let top = peak.frame.minY
         let cue = element("distanceAlert.banner", in: app)
         XCTAssertTrue(cue.waitForExistence(timeout: 45))
-        waitForRest(cue, in: app)
-        XCTAssertLessThanOrEqual(cue.frame.maxY, peak.frame.minY)
+        let cueFrame = settledCueFrame(cue, in: app)
+        XCTAssertLessThanOrEqual(cueFrame.maxY, peak.frame.minY)
         XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
         attachScreenshot("distance cue on bests")
         XCTAssertTrue(cue.waitForNonExistence(timeout: 10))

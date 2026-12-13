@@ -69,6 +69,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(window.contains(currentLap.frame))
             XCTAssertFalse(frame.intersects(currentLap.frame))
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
+            XCTAssertFalse(element("live.lastRun", in: app).exists, "Run already appears beside Recording")
             XCTAssertTrue(banner.exists, "Lap feedback must be visible during a cue")
             lap.tap()
             waitForLabel(currentLap, "Lap 3")

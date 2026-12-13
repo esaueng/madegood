@@ -30,14 +30,22 @@ final class WatchLargeTextUITests: XCTestCase {
         // The first row is on screen with the hero; the rest may scroll below.
         XCTAssertTrue(screen.contains(distance.frame), "first row \(distance.frame) off screen \(screen)")
         let avg = app.staticTexts["field.Avg"]
-        XCTAssertTrue(avg.exists, "Avg is on the page, scrolled or not")
-        assertLarger(hero, than: avg)
+        XCTAssertFalse(avg.exists)
         // The lowest row can be scrolled into view (the page scrolls rather than clipping).
         let heartRate = app.staticTexts["field.HR"]
         XCTAssertTrue(heartRate.waitForExistence(timeout: 5))
         scrollTo(heartRate, in: app)
         XCTAssertTrue(screen.contains(heartRate.frame), "HR \(heartRate.frame) not reachable in \(screen)")
         attachScreenshot("metrics at AX5, scrolled")
+
+        let more = app.buttons["metrics.switch"]
+        scrollTo(more, in: app)
+        more.tap()
+        XCTAssertTrue(avg.waitForExistence(timeout: 5))
+        scrollTo(hero, in: app)
+        assertLarger(hero, than: avg)
+        scrollTo(more, in: app)
+        more.tap()
 
         // The strokes page keeps its hero too.
         goToPage(3, app)

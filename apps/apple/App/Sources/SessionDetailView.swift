@@ -571,14 +571,14 @@ struct SessionDetailView: View {
     static func leadsWithSummary(_ detent: PanelDetent) -> Bool { detent != .low }
 
     /// The session's completed totals: shown once, here, not again in the stats below.
-    private func summarySection(_ metrics: LiveMetrics, display: LiveDisplay) -> some View {
+    private func summarySection(_ metrics: LiveMetrics, display: LiveDisplay, duration: Double) -> some View {
         Section {
-            let layout = dynamicTypeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(spacing: 12))
-            layout {
+            let count = dynamicTypeSize.isAccessibilitySize ? 1 : (dynamicTypeSize > .large ? 2 : 4)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: count), spacing: 12) {
                 MetricValue(title: "Distance", value: display.distance(metrics.distance),
                     color: Theme.Metric.distance, size: .medium, identifier: "session.summary.distance")
+                MetricValue(title: "Total time", value: Formatting.elapsed(duration),
+                    color: Theme.Metric.time, size: .medium, identifier: "stat.Total time")
                 MetricValue(title: "Moving time", value: Formatting.elapsed(metrics.movingTime),
                     color: Theme.Metric.time, size: .medium, identifier: "session.summary.moving")
                 MetricValue(title: "Average", value: display.speed(metrics.averageSpeed),
@@ -610,7 +610,7 @@ struct SessionDetailView: View {
             // Lead with the completed outing. The low detent keeps playback within reach and
             // moves the totals just below it, so they stay one scroll away at every height.
             if summaryFirst {
-                summarySection(metrics, display: display)
+                summarySection(metrics, display: display, duration: selectedTrackDuration)
             }
 
             if !current.details.notes.isEmpty {
@@ -652,18 +652,12 @@ struct SessionDetailView: View {
             }
 
             if !summaryFirst {
-                summarySection(metrics, display: display)
+                summarySection(metrics, display: display, duration: selectedTrackDuration)
             }
 
-            // Distance, moving time and average are in the summary above; these add to them.
+            // Individual peaks below the replay link to their time windows.
             Section {
                 Grid(horizontalSpacing: 16, verticalSpacing: 14) {
-                    GridRow {
-                        StatTile(
-                            title: "Total time", value: Formatting.elapsed(selectedTrackDuration),
-                            titleColor: Theme.Metric.time)
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                    }
                     GridRow {
                         speedTile(
                             "Max 10 s", value: metrics.maxSpeed10s, range: metrics.maxSpeed10sRange,

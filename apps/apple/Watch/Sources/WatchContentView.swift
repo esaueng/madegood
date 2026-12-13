@@ -728,6 +728,7 @@ private struct SessionPages: View {
 }
 
 private struct MetricsPage: View {
+    @State private var showingExtras = false
     @Environment(\.inlineCue) private var cue
     let recorder: SessionRecorder
     let startedAt: Date
@@ -789,13 +790,17 @@ private struct MetricsPage: View {
                         .accessibilityIdentifier("metric.\(hero.rawValue)")
                     if hero == .heartRate, let zone { zoneLabel(zone) }
                 }
-                // Two supporting readings at full size; the rest smaller below, so live
-                // updates there don't compete with the hero.
+                // Keep the first glance to two supporting readings. A cue or warning
+                // always restores the main readings before taking its own space.
                 if startWarning != nil || failedPing != nil {
                     WatchStartNotice(sport: sport, pageIsDimmed: isLuminanceReduced)
                     if cue == nil, let first = supporting.first {
                         supportingRow(first, display: display, metrics: metrics, zone: zone)
                     }
+                } else if showingExtras && !isLuminanceReduced && cue == nil {
+                    MiniReadings(
+                        items: extras(display: display, metrics: metrics, zone: zone),
+                        accessibilityIdentifier: "metrics.extras")
                 } else if !largeText || cue == nil {
                     // At accessibility sizes, put a short-lived cue directly under the hero.
                     ForEach(supporting, id: \.self) { reading in
@@ -805,9 +810,17 @@ private struct MetricsPage: View {
                 if let cue {
                     cue.card.frame(maxWidth: .infinity)
                 } else if hero != .heartRate, !isLuminanceReduced, startWarning == nil, failedPing == nil {
-                    MiniReadings(
-                        items: extras(display: display, metrics: metrics, zone: zone),
-                        accessibilityIdentifier: "metrics.extras")
+                    Button {
+                        showingExtras.toggle()
+                    } label: {
+                        Label(showingExtras ? "Main stats" : "More stats", systemImage: "arrow.left.arrow.right")
+                            .font(.footnote.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.brightPetrol)
+                    .accessibilityIdentifier("metrics.switch")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
