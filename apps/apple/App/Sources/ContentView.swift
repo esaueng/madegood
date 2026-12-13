@@ -725,13 +725,13 @@ private struct PhoneCountdownView: View {
                             Circle()
                                 .trim(from: 0, to: min(1, max(0, fraction)))
                                 .stroke(
-                                    isFinal ? Theme.coral : Theme.Metric.time,
+                                    isFinal ? Theme.startWarning : Theme.Metric.time,
                                     style: StrokeStyle(lineWidth: 14, lineCap: .round)
                                 )
                                 .rotationEffect(.degrees(-90))
                             Text(Formatting.elapsed(Double(seconds)))
                                 .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(isFinal ? Theme.coral : .primary)
+                                .foregroundStyle(isFinal ? Theme.startWarning : .primary)
                                 .minimumScaleFactor(0.5)
                                 .lineLimit(1)
                                 .padding(.horizontal, 28)
@@ -779,7 +779,7 @@ private struct PhoneCountdownView: View {
                         ZStack {
                             Circle().stroke(Theme.Metric.time.opacity(0.18), lineWidth: 5)
                             Circle().trim(from: 0, to: min(1, max(0, fraction)))
-                                .stroke(isFinal ? Theme.coral : Theme.Metric.time,
+                                .stroke(isFinal ? Theme.startWarning : Theme.Metric.time,
                                         style: StrokeStyle(lineWidth: 5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                             SportIcon(sport: countdown.sport, size: 30)
@@ -788,7 +788,7 @@ private struct PhoneCountdownView: View {
                         .accessibilityHidden(true)
                         Text(Formatting.elapsed(Double(seconds)))
                             .font(.system(size: 80, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(isFinal ? Theme.coral : .primary)
+                            .foregroundStyle(isFinal ? Theme.startWarning : .primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                             .accessibilityLabel("\(countdown.sport.displayName), \(seconds) seconds to start")
@@ -824,7 +824,7 @@ private struct PhoneCountdownView: View {
                         let seconds = countdown.timer.displaySeconds(at: SessionController.now)
                         Text(Formatting.elapsed(Double(seconds)))
                             .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(seconds <= 10 ? Theme.coral : .primary)
+                            .foregroundStyle(seconds <= 10 ? Theme.startWarning : .primary)
                             .accessibilityLabel("\(seconds) seconds to start")
                             .accessibilityIdentifier("countdown.pinnedTime")
                     }

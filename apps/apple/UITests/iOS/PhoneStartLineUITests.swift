@@ -11,9 +11,10 @@ final class PhoneStartLineUITests: XCTestCase {
     @MainActor
     func testOpenStopQuestionExpiresAtTheGun() {
         let app = launchDemoApp(extraArguments: [
-            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "10",
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "10", "-app.appearance", "light",
         ])
         startSailing(app)
+        attachScreenshot("final seconds light")
         app.buttons["countdown.cancel"].tap()
         let question = app.alerts["Stop timer?"]
         XCTAssertTrue(question.waitForExistence(timeout: 5))

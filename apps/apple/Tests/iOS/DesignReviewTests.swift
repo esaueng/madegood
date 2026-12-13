@@ -41,6 +41,14 @@ final class DesignReviewTests: XCTestCase {
         XCTAssertTrue(ink.allSatisfy { (6..<(width - 6)).contains($0) }, "Reading touches the edge: \(ink)")
     }
 
+    func testStartWarningTextOnCardAndCanvas() {
+        for dark in [false, true] {
+            for background in [Theme.card, Theme.canvas] {
+                XCTAssertGreaterThanOrEqual(contrast(Theme.startWarning, background, dark: dark), 4.5)
+            }
+        }
+    }
+
     func testLiveRecordingPaletteContrast() {
         XCTAssertGreaterThanOrEqual(contrast(Theme.deepSea, Theme.coral, dark: true), 4.5)
         for background in [Theme.deepSea, Theme.petrol] {

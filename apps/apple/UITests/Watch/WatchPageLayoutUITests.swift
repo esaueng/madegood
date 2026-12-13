@@ -61,6 +61,10 @@ final class WatchPageLayoutUITests: XCTestCase {
         let controls = app.buttons["map.controls"]
         XCTAssertTrue(controls.waitForExistence(timeout: 10))
         XCTAssertEqual(controls.label, "Controls")
+        let notice = app.staticTexts["map.notForNavigation"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertLessThan(notice.frame.minY, app.windows.firstMatch.frame.height * 0.32,
+                          "An empty start warning must not take space above the map")
         XCTAssertGreaterThanOrEqual(controls.frame.width, 44)
         XCTAssertGreaterThanOrEqual(controls.frame.height, 44)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(controls.frame), "\(controls.frame) off screen")

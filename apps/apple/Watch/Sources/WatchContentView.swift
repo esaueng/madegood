@@ -607,14 +607,17 @@ private struct SessionPages: View {
             VStack(spacing: 0) {
                 // A failed ping can coincide with the start check. Reserve room for the
                 // map notice and Controls even when the warnings need to scroll.
-                let warnings = WatchStartNotice(sport: sport).clearOfPageIndicator()
-                ViewThatFits(in: .vertical) {
-                    warnings.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { warnings }
+                let showingWarning = WatchStartNotice.isShowing
+                if showingWarning {
+                    let warnings = WatchStartNotice(sport: sport).clearOfPageIndicator()
+                    ViewThatFits(in: .vertical) {
+                        warnings.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { warnings }
+                    }
                 }
                 MapPage(
                     points: recorder.trackPoints, manOverboard: manOverboard.mark,
-                    showingWarning: !manOverboard.isActive && (startLine.warning != nil || startLine.failedAtStart != nil)
+                    showingWarning: showingWarning
                 ) { page = .controls }
                 .frame(minHeight: 94)
             }

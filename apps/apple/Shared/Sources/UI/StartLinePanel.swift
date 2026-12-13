@@ -1,6 +1,11 @@
 import SwiftUI
 import WaterKit
 
+extension Theme {
+    /// Adaptive coral for countdown and start-line foregrounds on the card and canvas.
+    static let startWarning = Metric.speed
+}
+
 /// The start line during a sailing countdown: ping buttons for both ends, then distance and
 /// time to the line, time to burn and the favored end. Shared by the watch's line page
 /// and the iPhone countdown. `remaining` is the countdown's time left, s.
@@ -29,7 +34,7 @@ struct StartLinePanel: View {
             if let failed = startLine.lastPingFailed {
                 Text("No GPS fix for the \(failed == .pin ? "pin" : "boat")")
                     .font(compact ? .caption2 : .footnote)
-                    .foregroundStyle(Theme.coral)
+                    .foregroundStyle(Theme.startWarning)
                     .accessibilityIdentifier("startLine.pingFailed")
             }
             if reading.line != nil {
@@ -65,14 +70,14 @@ struct StartLinePanel: View {
             VStack(spacing: 0) {
                 Text(display.lineDistance(position.distance))
                     .font(.system(size: compact ? 30 : 44, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(position.isOver ? Theme.coral : .primary)
+                    .foregroundStyle(position.isOver ? Theme.startWarning : .primary)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
                 Text(
                     position.isOver ? "Over the line" : (position.isBetweenEnds ? "to line" : "to line (outside ends)")
                 )
                 .font(compact ? .caption2 : .footnote.weight(.semibold))
-                .foregroundStyle(position.isOver ? Theme.coral : .secondary)
+                .foregroundStyle(position.isOver ? Theme.startWarning : .secondary)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(
@@ -116,7 +121,7 @@ struct StartLinePanel: View {
                 .foregroundStyle(.secondary)
             Text(text)
                 .font((compact ? Font.body : .title3).weight(.semibold).monospacedDigit())
-                .foregroundStyle(warning ? Theme.coral : .primary)
+                .foregroundStyle(warning ? Theme.startWarning : .primary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title) \(text)")

@@ -275,6 +275,9 @@ final class WatchStartUITests: XCTestCase {
         // Wait for the banner to finish sliding in: a tap mid-slide is lost (#317).
         let later = app.buttons["turnaround.later"]
         waitForRest(later, in: app)
+        XCTAssertGreaterThanOrEqual(min(later.frame.width, later.frame.height), 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(later.frame))
+        XCTAssertFalse(later.frame.intersects(headingBack.frame))
         XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
         waitForLabel(app.staticTexts["launch.turnaround"], "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
