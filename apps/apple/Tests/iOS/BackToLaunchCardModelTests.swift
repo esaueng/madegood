@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import WaterKit
 import XCTest
 
@@ -39,13 +40,16 @@ final class BackToLaunchCardModelTests: XCTestCase {
         BackToLaunchCardModel(
             now: { clock.now },
             uptime: { clock.uptime },
-            sleep: { _ in
+            sleep: { interval in
                 if ticks {
-                    clock.advance(1)
-                    await Task.yield()
-                } else {
-                    try? await Task.sleep(for: .seconds(3600))
+                    XCTAssertEqual(interval, .seconds(1))
+                    if clock.elapsed < 10 {
+                        clock.advance(1)
+                        return
+                    }
+                    // Park at the boundary until stop() cancels the ticker.
                 }
+                try? await Task.sleep(for: .seconds(3600))
             })
     }
 
@@ -57,11 +61,18 @@ final class BackToLaunchCardModelTests: XCTestCase {
         defer { model.stop() }
         model.update(.init(session: UUID(), readings: readings(fixAge: 1), mirrorSequence: 7))
         XCTAssertNotNil(model.card.launch)
-        for _ in 0..<500 where !model.card.isStale { await Task.yield() }
+        let checked = expectation(description: "The card changed at the freshness boundary")
+        withObservationTracking {
+            _ = model.card
+        } onChange: {
+            XCTAssertEqual(clock.elapsed, 10)
+            checked.fulfill()
+        }
+        let result = await XCTWaiter.fulfillment(of: [checked], timeout: 5)
+        XCTAssertEqual(result, .completed)
         XCTAssertTrue(model.card.isStale, "no tick made the card stale; clock at \(clock.elapsed) s")
         XCTAssertNil(model.card.launch)
-        XCTAssertGreaterThanOrEqual(clock.elapsed, 10)
-        XCTAssertLessThanOrEqual(clock.elapsed, 12)
+        XCTAssertEqual(clock.elapsed, 10)
     }
 
     /// The same at an exact time: fresh at 9 s after receipt, stale at 10 s.
