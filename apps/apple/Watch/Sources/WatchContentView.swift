@@ -1202,6 +1202,14 @@ private struct SpeedPage: View {
     let sport: Sport
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
 
+    private func largeResult(_ row: SpeedCategoryReadings.Row, display: LiveDisplay) -> some View {
+        HeroValueText.text(display.speed(row.value), splitsUnit: true, unitSize: 15)
+            .font(.system(.headline, design: .rounded, weight: .bold).monospacedDigit())
+            .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+    }
+
     var body: some View {
         let display = UserSettings.display(for: sport)
         let categories = recorder.metrics?.speedCategories ?? SpeedCategories()
@@ -1235,30 +1243,52 @@ private struct SpeedPage: View {
                         .accessibilityIdentifier("live.lastRun")
                 }
             }
-            // The temporary cue takes the bottom row as a unit, never half a value.
-            let rowCount = (rows.count + 1) / 2
-            ForEach(0..<(showCue ? max(0, rowCount - 1) : rowCount), id: \.self) { line in
-                HStack(alignment: .top, spacing: 8) {
-                    ForEach(rows[(line * 2)..<min(rows.count, line * 2 + 2)]) { row in
-                        VStack(alignment: .leading, spacing: small ? -4 : -2) {
-                            Text(row.shortTitle)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            Text(display.speed(row.value))
-                                .font(.system(size: valueSize, weight: .semibold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
+            if typeSize.isAccessibilitySize {
+                // Give each result the full width, with the cue in the first visible row.
+                if showCue, let cue { cue.card.frame(maxWidth: .infinity) }
+                ForEach(rows) { row in
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(row.shortTitle).font(.caption2).foregroundStyle(.secondary).fixedSize()
+                            Spacer(minLength: 0)
+                            largeResult(row, display: display).fixedSize()
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(row.title)
-                        .accessibilityValue(display.speed(row.value))
-                        .accessibilityIdentifier(row.id)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(row.shortTitle).font(.caption2).foregroundStyle(.secondary)
+                            largeResult(row, display: display)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.title)
+                    .accessibilityValue(display.speed(row.value))
+                    .accessibilityIdentifier(row.id)
+                }
+            } else {
+                // The temporary cue takes the bottom row as a unit, never half a value.
+                let rowCount = (rows.count + 1) / 2
+                ForEach(0..<(showCue ? max(0, rowCount - 1) : rowCount), id: \.self) { line in
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(rows[(line * 2)..<min(rows.count, line * 2 + 2)]) { row in
+                            VStack(alignment: .leading, spacing: small ? -4 : -2) {
+                                Text(row.shortTitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                Text(display.speed(row.value))
+                                    .font(.system(size: valueSize, weight: .semibold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(row.title)
+                            .accessibilityValue(display.speed(row.value))
+                            .accessibilityIdentifier(row.id)
+                        }
                     }
                 }
             }
-            if showCue, let cue {
+            if !typeSize.isAccessibilitySize, showCue, let cue {
                 cue.card.frame(maxWidth: .infinity)
             }
         }

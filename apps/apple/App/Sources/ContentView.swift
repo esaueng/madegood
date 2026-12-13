@@ -736,8 +736,10 @@ private struct PhoneCountdownView: View {
                             .padding(.horizontal, 28)
                             .accessibilityLabel("\(seconds) seconds to start")
                             .accessibilityIdentifier("countdown.time")
-                            .accessibilityHidden(!ringVisible)
                     }
+                    // Preserve scroll geometry while the toolbar owns the countdown.
+                    .opacity(ringVisible ? 1 : 0)
+                    .accessibilityHidden(!ringVisible)
                     .frame(maxWidth: hasStartLine ? 210 : 280, maxHeight: hasStartLine ? 210 : 280)
                     .onScrollVisibilityChange(threshold: 0.6) { ringVisible = $0 }
                     if !typeSize.isAccessibilitySize {

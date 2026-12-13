@@ -138,6 +138,9 @@ final class PhoneStartLineUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [set], timeout: 15), .completed)
         XCTAssertTrue(app.staticTexts["Ping the boat"].waitForExistence(timeout: 3))
         attachScreenshot("largest text pin set")
+        app.swipeDown()
+        XCTAssertTrue(ring.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedTime.waitForNonExistence(timeout: 5))
         let cancel = app.buttons["countdown.cancel"]
         scrollTo(cancel, in: app)
         cancel.tap()

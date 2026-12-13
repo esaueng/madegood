@@ -11,21 +11,30 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    func testLongPersonalBestAtLargestText() {
+        checkPersonalBest(long: true)
+    }
+
     func testPersonalBestAtLargestText() {
+        checkPersonalBest(long: false)
+    }
+
+    private func checkPersonalBest(long: Bool) {
         let app = launchDemoApp(extraArguments: [
             "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-        ])
+        ] + (long ? ["-settings.speedUnit.windsurfing", "kmh", "-demoDoubleDigitRun"] : []))
         let sport = app.buttons["sport.windsurfing"]
         XCTAssertTrue(sport.waitForExistence(timeout: 15))
         scrollTo(sport, in: app)
         sport.tap()
         let banner = element("cue.runBanner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 60))
-        XCTAssertTrue(banner.label.hasPrefix("New top speed. Run 1, 15.6 knots."), banner.label)
+        let result = long ? "Run 12, 28.8 kilometers an hour." : "Run 1, 15.6 knots."
+        XCTAssertTrue(banner.label.hasPrefix("New top speed. " + result), banner.label)
         waitForRest(banner, in: app)
         XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
-        attachScreenshot("new best largest text")
+        attachScreenshot(long ? "long best largest text" : "new best largest text")
     }
 
     /// `-demoRuns` stops the demo board every half minute, so each run ends and is called out.
@@ -61,6 +70,10 @@ final class WatchCueFeedbackUITests: XCTestCase {
             waitForRest(lastRun, in: app)
             XCTAssertEqual(lastRun.label, "Last run, run 1, 15.6 kn")
             if size != nil {
+                let peak = element("speed.2s", in: app)
+                let sustained = element("speed.10s", in: app)
+                XCTAssertGreaterThanOrEqual(sustained.frame.minY, peak.frame.maxY)
+                XCTAssertTrue(app.windows.firstMatch.frame.contains(peak.frame))
                 XCTAssertGreaterThanOrEqual(lastRun.frame.minY, element("page.speed", in: app).frame.maxY)
             }
             XCTAssertGreaterThanOrEqual(lastRun.frame.minY, 20, "leave room for the system clock")

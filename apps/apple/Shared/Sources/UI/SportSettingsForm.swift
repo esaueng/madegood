@@ -668,7 +668,11 @@ struct DistanceAlertBanner: View {
                             Text(text).fixedSize()
                             if let runWithoutPrefix { Text(runWithoutPrefix).fixedSize() }
                             // Keep the run and speed on one line above the small Watch's lower edge.
-                            Text("\(compactRunTitle) · \(runSpeed)").lineLimit(1)
+                            Text("\(compactRunTitle) · \(runSpeed)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .dynamicTypeSize(...(runWithoutPrefix == nil ? DynamicTypeSize.accessibility5 : .xxLarge))
                         }
                     } else {
                         Text(text)
@@ -696,7 +700,9 @@ struct DistanceAlertBanner: View {
         } icon: {
             #if os(watchOS)
                 // Leave room for the run number. A trophy still identifies a new best.
-                if runSpeed == nil || !typeSize.isAccessibilitySize || runWithoutPrefix != nil {
+                if runWithoutPrefix != nil {
+                    Image(systemName: systemImage).font(.system(size: 14, weight: .semibold))
+                } else if runSpeed == nil || !typeSize.isAccessibilitySize {
                     Image(systemName: systemImage)
                 }
             #else
