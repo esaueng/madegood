@@ -125,7 +125,8 @@ final class WatchCueFeedbackUITests: XCTestCase {
     }
 
     /// `-demoRuns` stops the demo board every half minute, so each run ends and is called out.
-    func testRunCalloutBanner() {
+    @MainActor
+    func testRunCalloutBanner() throws {
         for size in sizes {
             let app = launchDemoApp(
                 extraArguments: ["-demoRuns", "-settings.runCallouts.windsurfing", "1"]
@@ -133,6 +134,7 @@ final class WatchCueFeedbackUITests: XCTestCase {
             let windsurfing = app.buttons["sport.windsurfing"]
             XCTAssertTrue(windsurfing.waitForExistence(timeout: 15))
             scrollTo(windsurfing, in: app)
+            let window = app.windows.firstMatch.frame
             windsurfing.tap()
             XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
 
@@ -140,12 +142,11 @@ final class WatchCueFeedbackUITests: XCTestCase {
             XCTAssertTrue(status.waitForExistence(timeout: 10))
             XCTAssertEqual(status.label, "Spoken cues on")
 
-            let banner = element("cue.runBanner", in: app)
-            XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
+            // Keep the settled frame and label together even if the cue expires during capture.
+            let banner = try watchBanner("cue.runBanner", in: app, window: window, timeout: .seconds(60)).banner
             XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
-            sleep(1)  // let it finish sliding in
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
-            XCTAssertTrue(app.windows.firstMatch.frame.contains(banner.frame))
+            XCTAssertTrue(window.contains(banner.frame))
             if size == nil {
                 XCTAssertLessThanOrEqual(banner.frame.height, 36, "one run fits on a single line")
             }
