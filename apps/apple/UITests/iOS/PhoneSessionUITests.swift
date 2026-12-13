@@ -227,8 +227,13 @@ extension XCTestCase {
     func waitForMetricValue(_ element: XCUIElement, _ value: String) {
         let predicate = NSPredicate(format: "value == %@", value)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [expectation], timeout: 15), .completed,
-            "\(element) never showed \(value); last value: \(element.value ?? "missing")")
+        let result = XCTWaiter().wait(for: [expectation], timeout: 15)
+        if result == .timedOut {
+            // One slow accessibility query can consume the entire wait. Check the
+            // final reading directly instead of fetching it only for the failure message.
+            XCTAssertEqual(element.value as? String, value, "Unexpected metric value for \(element)")
+        } else {
+            XCTAssertEqual(result, .completed)
+        }
     }
 }
