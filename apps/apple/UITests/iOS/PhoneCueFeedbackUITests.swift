@@ -13,7 +13,7 @@ final class PhoneCueFeedbackUITests: XCTestCase {
 
     /// `-demoRuns` stops the demo board every half minute, so each run ends and is called out.
     @MainActor
-    func testRunCalloutBanner() {
+    func testRunCalloutBanner() throws {
         for size in sizes {
             let app = launchDemoHistory(
                 extraArguments: [
@@ -54,23 +54,27 @@ final class PhoneCueFeedbackUITests: XCTestCase {
 
             let banner = element("cue.runBanner", in: app)
             XCTAssertTrue(banner.waitForExistence(timeout: 60), "no run callout banner")
-            XCTAssertTrue(banner.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(banner.label)")
-            // Sample the simultaneous readings before tapping. XCTest can wait for
-            // quiescence after the tap longer than the five-second banner lasts.
+            // Read one accessibility tree. Separate XCTest queries can span the entire
+            // five-second cue on CI, mixing the banner with the restored last-run row.
             Thread.sleep(forTimeInterval: 0.5)  // Allow the entrance transition to finish.
-            let frame = banner.frame
+            let screen = try app.snapshot()
+            let cue = try XCTUnwrap(find("cue.runBanner", in: screen))
+            let lapReading = try XCTUnwrap(find("metric.lap", in: screen))
+            let liveSpeed = try XCTUnwrap(find("metric.speed", in: screen))
+            XCTAssertTrue(cue.label.hasPrefix("Run 1, top 15.6 knots."), "banner: \(cue.label)")
+            let frame = cue.frame
             XCTAssertFalse(frame.isEmpty)
             XCTAssertTrue(window.contains(frame))
             XCTAssertFalse(frame.intersects(badge))
-            XCTAssertFalse(frame.intersects(speed.frame))
+            XCTAssertFalse(frame.intersects(liveSpeed.frame))
             XCTAssertLessThanOrEqual(frame.height, badge.height, "Short run reading should fit one line")
-            XCTAssertEqual(speed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
-            XCTAssertEqual(currentLap.label, "Lap 2")
-            XCTAssertTrue(window.contains(currentLap.frame))
-            XCTAssertFalse(frame.intersects(currentLap.frame))
+            XCTAssertEqual(liveSpeed.frame.minY, originalY, accuracy: 2, "the callout must not move speed")
+            XCTAssertEqual(lapReading.label, "Lap 2")
+            XCTAssertFalse(lapReading.frame.isEmpty)
+            XCTAssertTrue(window.contains(lapReading.frame))
+            XCTAssertFalse(frame.intersects(lapReading.frame))
+            XCTAssertNil(find("live.lastRun", in: screen), "Run already appears beside Recording")
             attachScreenshot("run callout banner \(size == nil ? "default" : "largest") text")
-            XCTAssertFalse(element("live.lastRun", in: app).exists, "Run already appears beside Recording")
-            XCTAssertTrue(banner.exists, "Lap feedback must be visible during a cue")
             lap.tap()
             waitForLabel(currentLap, "Lap 3")
             XCTAssertEqual(lap.label, "Lap")
@@ -88,6 +92,15 @@ final class PhoneCueFeedbackUITests: XCTestCase {
             endSession(app)
             leaveSavedSession(app)
         }
+    }
+
+    @MainActor
+    private func find(_ identifier: String, in node: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+        if node.identifier == identifier { return node }
+        for child in node.children {
+            if let match = find(identifier, in: child) { return match }
+        }
+        return nil
     }
 
     /// Targets below the demo's 64 SPM and 2.5 m/s: the cue shows as a banner too.
