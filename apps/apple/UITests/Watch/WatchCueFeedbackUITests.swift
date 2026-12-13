@@ -11,8 +11,37 @@ final class WatchCueFeedbackUITests: XCTestCase {
         continueAfterFailure = false
     }
 
+    /// The header and speed row can update in separate accessibility snapshots.
+    /// Require two matching layouts, including the absence of the cue between milestones.
     @MainActor
-    func testDistanceCueKeepsSpeedBestsInPlace() {
+    private func bestsLayout(
+        in app: XCUIApplication, window: CGRect, header: String, visible: Bool, timeout: Duration,
+        file: StaticString = #filePath, line: UInt = #line
+    ) throws -> (top: CGFloat, header: XCUIElementSnapshot?) {
+        let deadline = ContinuousClock.now + timeout
+        var previous: (CGRect, CGRect?)?
+        repeat {
+            if let screen = try? app.snapshot(),
+                let peak = screen.firstMatch(where: { $0.identifier == "speed.2s" }),
+                !peak.frame.isEmpty, window.contains(peak.frame)
+            {
+                let item = screen.firstMatch { $0.identifier == header }
+                let frame = item?.frame
+                if (item != nil) == visible, frame.map({ !$0.isEmpty && window.contains($0) }) ?? true {
+                    if let previous, previous == (peak.frame, frame) { return (peak.frame.minY, item) }
+                    previous = (peak.frame, frame)
+                    continue
+                }
+            }
+            previous = nil
+            RunLoop.current.run(until: .now.addingTimeInterval(0.25))
+        } while ContinuousClock.now < deadline
+        XCTFail("Bests did not settle with \(header) visible = \(visible)", file: file, line: line)
+        throw CancellationError()
+    }
+
+    @MainActor
+    func testDistanceCueKeepsSpeedBestsInPlace() throws {
         let app = launchDemoApp(extraArguments: [
             "-settings.distanceAlert.windsurfing", "0.1",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
@@ -23,28 +52,29 @@ final class WatchCueFeedbackUITests: XCTestCase {
         sport.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
         goToPage(3, app)
-        let peak = element("speed.2s", in: app)
-        waitForRest(peak, in: app)
-        let top = peak.frame.minY
-        let cue = element("distanceAlert.banner", in: app)
-        XCTAssertTrue(cue.waitForExistence(timeout: 45))
-        let cueFrame = settledCueFrame(cue, in: app)
-        XCTAssertLessThanOrEqual(cueFrame.maxY, peak.frame.minY)
-        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        let window = app.windows.firstMatch.frame
+        let cue = "distanceAlert.banner"
+        let before = try bestsLayout(in: app, window: window, header: cue, visible: false, timeout: .seconds(15))
+        let during = try bestsLayout(in: app, window: window, header: cue, visible: true, timeout: .seconds(45))
+        XCTAssertLessThanOrEqual(try XCTUnwrap(during.header).frame.maxY, during.top)
+        XCTAssertEqual(during.top, before.top, accuracy: 2)
         attachScreenshot("distance cue on bests")
-        XCTAssertTrue(cue.waitForNonExistence(timeout: 10))
-        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        let after = try bestsLayout(in: app, window: window, header: cue, visible: false, timeout: .seconds(10))
+        XCTAssertEqual(after.top, before.top, accuracy: 2)
     }
 
-    func testLongBestAtDefaultText() {
-        checkBestPosition(large: false)
+    @MainActor
+    func testLongBestAtDefaultText() throws {
+        try checkBestPosition(large: false)
     }
 
-    func testLongBestKeepsSpeedsInPlace() {
-        checkBestPosition(large: true)
+    @MainActor
+    func testLongBestKeepsSpeedsInPlace() throws {
+        try checkBestPosition(large: true)
     }
 
-    private func checkBestPosition(large: Bool) {
+    @MainActor
+    private func checkBestPosition(large: Bool) throws {
         let app = launchDemoApp(extraArguments: [
             "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
             "-settings.speedUnit.windsurfing", "kmh", "-demoDoubleDigitRun",
@@ -55,16 +85,15 @@ final class WatchCueFeedbackUITests: XCTestCase {
         sport.tap()
         XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
         goToPage(3, app)
-        let peak = element("speed.2s", in: app)
-        waitForRest(peak, in: app)
-        let top = peak.frame.minY
+        // Read the row and header together, before and after the first run.
+        let window = app.windows.firstMatch.frame
+        let before = try bestsLayout(in: app, window: window, header: "live.lastRun", visible: false, timeout: .seconds(15))
         attachScreenshot(large ? "before long best" : "before long best default")
-        let run = element("live.lastRun", in: app)
-        XCTAssertTrue(run.waitForExistence(timeout: 60))
-        waitForRest(run, in: app)
+        let after = try bestsLayout(in: app, window: window, header: "live.lastRun", visible: true, timeout: .seconds(60))
+        let run = try XCTUnwrap(after.header)
         XCTAssertEqual(run.label, "New best. Last run, run 12, 28.8 km/h")
-        XCTAssertLessThanOrEqual(run.frame.maxY, peak.frame.minY)
-        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        XCTAssertLessThanOrEqual(run.frame.maxY, after.top)
+        XCTAssertEqual(after.top, before.top, accuracy: 2)
         attachScreenshot(large ? "after long best" : "after long best default")
     }
 
