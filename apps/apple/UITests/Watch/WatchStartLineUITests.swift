@@ -139,6 +139,9 @@ final class WatchStartLineUITests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 5))
         XCTAssertFalse(start.frame.isEmpty)
         XCTAssertFalse(start.frame.intersects(latest.frame))
+        XCTAssertGreaterThanOrEqual(start.frame.minY, notice.frame.maxY)
+        // This fixture runs due east. The stem should end on the track at the dot's latitude.
+        XCTAssertEqual(start.frame.maxY + 7, latest.frame.midY, accuracy: 2)
         attachScreenshot("OCS on map")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

@@ -44,6 +44,8 @@ final class WatchWindsurfUITests: XCTestCase {
         let summaryHundred = app.staticTexts["field.100 m"]
         scrollTo(summaryHundred, in: app)
         XCTAssertEqual(summaryHundred.label, "15.6 kn")
+        XCTAssertFalse(app.staticTexts["field.Nautical mile"].exists)
+        XCTAssertFalse(app.staticTexts["field.Alpha 500"].exists)
         attachScreenshot("2 summary")
         scrollTo(done, in: app)
         done.tap()

@@ -1282,7 +1282,7 @@ private struct SpeedPage: View {
                     .accessibilityIdentifier(row.id)
                 }
             } else {
-                // The temporary cue takes the bottom row as a unit, never half a value.
+                // Append a cue after up to three rows, replacing the fourth if present.
                 let rowCount = (rows.count + 1) / 2
                 ForEach(0..<(showCue ? min(3, rowCount) : rowCount), id: \.self) { line in
                     HStack(alignment: .top, spacing: 8) {
@@ -1642,14 +1642,19 @@ private struct MapPage: View {
         Map(initialPosition: .automatic, interactionModes: []) {
             if let start = coordinates.first, let latest = coordinates.last, coordinates.count > 1 {
                 MapPolyline(coordinates: coordinates).stroke(Theme.brightPetrol, lineWidth: 3)
-                // Keep the start house above its coordinate in the narrow warning viewport.
+                // In the narrow warning viewport a short stem points to the precise start.
                 Annotation("Start", coordinate: start, anchor: showingWarning ? .bottom : .center) {
-                    Image(systemName: "house.fill").font(.caption2)
-                        .foregroundStyle(Theme.pearl)
-                        .padding(3).background(Theme.deepSea, in: .circle)
-                        .offset(y: showingWarning ? -7 : 0)
-                        .accessibilityLabel("Start position")
-                        .accessibilityIdentifier("map.start")
+                    VStack(spacing: 0) {
+                        Image(systemName: "house.fill").font(.caption2)
+                            .foregroundStyle(Theme.pearl)
+                            .padding(3).background(Theme.deepSea, in: .circle)
+                            .accessibilityLabel("Start position")
+                            .accessibilityIdentifier("map.start")
+                        if showingWarning {
+                            Rectangle().fill(Theme.pearl).frame(width: 2, height: 7)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
                 .annotationTitles(.hidden)
                 Annotation("Latest position", coordinate: latest) {
@@ -2051,13 +2056,14 @@ private struct SummaryView: View {
                             value: display.distancePerStroke(distance: metrics.distance, strokes: strokes.strokeCount),
                             color: Theme.Metric.distance)
                     }
-                    if let categories = metrics.speedCategories {
+                    let bests = metrics.speedCategories.map { SpeedCategoryReadings($0).liveRows.dropFirst(2) }
+                    if let bests, !bests.isEmpty {
                         Text("Speed bests")
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(Theme.Metric.speed)
                             .padding(.top, 4)
                         // The 2 s and 10 s bests are the max speeds above.
-                        ForEach(SpeedCategoryReadings(categories).rows.dropFirst(2)) { row in
+                        ForEach(bests) { row in
                             Field(label: row.title, value: display.speed(row.value))
                         }
                     }

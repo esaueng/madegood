@@ -48,7 +48,7 @@ struct BackToLaunchPage: View {
                 } else if !hasStartNotice || recorder.backToLaunch == nil || isLuminanceReduced {
                     // The bearing already names Launch. Make room for the start check
                     // and its accompanying cue on the smallest display.
-                    Label(dynamicTypeSize.isAccessibilitySize ? "Launch" : "Back to launch", systemImage: "house.fill")
+                    Label(dynamicTypeSize.isAccessibilitySize && !compactDimmed ? "Launch" : "Back to launch", systemImage: "house.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(Theme.Launch.direction)
                         .lineLimit(1)
