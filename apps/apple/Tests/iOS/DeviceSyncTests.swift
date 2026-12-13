@@ -24,8 +24,8 @@ final class DeviceSyncTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func phone(_ name: String, keys: MemorySyncKeyStore) -> Phone {
-        Phone(directory: root.appendingPathComponent(name), cloud: cloud, keys: keys, clock: clock)
+    private func phone(_ name: String, keys: MemorySyncKeyStore, retryBase: Duration = .seconds(3600)) -> Phone {
+        Phone(directory: root.appendingPathComponent(name), cloud: cloud, keys: keys, clock: clock, retryBase: retryBase)
     }
 
     /// Two phones with one key store (the iCloud Keychain), both on and synced.
@@ -714,6 +714,7 @@ final class DeviceSyncTests: XCTestCase {
         await b.syncNow()
         try b.deleteForGood(session)
         XCTAssertNil(try b.details(session))
+        try b.assertKeepsNothingOf(session)
 
         clock.advance(10)
         try await a.recover(session)
@@ -927,6 +928,301 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(a.store.engineState, Data("cursor".utf8))
         XCTAssertFalse(a.store.lastWriteFailed)
     }
+
+    // MARK: Third re-check: restores pull (#340)
+
+    /// (a) "Delete Permanently" fails after removing the details but not the trim. After the
+    /// undo, the surviving old trim never gets a fresh stamp that beats B's newer trim.
+    func testAPartlyFailedDeleteForGoodNeverGivesTheSurvivingTrimAFreshStamp() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "trim survives")
+        await a.sync.scanNow()
+        try await a.trim(session, SessionTrim(start: 1, end: 10))
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        // B trims again before it fetches the deletion, then fetches it.
+        clock.advance(10)
+        try await b.trim(session, SessionTrim(start: 2, end: 20))
+        try await b.transport.sendChanges()
+        await b.syncNow()
+
+        do {
+            try await a.withReadOnly(a.trimsDirectory) { try a.deleteForGood(session) }
+            XCTFail("the trim couldn't be removed")
+        } catch {}
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertEqual(try a.trims.load(sessionId: session), try SessionTrim(start: 2, end: 20))
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 2, end: 20))
+    }
+
+    /// (b) A's "Delete Permanently" removes the details but fails on the trim; B deleted the
+    /// session for good. A's undo brings the details back on both phones.
+    func testAPartlyFailedPurgeAndAPurgeElsewhereStillRestoreTheDetails() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "purged twice")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Named", notes: "Notes")
+        try await a.trim(session, SessionTrim(start: 1, end: 10))
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+        do {
+            try await a.withReadOnly(a.trimsDirectory) { try a.deleteForGood(session) }
+            XCTFail("the trim couldn't be removed")
+        } catch {}
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        let named = SessionDetails(name: "Named", notes: "Notes")
+        XCTAssertEqual(try a.details(session), named)
+        XCTAssertEqual(try b.details(session), named)
+        XCTAssertEqual(try b.trims.load(sessionId: session), try SessionTrim(start: 1, end: 10))
+    }
+
+    /// (c) A deletes an unnamed session; B names it first, uploads that, then fetches the
+    /// deletion and deletes it for good. A's undo brings B's name back on B.
+    func testUndoRestoresAFirstNameThePurgingPhoneAdded() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "unnamed")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        clock.advance(10)
+        try await b.editDetails(session, name: "B's name", notes: "")
+        try await b.transport.sendChanges()
+        await b.syncNow()
+        try b.deleteForGood(session)
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try a.details(session)?.name, "B's name")
+        XCTAssertEqual(try b.details(session)?.name, "B's name")
+    }
+
+    /// (d) After a crash lost A's change tags, its saves after the undo conflict, some with
+    /// the very version the zone holds. B, which deleted the session for good, still gets
+    /// the name back with the recording.
+    func testAConflictWithTheSameVersionDoesNotLoseTheRestore() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "stale tags")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Named", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.transport.forgetChangeTags()
+        await a.syncNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Named")
+    }
+
+    /// A phone that only ever saw the deletion (it turned sync on afterwards) keeps no trace
+    /// of the name or trim, and gets both when the deletion is undone: it pulls them.
+    func testUndoReachesAPhoneThatSawOnlyTheDeletion() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "seen deleted")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Seen", notes: "Deleted first")
+        try await a.trim(session, SessionTrim(start: 3, end: 30))
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        let c = phone("C", keys: a.keys)
+        await c.sync.turnOn()
+        await c.syncNow()
+        XCTAssertNil(c.storage.historyFolder(for: session))
+        XCTAssertNil(try c.trims.load(sessionId: session))
+        try c.assertKeepsNothingOf(session)
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await c.syncNow()
+
+        XCTAssertNotNil(c.storage.historyFolder(for: session))
+        XCTAssertEqual(try c.details(session), SessionDetails(name: "Seen", notes: "Deleted first"))
+        XCTAssertEqual(try c.trims.load(sessionId: session), try SessionTrim(start: 3, end: 30))
+        XCTAssertTrue(c.store.state.toPull.isEmpty)
+    }
+
+    /// A pull that can't run (offline) stays to do, across a relaunch, and runs once it can.
+    func testARestoreThatCannotPullYetPullsAfterARelaunch() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "pulled later")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Pulled later", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.transport.setFailPulls(true)
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertNil(try b.details(session))
+        XCTAssertEqual(b.store.state.toPull, [session])
+
+        let relaunched = phone("B", keys: a.keys)
+        XCTAssertEqual(relaunched.store.state.toPull, [session], "kept across a relaunch")
+        await relaunched.sync.start()
+        XCTAssertEqual(try relaunched.details(session)?.name, "Pulled later")
+        XCTAssertTrue(relaunched.store.state.toPull.isEmpty)
+    }
+
+    /// A name here that the ledger doesn't know and the zone never had is this phone's own:
+    /// it is sent after the pull, not dropped.
+    func testALocalNameTheZoneNeverHadIsSentAfterThePull() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "local only")
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        // Written without a ledger entry (as by an app version without sync).
+        try a.storage.lock.withLock {
+            try a.storage.details.save(SessionDetails(name: "Local only", notes: ""), sessionId: session)
+        }
+
+        clock.advance(10)
+        try await a.recover(session)
+        await a.syncNow()
+        await b.syncNow()
+
+        XCTAssertNotNil(a.store.state.ledger.entry(for: .init(.sessionDetails, session)))
+        XCTAssertEqual(try a.details(session)?.name, "Local only")
+        XCTAssertEqual(try b.details(session)?.name, "Local only")
+    }
+
+    /// (d), as a crash would leave it: the restored recording was saved, but the phone lost
+    /// the save's acknowledgement and change tag. Sending it again comes back as a conflict
+    /// with the same version, which ends it; the other phone still restores the name, as it
+    /// pulls it rather than waiting for this phone to send it.
+    func testASameVersionConflictAfterACrashStillRestoresEverywhere() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "crash after save")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Named", notes: "")
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        try b.deleteForGood(session)
+
+        clock.advance(10)
+        try await a.recover(session)
+        try await a.transport.sendChanges()
+        let recording = SyncRecordID(.sessionRecording, session)
+        await a.transport.forgetChangeTags()
+        a.store.update { _ = $0.pending.insert(recording) }
+        await a.syncNow()
+        XCTAssertFalse(a.store.state.pending.contains(recording), "the same version is already in iCloud")
+        await b.syncNow()
+
+        XCTAssertNotNil(b.storage.historyFolder(for: session))
+        XCTAssertEqual(try b.details(session)?.name, "Named")
+    }
+
+    /// A trim cleared back to the original and a name cleared to nothing sync like any edit.
+    func testClearingATrimOrNameSyncs() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "cleared")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Named", notes: "Notes")
+        try await a.trim(session, SessionTrim(start: 1, end: 10))
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNotNil(try b.details(session))
+
+        clock.advance(10)
+        try await a.editDetails(session, name: "", notes: "")
+        try await a.clearTrim(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNil(try b.details(session))
+        XCTAssertNil(try b.trims.load(sessionId: session))
+    }
+
+    /// (e) The engine state fails to save again on the first retry: the retries go on, with
+    /// backoff, until it is saved.
+    func testAnEngineStateThatFailsTwiceIsStillSaved() async throws {
+        let a = phone("A", keys: MemorySyncKeyStore(), retryBase: .milliseconds(20))
+        await a.sync.turnOn()
+        let engineFile = a.store.directory.appendingPathComponent("engine-state.json")
+        try? FileManager.default.removeItem(at: engineFile)
+        try FileManager.default.createDirectory(
+            at: engineFile.appendingPathComponent("blocker"), withIntermediateDirectories: true)
+        try a.addRecording(UUID(), track: "moves the cursor")
+        await a.sync.scanNow()
+        await a.syncNow()
+        XCTAssertTrue(a.store.lastWriteFailed)
+        // The first retries fail too.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(a.store.lastWriteFailed)
+
+        try FileManager.default.removeItem(at: engineFile)
+        for _ in 0..<100 where a.store.lastWriteFailed {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(a.store.lastWriteFailed, "a later retry saved it")
+        XCTAssertNotNil(a.store.engineState)
+    }
 }
 
 /// A flag a task sets and the test reads.
@@ -963,7 +1259,7 @@ final class Phone: @unchecked Sendable {
     /// The last data version of a recording this phone sealed before deleting it.
     private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
 
-    init(directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock) {
+    init(directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock, retryBase: Duration) {
         storage = SessionSyncStorage(
             recordingsRoot: directory.appendingPathComponent("Recordings"),
             recentlyDeleted: RecentlyDeleted(directory: directory.appendingPathComponent("RecentlyDeleted")),
@@ -978,7 +1274,7 @@ final class Phone: @unchecked Sendable {
         transport = FakeTransport(cloud: cloud)
         sync = SessionSync(
             store: store, storage: storage, keyStore: keys, transport: transport, now: { clock.now },
-            retryBase: .seconds(3600))
+            retryBase: retryBase)
     }
 
     var status: SyncSnapshot {
@@ -1028,6 +1324,15 @@ final class Phone: @unchecked Sendable {
         try storage.lock.withLock {
             try storage.details.save(SessionDetails(name: name, notes: notes), sessionId: session)
             store.recordLocalChange(to: .init(.sessionDetails, session), now: clock.now)
+        }
+        await sync.localChangesRecorded()
+    }
+
+    /// Back to the original recording, as `SessionLibrary.updateTrim(nil)`.
+    func clearTrim(_ session: UUID) async throws {
+        try storage.lock.withLock {
+            try storage.trims.restoreOriginal(sessionId: session)
+            store.recordLocalChange(to: .init(.sessionTrim, session), now: clock.now)
         }
         await sync.localChangesRecorded()
     }
@@ -1102,15 +1407,28 @@ final class Phone: @unchecked Sendable {
         }
     }
 
+    /// Neither the ledger nor any record kept to apply later mentions the session's trim or
+    /// details: a session deleted for good keeps no name or notes here.
+    func assertKeepsNothingOf(_ session: UUID, file: StaticString = #filePath, line: UInt = #line) throws {
+        store.flush()
+        let state = try String(decoding: Data(contentsOf: store.directory.appendingPathComponent("state.json")), as: UTF8.self)
+        for kind in [SyncRecordID.Kind.sessionTrim, .sessionDetails] {
+            let id = SyncRecordID(kind, session)
+            XCTAssertFalse(state.contains(id.rawValue), "the ledger still has \(kind)", file: file, line: line)
+            if let name = try opaqueName(for: id) {
+                XCTAssertFalse(state.contains(name), "a sealed \(kind) is kept", file: file, line: line)
+            }
+        }
+        XCTAssertNil(try details(session), file: file, line: line)
+    }
+
     /// Deletes a session from Recently Deleted for good, as `SessionLibrary.removePermanently`
     /// does: its name, notes and trim, then the recording.
     func deleteForGood(_ session: UUID) throws {
         try storage.lock.withLock {
             let entry = try XCTUnwrap(storage.deletedEntry(for: session))
-            store.forgetDroppedMetadata(of: session)
-            let details = Result { try storage.details.remove(sessionId: session) }
-            try storage.trims.restoreOriginal(sessionId: session)
-            try details.get()
+            // As `SessionLibrary.removePermanently`: each forgotten right after its removal.
+            try storage.dropMetadata(of: session) { store.forgetDropped($0) }
             try storage.recentlyDeleted.remove(entry)
         }
     }

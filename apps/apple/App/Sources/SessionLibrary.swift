@@ -459,15 +459,19 @@ final class SessionLibrary {
                     $0.id != entry.id && ($0.meta?.sessionId == sessionId || $0.folderName == entry.folderName)
                 })
             {
-                // Forgotten in sync's ledger first, so it never claims a name or trim that is
-                // gone (and an undo on another device sends them again).
-                if !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments) {
-                    SyncStateStore.app.forgetDroppedMetadata(of: sessionId)
+                // Each forgotten in sync's ledger right after its own removal, so the ledger
+                // never claims a name or trim that is gone, and a failed removal keeps its file
+                // and its entry together (if the session comes back, sync pulls them).
+                let syncs = !isDemoLibrary && SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments)
+                func dropped(_ kind: SyncRecordID.Kind) {
+                    if syncs { SyncStateStore.app.forgetDropped(SyncRecordID(kind, sessionId)) }
                 }
                 // Try both, so a failed trim removal doesn't leave the name and notes behind.
                 let details = Result { try detailsStore.remove(sessionId: sessionId) }
+                if case .success = details { dropped(.sessionDetails) }
                 activityCache.remove(sessionId: sessionId)
                 try trimStore.restoreOriginal(sessionId: sessionId)
+                dropped(.sessionTrim)
                 try details.get()
             }
             try store.remove(entry)

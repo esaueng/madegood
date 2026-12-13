@@ -24,6 +24,10 @@ protocol SyncTransport: AnyObject, Sendable {
     func fetchChanges() async throws
     /// Sends what is queued now (also runs on its own).
     func sendChanges() async throws
+    /// Fetches these records from the zone now, by opaque name, whatever changed since the
+    /// last fetch; a name the zone doesn't hold is left out. Throws `.zoneMissing` when there
+    /// is no zone.
+    func fetchRecords(named names: [String]) async throws -> [TransportRecord]
     /// Stops syncing. Queued names are forgotten; the coordinator queues them again.
     func stop() async
     /// Deletes the zone and everything in it.

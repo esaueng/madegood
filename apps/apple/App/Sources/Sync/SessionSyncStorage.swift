@@ -110,11 +110,42 @@ struct SessionSyncStorage: Sendable {
     private func hasTrim(_ id: UUID) -> Bool { (try? trims.load(sessionId: id)) != nil }
     private func hasDetails(_ id: UUID) -> Bool { (try? details.load(sessionId: id)) != nil }
 
+    /// Whether this device holds a trim or details file for the record's session.
+    func holdsContent(_ id: SyncRecordID) -> Bool {
+        guard let session = id.entity else { return false }
+        switch id.kind {
+        case .sessionTrim: return hasTrim(session)
+        case .sessionDetails: return hasDetails(session)
+        default: return false
+        }
+    }
+
+    /// Removes a session's details and trim (it is deleted here for good), calling `forget`
+    /// for each record right after its own removal succeeds, so a failed removal leaves that
+    /// file and its ledger entry together. Tries both; throws the first error. Call under
+    /// `lock`.
+    func dropMetadata(of session: UUID, forget: (SyncRecordID) -> Void) throws {
+        var failure: (any Error)?
+        do {
+            try details.remove(sessionId: session)
+            forget(SyncRecordID(.sessionDetails, session))
+        } catch {
+            failure = error
+        }
+        do {
+            try trims.restoreOriginal(sessionId: session)
+            forget(SyncRecordID(.sessionTrim, session))
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure { throw failure }
+    }
+
     // MARK: Applying
 
     /// Writes an incoming version through the app's stores. Call under `lock`, between
     /// `SyncLedger.decide` (which said `.apply`) and `commit`. A trim or details for a
-    /// session deleted here for good isn't written (`SessionSync` keeps it for an undo).
+    /// session deleted here for good isn't written (a pull fetches it if the session returns).
     func apply(_ record: SyncRecord) throws -> Outcome {
         guard let session = record.id.entity else { return .skipped }
         switch (record.id.kind, record.body) {
@@ -122,12 +153,9 @@ struct SessionSyncStorage: Sendable {
             return try applyRecording(body, session: session)
         case (.sessionRecording, .tombstone):
             guard let folder = historyFolder(for: session) else {
-                // Never here, or already deleted for good: a name, notes or trim that arrived
-                // for it would be files nothing points to. One in Recently Deleted keeps them.
-                if deletedEntry(for: session) == nil {
-                    try details.remove(sessionId: session)
-                    try trims.restoreOriginal(sessionId: session)
-                }
+                // Never here, or already deleted for good: `SessionSync` drops any name, notes
+                // or trim that arrived for it (`dropMetadata`) first. One in Recently Deleted
+                // keeps them.
                 return .applied(.none)
             }
             // The deletion time is the tombstone's revision, so the 30 days to undo it run

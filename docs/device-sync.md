@@ -29,13 +29,15 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   in the same critical section, calls `recordSyncChange`, which stamps the record in the
   ledger (only once sync was set up on the device) and marks it pending. Deleting stamps a
   tombstone at the deletion time; recovering stamps a newer data version of the recording
-  and sends its trim and details again at the versions the device holds, so a newer edit
-  made elsewhere meanwhile still wins (if one arrives first, that version is sent again
-  instead); deleting for good (or the 30-day purge) keeps the tombstone. A device that
-  drops a session's trim and details (it deletes the session for good, or first sees it
-  already deleted) forgets their versions in the ledger (`SyncLedger.forget`) before it
-  removes them, so the ledger never claims content that is gone and that re-send brings
-  them back. Recordings that arrive from
+  only, and marks the session to pull (below); deleting for good (or the 30-day purge)
+  keeps the tombstone. A device that drops a session's trim and details (it deletes the
+  session for good, or sees it deleted while it has it in neither History nor Recently
+  Deleted) removes each file and forgets that record's version in the ledger
+  (`SyncLedger.forget`) right after its own removal succeeds, so the ledger never claims
+  content that is gone, and a failed removal leaves that file and its version together
+  (an incoming deletion is then tried again). Tombstones are never forgotten. A trim or
+  details that arrives for a session deleted here for good is neither written, kept nor
+  stamped. Recordings that arrive from
   the watch or a finished phone session are found by a scan after each library reload. A
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
@@ -46,15 +48,27 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   that can't be read now (including a recording whose `meta.json` can't be read) stays
   pending and is tried again with backoff; one whose newer
   version from another device isn't written here yet is never sealed.
+- **Pull on restore.** When a session becomes live again on a device (an undo there, or a
+  recording that brings back a session it holds in neither History nor Recently Deleted),
+  the device fetches that session's trim and details records from the zone by their
+  opaque names (`SyncTransport.fetchRecords(named:)`; CloudKit fetches those record IDs
+  directly, and a missing one means none) and merges them like any received version. A
+  record it dropped has no ledger entry, so the zone's version applies; one it still holds
+  merges by last writer, so a newer edit elsewhere wins and its own newer, unsent version
+  is sent as usual. A trim or details file here that the ledger doesn't know and the zone
+  doesn't have is this device's own: it is stamped then, after what the pull brought, and
+  sent. Until the pull succeeds the session stays in `toPull` in `state.json`, tried again
+  with backoff, on every refresh and after a relaunch, and the library scan doesn't stamp
+  its trim or details. No device has to send anything again for an undo to reach the
+  others, so a lost acknowledgement or a conflict at the same version can't lose it.
 - **Receive.** `Envelope.open` (anything that fails is skipped and counted, never
   applied), then `SyncLedger.decide`: `.apply` writes through the stores under the lock
   and only then `commit`s; `.keepLocal` queues this device's newer version again;
   `.refused` and `.alreadyCurrent` do nothing. A tombstone moves the session to Recently
   Deleted with the tombstone's time, so undo works for the same 30 days everywhere. A
   version whose write fails is kept, still sealed, in `state.json` (`unapplied`) and
-  written on the next pass; Settings counts it as still syncing. A trim or details for a
-  session deleted here for good is kept the same way (`held`) until its recording comes
-  back. Recordings in a batch apply before trims and details.
+  written on the next pass; Settings counts it as still syncing. Recordings in a batch
+  apply before trims and details.
 - **Keys.** `KeyCheck.resolve` with every key in the keychain (the pinned one first):
   generate → store in the keychain → publish the check with a conditional save; a lost
   race resolves again and waits for the winning key; `keyChanged` and `invalidCheck` seal
@@ -68,11 +82,12 @@ watch never syncs: it hands sessions to the phone, and only the iPhone app links
   iCloud", after the zone was removed elsewhere, after an account change) fetches the whole
   zone before it compares its library with it, so a session deleted elsewhere isn't sent
   back as new. Received versions that weren't written yet, and the stamps they were
-  accepted at, are dropped with the old zone.
+  accepted at, are dropped with the old zone, as are sessions still to pull (the whole
+  zone is fetched again).
 - **Saving state.** CKSyncEngine's state (its fetch cursor) is saved only after the ledger
   and state are saved. If either can't be, the old engine state stays on disk, the new
-  bytes are kept and saved on the next retry, Settings shows a problem, and a relaunch
-  before then fetches the same changes again.
+  bytes are kept and retried with backoff until they are saved, Settings shows a problem
+  meanwhile, and a relaunch before then fetches the same changes again.
 
 Nothing in this code logs keys, record IDs, opaque names or content. Keep it that way
 (AGENTS.md, "Sync crypto").

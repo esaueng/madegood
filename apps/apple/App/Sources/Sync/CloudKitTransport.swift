@@ -135,6 +135,32 @@ final class CloudKitTransport: NSObject, SyncTransport, CKSyncEngineDelegate, @u
         }
     }
 
+    func fetchRecords(named names: [String]) async throws -> [TransportRecord] {
+        guard !names.isEmpty else { return [] }
+        let ids = names.map { CKRecord.ID(recordName: $0, zoneID: zoneID) }
+        var records: [TransportRecord] = []
+        do {
+            let results = try await database.records(for: ids)
+            for id in ids {
+                switch results[id] {
+                case .success(let record):
+                    remember(record)
+                    if let sealed = CloudKitRecordMapping.transportRecord(from: record) { records.append(sealed) }
+                case .failure(let error as CKError) where error.code == .unknownItem:
+                    continue
+                case .failure(let error):
+                    throw error
+                case nil:
+                    continue
+                }
+            }
+        } catch {
+            throw Self.map(error)
+        }
+        saveSystemFields()
+        return records
+    }
+
     func keyCheck() async throws -> KeyCheckLookup {
         do {
             let record = try await database.record(for: CloudKitRecordMapping.keyCheckID(in: zoneID))

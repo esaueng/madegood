@@ -106,6 +106,13 @@ actor FakeCloud {
             keyCheck: keyCheck, token: sequence, generation: generation, zoneRemoved: false)
     }
 
+    func fetch(_ names: [String]) throws -> [(TransportRecord, tag: Int)] {
+        guard zoneExists else { throw SyncTransportError.zoneMissing }
+        return names.compactMap { name in
+            records[name].map { (TransportRecord(name: name, envelope: $0.envelope), $0.tag) }
+        }
+    }
+
     func deleteZone() {
         zoneExists = false
         keyCheck = nil
@@ -145,6 +152,7 @@ actor FakeTransport: SyncTransport {
     private var deletionHeldWaiters: [CheckedContinuation<Void, Never>] = []
     /// Zone creations this device asked for.
     private(set) var zoneCreations = 0
+    private var lastReported: Data?
 
     init(cloud: FakeCloud) {
         self.cloud = cloud
@@ -153,6 +161,10 @@ actor FakeTransport: SyncTransport {
     func setAccountAvailable(_ value: Bool) { accountAvailable = value }
 
     func setPageSize(_ value: Int?) { pageSize = value }
+
+    /// Forgets every change tag, as a device that lost its saved CloudKit system fields
+    /// (a crash before they were written): its next saves conflict.
+    func forgetChangeTags() { tags = [:] }
 
     /// Holds the next key-check lookup before it reads the zone, until `releaseLookup`, so
     /// a test can act while a device is in the middle of turning sync on.
@@ -306,6 +318,20 @@ actor FakeTransport: SyncTransport {
         await delegate.activity(.sent)
     }
 
+    func fetchRecords(named names: [String]) async throws -> [TransportRecord] {
+        if failPulls { throw SyncTransportError.network }
+        pulls += 1
+        let fetched = try await cloud.fetch(names)
+        for (record, tag) in fetched { tags[record.name] = tag }
+        await reportState()
+        return fetched.map(\.0)
+    }
+
+    /// Fails direct record fetches (offline), for tests of pulls that must wait.
+    var failPulls = false
+    private(set) var pulls = 0
+    func setFailPulls(_ value: Bool) { failPulls = value }
+
     func stop() async {
         started = false
         delegate = nil
@@ -326,8 +352,13 @@ actor FakeTransport: SyncTransport {
 
     var queued: [String] { queue }
 
+    /// Reports the state when it changed, as CKSyncEngine sends a state update.
     private func reportState() async {
-        let state = try? JSONEncoder().encode(State(token: token, generation: generation, tags: tags))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let state = try? encoder.encode(State(token: token, generation: generation, tags: tags))
+        guard state != lastReported else { return }
+        lastReported = state
         await delegate?.transportStateChanged(state)
     }
 }

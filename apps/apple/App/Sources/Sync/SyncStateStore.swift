@@ -46,13 +46,10 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// write), by record name, still sealed. Tried again on every pass until written; until
     /// then this device sends no older version of those records over them.
     var unapplied: [String: WaitingRecord] = [:]
-    /// Trims and details received for a session whose recording is deleted here for good,
-    /// by record name, still sealed: written if the recording comes back (an undo elsewhere).
-    var held: [String: WaitingRecord] = [:]
-    /// Trims and details of sessions recovered here, to send again at whatever version this
-    /// device holds once that version is saved in iCloud, even if it came from another
-    /// device meanwhile: a device that dropped them has forgotten them and needs it again.
-    var resend: Set<SyncRecordID> = []
+    /// Sessions that became live again here (an undo here, or a recording that brought back
+    /// a session deleted here for good): their trim and details are fetched from the zone by
+    /// name (`SessionSync.pullRestored`). Kept until that succeeds.
+    var toPull: Set<UUID> = []
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
@@ -78,8 +75,8 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         // Sealed for the zone being left; the new one sends what it holds. The stamps they
         // were accepted at go too, or they would hold this device's versions back.
         unapplied = [:]
-        held = [:]
-        resend = []
+        // The whole zone is fetched again.
+        toPull = []
         ledger.discardUncommitted()
     }
 }
@@ -155,11 +152,9 @@ final class SyncStateStore: @unchecked Sendable {
     }
 
     /// Records that a session came back from Recently Deleted on this device, if sync was ever
-    /// set up here: its recording as a new version, and its trim and details sent again at
-    /// the versions this device holds. A device that dropped them when it saw the session
-    /// deleted forgot those versions (`forgetDroppedMetadata`), so it applies them again; a
-    /// newer edit made elsewhere meanwhile still wins, as nobody changed them here. Call
-    /// under the storage lock, right after the restore.
+    /// set up here: its recording as a new version, and its trim and details to be pulled
+    /// from the zone (`toPull`), so the newest version anywhere wins. Call under the storage
+    /// lock, right after the restore.
     @discardableResult
     func recordRecovery(of session: UUID, now: Date = .now) -> Bool {
         guard exists else { return false }
@@ -167,27 +162,20 @@ final class SyncStateStore: @unchecked Sendable {
             let recording = SyncRecordID(.sessionRecording, session)
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
-            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
-                if let entry = state.ledger.entry(for: id), !entry.isTombstone {
-                    state.pending.insert(id)
-                    state.resend.insert(id)
-                }
-            }
+            state.toPull.insert(session)
         }
         return true
     }
 
-    /// Forgets a session's trim and details in the ledger because this device is about to drop
-    /// them (the session is deleted here for good), so an undo elsewhere brings them back
-    /// here. Call under the storage lock, before removing them: the ledger must never claim
-    /// a version whose content is gone, or an undo here would send an empty one under it.
-    func forgetDroppedMetadata(of session: UUID) {
+    /// Forgets a trim or details this device just removed (the session is deleted here for
+    /// good), so the ledger never claims content that is gone and a pull brings the zone's
+    /// version back if the session returns. Call under the storage lock, right after that
+    /// record's own removal succeeded. Tombstones are never forgotten.
+    func forgetDropped(_ id: SyncRecordID) {
         guard exists else { return }
         update { state in
-            for id in [SyncRecordID(.sessionTrim, session), SyncRecordID(.sessionDetails, session)] {
-                state.ledger.forget(id)
-                state.pending.remove(id)
-            }
+            state.ledger.forget(id)
+            state.pending.remove(id)
         }
     }
 
