@@ -83,41 +83,28 @@ The maintainer does these by hand; no workflow does them.
 2. The first production deploy creates `madegood-site` with the existing production
    token. Afterwards, narrow that token to the `madegood-site` Worker (Workers Editor)
    and drop its D1 and Queues permissions.
-3. Delete the environment secrets nothing uses any more: `D1_DATABASE_ID` (production),
-   `D1_PREVIEW_DATABASE_ID` and `D1_PRODUCTION_DATABASE_ID` (preview), and
-   `RELEASE_MADEGOOD_API_URL` (release).
 
-### Moving madegood.app to the new Worker
+### madegood.app
 
-Also a manual step for the maintainer, after the first successful **Deploy**:
-
-1. Open the `workers.dev` address from the Deploy run and check `/`, `/privacy` and
-   `/support`.
-2. In the Cloudflare dashboard, remove the custom domain `madegood.app` from the old
-   `madegood` Worker (Settings → Domains & Routes), then add it to `madegood-site`. The
-   old API stops answering on madegood.app at that moment, which ends sync for any old
-   TestFlight build that still uses it.
-3. Check `https://madegood.app/privacy` and the privacy link in the iPhone app.
-4. Optionally turn the `workers.dev` address off (`"workers_dev": false`); then point the
-   deploy workflow's check at `https://madegood.app`.
-
-`site/wrangler.jsonc` has no routes, so `wrangler deploy` leaves a custom domain added
-in the dashboard in place; check the Worker's domains after the next deploy.
+The custom domain `madegood.app` is attached to `madegood-site` (moved from the old API
+Worker on 2026-12-13). `site/wrangler.jsonc` has no routes, so `wrangler deploy` leaves
+the domain in place; if a deploy ever detaches it, re-add it under the Worker's
+Settings → Domains & Routes. The `workers.dev` address stays on for the deploy check;
+to turn it off, set `"workers_dev": false` and point the deploy workflow's check at
+`https://madegood.app`.
 
 ### The old API Worker
 
-The removed backend's Cloudflare resources are untouched by this repository: the
-production Worker `madegood` (with the `VoyageLive` Durable Object class, two queue
-consumers and a cron), the `madegood-preview` Worker, their D1 databases, R2 buckets,
-queues and secrets. **Never deploy to the name `madegood`** from this repository:
-deploying it without its classes needs a `deleted_classes` migration, which destroys the
-data. `scripts/check-site-config` refuses any other name, code or bindings, and a privacy
-test keeps `wrangler delete`, `deleted_classes`, `wrangler d1`, `wrangler r2`,
+The removed backend's Cloudflare resources were retired on 2026-12-13: the Workers
+`madegood` and `madegood-preview`, their D1 databases, R2 buckets, queues and secrets,
+and the GitHub environment secrets only they used.
+**Never deploy to the name `madegood`** from this repository.
+`scripts/check-site-config` refuses any other name, code or bindings, and a privacy test
+keeps `wrangler delete`, `deleted_classes`, `wrangler d1`, `wrangler r2`,
 `wrangler queues` and `wrangler secret` out of every workflow.
 
-Retiring those resources, and what happens to data that test users uploaded, is a
-separate decision for the maintainers. When the old Workers are retired, also revoke the
-WeatherKit private key their secrets held in Apple Developer: removing a Worker secret
+Revoke the WeatherKit private key the old Worker's secrets held in Apple Developer:
+removing a Worker secret
 does not invalidate a copied key.
 
 ### Replacing a token
