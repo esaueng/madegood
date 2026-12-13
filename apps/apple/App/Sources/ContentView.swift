@@ -782,12 +782,12 @@ private struct PhoneCountdownView: View {
                                 .stroke(isFinal ? Theme.coral : Theme.Metric.time,
                                         style: StrokeStyle(lineWidth: 5, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
-                            SportIcon(sport: countdown.sport, size: 26)
+                            SportIcon(sport: countdown.sport, size: 30)
                         }
-                        .frame(width: 50, height: 50)
+                        .frame(width: 58, height: 58)
                         .accessibilityHidden(true)
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold).monospacedDigit())
+                            .font(.system(size: 80, weight: .bold, design: .rounded).monospacedDigit())
                             .foregroundStyle(isFinal ? Theme.coral : .primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)

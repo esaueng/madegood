@@ -35,6 +35,31 @@ final class WatchCueFeedbackUITests: XCTestCase {
         XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
     }
 
+    func testLongBestKeepsSpeedsInPlace() {
+        let app = launchDemoApp(extraArguments: [
+            "-demoRuns", "-demoRunBest", "-settings.runCallouts.windsurfing", "1",
+            "-settings.speedUnit.windsurfing", "kmh", "-demoDoubleDigitRun",
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let sport = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(sport.waitForExistence(timeout: 15))
+        scrollTo(sport, in: app)
+        sport.tap()
+        XCTAssertTrue(app.staticTexts["metric.speed"].waitForExistence(timeout: 15))
+        goToPage(3, app)
+        let peak = element("speed.2s", in: app)
+        waitForRest(peak, in: app)
+        let top = peak.frame.minY
+        attachScreenshot("before long best")
+        let run = element("live.lastRun", in: app)
+        XCTAssertTrue(run.waitForExistence(timeout: 60))
+        waitForRest(run, in: app)
+        XCTAssertEqual(run.label, "New best. Last run, run 12, 28.8 km/h")
+        XCTAssertLessThanOrEqual(run.frame.maxY, peak.frame.minY)
+        XCTAssertEqual(peak.frame.minY, top, accuracy: 2)
+        attachScreenshot("after long best")
+    }
+
     func testLongPersonalBestAtLargestText() {
         checkPersonalBest(long: true)
     }

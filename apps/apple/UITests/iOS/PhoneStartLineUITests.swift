@@ -104,7 +104,7 @@ final class PhoneStartLineUITests: XCTestCase {
         waitForRest(timer, in: app)
         XCTAssertTrue(window.contains(timer.frame))
         let timerY = timer.frame.midY
-        XCTAssertGreaterThan(timer.frame.height, 50)
+        XCTAssertGreaterThan(timer.frame.height, 80)
         let mob = element("control.mob", in: app)
         XCTAssertTrue(mob.isHittable && window.contains(mob.frame))
         let mobY = mob.frame.midY

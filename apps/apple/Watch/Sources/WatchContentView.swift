@@ -1227,27 +1227,29 @@ private struct SpeedPage: View {
             let replacesHeader = typeSize.isAccessibilitySize && showCue
             ZStack(alignment: .leading) {
                 header {
-                    Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
-                        .accessibilityLabel("Speed bests")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.Metric.speed)
-                        .layoutPriority(1)
-                        .accessibilityIdentifier("page.speed")
-                    // The last run called out, so a callout's tap can be read back later.
+                    let best = recorder.runCallout?.callouts.last?.isNewBest == true
+                    HStack(spacing: 3) {
+                        if best {
+                            Image(systemName: "trophy.fill").font(.system(size: 13))
+                        }
+                        if !best || typeSize.isAccessibilitySize {
+                            Text(recorder.runCallout == nil ? "Speed bests" : "Bests")
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Speed bests")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.Metric.speed)
+                    .layoutPriority(1)
+                    .accessibilityIdentifier("page.speed")
                     if let run = LastRunText(recorder.runCallout, display: display) {
                         if !typeSize.isAccessibilitySize { Spacer(minLength: 2) }
-                        let best = recorder.runCallout?.callouts.last?.isNewBest == true
-                        HStack(spacing: 3) {
-                            if best && typeSize.isAccessibilitySize {
-                                Image(systemName: "trophy.fill").font(.system(size: 13)).foregroundStyle(Theme.Metric.speed)
-                            }
-                            Text(run.short)
-                        }
+                        Text(run.short)
                             .font(.caption2.weight(.semibold).monospacedDigit())
                             .foregroundStyle(.primary)
                             .accessibilityElement(children: .ignore)
-                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                            .minimumScaleFactor(typeSize.isAccessibilitySize ? 1 : 0.6)
+                            .lineLimit(1)
+                            .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.75 : 0.6)
                             .accessibilityLabel(best ? "New best. " + run.spoken : run.spoken)
                             .padding(.trailing, 6)
                             .accessibilityIdentifier("live.lastRun")
