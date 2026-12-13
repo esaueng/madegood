@@ -111,7 +111,8 @@ struct SessionSyncDetailRow: View {
     }
 }
 
-/// Settings: the MadeGood account and the session sync switches.
+/// Settings: the MadeGood account and the session sync switches. Builds without account
+/// sync show nothing here; Settings lists "Storage: On this iPhone" under Your Data instead.
 struct SessionSyncSection: View {
     @Environment(SessionSync.self) private var sync: SessionSync?
     @State private var busy = false
@@ -119,31 +120,22 @@ struct SessionSyncSection: View {
     @State private var confirmingDeletion = false
 
     var body: some View {
-        Section {
-            if let sync {
+        if let sync {
+            Section {
                 content(sync)
-            } else {
-                Label("This version saves recordings on this iPhone without account sync.", systemImage: "icloud.slash")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.caption)
-                    .accessibilityIdentifier("sessionSync.unavailable")
-            }
-        } header: {
-            Text("Account")
-        } footer: {
-            if sync != nil {
+            } header: {
+                Text("Account")
+            } footer: {
                 Text("Sync uploads new sessions while signed in. Signing out stops sync and keeps recordings on this iPhone.")
             }
-        }
-        .disabled(busy)
-        .alert("Delete your MadeGood account?", isPresented: $confirmingDeletion) {
-            Button("Delete Account", role: .destructive) {
-                if let sync { deleteAccount(sync) }
+            .disabled(busy)
+            .alert("Delete your MadeGood account?", isPresented: $confirmingDeletion) {
+                Button("Delete Account", role: .destructive) { deleteAccount(sync) }
+                    .accessibilityIdentifier("sessionSync.confirmDelete")
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(Self.deletionWarning)
             }
-            .accessibilityIdentifier("sessionSync.confirmDelete")
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(Self.deletionWarning)
         }
     }
 

@@ -32,8 +32,17 @@ final class WatchStartLineUITests: XCTestCase {
         goToPage(1, app)
         XCTAssertTrue(app.buttons["countdown.sync"].waitForExistence(timeout: 5))
         attachScreenshot("2 countdown")
+        // Cancel asks first (WatchConfirmationUITests).
         app.buttons["countdown.cancel"].tap()
+        let confirmCancel = app.buttons["countdown.cancelConfirm"]
+        XCTAssertTrue(confirmCancel.waitForExistence(timeout: 10))
+        confirmCancel.tap()
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
+        // Completed pings survive Stop. A fresh fix near the saved ends restores the line.
+        sailing.tap()
+        XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
+        goToPage(2, app)
+        waitFor(distance, label: "[0-9]+ m to line", timeout: 15)
     }
 
     func testOverTheLineAtTheGunWarnsOCS() {
@@ -52,6 +61,11 @@ final class WatchStartLineUITests: XCTestCase {
         // Recording starts at the gun with the boat over the line.
         let banner = element("ocs.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 60))
+        let dismiss = app.buttons["ocs.dismiss"]
+        waitForRest(dismiss, in: app)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(dismiss.frame.height, 44)
+        XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
         attachScreenshot("3 OCS")
         app.buttons["ocs.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))

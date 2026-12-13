@@ -5,6 +5,7 @@ import UIKit
 import WaterKit
 
 struct SessionReplayView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let data: Data
     let display: LiveDisplay
     /// Seconds on the displayed timeline.
@@ -14,6 +15,9 @@ struct SessionReplayView: View {
     var allowsPlayback = true
     /// False when the screen draws the map itself (the session detail's full-screen map).
     var showsMap = true
+    /// True when the elapsed, speed and distance readings wait for Play, a scrub or a selected
+    /// moment: before then the replay sits at zero and the screen already shows the totals.
+    var showsReadingsOnlyWhenActive = false
     var onSeek: (Double) -> Void = { _ in }
 
     struct Highlight {
@@ -119,56 +123,85 @@ struct SessionReplayView: View {
                     .accessibilityIdentifier("replay.range")
             }
 
-            if let range = data.speedRange, highlight?.isTrim != true, range.upperBound > range.lowerBound {
-                HStack(spacing: 8) {
-                    Text(display.speed(range.lowerBound))
-                    Capsule()
-                        .fill(LinearGradient(colors: Theme.speedScale, startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 6)
-                    Text(display.speed(range.upperBound))
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("map.legend")
-            }
-
             let speed = display.speed(selected.speed)
             let distance = display.distance(selected.routeDistance)
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top) {
-                    StatTile(title: "Elapsed", value: time)
-                    StatTile(title: "GPS speed", value: speed)
-                    StatTile(title: "Route distance", value: distance)
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    StatTile(title: "Elapsed", value: time)
-                    StatTile(title: "GPS speed", value: speed)
-                    StatTile(title: "Route distance", value: distance)
-                }
+            let active = !showsReadingsOnlyWhenActive || elapsed != nil || isPlaying || highlight != nil
+            // The legend and cursor share one row. Revealing the readings must not move
+            // the chart out from under a finger or push the Play button below the tab bar.
+            // Choose once per text size. Wider values during a scrub must not stack the row.
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+                : AnyLayout(HStackLayout(alignment: .top))
+            let readings = layout {
+                StatTile(title: "Elapsed", value: time)
+                StatTile(title: "GPS speed", value: speed)
+                StatTile(title: "Route distance", value: distance)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            let legend = Group {
+                if let range = data.speedRange, highlight?.isTrim != true, range.upperBound > range.lowerBound {
+                    HStack(spacing: 8) {
+                        Text(display.speed(range.lowerBound))
+                        Capsule()
+                            .fill(LinearGradient(colors: Theme.speedScale, startPoint: .leading, endPoint: .trailing))
+                            .frame(height: 6)
+                        Text(display.speed(range.upperBound))
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("map.legend")
+                }
+            }
+            if !showsReadingsOnlyWhenActive {
+                readings
+                legend
+            }
 
             if data.timeline.duration > data.timeline.start {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Speed (\(display.speed.symbol))")
-                        .font(.subheadline.weight(.medium))
+                    HStack(spacing: 8) {
+                        if showsReadingsOnlyWhenActive {
+                            ZStack(alignment: .leading) {
+                                if active {
+                                    readings
+                                } else {
+                                    readings.hidden().accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text("Speed (\(display.speed.symbol))")
+                                            .font(.subheadline.weight(.medium))
+                                        legend
+                                    }
+                                }
+                            }
+                            .frame(minHeight: 46)
+                        } else {
+                            Text("Speed (\(display.speed.symbol))")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                        }
+                        if allowsPlayback {
+                            Button {
+                                if !isPlaying, selected.elapsed >= data.timeline.duration { elapsed = data.timeline.start }
+                                isPlaying.toggle()
+                            } label: {
+                                Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill")
+                                    .labelStyle(.iconOnly)
+                                    .frame(width: 44, height: 44)
+                                    .foregroundStyle(Theme.pearl)
+                                    .background(Theme.petrol, in: .circle)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("replay.playPause")
+                        }
+                    }
                     if data.speeds.isEmpty {
                         Text("No GPS speed recorded")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    if allowsPlayback {
-                        Button {
-                            if !isPlaying, selected.elapsed >= data.timeline.duration { elapsed = data.timeline.start }
-                            isPlaying.toggle()
-                        } label: {
-                            Label(isPlaying ? "Pause" : "Play", systemImage: isPlaying ? "pause.fill" : "play.fill")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("replay.playPause")
-                    }
                     chart(selected, removedIntervals: removedIntervals)
-                        .frame(height: 140)
+                        .frame(height: 160)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("Session replay")
                         .accessibilityValue(
@@ -294,14 +327,16 @@ struct SessionReplayView: View {
             GeometryReader { geometry in
                 if let anchor = proxy.plotFrame {
                     let plot = geometry[anchor]
+                    // The whole chart takes touches, axis labels included, so a scrub can start
+                    // anywhere on it; points outside the plot clamp to its ends.
                     Color.clear
                         .contentShape(Rectangle())
                         .onTapGesture { point in
-                            scrub(at: point.x, width: plot.width, proxy: proxy)
+                            scrub(at: point.x - plot.minX, width: plot.width, proxy: proxy)
                         }
-                        .gesture(ReplayScrubGesture { x in scrub(at: x, width: plot.width, proxy: proxy) })
-                        .frame(width: plot.width, height: plot.height)
-                        .position(x: plot.midX, y: plot.midY)
+                        .gesture(
+                            ReplayScrubGesture { x in scrub(at: x - plot.minX, width: plot.width, proxy: proxy) })
+                        .frame(width: geometry.size.width, height: geometry.size.height)
                 }
             }
         }

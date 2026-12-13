@@ -18,7 +18,12 @@ final class PhoneSportCardsUITests: XCTestCase {
         let countdown = app.buttons["sportSettings.countdown"]
         XCTAssertTrue(countdown.waitForExistence(timeout: 10))
         attachScreenshot("card settings sheet")
+        // How the countdown behaves shows only once one is set (touch review 08).
+        let countdownFooter = element("sportSettings.countdownFooter", in: app)
+        XCTAssertFalse(countdownFooter.exists)
         choose("1 min", from: countdown, app)
+        XCTAssertTrue(countdownFooter.waitForExistence(timeout: 5))
+        XCTAssertTrue(countdownFooter.label.hasPrefix("Taps each minute"), countdownFooter.label)
         choose("Distance", from: app.buttons["sportSettings.firstScreen"], app)
         app.buttons["sportSettings.done"].tap()
 

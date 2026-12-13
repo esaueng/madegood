@@ -146,6 +146,16 @@ struct SessionMomentsSection: View {
                 ProgressView("Analyzing maneuvers")
             }
             forecastRow
+            if wind == nil, let estimate = analysis?.estimate {
+                DisclosureGroup("Wind estimate details") {
+                    LabeledContent("Axis confidence", value: "\(Int((estimate.axisConfidence * 100).rounded()))%")
+                    LabeledContent("Angle between legs", value: "\(Int(estimate.legAngle.rounded()))°")
+                    if case .priorInconclusive(let prior) = estimate.side {
+                        Text("Apple Weather’s \(Int(prior.rounded()) % 360)° is too far from either end of the axis to choose a side.")
+                    }
+                }
+                .font(.subheadline)
+            }
         } header: {
             HStack(spacing: 6) {
                 Text("Moments")
@@ -190,26 +200,20 @@ struct SessionMomentsSection: View {
     }
 
     private func footer(_ analysis: SailingAnalysis?) -> String {
-        var parts: [String] = []
-        if wind == nil, let estimate = analysis?.estimate {
-            let confidence = Int((estimate.axisConfidence * 100).rounded())
-            let spread = Int(estimate.axisUncertainty.rounded())
-            let legs = Int(estimate.legAngle.rounded())
-            parts.append(
-                "Wind axis ±\(spread)° from the two most-sailed courses \(legs)° apart; axis confidence \(confidence) %.")
-            switch estimate.side {
-            case .resolvedByPrior:
-                parts.append("Apple Weather chose which side the wind came from.")
-            case .unresolved:
-                parts.append("Which side the wind came from is unknown, so tacks and gybes are not told apart.")
-            case .priorInconclusive(let prior):
-                let forecast = Int(prior.rounded()) % 360
-                parts.append(
-                    "Apple Weather's \(forecast)° is too far from both ends of the axis to choose a side, "
-                        + "so tacks and gybes are not told apart.")
-            }
+        Self.windFooter(wind: wind, estimate: analysis?.estimate)
+    }
+
+    /// One short note on an estimated wind: how sure the axis is and, when it matters, why
+    /// tacks and gybes are not told apart. Nothing once the user has entered a direction.
+    static func windFooter(wind: Double?, estimate: WindEstimate?) -> String {
+        guard wind == nil, let estimate else { return "" }
+        let axis = "Wind estimated from your two most-sailed courses, ±\(Int(estimate.axisUncertainty.rounded()))°."
+        switch estimate.side {
+        case .resolvedByPrior:
+            return axis + " Apple Weather chose the side."
+        case .unresolved, .priorInconclusive:
+            return axis + " Add a wind direction to tell tacks from gybes."
         }
-        return parts.joined(separator: " ")
     }
 
     @ViewBuilder

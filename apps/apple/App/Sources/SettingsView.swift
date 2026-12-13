@@ -7,11 +7,13 @@ struct SettingsView: View {
     #if MADEGOOD_VOYAGES
         @Environment(PrivateVoyageSync.self) private var voyageSync: PrivateVoyageSync?
     #endif
+    @Environment(SessionSync.self) private var sessionSync: SessionSync?
     @State private var store = SettingsStore.shared
     @State private var weather = LocalWeather.shared
     @AppStorage(UserSettings.Key.startHeader) private var startHeader: StartHeaderStyle = .horizon
     @AppStorage(UserSettings.Key.appearance) private var appearance: Appearance = .system
-    /// Absent until the user changes it: then the button shows for the boat sports only.
+    /// Absent until the user picks a choice: the button then shows for the boat sports only.
+    @State private var showingSafetyChoices = false
     @AppStorage(UserSettings.Key.showManOverboardButton) private var manOverboardChoice: Bool?
     @AppStorage(UserSettings.Key.logbookQuestions) private var logbookQuestions = false
     @AppStorage(UserSettings.Key.sessionDebrief) private var debriefEnabled = false
@@ -32,26 +34,13 @@ struct SettingsView: View {
                     } label: {
                         Label("Heart Rate Zones", systemImage: "heart")
                     }
-                    // On until changed, for sailing and motorboating (the footer says so);
-                    // any change applies to every sport from then on.
-                    Toggle(
-                        isOn: Binding(get: { manOverboardChoice ?? true }, set: { manOverboardChoice = $0 })
-                    ) {
-                        Label("Man Overboard Button", systemImage: "lifepreserver")
-                    }
-                    .accessibilityIdentifier("settings.showManOverboardButton")
+                    manOverboardChoices
                 } header: {
                     Text("Health & Safety")
                 } footer: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        if manOverboardChoice == nil {
-                            Text("The button starts on for sailing and motorboating.")
-                        }
-                        Text("Hold the button to mark a position. Always available in Watch controls.")
-                    }
-                    .foregroundStyle(Theme.caption)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("settings.manOverboardFooter")
+                    Text("Hold the button to mark a position. Always available in Watch controls.")
+                        .foregroundStyle(Theme.caption)
+                        .accessibilityIdentifier("settings.manOverboardFooter")
                 }
 
                 // Only where the on-device model can run: no setting to explain away otherwise.
@@ -84,6 +73,17 @@ struct SettingsView: View {
                 SessionSyncSection()
 
                 Section {
+                    if sessionSync == nil {
+                        // Local-only builds: one row instead of an Account card.
+                        LabeledContent {
+                            Text("On this iPhone")
+                        } label: {
+                            Label("Storage", systemImage: "iphone")
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("This version doesn’t sync to an account.")
+                        .accessibilityIdentifier("sessionSync.unavailable")
+                    }
                     Button {
                         exportAll()
                     } label: {
@@ -179,7 +179,6 @@ extension SettingsView {
                     .accessibilityIdentifier("settings.appearance")
                 }
 
-                let active = weather.isEnabled || startHeader == .lastOuting
                 NavigationLink {
                     StartHeaderPicker(sports: previewSports, outing: SessionLibrary.lastOuting(in: library.items))
                 } label: {
@@ -189,7 +188,7 @@ extension SettingsView {
                             .frame(width: startHeader == .minimal ? 84 : 68)
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Start screen").font(.headline)
-                            Text(startHeader.title + (active ? " · On Record" : " · Off on Record"))
+                            Text(StartHeaderStyle.settingsSummary(startHeader, weatherOn: weather.isEnabled))
                                 .font(.subheadline).foregroundStyle(Theme.caption)
                         }
                         Spacer()
@@ -206,6 +205,59 @@ extension SettingsView {
             }
             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 0))
             .listRowBackground(Color.clear)
+        }
+    }
+
+    /// Three explicit choices over the stored `Bool?`: absent is the boat sports, true is
+    /// every sport, false is off (`UserSettings.showsManOverboardButton`).
+    @ViewBuilder private var manOverboardChoices: some View {
+        Button {
+            withAnimation { showingSafetyChoices.toggle() }
+        } label: {
+            HStack {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Man Overboard Button").foregroundStyle(.primary)
+                        if !showingSafetyChoices {
+                            Text(ManOverboardChoice(manOverboardChoice).title)
+                                .font(.subheadline).foregroundStyle(Theme.caption)
+                        }
+                    }
+                } icon: { Image(systemName: "lifepreserver") }
+                Spacer()
+                Image(systemName: showingSafetyChoices ? "chevron.up" : "chevron.down")
+                    .font(.footnote.bold()).foregroundStyle(.secondary)
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Man Overboard Button")
+        .accessibilityValue(ManOverboardChoice(manOverboardChoice).title)
+        .accessibilityHint(showingSafetyChoices ? "Hide choices" : "Show choices")
+        .accessibilityIdentifier("settings.showManOverboardButton")
+        ForEach(showingSafetyChoices ? ManOverboardChoice.allCases : []) { choice in
+            let selected = ManOverboardChoice(manOverboardChoice) == choice
+            Button {
+                manOverboardChoice = choice.stored
+            } label: {
+                HStack {
+                    Text(choice.title).foregroundStyle(Color.primary)
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark").font(.body.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .padding(.leading, 44)
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
+            .accessibilityLabel(choice.title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("settings.manOverboard." + choice.rawValue)
         }
     }
 
@@ -262,6 +314,38 @@ extension SettingsView {
                     error is CancellationError
                     ? nil : "Couldn’t export your recordings. Check that there is free storage, then try again."
             }
+        }
+    }
+}
+
+/// The iPhone man-overboard setting as the user sees it; `stored` keeps the original
+/// `Bool?` so the default (absent) still means the boat sports.
+enum ManOverboardChoice: String, CaseIterable, Identifiable {
+    case boatSports, allSports, off
+
+    var id: Self { self }
+
+    init(_ stored: Bool?) {
+        switch stored {
+        case nil: self = .boatSports
+        case true?: self = .allSports
+        case false?: self = .off
+        }
+    }
+
+    var stored: Bool? {
+        switch self {
+        case .boatSports: nil
+        case .allSports: true
+        case .off: false
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .boatSports: "Sailing & Motorboating"
+        case .allSports: "All Sports"
+        case .off: "Off"
         }
     }
 }

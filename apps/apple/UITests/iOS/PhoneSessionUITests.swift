@@ -17,6 +17,10 @@ final class PhoneSessionUITests: XCTestCase {
         let start = app.buttons["sport.kayak"]
         XCTAssertTrue(start.waitForExistence(timeout: 15))
         reveal(start, above: app.tabBars.firstMatch, in: app)
+        let settings = app.buttons["sportSettings.open.kayak"]
+        XCTAssertGreaterThanOrEqual(settings.frame.width, 44)
+        XCTAssertFalse(start.frame.intersects(settings.frame))
+        XCTAssertFalse(app.staticTexts["Tap to start"].exists)
         attachScreenshot("1 home")
         start.tap()
 
@@ -83,7 +87,7 @@ final class PhoneSessionUITests: XCTestCase {
         // Save opens the new session, map first with its stats in the panel, as the watch
         // shows a summary (design review #1); Back returns to the start screen.
         XCTAssertTrue(app.navigationBars["Kayak"].waitForExistence(timeout: 20))
-        let distanceStat = app.staticTexts["stat.Distance"]
+        let distanceStat = element("session.summary.distance", in: app)
         XCTAssertTrue(distanceStat.waitForExistence(timeout: 20))
         XCTAssertTrue(element("label.notForNavigation", in: app).exists)
         attachScreenshot("5 saved session")

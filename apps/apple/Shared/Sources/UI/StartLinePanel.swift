@@ -181,17 +181,26 @@ struct OCSBanner: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: warning.check == .unknown ? "location.slash" : "exclamationmark.triangle.fill")
+        HStack(spacing: compact ? 2 : 8) {
+            if !compact {
+                Image(systemName: warning.check == .unknown ? "location.slash" : "exclamationmark.triangle.fill")
+            }
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)
                     .font((compact ? Font.footnote : .headline).weight(.bold))
-                Text(detail)
-                    .font(compact ? .caption2 : .footnote)
+                if compact, case .over(let distance) = warning.check {
+                    Text("\(display.lineDistance(distance)) over")
+                        .font(.caption2)
+                        .accessibilityLabel(detail)
+                } else {
+                    Text(detail).font(compact ? .caption2 : .footnote)
+                }
             }
             Spacer(minLength: 0)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss start warning")
@@ -220,6 +229,8 @@ struct PingFailedBanner: View {
             Spacer(minLength: 0)
             Button(action: dismiss) {
                 Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss")

@@ -13,7 +13,7 @@ struct WatchWorkoutStatus: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if let snapshot {
                         let confirmed = LiveDisplay.pauseLabel(snapshot.readings.pauseState) ?? "Recording"
-                        heading(isCurrent ? confirmed : "Status unknown")
+                        heading(isCurrent ? confirmed : "Status unknown", active: isCurrent)
                         if isCurrent {
                             if let lap = snapshot.readings.lap {
                                 Text("Lap \(lap)")
@@ -39,19 +39,41 @@ struct WatchWorkoutStatus: View {
         }
     }
 
-    private func heading(_ status: String) -> some View {
+    private func heading(_ status: String, active: Bool = false) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack { labels(status) }
-            VStack(alignment: .leading, spacing: 4) { labels(status) }
+            HStack { labels(status, active: active) }
+            VStack(alignment: .leading, spacing: 4) { labels(status, active: active) }
         }
         .font(.subheadline.weight(.semibold))
     }
 
-    private func labels(_ status: String) -> some View {
+    private func labels(_ status: String, active: Bool) -> some View {
         Group {
-            Text(status)
+            if active {
+                RecordingStatusBadge(text: status, paused: snapshot.flatMap { LiveDisplay.pauseLabel($0.readings.pauseState) } != nil)
+            } else {
+                Text(status)
+            }
             Label("On Watch", systemImage: "applewatch")
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+
+struct RecordingStatusBadge: View {
+    let text: String
+    let paused: Bool
+
+    var body: some View {
+        Label {
+            Text(text)
+        } icon: {
+            Image(systemName: paused ? "pause.circle.fill" : "record.circle.fill")
+                .foregroundStyle(paused ? Color.orange : Color.red)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Theme.card, in: .capsule)
     }
 }

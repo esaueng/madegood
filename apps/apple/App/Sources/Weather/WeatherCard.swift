@@ -75,17 +75,18 @@ struct WeatherCard: View {
         }
     }
 
-    static let locationDisclosure = "Apple Weather gets your location rounded to ~11 km when on. Not a marine forecast."
+    static let locationDisclosure = "When on, Apple Weather gets location rounded to ~11 km. Not a marine forecast."
 
     private var offer: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(systemName: "cloud.sun")
                     .font(.title2)
-                VStack(alignment: .leading, spacing: 1) {
+                HStack {
                     Text("Local Conditions")
                         .font(.subheadline.weight(.semibold))
-                    Text("Turn on to show " + style.title + " on Record")
+                    Spacer()
+                    Text("Show " + style.title + " on Record")
                         .accessibilityIdentifier("weather.offerStyle")
                         .font(.caption)
                         .foregroundStyle(Theme.caption)

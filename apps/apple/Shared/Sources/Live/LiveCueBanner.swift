@@ -380,7 +380,19 @@ final class LiveBannerModel {
     }
 }
 
-/// Shows the recorder's live banners over a live screen: at the top on iPhone, the bottom
+extension EnvironmentValues {
+    @Entry var inlineCue: LiveBanner? = nil
+}
+
+extension LiveBanner {
+    var card: some View {
+        DistanceAlertBanner(text: text, systemImage: systemImage, note: note, identifier: accessibilityIdentifier)
+            .accessibilityLabel(accessibilityLabel)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Reserves space for live banners: at the top on iPhone, the bottom
 /// on the watch, as the distance alert always has. Haptics stay where they were: this only
 /// shows.
 ///
@@ -392,6 +404,7 @@ struct LiveCueBanners: ViewModifier {
     let sport: Sport
     let edge: VerticalEdge
     let suppressed: Bool
+    var drawsInline = false
     /// Whether the page on screen already shows `metric`'s target badge; its banner is then
     /// left out.
     var showsTargetBadge: (LiveTargets.Metric) -> Bool = { _ in false }
@@ -399,23 +412,21 @@ struct LiveCueBanners: ViewModifier {
 
     func body(content: Content) -> some View {
         let display = UserSettings.display(for: sport)
+        // A vertical watch TabView can draw under its insets. On the metrics page
+        // give the cue the secondary readings' slot instead.
+        let visible = suppressed ? nil : model.drawn(by: recorder?.windwardMark(at: .now))
         content
-            .overlay(alignment: edge == .top ? .top : .bottom) {
-                // Decided as it draws, by the clock: see `LiveBannerSlot.drawn(by:at:)`.
-                if let banner = model.drawn(by: recorder?.windwardMark(at: .now)), !suppressed {
-                    DistanceAlertBanner(
-                        text: banner.text, systemImage: banner.systemImage, note: banner.note,
-                        identifier: banner.accessibilityIdentifier
-                    )
-                    .accessibilityLabel(banner.accessibilityLabel)
-                    .allowsHitTesting(false)
-                    .padding(edge == .top ? .top : [], 8)
-                    // A layline banner leaves with no transition: see `LiveBannerSlot.animates`.
-                    .transition(
-                        .asymmetric(
-                            insertion: .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity),
-                            removal: banner.exitAnimates
-                                ? .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity) : .identity))
+            .environment(\.inlineCue, drawsInline ? visible : nil)
+            .safeAreaInset(edge: edge, spacing: 0) {
+                if !drawsInline, let banner = visible {
+                    banner.card
+                        .padding(edge == .top ? .top : [], 8)
+                        // A layline banner leaves with no transition: see `LiveBannerSlot.animates`.
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity),
+                                removal: banner.exitAnimates
+                                    ? .move(edge: edge == .top ? .top : .bottom).combined(with: .opacity) : .identity))
                 }
             }
             // No animation for a layline banner leaving: it goes at once.

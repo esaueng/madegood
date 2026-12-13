@@ -608,6 +608,15 @@ private struct PhoneSportCard: View {
             Button(action: start) {
                 HStack(spacing: 12) {
                     SportBadge(sport: sport, diameter: 44)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Theme.deepSea)
+                                .frame(width: 22, height: 22)
+                                .background(Theme.coral, in: .circle)
+                                .overlay(Circle().stroke(Theme.card, lineWidth: 2))
+                                .accessibilityHidden(true)
+                        }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sport.displayName)
                             .font(.headline)
@@ -621,8 +630,6 @@ private struct PhoneSportCard: View {
                                 Text(detail).monospacedDigit()
                             } else if countdownMinutes > 0 {
                                 Label("\(countdownMinutes) min countdown", systemImage: "timer")
-                            } else {
-                                Text("Tap to start")
                             }
                         }
                         .font(.subheadline)
@@ -645,11 +652,13 @@ private struct PhoneSportCard: View {
             Button(action: openSettings) {
                 Image(systemName: "gearshape.fill")
                     .font(.body)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 44, height: 44)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .padding(.trailing, 10)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .background(Theme.canvas, in: .circle)
+            .padding(.horizontal, 8)
             .accessibilityLabel("\(sport.displayName) settings")
             .accessibilityIdentifier("sportSettings.open.\(sport.rawValue)")
         }
@@ -869,8 +878,6 @@ private struct LiveView: View {
             VStack(spacing: 16) {
                 if let watchWorkout {
                     WatchWorkoutStatus(snapshot: watchWorkout, connected: true)
-                } else {
-                    localStatus(readings)
                 }
                 if sport == .motorboating {
                     AnchorAlarmLink()
@@ -941,15 +948,23 @@ private struct LiveView: View {
         .toolbar(.hidden, for: .tabBar)
         .navigationTitle(sport.displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if watchWorkout == nil {
+                localStatus(readings)
+                    .padding(.horizontal)
+                    .padding(.top, 4)
+                    .background(Theme.canvas)
+            }
+        }
         // Distance alerts, run callouts, target cues and muted cues from this phone's
         // recording (docs/metrics.md, "On screen"); never over a man-overboard mark or the
         // anchor alarm, nor under the turnaround alert's banner.
         .modifier(
             LiveCueBanners(
                 recorder: recorder, sport: sport, edge: .top,
-                suppressed: turnaroundHeld || turnBackBanner)
+                suppressed: turnaroundHeld || turnBackBanner, drawsInline: true)
         )
-        .overlay(alignment: .top) {
+        .safeAreaInset(edge: .top, spacing: 0) {
             // Never over a man-overboard mark or the anchor alarm.
             if turnBackBanner, !turnaroundHeld {
                 TurnBackBanner(snoozes: recorder != nil) {
@@ -960,6 +975,8 @@ private struct LiveView: View {
                 }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .padding(.top, 8)
+                .padding(.bottom, 4)
+                .background(Theme.canvas)
             }
         }
         .animation(.snappy, value: turnBackBanner)
@@ -1069,25 +1086,39 @@ private struct LiveView: View {
 
     private func localStatus(_ readings: LiveReadings) -> some View {
         let pause = LiveDisplay.pauseLabel(readings.pauseState)
-        return HStack {
-            Label {
-                Text(pause ?? "Recording")
-            } icon: {
-                Image(systemName: pause == nil ? "record.circle.fill" : "pause.circle.fill")
-                    .foregroundStyle(pause == nil ? Color.red : Color.orange)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Theme.card, in: .capsule)
-            .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
+        let status = HStack {
+            RecordingStatusBadge(text: pause ?? "Recording", paused: pause != nil)
+                .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
             if let recorder { LiveCueStatus(recorder: recorder) }
-            Spacer(minLength: 8)
-            if let lap = readings.lap {
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                status.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                RecordingCueSlot(lap: readings.lap).fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                status
+                RecordingCueSlot(lap: readings.lap)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 40)
+        .font(.subheadline.weight(.semibold))
+    }
+
+    private struct RecordingCueSlot: View {
+        @Environment(\.inlineCue) private var cue
+        let lap: Int?
+
+        var body: some View {
+            if let cue {
+                cue.card
+            } else if let lap {
                 Text("Lap \(lap)")
                     .accessibilityIdentifier("metric.lap")
             }
         }
-        .font(.subheadline.weight(.semibold))
     }
 
     private func metricCards(display: LiveDisplay, readings: LiveReadings, elapsed: TimeInterval) -> some View {
@@ -1117,7 +1148,9 @@ private struct LiveView: View {
             }
             // A safety aid: straight after the headline metrics, above the sport cards and
             // More metrics, so opening either never pushes it down.
-            BackToLaunchCard(card: backToLaunch.card, display: display)
+            BackToLaunchCard(
+                card: backToLaunch.card, display: display,
+                showingTurnBackBanner: turnBackBanner && !turnaroundHeld)
             if let error = recorder?.lastError {
                 Label {
                     Text(error).fixedSize(horizontal: false, vertical: true)
@@ -1538,9 +1571,9 @@ private struct LiveControls: View {
         }
         .buttonStyle(.borderedProminent)
         .buttonBorderShape(.capsule)
-        // Keep MOB the only warm filled control when it is present.
-        .tint(showManOverboardButton ? Theme.petrol : Theme.coral)
-        .foregroundStyle(showManOverboardButton ? Theme.pearl : Theme.deepSea)
+        // A consistent Pause across sports keeps the warm fill exclusive to MOB.
+        .tint(Theme.petrol)
+        .foregroundStyle(Theme.pearl)
         .accessibilityIdentifier("control.pause")
     }
 
@@ -1586,7 +1619,6 @@ private struct LiveControls: View {
         let metrics = recorder.metrics
         return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Paused").font(.title3.weight(.bold))
                 // Named, so it isn't read as a second elapsed time.
                 Text(
                     "\(sport.displayName) · \(display.distance(metrics?.distance ?? 0)) · \(Formatting.elapsed(metrics?.movingTime ?? 0)) moving"

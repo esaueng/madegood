@@ -22,6 +22,15 @@ final class WatchSessionUITests: XCTestCase {
         XCTAssertTrue(speed.waitForExistence(timeout: 15))
         waitForLabel(speed, "9.0 km/h")
         XCTAssertTrue(app.staticTexts["field.Distance"].exists)
+        // Design review: two supporting rows, then the speed extras smaller, named as
+        // speeds and with their unit (a bare "–" read as no unit at all).
+        XCTAssertTrue(app.staticTexts["field.HR"].exists)
+        let average = app.staticTexts["field.Avg"]
+        XCTAssertTrue(average.exists)
+        XCTAssertEqual(average.label, "Avg speed")
+        XCTAssertTrue((average.value as? String)?.hasSuffix(" km/h") == true, "\(String(describing: average.value))")
+        XCTAssertTrue(app.staticTexts["field.Max 10 s"].exists)
+        XCTAssertGreaterThan(speed.frame.height, average.frame.height * 1.5, "hero \(speed.frame), avg \(average.frame)")
         attachScreenshot("2 metrics")
 
         // Controls sit above the metrics.
@@ -29,6 +38,9 @@ final class WatchSessionUITests: XCTestCase {
         let pause = app.buttons["control.pause"]
         XCTAssertTrue(pause.waitForExistence(timeout: 10))
         attachScreenshot("3 controls")
+        // "Pin" for the everyday flag, so only MOB is a mark; the identifier is unchanged.
+        let pin = app.buttons["control.mark"]
+        XCTAssertTrue(pin.label.contains("Pin") && !pin.label.contains("Mark"), pin.label)
         pause.tap()
         let resume = app.buttons["control.resume"]
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
@@ -70,6 +82,9 @@ final class WatchSessionUITests: XCTestCase {
         app.buttons["control.mob"].tap()
         XCTAssertTrue(app.staticTexts["mob.distance"].waitForExistence(timeout: 10))
         attachScreenshot("6 man overboard")
+        // Design review: the page names itself on its own line and the bearing reads plainly.
+        XCTAssertEqual(app.staticTexts["mob.title"].label, "Man overboard")
+        XCTAssertTrue(app.staticTexts["mob.bearing"].label.hasPrefix("Bearing "), app.staticTexts["mob.bearing"].label)
         // Design review: the time since the mark reads as a sentence, not a bare "4sec".
         let markedAt = app.staticTexts["mob.markedAt"]
         XCTAssertTrue(markedAt.waitForExistence(timeout: 5))

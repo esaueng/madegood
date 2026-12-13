@@ -72,7 +72,7 @@ final class PhoneAppStoreScreenshots: XCTestCase {
 
         // The stats and tacks read with the panel at full height.
         expandSessionPanel(in: app)
-        bringToTop(app.staticTexts["stat.Distance"], in: app)
+        bringToTop(app.staticTexts["stat.Total time"], in: app)
         sleep(1)
         attachAppStoreScreenshot("05-session-stats")
 

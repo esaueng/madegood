@@ -67,6 +67,9 @@ final class WatchStartUITests: XCTestCase {
             XCTAssertGreaterThan(button.frame.minY, time.frame.maxY, "\(id) overlaps the time")
         }
         app.buttons["countdown.cancel"].tap()
+        let confirmCancel = app.buttons["countdown.cancelConfirm"]
+        XCTAssertTrue(confirmCancel.waitForExistence(timeout: 10))
+        confirmCancel.tap()
         XCTAssertTrue(sailing.waitForExistence(timeout: 10))
     }
 
@@ -101,6 +104,28 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertEqual(motor.frame.height, sailing.frame.height, accuracy: 1)
     }
 
+    /// Design review: every new sport said "Tap to start", and the gear sat flush against
+    /// the start action. The cards now carry no repeated instruction, a card with a second
+    /// line (a countdown) is as tall as one without, and Start and Settings are apart.
+    @MainActor
+    func testSportCardsDropRepeatedInstructionAndKeepHeights() {
+        let app = launchDemoApp(extraArguments: ["-settings.countdown.sailing", "1"])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        let windsurfing = app.buttons["sport.windsurfing"]
+        XCTAssertTrue(windsurfing.exists)
+        attachScreenshot("sport cards")
+        XCTAssertFalse(app.staticTexts["Tap to start"].exists)
+        XCTAssertEqual(sailing.frame.height, windsurfing.frame.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(windsurfing.frame.height, 44)
+        let gear = app.buttons["sportSettings.open.windsurfing"]
+        XCTAssertTrue(gear.exists)
+        XCTAssertGreaterThanOrEqual(gear.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(gear.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(gear.frame.minX, windsurfing.frame.maxX + 4, "gear \(gear.frame) overlaps start")
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(gear.frame), "gear \(gear.frame) off screen")
+    }
+
     /// A setting changed on the watch is used by the next session and survives leaving
     /// the screen; a hidden sport leaves the start screen.
     func testSportSettingsPersistAndHide() {
@@ -112,7 +137,7 @@ final class WatchStartUITests: XCTestCase {
         // Canoe opens on heart rate.
         let canoeSettings = app.buttons["sportSettings.open.canoe"]
         scrollTo(canoeSettings, in: app)
-        canoeSettings.tap()
+        canoeSettings.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
         let firstScreen = app.buttons["sportSettings.firstScreen"]
         XCTAssertTrue(firstScreen.waitForExistence(timeout: 10))
         attachScreenshot("sport settings")
@@ -134,8 +159,7 @@ final class WatchStartUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
 
         scrollTo(canoe, in: app)
-        scrollTo(canoe, in: app)
-        canoe.tap()
+        canoe.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["metric.heartRate"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["field.Speed"].exists)
         attachScreenshot("first screen heart rate")
@@ -149,6 +173,10 @@ final class WatchStartUITests: XCTestCase {
         windsurfingSettings.tap()
         let visible = app.switches["sportSettings.visible"]
         XCTAssertTrue(firstScreen.waitForExistence(timeout: 10))
+        // The Health note is short enough for a 40 mm watch (touch review 01).
+        let healthNote = element("sportSettings.healthFooter", in: app)
+        scrollTo(healthNote, in: app)
+        XCTAssertEqual(healthNote.label, "MadeGood keeps a copy.")
         scrollTo(visible, in: app)
         // Tap the switch itself, at the right of the row.
         visible.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
@@ -175,6 +203,8 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertTrue(banner.waitForExistence(timeout: 45))
         XCTAssertTrue(banner.label.contains("50 m"), "banner: \(banner.label)")
         sleep(1)  // let it finish sliding in
+        XCTAssertFalse(element("field.Avg", in: app).exists)
+        XCTAssertLessThanOrEqual(element("field.HR", in: app).frame.maxY, banner.frame.minY)
         attachScreenshot("distance alert")
         endWatchSession(app)
     }
@@ -222,6 +252,14 @@ final class WatchStartUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(headingBack.frame.height, 44, "a target for wet hands")
         waitForLabel(app.staticTexts["launch.turnaround"], "Turn back now", timeout: 15)
         XCTAssertTrue(element("launch.notForNavigation", in: app).exists)
+        for id in ["launch.distance", "launch.bearing", "launch.notForNavigation"] {
+            let reading = element(id, in: app)
+            XCTAssertTrue(reading.exists)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(reading.frame), id)
+            XCTAssertLessThanOrEqual(reading.frame.maxY, headingBack.frame.minY, id)
+        }
+        XCTAssertTrue(later.isHittable)
+        XCTAssertFalse(banner.elementType == .button)
         attachScreenshot("turn back")
         later.tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
@@ -247,6 +285,29 @@ final class WatchStartUITests: XCTestCase {
         // The repeat would come 2 min after the alert.
         let quiet = 135 - Date().timeIntervalSince(alertedAt)
         XCTAssertFalse(banner.waitForExistence(timeout: max(quiet, 0)), "a repeat after Heading back")
+        endWatchSession(app)
+    }
+
+    /// Launch takes precedence only while visible. The alert at 30 s remains on Launch
+    /// while the demo kayak reaches 100 m at 40 s on the metrics page.
+    @MainActor
+    func testSwipeAwayFromTurnaroundRestoresCues() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.turnaround.kayak", "1", "-settings.distanceAlert.kayak", "0.05",
+        ])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        let alert = element("turnaround.banner", in: app)
+        XCTAssertTrue(alert.waitForExistence(timeout: 80))
+        goToPage(2, app)
+        let cue = element("distanceAlert.banner", in: app)
+        XCTAssertTrue(cue.waitForExistence(timeout: 20))
+        XCTAssertTrue(cue.label.contains("100 m"), cue.label)
+        goToPage(4, app)
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        app.buttons["turnaround.later"].tap()
         endWatchSession(app)
     }
 

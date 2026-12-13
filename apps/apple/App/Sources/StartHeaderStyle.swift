@@ -33,6 +33,12 @@ enum StartHeaderStyle: String, CaseIterable, Identifiable {
         case .minimal: "Temperature and wind in a compact strip."
         }
     }
+
+    /// Settings' Start screen row: the chosen layout, then whether weather is on, which is a
+    /// separate choice. Last Outing needs no weather, so it says nothing about it.
+    static func settingsSummary(_ style: StartHeaderStyle, weatherOn: Bool) -> String {
+        style == .lastOuting ? style.title : style.title + (weatherOn ? " · Weather on" : " · Weather off")
+    }
 }
 
 /// Read-only preview. Weather is simulated. Last Outing uses the same local, trimmed
@@ -73,7 +79,17 @@ struct StartHeaderPicker: View {
                         choice(option)
                     }
                 }
+                // The sample sits right below the layouts it shows; weather is its own
+                // choice underneath, so a selected layout never reads as weather on.
+                preview
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("Weather")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Theme.caption)
+                        .textCase(.uppercase)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
                     Toggle(isOn: Binding(get: { weather.isEnabled }, set: { weather.setEnabled($0) })) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
@@ -88,13 +104,13 @@ struct StartHeaderPicker: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .background(Theme.card, in: .rect(cornerRadius: 18))
                     .accessibilityIdentifier("settings.localWeather")
+                    // Kept with the switch that grants access.
                     Text(WeatherCard.locationDisclosure)
                         .font(.footnote).foregroundStyle(Theme.caption)
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("settings.weatherDisclosure")
                 }
-                Divider()
-                preview
             }
             // Keep the tile outlines clear of the grouped row's rounded mask.
             .padding(.vertical, 12)
@@ -181,11 +197,9 @@ struct StartHeaderPicker: View {
                 StartHeaderThumbnail(option: option, sports: sports, outing: outing, warning: warning, height: 60)
                 HStack(spacing: 4) {
                     Text(option.title).font(.subheadline.weight(.semibold))
+                    // Selection only: whether weather is on is shown under Weather.
                     if selected {
                         Image(systemName: "checkmark.circle.fill").font(.caption)
-                        if !isActive {
-                            Text("Off").font(.caption.weight(.semibold)).foregroundStyle(Theme.caption)
-                        }
                     }
                 }
                 .lineLimit(1).minimumScaleFactor(0.78)
@@ -244,6 +258,24 @@ struct StartHeaderThumbnail: View {
                         .scaleEffect(2.0 / 3, anchor: .topLeading)
                 }
                 .background(Theme.card)
+                .overlay(alignment: .bottomLeading) {
+                    if height > 40 {
+                        let sport = outing?.summary?.sport ?? outing?.entry.meta?.sport ?? .sailing
+                        HStack(spacing: 4) {
+                            SportIcon(sport: sport, size: 14)
+                            if let summary = outing?.summary {
+                                Text(UserSettings.display(for: sport).distance(summary.metrics.distance))
+                            } else {
+                                Text(outing == nil ? "Sample" : sport.displayName)
+                            }
+                        }
+                        .font(.caption2.bold().monospacedDigit())
+                        .foregroundStyle(Theme.pearl)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Theme.deepSea, in: .capsule)
+                        .padding(4)
+                    }
+                }
             case .minimal:
                 let sport = sports.first { WaterOutlook.Craft($0) == .wind } ?? sports.first ?? .sailing
                 let text = WeatherText(sampleWeather, speedUnit: UserSettings.display(for: sport).speed)

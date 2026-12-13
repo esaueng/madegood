@@ -48,6 +48,32 @@ final class WatchPageLayoutUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    /// Design review: a session that opens on the map put several pages between the user
+    /// and Pause. The map's Controls button goes straight there, clear of the page dots.
+    @MainActor
+    func testMapOpensControlsDirectly() {
+        let app = launchDemoApp(extraArguments: ["-settings.firstScreen.kayak", "map"])
+        let kayak = app.buttons["sport.kayak"]
+        XCTAssertTrue(kayak.waitForExistence(timeout: 15))
+        scrollTo(kayak, in: app)
+        kayak.tap()
+        XCTAssertTrue(app.otherElements["page.map"].waitForExistence(timeout: 15))
+        let controls = app.buttons["map.controls"]
+        XCTAssertTrue(controls.waitForExistence(timeout: 10))
+        XCTAssertEqual(controls.label, "Controls")
+        XCTAssertGreaterThanOrEqual(controls.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(controls.frame.height, 44)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(controls.frame), "\(controls.frame) off screen")
+        assertClearOfPageIndicator(controls, in: app)
+        attachScreenshot("map with controls")
+        controls.tap()
+        let pause = app.buttons["control.pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 10))
+        XCTAssertTrue(pause.isHittable)
+        XCTAssertTrue(app.buttons["control.mob"].isHittable)
+        endWatchSession(app)
+    }
+
     /// With `-demoTacks` the wind estimate, and so the dial, appears about a minute in.
     func testSailingPageClearOfPageIndicator() {
         let app = launchDemoApp(extraArguments: ["-demoTacks"])

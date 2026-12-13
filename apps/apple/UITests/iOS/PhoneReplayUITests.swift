@@ -22,11 +22,20 @@ final class PhoneReplayUITests: XCTestCase {
         let distance = app.staticTexts["stat.Route distance"]
         let marker = element("replay.position", in: app)
         let map = element("replay.map", in: app)
-        XCTAssertTrue(elapsed.waitForExistence(timeout: 10))
         XCTAssertTrue(chart.waitForExistence(timeout: 10))
-        let initialTime = elapsed.label
-        let initialSpeed = speed.label
-        let initialDistance = distance.label
+        // Completed totals show once, in the summary; the replay readings wait for Play or a
+        // scrub instead of showing zeros beside them (touch review 08).
+        XCTAssertTrue(element("session.summary.distance", in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["stat.Distance"].exists)
+        XCTAssertFalse(app.staticTexts["stat.Moving time"].exists)
+        XCTAssertFalse(app.staticTexts["stat.Average"].exists)
+        XCTAssertFalse(elapsed.exists)
+        // VoiceOver still reads the cursor from the chart before any scrub.
+        let initialReading = (chart.value as? String) ?? ""
+        XCTAssertTrue(initialReading.hasPrefix("0:00 elapsed, GPS speed "), initialReading)
+        let initialTime = "0:00"
+        let initialSpeed = Self.reading(initialReading, between: ", GPS speed ", and: ", route distance ")
+        let initialDistance = Self.reading(initialReading, between: ", route distance ", and: nil)
         XCTAssertTrue(marker.waitForExistence(timeout: 10))
         let startFrame = marker.frame
         let startMapFrame = map.frame
@@ -41,7 +50,10 @@ final class PhoneReplayUITests: XCTestCase {
         let leading = CGVector(dx: 0.1, dy: 0.4)
         let trailing = CGVector(dx: 0.75, dy: 0.4)
         XCTAssertGreaterThan(chart.frame.width, 0)
+        let idleChart = chart.frame
         chart.coordinate(withNormalizedOffset: leading).tap()
+        XCTAssertTrue(elapsed.waitForExistence(timeout: 5))
+        XCTAssertEqual(chart.frame.minY, idleChart.minY, accuracy: 2, "first tap moved the chart")
         let tappedTime = elapsed.label
         XCTAssertNotEqual(tappedTime, initialTime)
         XCTAssertEqual(marker.value as? String, tappedTime)
@@ -73,11 +85,20 @@ final class PhoneReplayUITests: XCTestCase {
 
         // A vertical drag starting inside the plot still scrolls the detail list.
         let scrollStart = chart.coordinate(withNormalizedOffset: trailing)
-        scrollStart.press(forDuration: 0.05, thenDragTo: scrollStart.withOffset(CGVector(dx: 0, dy: -300)))
+        // Stop before lifting so inertia cannot carry the first stats row past the pinned header.
+        scrollStart.press(
+            forDuration: 0.05, thenDragTo: scrollStart.withOffset(CGVector(dx: 0, dy: -260)),
+            withVelocity: .slow, thenHoldForDuration: 0.25)
         let total = app.staticTexts["stat.Total time"]
         XCTAssertTrue(total.waitForExistence(timeout: 10))
         XCTAssertTrue(total.isHittable)
         XCTAssertEqual(total.label, "48:00")
+    }
+
+    private static func reading(_ value: String, between start: String, and end: String?) -> String {
+        guard let lower = value.range(of: start)?.upperBound else { return "" }
+        let upper = end.flatMap { value.range(of: $0, range: lower..<value.endIndex)?.lowerBound } ?? value.endIndex
+        return String(value[lower..<upper])
     }
 
     /// The panel over the map rests at three heights: a tap on its header steps up, from
@@ -105,8 +126,25 @@ final class PhoneReplayUITests: XCTestCase {
         handle.tap()
         waitForValue(handle, "Replay")
         XCTAssertGreaterThan(panel.frame.minY, half + 50)
-        // The replay controls stay in reach at the lowest height.
+        // The replay controls stay in reach at the lowest height, and the totals follow them.
         XCTAssertTrue(app.buttons["replay.playPause"].isHittable)
+        let summary = element("session.summary.distance", in: app)
+        let chart = element("chart.speed", in: app)
+        scrollTo(chart, in: app, column: 0.025)
+        XCTAssertTrue(chart.isHittable)
+        // On short phones the next section is still unloaded. Bring its leading edge
+        // into the list without flinging the chart out of the accessibility tree.
+        for _ in 0..<3 where !summary.exists {
+            let from = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.84))
+            from.press(
+                forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -72)),
+                withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
+        XCTAssertTrue(summary.exists)
+        XCTAssertGreaterThan(summary.frame.minY, chart.frame.minY)
+        scrollTo(summary, in: app, column: 0.025)
+        XCTAssertTrue(summary.isHittable)
+        XCTAssertEqual(handle.value as? String, "Replay")
 
         // Drag the header up past the middle height and let go: it settles at full.
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 4))

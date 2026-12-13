@@ -13,24 +13,9 @@ struct SportSettingsForm: View {
     var body: some View {
         let settings = store[sport]
         ThemedForm {
-            Section {
-                Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
-                    Text("Automatic (\(SpeedUnit.automatic(for: sport).symbol))").tag(SpeedUnit?.none)
-                    ForEach(SpeedUnit.allCases, id: \.self) { unit in
-                        Text(unit.symbol).tag(SpeedUnit?.some(unit))
-                    }
-                }
-                .accessibilityIdentifier("sportSettings.speedUnit")
-                Picker("Distance", selection: store.binding(sport, \.distanceUnit)) {
-                    Text("Automatic (\(DistanceUnit.automatic(for: sport).symbol))").tag(DistanceUnit?.none)
-                    ForEach(DistanceUnit.allCases, id: \.self) { unit in
-                        Text(unit.name).tag(DistanceUnit?.some(unit))
-                    }
-                }
-                .accessibilityIdentifier("sportSettings.distanceUnit")
-            } header: {
-                Text("Units")
-            }
+            #if os(iOS)
+                units
+            #endif
 
             Section {
                 Picker("Opens on", selection: store.binding(sport, \.firstScreen)) {
@@ -54,7 +39,12 @@ struct SportSettingsForm: View {
                     }
                 }
                 .accessibilityIdentifier("sportSettings.countdown")
-                Picker("Action button", selection: store.binding(sport, \.actionButton)) {
+                #if os(iOS)
+                    let actionTitle = "Watch Ultra Action button"
+                #else
+                    let actionTitle = "Action button"
+                #endif
+                Picker(actionTitle, selection: store.binding(sport, \.actionButton)) {
                     ForEach(ActionButtonAction.allCases, id: \.self) { action in
                         Text(action.title).tag(action)
                     }
@@ -63,14 +53,10 @@ struct SportSettingsForm: View {
             } header: {
                 Text("Start")
             } footer: {
-                if sport == .sailing {
-                    Text(
-                        "Taps each minute and over the last 10 s. Sync rounds to the nearest minute at a start signal. On Apple Watch Ultra, the Action button syncs the countdown, then does the action above."
-                    )
-                } else {
-                    Text(
-                        "Taps each minute and over the last 10 s. Recording begins at zero. On Apple Watch Ultra, the Action button skips the countdown, then does the action above."
-                    )
+                // How the countdown behaves matters only once one is set.
+                if settings.countdownMinutes > 0 {
+                    Text(Self.countdownFooter(sport))
+                        .accessibilityIdentifier("sportSettings.countdownFooter")
                 }
             }
 
@@ -91,6 +77,10 @@ struct SportSettingsForm: View {
                 }
                 .accessibilityIdentifier("sportSettings.alertsAndCues")
             }
+
+            #if os(watchOS)
+                units
+            #endif
 
             if sport == .windsurfing {
                 let unit = settings.resolvedSpeedUnit(for: sport)
@@ -128,16 +118,59 @@ struct SportSettingsForm: View {
                 .disabled(!store[sport].isHidden && !store.canHide(sport))
                 .accessibilityIdentifier("sportSettings.visible")
             } footer: {
-                if !store[sport].isHidden && !store.canHide(sport) {
-                    Text("At least one sport stays on the start screen.")
-                } else {
-                    Text("Sessions stay in MadeGood whether or not they are saved to Health.")
+                Group {
+                    if !store[sport].isHidden && !store.canHide(sport) {
+                        Text("At least one sport stays on the start screen.")
+                    } else {
+                        Text(Self.healthFooter)
+                    }
                 }
+                .accessibilityIdentifier("sportSettings.healthFooter")
             }
         }
         .tint(.accentColor)
         .navigationTitle(sport.displayName)
     }
+
+    private var units: some View {
+        Section {
+            Picker("Speed", selection: store.binding(sport, \.speedUnit)) {
+                Text("Automatic (\(SpeedUnit.automatic(for: sport).symbol))").tag(SpeedUnit?.none)
+                ForEach(SpeedUnit.allCases, id: \.self) { unit in
+                    Text(unit.symbol).tag(SpeedUnit?.some(unit))
+                }
+            }
+            .accessibilityIdentifier("sportSettings.speedUnit")
+            Picker("Distance", selection: store.binding(sport, \.distanceUnit)) {
+                Text("Automatic (\(DistanceUnit.automatic(for: sport).symbol))").tag(DistanceUnit?.none)
+                ForEach(DistanceUnit.allCases, id: \.self) { unit in
+                    Text(unit.name).tag(DistanceUnit?.some(unit))
+                }
+            }
+            .accessibilityIdentifier("sportSettings.distanceUnit")
+        } header: {
+            Text("Units")
+        }
+    }
+
+    static func countdownFooter(_ sport: Sport) -> String {
+        #if os(watchOS)
+            sport == .sailing
+                ? "Taps each minute and the last 10 s. Sync rounds to the nearest minute."
+                : "Taps each minute and the last 10 s. Recording starts at zero."
+        #else
+            sport == .sailing
+                ? "Taps each minute and over the last 10 s. Sync rounds to the nearest minute at a start signal. On Apple Watch Ultra, the Action button syncs the countdown, then does the action above."
+                : "Taps each minute and over the last 10 s. Recording begins at zero. On Apple Watch Ultra, the Action button skips the countdown, then does the action above."
+        #endif
+    }
+
+    #if os(watchOS)
+        /// Short enough to read beside the switches on a 40 mm watch.
+        static let healthFooter = "MadeGood keeps a copy."
+    #else
+        static let healthFooter = "Sessions stay in MadeGood whether or not they are saved to Health."
+    #endif
 }
 
 /// The in-session alerts of one sport, one tap below `SportSettingsForm`: the distance
@@ -619,8 +652,10 @@ struct DistanceAlertBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Theme.petrol, in: .capsule)
-        .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
-        .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        #if os(watchOS)
+            .overlay(Capsule().strokeBorder(Theme.brightPetrol, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.4), radius: 6, y: 2)
+        #endif
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(identifier)
     }
