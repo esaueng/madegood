@@ -129,7 +129,7 @@ final class PhoneSportOrderUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Touch and hold a card, drag it below another: the new order shows, survives a
+    /// Touch and hold a card, drag it above another: the new order shows, survives a
     /// relaunch, and Settings can put it back to most recent first.
     func testDragReordersSportsAndSticks() {
         var app = launchDemoApp()
@@ -139,8 +139,18 @@ final class PhoneSportOrderUITests: XCTestCase {
         XCTAssertTrue(sailing.waitForExistence(timeout: 5))
         let canoeWasBelow = canoe.frame.minY > sailing.frame.minY
         let (moving, target) = canoeWasBelow ? (canoe, sailing) : (sailing, canoe)
-        // Give the lifted row time to follow the drag and settle before release.
-        moving.press(forDuration: 1.0, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+        // Fix both points before lifting the row. The target card moves as the list
+        // makes space, so drag past its original midpoint without tracking the button.
+        let window = app.windows.firstMatch
+        let bounds = window.frame
+        let source = moving.frame
+        let destination = target.frame
+        XCTAssertTrue(bounds.contains(source) && bounds.contains(destination))
+        let origin = window.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: source.midX - bounds.minX, dy: source.midY - bounds.minY))
+        let to = origin.withOffset(CGVector(
+            dx: source.midX - bounds.minX, dy: destination.minY + destination.height * 0.2 - bounds.minY))
+        from.press(forDuration: 1.5, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1)
         let moved = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in (canoe.frame.minY > sailing.frame.minY) != canoeWasBelow }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 5), .completed, "The drag didn't reorder the cards")
