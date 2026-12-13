@@ -698,8 +698,9 @@ base64url without padding: a random 32-byte secret and the inviting device's Bon
 service instance name. HKDF of the secret (same salt) gives the pairing connection's TLS
 pre-shared key (`pairing-psk`, identity `madegood-pair-v1`) and the key that seals the
 sync key sent over it (`pairing-transfer`, AAD `madegood.sync.v1.pairing-transfer`).
-Nearby connections between paired devices use the `nearby-psk` key with identity
-`madegood-sync-v1:<key ID hex>`.
+Nearby connections between paired devices use the `nearby-psk` key with the identity
+`madegood-sync-v1`, the same for every key: TLS 1.2 sends the PSK identity in the clear,
+so it must not name the key (an earlier draft put the key ID in it; nothing shipped it).
 
 ### Session records
 
@@ -753,6 +754,53 @@ save that succeeds only if the zone has none (`.ifServerRecordUnchanged` on a ne
 so exactly one device's key wins a race. A device's sync state (its ledger, the pinned
 key ID, CKSyncEngine's state and each record's last server change tag) stays in its
 Application Support folder, outside backups ([device-sync.md](device-sync.md)).
+
+### Nearby sync v1
+
+Nearby sync ([device-sync.md](device-sync.md#nearby-devices)) runs over TCP and TLS
+between devices on the same network, found with Bonjour: `_madegood-sync._tcp` for sync,
+under a random instance name (`mg-` and 16 base-36 characters) with no TXT record, and
+`_madegood-pair._tcp` for pairing, under the invitation's service name.
+
+**TLS.** Version 1.2 only, cipher suite `TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256`
+(`0xCCAC`), no certificates. The pre-shared key is the sync key's `nearby-psk` key with
+identity `madegood-sync-v1`, or, when pairing, the invitation's `pairing-psk` key with
+identity `madegood-pair-v1`. Each side checks the negotiated version and suite after the
+handshake and closes anything else. (Network.framework can't use an external PSK with TLS
+1.3.)
+
+**Frames.** Each frame is a u32 big-endian length of what follows, a type byte and the
+payload. Integers are big-endian; a name is an opaque name, 64 lowercase hex characters.
+
+| Type | Frame | Payload |
+|---|---|---|
+| 1 | hello | `MGNS`, version `1` (u8) |
+| 2 | inventory | final (u8, 0 or 1), count (u32), then each: name (64), revision (u64), device length (u8, 1–255), device (UTF-8) |
+| 3 | request | final (u8), count (u32), names (64 each) |
+| 4 | record | name (64), then the sealed envelope ([Sync envelope v1](#sync-envelope-v1)) to the end of the frame |
+| 5 | absent | name (64): a requested record the sender has nothing newer of now |
+| 6 | served | empty: every record of the oldest unanswered request was sent |
+| 16 | pairing request | `MGNP`, version `1` (u8) |
+| 17 | pairing key | the sync key sealed with the invitation's `pairing-transfer` key |
+
+**Exchange.** Both sides send hello, then their inventory: the newest stamp of every
+record they hold, tombstones included, in frames of at most 4096 items, the last marked
+final. Each side then requests the names where the other's stamp is newer than its own (or
+it has none), and the other answers each request with record frames (recordings first),
+`absent` for any it no longer has newer, then `served`. Received envelopes are opened and
+merged exactly as from iCloud. After that, either side may send more inventory frames
+listing versions that changed since; a version is listed once per connection.
+
+**Pairing.** The joining device sends a pairing request; the inviting device answers with
+one pairing key frame and closes. It answers only the first connection that completes the
+handshake, within the invitation's 120 s.
+
+**Limits.** A frame other than a record is at most 1 MiB; a record frame's envelope at
+most 256 MiB (larger records don't sync nearby); an inventory or request lists at most
+4096 items per frame and 250,000 in all; a pairing key frame is at most 256 bytes. An
+unknown type, a frame over its limit, a bad length or name, another version, a second
+hello, or a record nobody asked for closes the connection. So does 60 s with no byte
+either way while the device has no work for the connection.
 
 ---
 

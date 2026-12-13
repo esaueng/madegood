@@ -110,8 +110,11 @@ public struct SyncKey: Sendable {
     /// The TLS 1.3 pre-shared key for nearby connections between devices with this key.
     public var nearbyPreSharedKey: Data { nearbyKey.data }
 
-    /// The PSK identity sent in the clear when connecting: names the key, not the device.
-    public var nearbyPreSharedKeyIdentity: Data { Data("madegood-sync-v1:\(id.hex)".utf8) }
+    /// The PSK identity, which TLS sends in the clear when connecting: the same for every
+    /// key, so it names neither the person nor the device (the key ID would let anyone on
+    /// the network follow one person's devices from place to place). The key itself
+    /// decides who can connect.
+    public var nearbyPreSharedKeyIdentity: Data { Data("madegood-sync-v1".utf8) }
 }
 
 extension SyncKey: Equatable {

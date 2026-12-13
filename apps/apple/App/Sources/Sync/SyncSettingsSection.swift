@@ -1,16 +1,20 @@
 import SwiftUI
 
 /// Settings → Sync: iCloud sync on or off, its status, the key's fingerprint, and removing
-/// the synced data from iCloud. Before sync turns on the first time, a sheet explains what
+/// the synced data from iCloud; nearby devices on or off, their status, and pairing a device
+/// with a QR code. Before iCloud sync turns on the first time, a sheet explains what
 /// end-to-end encryption means if every device and the iCloud Keychain are lost.
 struct SyncSettingsSection: View {
     let model: SyncModel
     @State private var showingWarning = false
+    @State private var inviting = false
+    @State private var joining = false
     @State private var confirmingRemove = false
     @State private var removing = false
     @State private var removeFailed = false
 
     private var snapshot: SyncSnapshot { model.snapshot }
+    private var nearby: NearbySnapshot { model.nearby }
 
     var body: some View {
         Section {
@@ -58,7 +62,7 @@ struct SyncSettingsSection: View {
                     .foregroundStyle(Theme.caption)
                     .accessibilityIdentifier("settings.sync.notice")
             }
-            // Part 5 of #336 adds the "Nearby Devices" row here.
+            nearbyRows
             if snapshot.canRemoveFromICloud {
                 Button(role: .destructive) {
                     confirmingRemove = true
@@ -85,7 +89,7 @@ struct SyncSettingsSection: View {
         } header: {
             Text("Sync")
         } footer: {
-            Text("Sessions sync between your iPhones through your own iCloud account. They’re encrypted on this iPhone first, so only your devices can read them.")
+            Text("Sessions sync between your iPhones through your own iCloud account, or directly with your iPhones on the same Wi-Fi. They’re encrypted on this iPhone first, so only your devices can read them.")
                 .foregroundStyle(Theme.caption)
                 .accessibilityIdentifier("settings.sync.footer")
         }
@@ -103,6 +107,56 @@ struct SyncSettingsSection: View {
         } message: {
             Text("Deletes the encrypted copy of your sessions in iCloud and turns off iCloud sync on this iPhone. Recordings on your devices stay. Your other iPhones stop syncing through iCloud until you turn it on again.")
         }
+    }
+
+    @ViewBuilder private var nearbyRows: some View {
+        Toggle(isOn: Binding(get: { nearby.isEnabled }, set: { model.setNearbyEnabled($0) })) {
+            Label("Nearby Devices", systemImage: "antenna.radiowaves.left.and.right")
+        }
+        .accessibilityIdentifier("settings.sync.nearby")
+        if nearby.isEnabled {
+            LabeledContent {
+                Text(NearbyText.status(nearby.status, now: DemoClock.now))
+                    .multilineTextAlignment(.trailing)
+            } label: {
+                Label("Nearby", systemImage: NearbyText.symbol(nearby.status))
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings.sync.nearbyStatus")
+            if let explanation = NearbyText.explanation(nearby.status) {
+                Text(explanation)
+                    .font(.footnote)
+                    .foregroundStyle(Theme.caption)
+                    .accessibilityIdentifier("settings.sync.nearbyExplanation")
+            }
+            // The key's digits once, unless iCloud sync shows another key's.
+            if let fingerprint = nearby.fingerprint, fingerprint != snapshot.fingerprint {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label(snapshot.fingerprint == nil ? "Sync Key" : "Nearby Sync Key", systemImage: "key.horizontal")
+                    Text(fingerprint)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(Theme.caption)
+                        .textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Your other devices show the same digits when they use the same key.")
+                .accessibilityIdentifier("settings.sync.nearbyFingerprint")
+            }
+            if nearby.canInvite {
+                Button("Pair a Nearby Device", systemImage: "qrcode") { inviting = true }
+                    .accessibilityIdentifier("settings.sync.pair")
+                    // On the row that opens it: a `Form` hands a section's modifiers to its
+                    // rows, and a sheet on a row scrolled out of view never presents.
+                    .sheet(isPresented: $inviting) {
+                        PairInviteSheet(model: PairInviteModel(sync: model)) { inviting = false }
+                    }
+            }
+        }
+        Button("Join with a QR Code", systemImage: "qrcode.viewfinder") { joining = true }
+            .accessibilityIdentifier("settings.sync.join")
+            .sheet(isPresented: $joining) {
+                PairJoinSheet(model: PairJoinModel(sync: model)) { joining = false }
+            }
     }
 
     private func setEnabled(_ on: Bool) {
@@ -253,6 +307,51 @@ enum SyncText {
             "Your synced data was removed from iCloud, so iCloud sync turned off on this iPhone. Your recordings here are untouched."
         case .accountChanged:
             "Your iCloud account changed, so iCloud sync turned off on this iPhone. Your recordings here are untouched."
+        }
+    }
+}
+
+/// The words Settings uses for nearby sync.
+enum NearbyText {
+    static func status(_ status: NearbyStatus, now: Date) -> String {
+        switch status {
+        case .off: "Off"
+        case .waitingForKey: "Waiting for your sync key"
+        case .looking(nil): "Looking for your devices…"
+        case .looking(let date?): "Looking for your devices · synced \(synced(date, now: now))"
+        case .connected(let devices, _):
+            devices == 1 ? "Connected to 1 device" : "Connected to \(devices) devices"
+        case .problem(.localNetworkDenied): "Needs Local Network access"
+        case .problem(.failed): "Couldn’t look for devices. Retrying."
+        }
+    }
+
+    private static func synced(_ date: Date, now: Date) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    static func symbol(_ status: NearbyStatus) -> String {
+        switch status {
+        case .off: "antenna.radiowaves.left.and.right.slash"
+        case .waitingForKey: "key"
+        case .looking, .connected: "antenna.radiowaves.left.and.right"
+        case .problem: "exclamationmark.triangle"
+        }
+    }
+
+    /// A line under the status where it needs one.
+    static func explanation(_ status: NearbyStatus) -> String? {
+        switch status {
+        case .looking:
+            "Open MadeGood on your other iPhones on the same Wi-Fi, with Nearby Devices on. They need your sync key: from iCloud Keychain, or with Join with a QR Code."
+        case .waitingForKey:
+            "iCloud sync is still setting up your sync key, or this iPhone’s key isn’t in its keychain any more. Join with a QR Code brings it from another iPhone."
+        case .problem(.localNetworkDenied):
+            "Turn on Local Network for MadeGood in the Settings app, under Privacy & Security."
+        default:
+            nil
         }
     }
 }

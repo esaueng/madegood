@@ -46,7 +46,10 @@ final class PhoneSyncSettingsUITests: XCTestCase {
         XCTAssertNotNil(
             fingerprint.label.range(of: #"\d{4} \d{4} \d{4} \d{4} \d{4} \d{4}"#, options: .regularExpression),
             fingerprint.label)
-        XCTAssertTrue(app.buttons["settings.sync.remove"].exists)
+        // Below the nearby rows, so it may need scrolling to.
+        let remove = app.buttons["settings.sync.remove"]
+        scrollTo(remove, in: app)
+        XCTAssertTrue(remove.exists)
         attachScreenshot("Sync on")
     }
 

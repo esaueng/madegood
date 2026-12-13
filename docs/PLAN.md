@@ -62,7 +62,7 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 | iOS + watchOS apps | Swift 6, SwiftUI, HealthKit, CoreLocation, CoreMotion, Swift Charts, MapKit (sessions are stored as files, see §8 Phase 1 task 4) |
 | Xcode project | Tuist (generated project; no `.xcodeproj` merge conflicts) |
 | Shared algorithms | `WaterKit` Swift package (pure Swift, no Apple-only frameworks, so it tests on Linux CI) |
-| Device sync | CloudKit private database (iCloud) and Network framework (nearby, TLS 1.3 with a pre-shared key); records sealed on device with CryptoKit (AES-256-GCM, HKDF-SHA256) under a key kept in the Keychain (§7) |
+| Device sync | CloudKit private database (iCloud) and Network framework (nearby, TLS 1.2 ECDHE-PSK with a pre-shared key; Network.framework can't do TLS 1.3 with one); records sealed on device with CryptoKit (AES-256-GCM, HKDF-SHA256) under a key kept in the Keychain (§7) |
 | Website | Static HTML and CSS in `site/`, served as Cloudflare static assets: no Worker code, API, database or cookies |
 | Weather | Apple WeatherKit on iPhone |
 | Tooling | pnpm + Biome (site), swift-format, GitHub Actions |
@@ -349,8 +349,9 @@ can read.
   in the zone, created with a conditional save, decides which key wins when two devices
   turn sync on at once.
 - **Nearby:** devices on the same network find each other with Bonjour and connect over
-  TLS 1.3 with a pre-shared key derived from the sync key, so only the user's own devices
-  can connect. Pairing a device that has no iCloud Keychain copy of the key uses a QR
+  TLS 1.2 (ECDHE-PSK with ChaCha20-Poly1305; Network.framework fails TLS 1.3 with an
+  external pre-shared key) with a pre-shared key derived from the sync key, so only the
+  user's own devices can connect. Pairing a device that has no iCloud Keychain copy of the key uses a QR
   code shown on a device that has it (scanned with the camera), and both screens show the
   key fingerprint. Envelopes are exchanged as they are stored for iCloud, so each record
   is still end-to-end encrypted inside the connection.

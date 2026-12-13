@@ -34,7 +34,7 @@
             MadeGood never sells or shares your data.
           </p>
           <p class="store-note">
-            Last updated 12 December 2026 ·
+            Last updated 13 December 2026 ·
             <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
               >history of this policy</a
             >
@@ -170,7 +170,7 @@
 
       <h2 id="sync">Sync between your own devices</h2>
       <p>
-        MadeGood is adding sync between your own devices, so a session recorded on your watch or one
+        MadeGood can sync between your own devices, so a session recorded on your watch or one
         iPhone appears on your other iPhones and iPads. It is
         <strong>off until you turn it on</strong>, it only ever connects devices of yours, and
         MadeGood runs no server for it. This is how it works:
@@ -190,13 +190,16 @@
         <li>
           <strong>Directly between nearby devices.</strong> Devices on the same network can also
           exchange the same sealed records over an encrypted local connection that only devices
-          holding your key can open, with no iCloud involved.
+          holding your key can open, with no iCloud involved. They find each other under random
+          names that change regularly and say nothing about you or the device.
         </li>
         <li>
           <strong>The key.</strong> It is created on your first device that turns sync on and kept
           in your iCloud Keychain, which is end-to-end encrypted, so it reaches your other devices
           without Apple being able to read it. A device without iCloud Keychain is paired by
-          scanning a code shown on a device that has the key.
+          scanning a code shown on a device that has the key; the code works once, for two minutes,
+          and doesn't contain the key. MadeGood uses the camera only to scan that code and records
+          nothing.
         </li>
         <li>
           <strong>Losing the key is permanent.</strong> If you lose every device and your iCloud

@@ -51,8 +51,9 @@ import Testing
         #expect(key.opaqueName(for: a) != KeyCheck.recordName)
     }
 
-    @Test func nearbyPSKNamesTheKeyNotTheDevice() {
-        #expect(String(decoding: key.nearbyPreSharedKeyIdentity, as: UTF8.self) == "madegood-sync-v1:\(key.id.hex)")
+    @Test func nearbyPSKIdentityNamesNeitherTheKeyNorTheDevice() {
+        #expect(String(decoding: key.nearbyPreSharedKeyIdentity, as: UTF8.self) == "madegood-sync-v1")
+        #expect(key.nearbyPreSharedKeyIdentity == SyncKey.generate().nearbyPreSharedKeyIdentity)
         #expect(key.nearbyPreSharedKey != SyncKey.generate().nearbyPreSharedKey)
     }
 

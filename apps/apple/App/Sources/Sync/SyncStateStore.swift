@@ -53,6 +53,15 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     var lastSynced: Date?
     var problem: SyncProblem?
     var notice: SyncNotice?
+    /// Sync with nearby devices is on (docs/device-sync.md, Nearby).
+    var nearbyEnabled = false
+    /// The key this device syncs with nearby devices: iCloud sync's key whenever that runs,
+    /// otherwise the one it last used or was paired with. Separate from `pinnedKey`, which
+    /// names the key the iCloud zone was synced with: a pin there with no zone means the
+    /// zone was removed.
+    var nearbyKey: SyncKeyID?
+    /// When this device last finished an exchange with a nearby device.
+    var nearbyLastSynced: Date?
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -60,6 +69,23 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         var id: SyncRecordID
         var stamp: SyncStamp
         var envelope: Data
+        /// It came from a nearby device: once written, it is also sent to iCloud.
+        var relay = false
+
+        init(id: SyncRecordID, stamp: SyncStamp, envelope: Data, relay: Bool = false) {
+            self.id = id
+            self.stamp = stamp
+            self.envelope = envelope
+            self.relay = relay
+        }
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            id = try container.decode(SyncRecordID.self, forKey: .id)
+            stamp = try container.decode(SyncStamp.self, forKey: .stamp)
+            envelope = try container.decode(Data.self, forKey: .envelope)
+            relay = try container.decodeIfPresent(Bool.self, forKey: .relay) ?? false
+        }
     }
 
     init(device: String) {
@@ -82,6 +108,9 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         lastSynced = try container.decodeIfPresent(Date.self, forKey: .lastSynced)
         problem = try container.decodeIfPresent(SyncProblem.self, forKey: .problem)
         notice = try container.decodeIfPresent(SyncNotice.self, forKey: .notice)
+        nearbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .nearbyEnabled) ?? false
+        nearbyKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .nearbyKey)
+        nearbyLastSynced = try container.decodeIfPresent(Date.self, forKey: .nearbyLastSynced)
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -95,7 +124,8 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     }
 
     /// Forgets the zone: the next start resolves the key from scratch and sends every record
-    /// again. The ledger stays, tombstones included, so nothing deleted comes back.
+    /// again. The ledger stays, tombstones included, so nothing deleted comes back. Nearby
+    /// sync keeps its key: it has no zone to leave.
     mutating func startOver() {
         pinnedKey = nil
         hasFetchedZone = false
