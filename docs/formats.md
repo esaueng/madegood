@@ -741,6 +741,90 @@ and version. See [how export jobs work](self-hosting.md#account-export).
 
 ---
 
+## Sync envelope v1
+
+Device sync ([PLAN.md §7](PLAN.md#7-device-sync-336)) moves records between the user's
+own devices only as sealed envelopes. `packages/SyncKit` is the single implementation;
+it uses CryptoKit on Apple platforms and swift-crypto on Linux, and its tests open a fixed
+envelope so both stay byte-compatible.
+
+**Keys.** One random 256-bit sync key per person. HKDF-SHA256 (salt `MadeGood sync v1`,
+info `madegood.sync.v1.<use>`, 32 bytes) derives one key per use: `seal`, `name`,
+`key-check`, `nearby-psk` and `fingerprint`. The first 16 bytes of `fingerprint` are the
+**key ID**; bytes 16–27 make the 24-digit fingerprint shown when pairing (two 48-bit
+big-endian halves, each mod 10¹², as 12 digits).
+
+**Record IDs** are `<kind>/<uuid>` with a lowercase UUID, or a bare kind for singletons:
+`session.recording`, `session.trim`, `session.details`, `voyage`, `voyage.log`,
+`leg.journal`, `settings`. The **opaque name** a transport stores a record under is
+HMAC-SHA256 under the `name` key of `madegood.sync.v1.name` followed by the record ID, as
+64 lowercase hex characters.
+
+**Stamps** are `[revision, device]`: a hybrid-logical-clock revision in milliseconds (0
+through 253402300799999, the end of the year 9999) and the device's random ID (1–255
+UTF-8 bytes), compared by revision, then device, as in the
+[settings sync snapshot](#settings-sync-snapshot), with two differences: another device's
+stamp moves a device's clock at most one day past its wall clock (whose own revisions
+stay a day under the limit), and a local change to a record is stamped after the newest
+stamp the device has seen for that record, applied or not. A record whose stamp is at the
+limit itself (only a device holding the sync key could make one) can no longer be changed
+in a way that syncs: a change would need a later revision than envelopes can carry, so
+sealing it fails with an error instead. So a far-future stamp affects only
+the record that carries it. The newest stamp wins per record; a
+tombstone is a version like any other, and its revision is the deletion time. Devices
+keep tombstone stamps for good, after Recently Deleted purges the content, so an older
+envelope can't bring a deleted record back.
+
+**Layout** (integers big-endian; every box is AES-256-GCM written as 12-byte random nonce,
+ciphertext, 16-byte tag):
+
+| Bytes | Field |
+|---|---|
+| 4 | `MGSE` |
+| 1 | version, `1` |
+| 16 | key ID |
+| 32 | random salt |
+| 4 | header box length (at most 4096) |
+| … | header box |
+| … | chunk boxes, in order |
+
+The header and chunk keys are HKDF-SHA256 of the `seal` key with the envelope's salt and
+info `madegood.sync.v1.envelope.header` or `…envelope.chunk`, so every envelope has fresh
+keys.
+
+- **Header plaintext:** format `1` (u8), record ID (u16 length + UTF-8), revision (i64),
+  device (u16 length + UTF-8), body kind (u8: `0` data, `1` tombstone), plaintext length
+  (u64), chunk size (u32, 1 MiB in v1), chunk count (u32). A tombstone has length 0.
+  **AAD:** `MGSE`, version, `0`, key ID, salt, opaque name (u16 length + ASCII).
+- **Chunks:** the plaintext in chunk-size pieces; only the last may be shorter, and an
+  empty body is one empty chunk. **AAD:** `MGSE`, version, `1`, key ID, record ID (u16
+  length + UTF-8), revision (i64), device (u16 length + UTF-8), chunk index (u32), final
+  flag (u8).
+
+A reader rejects a name that is not 64 lowercase hex characters (before using it), an
+unknown version, an envelope sealed under another key (by key ID), a
+length that differs from what the header implies, any box that fails authentication, and
+a record ID whose opaque name is not the one it was delivered under. An authentic but
+older envelope is refused by the merge, not the envelope: its stamp loses to the one the
+device holds.
+
+**Key check.** Each sync zone holds one record named `key-check`: `MGSK`, version `1`,
+the key ID, and HMAC-SHA256 under the `key-check` key of `madegood.sync.v1.key-check`
+followed by the key ID. It is created with a conditional save, so when two devices turn
+sync on at once exactly one key wins. A device remembers the key it synced a zone with
+and never switches to another key, or recreates a removed zone, on the zone's word
+alone: the person confirms.
+
+**Pairing invitation.** The QR code holds `madegood-pair:1:<secret>:<service>`, both
+base64url without padding: a random 32-byte secret and the inviting device's Bonjour
+service instance name. HKDF of the secret (same salt) gives the pairing connection's TLS
+pre-shared key (`pairing-psk`, identity `madegood-pair-v1`) and the key that seals the
+sync key sent over it (`pairing-transfer`, AAD `madegood.sync.v1.pairing-transfer`).
+Nearby connections between paired devices use the `nearby-psk` key with identity
+`madegood-sync-v1:<key ID hex>`.
+
+---
+
 ## Privacy
 
 Both formats contain precise locations and times. Before a recording goes into
