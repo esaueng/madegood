@@ -233,6 +233,11 @@ import Testing
             #"{"device":"a","clock":{"highestSeen":1},"entries":{"settings":{"stamp":{"revision":9223372036854775807,"device":"b"},"isTombstone":false}}}"#
                 .utf8)
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(SyncLedger.self, from: stored) }
+        // Re-check of #338: a stored pending stamp past the limit, which `decide` never makes.
+        let pendingPastLimit = Data(
+            #"{"device":"a","clock":{"highestSeen":1},"entries":{},"pending":{"settings":{"revision":253402300800000,"device":"b"}}}"#
+                .utf8)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(SyncLedger.self, from: pendingPastLimit) }
     }
 
     @Test func aStampWithinTheDriftBoundMovesTheClock() {

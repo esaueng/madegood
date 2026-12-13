@@ -107,11 +107,13 @@ public struct SyncLedger: Hashable, Sendable, Codable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         device = try container.decode(String.self, forKey: .device)
         clock = try container.decode(SyncClock.self, forKey: .clock)
-        func records<Value>(_ raw: [String: Value], stamp: (Value) -> SyncStamp) throws -> [SyncRecordID: Value] {
+        func records<Value>(
+            _ raw: [String: Value], limit: Int64, stamp: (Value) -> SyncStamp
+        ) throws -> [SyncRecordID: Value] {
             var out: [SyncRecordID: Value] = [:]
             for (key, value) in raw {
                 let stamp = stamp(value)
-                guard let id = SyncRecordID(rawValue: key), (0...Self.storedRevisionLimit).contains(stamp.revision),
+                guard let id = SyncRecordID(rawValue: key), (0...limit).contains(stamp.revision),
                     !stamp.device.isEmpty, stamp.device.utf8.count <= SyncStamp.maximumDeviceByteCount
                 else {
                     throw DecodingError.dataCorruptedError(
@@ -121,8 +123,15 @@ public struct SyncLedger: Hashable, Sendable, Codable {
             }
             return out
         }
-        entries = try records(try container.decode([String: Entry].self, forKey: .entries)) { $0.stamp }
-        pending = try records(try container.decodeIfPresent([String: SyncStamp].self, forKey: .pending) ?? [:]) { $0 }
+        // Entries may hold this device's own changes past the revision limit (see
+        // `SyncClock`); pending stamps only ever come from `decide`, which refuses those.
+        entries = try records(
+            try container.decode([String: Entry].self, forKey: .entries), limit: Self.storedRevisionLimit
+        ) { $0.stamp }
+        pending = try records(
+            try container.decodeIfPresent([String: SyncStamp].self, forKey: .pending) ?? [:],
+            limit: SyncStamp.maximumRevision
+        ) { $0 }
     }
 
     public func encode(to encoder: any Encoder) throws {

@@ -766,7 +766,10 @@ UTF-8 bytes), compared by revision, then device, as in the
 [settings sync snapshot](#settings-sync-snapshot), with two differences: another device's
 stamp moves a device's clock at most one day past its wall clock (whose own revisions
 stay a day under the limit), and a local change to a record is stamped after the newest
-stamp the device has seen for that record, applied or not. So a far-future stamp affects only
+stamp the device has seen for that record, applied or not. A record whose stamp is at the
+limit itself (only a device holding the sync key could make one) can no longer be changed
+in a way that syncs: a change would need a later revision than envelopes can carry, so
+sealing it fails with an error instead. So a far-future stamp affects only
 the record that carries it. The newest stamp wins per record; a
 tombstone is a version like any other, and its revision is the deletion time. Devices
 keep tombstone stamps for good, after Recently Deleted purges the content, so an older
