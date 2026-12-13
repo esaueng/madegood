@@ -248,9 +248,14 @@ final class PhoneConfirmationCardsUITests: XCTestCase {
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: from))
                 .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: to)))
         }
-        // Look above first, then below.
-        for _ in 0..<6 where !element.exists { drag(from: 0.3, to: 0.6) }
-        for _ in 0..<12 where !element.exists { drag(from: 0.6, to: 0.3) }
+        // Look above first, then below. Stop querying as soon as the row loads:
+        // each extra snapshot of the live map can stall on a busy simulator.
+        search: for (attempts, from, to) in [(6, CGFloat(0.3), CGFloat(0.6)), (12, 0.6, 0.3)] {
+            for _ in 0..<attempts {
+                if element.exists { break search }
+                drag(from: from, to: to)
+            }
+        }
         scrollTo(element, in: app, column: 0.03)
     }
 
