@@ -785,7 +785,8 @@ Not for navigation: the GPS is on the wrist or phone, a few meters from the bow.
 - **Time to the line.** Distance ÷ the velocity component towards the line from the
   current Doppler speed and course. None when over, not closing, or below 0.3 m/s.
 - **Time to burn.** Countdown time left − time to the line: positive is early, negative
-  late.
+  late. The countdown shows the magnitude alongside “Burn” or “Late”, so a boat
+  three seconds late sees “Late 0:03”.
 - **Bias.** With a wind estimate, degrees the line is off square to the wind at its
   middle, and which end is upwind (favored); within 2° it is square. The countdown's
   estimate comes from its own sailing (the course histogram of "Sailing wind and VMG"),

@@ -41,7 +41,7 @@ final class LiveBannerTests: XCTestCase {
         let one = try XCTUnwrap(
             LiveBanner.runs(.init(id: 1, callouts: [callout(7, top: 12.76)], cue: .spoken), display: knots))
         XCTAssertEqual(one.text, "Run 7 · 24.8 kn")
-        XCTAssertEqual(one.systemImage, "wind")
+        XCTAssertEqual(one.systemImage, "speedometer")
         XCTAssertEqual(one.accessibilityIdentifier, "cue.runBanner")
         XCTAssertFalse(one.announces)
         XCTAssertTrue(one.accessibilityLabel.hasPrefix("Run 7, top 24.8 knots."), one.accessibilityLabel)

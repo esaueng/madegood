@@ -97,7 +97,7 @@ extension LiveBanner {
         return LiveBanner(
             id: "run.\(event.id)", kind: .run,
             text: (isNewBest ? "New best · " : "") + "\(runs) · \(display.speed(top))",
-            systemImage: isNewBest ? "trophy.fill" : "wind", note: note,
+            systemImage: isNewBest ? "trophy.fill" : "speedometer", note: note,
             accessibilityLabel: [SpokenCue.runs(event.callouts, speedUnit: display.speed), note].compactMap { $0 }
                 .joined(separator: " "),
             accessibilityIdentifier: "cue.runBanner", announces: event.cue != .spoken, runSpeed: display.speed(top))

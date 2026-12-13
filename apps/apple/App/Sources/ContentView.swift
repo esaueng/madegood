@@ -1093,11 +1093,16 @@ private struct LiveView: View {
 
     private func localStatus(_ readings: LiveReadings) -> some View {
         let pause = LiveDisplay.pauseLabel(readings.pauseState)
-        let status = HStack {
+        let status = HStack(spacing: 0) {
             RecordingStatusBadge(text: pause ?? "Recording", paused: pause != nil)
                 .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
-            if let recorder { LiveCueStatus(recorder: recorder) }
+            if let recorder {
+                LiveCueStatus(recorder: recorder)
+                    .font(.caption)
+                    .padding(.trailing, 8)
+            }
         }
+        .background(Theme.card, in: .capsule)
         // Wrap the reading in its own column. The arrival of a cue must not change
         // the layout axis or trade away the recording state.
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -1110,6 +1115,7 @@ private struct LiveView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .font(.subheadline.weight(.semibold))
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     }
 
     private struct RecordingCueSlot: View {
@@ -1179,7 +1185,7 @@ private struct LiveView: View {
                 speedBests(categories, display: display)
             }
             if let sailing = readings.sailing {
-                sailingCard(sailing, course: readings.course, display: display)
+                sailingCard(sailing, course: readings.course, display: display, paused: readings.pauseState == .manuallyPaused)
             }
             // The watch's windward mark, while it has one (stale readings say so).
             if backToLaunch.card.mark != nil || backToLaunch.card.markIsStale {
@@ -1309,7 +1315,9 @@ private struct LiveView: View {
 
     /// The sailing sport page (PLAN §6): VMG, heading, the wind arrow once the track gives
     /// an estimate, and tacks and gybes (docs/metrics.md, "Sailing wind and VMG").
-    private func sailingCard(_ sailing: SailingReadings, course: Double?, display: LiveDisplay) -> some View {
+    private func sailingCard(
+        _ sailing: SailingReadings, course: Double?, display: LiveDisplay, paused: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 Text("Sailing")
@@ -1329,15 +1337,17 @@ private struct LiveView: View {
                     }
                 }
             }
-            Text(
-                sailing.windFrom == nil
-                    ? "Sail both tacks to estimate wind."
-                    : sailing.resolved
-                        ? "Wind estimated from your tacks. Not for navigation."
-                        : "Wind axis only. Side unknown. Not for navigation."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            if !paused || sailing.windFrom != nil {
+                Text(
+                    sailing.windFrom == nil
+                        ? "Sail both tacks to estimate wind."
+                        : sailing.resolved
+                            ? "Wind estimated from your tacks. Not for navigation."
+                            : "Wind axis only. Side unknown. Not for navigation."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

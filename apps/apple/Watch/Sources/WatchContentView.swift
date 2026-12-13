@@ -559,12 +559,12 @@ private struct SessionPages: View {
     private func startWarnings(on location: Page) -> some View {
         let showWarning = !manOverboard.isActive && !(location == .launch && turnBackBanner)
         return VStack(spacing: 4) {
-            if showWarning, location != .metrics, let warning = startLine.warning {
-                OCSBanner(warning: warning, display: UserSettings.display(for: sport), compact: true) {
-                    startLine.dismissWarning()
-                }
+            if showWarning, let warning = startLine.warning {
+                OCSBanner(
+                    warning: warning, display: UserSettings.display(for: sport), compact: true,
+                    failedPing: startLine.failedAtStart, dismiss: startLine.dismissStartBanner)
             }
-            if showWarning, let failed = startLine.failedAtStart {
+            if showWarning, startLine.warning == nil, let failed = startLine.failedAtStart {
                 PingFailedBanner(end: failed, compact: true) { startLine.dismissFailedAtStart() }
             }
         }
@@ -578,8 +578,8 @@ private struct SessionPages: View {
             }
             ControlsPage(recorder: recorder) { page = .manOverboard }.tag(Page.controls)
             MetricsPage(recorder: recorder, startedAt: startedAt, sport: sport, hero: hero,
-                        startWarning: manOverboard.isActive ? nil : startLine.warning)
-                .overlay(alignment: .bottom) { startWarnings(on: .metrics) }
+                        startWarning: manOverboard.isActive ? nil : startLine.warning,
+                        failedPing: manOverboard.isActive ? nil : startLine.failedAtStart)
                 .tag(Page.metrics)
             if sport.isPaddling {
                 StrokesPage(recorder: recorder, startedAt: startedAt, sport: sport)
@@ -753,6 +753,7 @@ private struct MetricsPage: View {
     /// The metric shown large (the sport's first screen).
     let hero: LiveScreen
     let startWarning: OCSWarning?
+    let failedPing: StartLineEnd?
     @State private var store = SettingsStore.shared
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -809,8 +810,13 @@ private struct MetricsPage: View {
                 // Two supporting readings at full size; the rest smaller below, so live
                 // updates there don't compete with the hero.
                 if let startWarning {
-                    OCSBanner(warning: startWarning, display: display, compact: true) {
-                        StartLineController.shared.dismissWarning()
+                    OCSBanner(
+                        warning: startWarning, display: display, compact: true,
+                        failedPing: failedPing,
+                        dismiss: StartLineController.shared.dismissStartBanner)
+                } else if let failedPing {
+                    PingFailedBanner(end: failedPing, compact: true) {
+                        StartLineController.shared.dismissFailedAtStart()
                     }
                 } else if !largeText || cue == nil {
                     // At accessibility sizes, put a short-lived cue directly under the hero.
@@ -820,7 +826,7 @@ private struct MetricsPage: View {
                 }
                 if let cue {
                     cue.card.frame(maxWidth: .infinity)
-                } else if !isLuminanceReduced, startWarning == nil {
+                } else if !isLuminanceReduced, startWarning == nil, failedPing == nil {
                     MiniReadings(
                         items: extras(display: display, metrics: metrics, zone: zone),
                         accessibilityIdentifier: "metrics.extras")
@@ -1528,6 +1534,14 @@ extension View {
 extension EnvironmentValues {
     /// Session pages with room to spare show their rows' values larger.
     @Entry fileprivate var largeFieldValues = false
+}
+
+private extension StartLineController {
+    /// On Watch a failed ping and the start check share one close button.
+    func dismissStartBanner() {
+        dismissFailedAtStart()
+        dismissWarning()
+    }
 }
 
 private struct MapPage: View {

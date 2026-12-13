@@ -80,7 +80,7 @@ struct StartLinePanel: View {
                     id: "startLine.timeToLine")
                 value(
                     title: (reading.timeToBurn ?? 0) < -0.5 ? "Late" : "Burn",
-                    text: reading.timeToBurn.map(LiveDisplay.signedTime) ?? "–", id: "startLine.burn",
+                    text: reading.timeToBurn.map { Formatting.elapsed(abs($0).rounded()) } ?? "–", id: "startLine.burn",
                     warning: (reading.timeToBurn ?? 0) < -0.5)
             }
         } else {
@@ -160,6 +160,7 @@ struct OCSBanner: View {
     let warning: OCSWarning
     let display: LiveDisplay
     var compact = false
+    var failedPing: StartLineEnd? = nil
     let dismiss: () -> Void
 
     private var title: String {
@@ -196,6 +197,12 @@ struct OCSBanner: View {
                 } else {
                     Text(detail).font(compact ? .caption2 : .footnote)
                 }
+                if let failedPing {
+                    Text(failedPing == .pin ? "Pin failed" : "Boat failed")
+                        .font(.caption2.bold())
+                        .accessibilityLabel(failedPing == .pin ? "Pin ping failed, no GPS" : "Boat ping failed, no GPS")
+                        .accessibilityIdentifier("ocs.failedPing")
+                }
             }
             Spacer(minLength: 0)
             Button(action: dismiss) {
@@ -224,9 +231,16 @@ struct PingFailedBanner: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "location.slash")
-            Text("\(end == .pin ? "Pin" : "Boat") ping failed: no GPS")
-                .font((compact ? Font.footnote : .subheadline).weight(.semibold))
+            if compact {
+                Text(end == .pin ? "Pin: no GPS" : "Boat: no GPS")
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel(end == .pin ? "Pin ping failed, no GPS" : "Boat ping failed, no GPS")
+            } else {
+                Image(systemName: "location.slash")
+                Text("\(end == .pin ? "Pin" : "Boat") ping failed: no GPS")
+                    .font(.subheadline.weight(.semibold))
+            }
             Spacer(minLength: 0)
             Button(action: dismiss) {
                 Image(systemName: "xmark")

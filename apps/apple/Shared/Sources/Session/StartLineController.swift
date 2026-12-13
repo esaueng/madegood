@@ -114,8 +114,14 @@ final class StartLineController {
     /// the same way.
     func countdownEnded(gunDeadline: Double?) {
         if let gunDeadline {
-            let hadPending = state.pending != nil
             let gunTime = clock?.unix(atUptime: gunDeadline) ?? Self.wallClock
+            #if DEBUG && os(watchOS) && targetEnvironment(simulator)
+                // Reping a saved end without a fix, leaving the original line for the check.
+                if DemoFeed.isEnabled, ProcessInfo.processInfo.arguments.contains("-demoRepingAtGun") {
+                    state.startPing(.pin, at: gunTime)
+                }
+            #endif
+            let hadPending = state.pending != nil
             let check = state.gun(at: gunTime, fixes: recentFixes, shownAt: Self.uptime)
             if hadPending { pingFinished(silently: state.failedAtStart != nil) }
             switch check {
@@ -317,12 +323,6 @@ extension LiveDisplay {
     func lineDistance(_ metres: Double) -> String {
         let value = abs(metres)
         return distance == .statuteMiles ? "\(Int((value / 0.3048).rounded())) ft" : "\(Int(value.rounded())) m"
-    }
-
-    /// A signed time such as time to burn: "0:12", "−0:05".
-    static func signedTime(_ seconds: Double) -> String {
-        let text = Formatting.elapsed(abs(seconds).rounded())
-        return seconds < -0.5 ? "−\(text)" : text
     }
 
     /// "Boat +6°", "Pin +4°", "Square".

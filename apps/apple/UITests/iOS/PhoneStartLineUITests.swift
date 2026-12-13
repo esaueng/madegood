@@ -19,7 +19,7 @@ final class PhoneStartLineUITests: XCTestCase {
         XCTAssertTrue(distance.waitForExistence(timeout: 10))
         waitFor(distance, label: "[0-9]+ m to line", timeout: 10)
         waitFor(element("startLine.timeToLine", in: app), label: "Time to line [0-9]:[0-9]{2}", timeout: 10)
-        waitFor(element("startLine.burn", in: app), label: "Late −0:0[2-4]", timeout: 10)
+        waitFor(element("startLine.burn", in: app), label: "Late 0:0[2-4]", timeout: 10)
         let bias = element("startLine.bias", in: app)
         scrollTo(bias, in: app)
         XCTAssertEqual(bias.label, "Boat end favored by 6 degrees")

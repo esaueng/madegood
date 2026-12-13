@@ -23,7 +23,7 @@ final class WatchStartLineUITests: XCTestCase {
         waitFor(distance, label: "[0-9]+ m to line", timeout: 10)
         waitFor(element("startLine.timeToLine", in: app), label: "Time to line [0-9]:[0-9]{2}", timeout: 10)
         // Square at the line at constant speed: 3 s late, give or take a tick.
-        waitFor(element("startLine.burn", in: app), label: "Late −0:0[2-4]", timeout: 10)
+        waitFor(element("startLine.burn", in: app), label: "Late 0:0[2-4]", timeout: 10)
         XCTAssertEqual(element("startLine.bias", in: app).label, "Boat end favored by 6 degrees")
         XCTAssertTrue(element("startLine.notForNavigation", in: app).exists)
         attachScreenshot("1 start line")
@@ -82,6 +82,36 @@ final class WatchStartLineUITests: XCTestCase {
         endWatchSession(app)
     }
 
+    @MainActor
+    func testStartCheckAndFailedRepingShareOneMapBanner() {
+        let app = launchDemoApp(extraArguments: [
+            "-settings.countdown.sailing", "1", "-demoCountdownSeconds", "30", "-demoOCS",
+            "-settings.firstScreen.sailing", "map", "-demoRepingAtGun",
+        ])
+        let sailing = app.buttons["sport.sailing"]
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        XCTAssertTrue(element("countdown.time", in: app).waitForExistence(timeout: 10))
+        goToPage(2, app)
+        pingBothEnds(app)
+        let failed = element("ocs.failedPing", in: app)
+        XCTAssertTrue(failed.waitForExistence(timeout: 45))
+        XCTAssertFalse(element("pingFailed.banner", in: app).exists)
+        let notice = element("map.notForNavigation", in: app)
+        let controls = app.buttons["map.controls"]
+        XCTAssertTrue(controls.isHittable)
+        XCTAssertLessThanOrEqual(failed.frame.maxY, notice.frame.minY)
+        XCTAssertFalse(controls.frame.intersects(notice.frame))
+        attachScreenshot("start check with failed reping")
+        XCTAssertTrue(failed.exists, "Dismiss while the ping notice is still active")
+        app.buttons["ocs.dismiss"].tap()
+        XCTAssertTrue(element("ocs.banner", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(element("pingFailed.banner", in: app).exists)
+        waitForRest(controls, in: app)
+        controls.tap()
+        endWatchSession(app)
+    }
+
     /// A ping that fails just before the gun is reported on the session pages.
     func testPingFailureNearTheGunShowsOnTheSessionPages() {
         let app = launchDemoApp(extraArguments: [
@@ -97,6 +127,8 @@ final class WatchStartLineUITests: XCTestCase {
         pin.tap()
         let banner = element("pingFailed.banner", in: app)
         XCTAssertTrue(banner.waitForExistence(timeout: 40))
+        XCTAssertLessThanOrEqual(element("metric.speed", in: app).frame.maxY, banner.frame.minY)
+        XCTAssertFalse(element("field.Distance", in: app).exists)
         attachScreenshot("4 ping failed at start")
         app.buttons["pingFailed.dismiss"].tap()
         XCTAssertTrue(banner.waitForNonExistence(timeout: 5))
