@@ -38,6 +38,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       waterkit: ${{ steps.filter.outputs.waterkit }}
+      synckit: ${{ steps.filter.outputs.synckit }}
       apple: ${{ steps.filter.outputs.apple }}
       web: ${{ steps.filter.outputs.web }}
     steps:
@@ -129,6 +130,42 @@ jobs:
         run: scripts/fetch-fixtures
       - name: Test
         run: swift test --package-path packages/WaterKit --parallel
+
+  # The device sync core. Linux builds it with swift-crypto and gates pull requests; macOS
+  # builds it with CryptoKit after merge. Both open the same fixed envelope in the tests.
+  synckit-linux:
+    name: SyncKit tests (Linux)
+    needs: changes
+    if: needs.changes.outputs.synckit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:6.3.3-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/SyncKit/.build
+          key: synckit-linux-swift-6.3.3-${{ hashFiles('packages/SyncKit/Package.swift', 'packages/SyncKit/Package.resolved', 'packages/SyncKit/Sources/**') }}
+          restore-keys: synckit-linux-swift-6.3.3-
+      - name: Test
+        run: swift test --package-path packages/SyncKit --parallel
+
+  synckit-macos:
+    name: SyncKit tests (macOS)
+    needs: changes
+    if: needs.changes.outputs.synckit == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        run: swift test --package-path packages/SyncKit --parallel
 
   apple:
     name: iOS + watchOS build (simulator)
@@ -529,7 +566,7 @@ jobs:
 
   ci:
     name: CI
-    needs: [changes, biome, waterkit-linux, waterkit-macos, apple, ui-test-shards, web]
+    needs: [changes, biome, waterkit-linux, waterkit-macos, synckit-linux, synckit-macos, apple, ui-test-shards, web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

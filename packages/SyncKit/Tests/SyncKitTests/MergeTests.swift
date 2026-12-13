@@ -1,0 +1,177 @@
+import Foundation
+import Testing
+
+@testable import SyncKit
+
+/// Stamps, the clock, record IDs and last-writer-wins merging (docs/PLAN.md §7, Records).
+@Suite struct MergeTests {
+    let session = UUID(uuidString: "6F1C1D52-3C2B-4D7E-9A51-0B8E3F6C2A10")!
+
+    @Test func stampsOrderByRevisionThenDevice() {
+        #expect(SyncStamp(revision: 1, device: "b") < SyncStamp(revision: 2, device: "a"))
+        #expect(SyncStamp(revision: 2, device: "a") < SyncStamp(revision: 2, device: "b"))
+        #expect(!(SyncStamp(revision: 2, device: "a") < SyncStamp(revision: 2, device: "a")))
+    }
+
+    @Test func theClockNeverGoesBackwards() {
+        var clock = SyncClock()
+        let first = clock.next(now: 100, device: "a")
+        #expect(first.revision == 100_000)
+        // The wall clock is corrected backwards: revisions keep increasing.
+        let second = clock.next(now: 50, device: "a")
+        #expect(second.revision == 100_001)
+        // Seeing another device's later stamp moves the clock past it.
+        clock.observe(SyncStamp(revision: 500_000, device: "b"))
+        #expect(clock.next(now: 101, device: "a").revision == 500_001)
+        // Nonsense times don't break it.
+        #expect(clock.next(now: .nan, device: "a").revision == 500_002)
+        #expect(clock.next(now: -5, device: "a").revision == 500_003)
+        #expect(clock.next(now: .infinity, device: "a").revision == 500_004)
+    }
+
+    @Test func recordIDsHaveOneSpelling() {
+        let id = SyncRecordID(.sessionRecording, session)
+        #expect(id.rawValue == "session.recording/6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10")
+        #expect(SyncRecordID(rawValue: id.rawValue) == id)
+        #expect(SyncRecordID(rawValue: "settings") == .settings)
+        for bad in [
+            "session.recording/6F1C1D52-3C2B-4D7E-9A51-0B8E3F6C2A10", "session.recording", "settings/x",
+            "session.recording/not-a-uuid", "unknown/6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10",
+            "session.recording/6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10/extra", "",
+        ] {
+            #expect(SyncRecordID(rawValue: bad) == nil, "\(bad)")
+        }
+        for kind in SyncRecordID.Kind.allCases where !kind.isSingleton {
+            let id = SyncRecordID(kind, session)
+            #expect(SyncRecordID(rawValue: id.rawValue) == id)
+        }
+    }
+
+    @Test func newerWinsOlderIsKeptEqualIsCurrent() {
+        #expect(SyncLedger.decision(local: nil, incoming: .init(revision: 1, device: "a")) == .apply)
+        let local = SyncStamp(revision: 10, device: "a")
+        #expect(SyncLedger.decision(local: local, incoming: .init(revision: 11, device: "a")) == .apply)
+        #expect(SyncLedger.decision(local: local, incoming: .init(revision: 10, device: "b")) == .apply)
+        #expect(SyncLedger.decision(local: local, incoming: local) == .alreadyCurrent)
+        #expect(SyncLedger.decision(local: local, incoming: .init(revision: 9, device: "z")) == .keepLocal)
+    }
+
+    @Test func deletionAndUndoSync() {
+        let id = SyncRecordID(.sessionTrim, session)
+        var phone = SyncLedger(device: "phone")
+        var pad = SyncLedger(device: "pad")
+        let edit = phone.recordLocalChange(to: id, now: 10)
+        #expect(pad.decide(incoming: edit, for: id) == .apply)
+        pad.commit(edit, isTombstone: false, for: id)
+
+        // Deleted on the pad: the tombstone wins over the older edit on the phone.
+        let deletion = pad.recordLocalChange(to: id, isTombstone: true, now: 20)
+        #expect(phone.decide(incoming: deletion, for: id) == .apply)
+        phone.commit(deletion, isTombstone: true, for: id)
+        #expect(phone.entry(for: id)?.isTombstone == true)
+
+        // Restored from Recently Deleted on the phone: a newer write wins over the tombstone.
+        let restore = phone.recordLocalChange(to: id, now: 25)
+        #expect(pad.decide(incoming: restore, for: id) == .apply)
+        pad.commit(restore, isTombstone: false, for: id)
+        #expect(pad.entry(for: id) == phone.entry(for: id))
+        #expect(pad.entry(for: id)?.isTombstone == false)
+    }
+
+    @Test func aChangeMadeAfterSeeingAnotherAlwaysWinsEvenWithASlowClock() {
+        let id = SyncRecordID(.sessionDetails, session)
+        var fast = SyncLedger(device: "fast")
+        var slow = SyncLedger(device: "slow")
+        let fastEdit = fast.recordLocalChange(to: id, now: 1_000)
+        _ = slow.decide(incoming: fastEdit, for: id)
+        slow.commit(fastEdit, isTombstone: false, for: id)
+        // The slow device's clock is an hour behind, but its edit came after.
+        let slowEdit = slow.recordLocalChange(to: id, now: 1_000 - 3600)
+        #expect(slowEdit > fastEdit)
+        #expect(fast.decide(incoming: slowEdit, for: id) == .apply)
+    }
+
+    @Test func devicesConvergeWhateverTheDeliveryOrder() {
+        // Three devices edit and delete three records; every device receives every version,
+        // in a different order. All end with the same winners.
+        let ids = (0..<3).map { _ in SyncRecordID(.sessionDetails, UUID()) }
+        var versions: [(SyncRecordID, SyncStamp, Bool)] = []
+        for (n, device) in ["a", "b", "c"].enumerated() {
+            var ledger = SyncLedger(device: device)
+            for (i, id) in ids.enumerated() {
+                let stamp = ledger.recordLocalChange(
+                    to: id, isTombstone: (n + i) % 3 == 0, now: Double(10 + (n * 7 + i * 5) % 4))
+                versions.append((id, stamp, (n + i) % 3 == 0))
+            }
+        }
+        var generator = SeededGenerator(seed: 42)
+        var results: [[SyncRecordID: SyncLedger.Entry]] = []
+        for device in ["x", "y", "z", "w"] {
+            var ledger = SyncLedger(device: device)
+            for (id, stamp, tombstone) in versions.shuffled(using: &generator) {
+                if ledger.decide(incoming: stamp, for: id) == .apply {
+                    ledger.commit(stamp, isTombstone: tombstone, for: id)
+                }
+            }
+            results.append(ledger.entries)
+        }
+        #expect(Set(results.map { $0.mapValues(\.stamp) }).count == 1)
+        for id in ids {
+            let newest = versions.filter { $0.0 == id }.max { $0.1 < $1.1 }!
+            #expect(results[0][id]?.stamp == newest.1)
+            #expect(results[0][id]?.isTombstone == newest.2)
+        }
+    }
+
+    @Test func commitIgnoresOlderAndRepeatedVersions() {
+        let id = SyncRecordID(.voyage, session)
+        var ledger = SyncLedger(device: "a")
+        ledger.commit(.init(revision: 5, device: "b"), isTombstone: false, for: id)
+        ledger.commit(.init(revision: 3, device: "b"), isTombstone: true, for: id)
+        ledger.commit(.init(revision: 5, device: "b"), isTombstone: true, for: id)
+        #expect(ledger.entry(for: id) == .init(stamp: .init(revision: 5, device: "b"), isTombstone: false))
+        #expect(ledger.clock.highestSeen == 5)
+    }
+
+    @Test func oldTombstonesCanBeDropped() {
+        var ledger = SyncLedger(device: "a")
+        let old = SyncRecordID(.sessionTrim, UUID())
+        let recent = SyncRecordID(.sessionTrim, UUID())
+        let alive = SyncRecordID(.sessionTrim, UUID())
+        ledger.recordLocalChange(to: old, isTombstone: true, now: 100)
+        ledger.recordLocalChange(to: alive, now: 101)
+        ledger.recordLocalChange(to: recent, isTombstone: true, now: 200)
+        ledger.dropTombstones(deletedBefore: 150)
+        #expect(ledger.entry(for: old) == nil)
+        #expect(ledger.entry(for: recent) != nil)
+        #expect(ledger.entry(for: alive) != nil)
+    }
+
+    @Test func theLedgerSurvivesStorage() throws {
+        var ledger = SyncLedger(device: "a")
+        ledger.recordLocalChange(to: SyncRecordID(.sessionRecording, session), now: 1)
+        ledger.recordLocalChange(to: .settings, isTombstone: true, now: 2)
+        let data = try JSONEncoder().encode(ledger)
+        #expect(String(decoding: data, as: UTF8.self).contains("6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10"))
+        #expect(try JSONDecoder().decode(SyncLedger.self, from: data) == ledger)
+        let bad = Data(
+            #"{"device":"a","clock":{"highestSeen":1},"entries":{"nope":{"stamp":{"revision":1,"device":"a"},"isTombstone":false}}}"#
+                .utf8)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(SyncLedger.self, from: bad) }
+    }
+}
+
+/// A deterministic generator, so shuffles reproduce.
+struct SeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

@@ -10,6 +10,7 @@ without an issue that changes the plan first.
 ```
 apps/apple/        Tuist project: iOS app, watchOS app, widgets, Shared/ code, Config/
 packages/WaterKit/ Pure-Swift package: models, filters, analyzers, track codec, CLIs
+packages/SyncKit/  Pure-Swift device sync core: records, stamps, merge, sealed envelope, keys
 web/               One Cloudflare Worker: React SPA (src/client) + Hono API under /api (src/server)
 openapi/           Generated openapi.json (committed; the Swift client builds from it)
 fixtures/          Small anonymized sessions + ground-truth labels
@@ -26,6 +27,7 @@ Run the checks for every area you touch before you push.
 | Area | Command (from the repo root unless noted) |
 |---|---|
 | WaterKit tests | `swift test --package-path packages/WaterKit` |
+| SyncKit tests | `swift test --package-path packages/SyncKit` (CryptoKit on macOS, swift-crypto on Linux; CI runs both) |
 | Replay a session | `swift run --package-path packages/WaterKit waterkit-replay <path>` |
 | Anonymize a track | `scripts/anonymize-track <in> <out>` (`--labels <labels.json>` for reviewed stroke labels) |
 | Label strokes | `scripts/label-strokes draft <recording> <out>`, then `score <recording> <labels.json>` (see fixtures/README.md) |
@@ -48,6 +50,9 @@ because its files don't exist yet, say so rather than inventing a replacement.
   acceleration). Convert only at display time.
 - **Speed:** use Doppler speed (`CLLocation.speed`), never speed derived from
   position differences. Max speed is a windowed best (2 s, 10 s), never one fix.
+- **Sync crypto:** SyncKit is the only code that seals, opens or names sync records, and
+  `docs/formats.md` (Sync envelope v1) is its contract. Never send a record to a transport
+  in any other form, and never log keys, record IDs or plaintext from it.
 - **WaterKit stays pure Swift:** no Foundation-on-Darwin-only APIs, no CoreLocation,
   HealthKit, CoreMotion, or Combine. It must build and test on Linux.
 - **Formats are contracts:** the raw recording format and track v1 are versioned
