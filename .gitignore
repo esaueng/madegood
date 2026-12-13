@@ -16,6 +16,7 @@ xcuserdata/
 apps/apple/Derived/
 # Tuist generates this inside the local WaterKit package too.
 packages/WaterKit/Derived/
+packages/SyncKit/Derived/
 apps/apple/Tuist/.build/
 *.xcresult
 

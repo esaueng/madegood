@@ -218,6 +218,42 @@ import Testing
 
     /// Re-check of #338: committing an Int64.max stamp, then editing the record, trapped on
     /// `revision + 1`. Out-of-range stamps are refused by the ledger and its decoder.
+    @Test func aForgottenRecordTakesTheSameVersionAgainButTombstonesStay() {
+        var ledger = SyncLedger(device: "a")
+        let details = SyncRecordID(.sessionDetails, session)
+        let recording = SyncRecordID(.sessionRecording, session)
+        let stamp = SyncStamp(revision: 1_000, device: "b")
+        #expect(ledger.decide(incoming: stamp, for: details, now: 1) == .apply)
+        ledger.commit(stamp, isTombstone: false, for: details, now: 1)
+        #expect(ledger.decide(incoming: stamp, for: details, now: 1) == .alreadyCurrent)
+
+        ledger.forget(details)
+        #expect(ledger.entry(for: details) == nil)
+        #expect(ledger.decide(incoming: stamp, for: details, now: 1) == .apply, "the same version applies again")
+        // A local change still orders after what the clock saw.
+        #expect(ledger.recordLocalChange(to: details, now: 0) > stamp)
+
+        let tombstone = SyncStamp(revision: 2_000, device: "b")
+        _ = ledger.decide(incoming: tombstone, for: recording, now: 2)
+        ledger.commit(tombstone, isTombstone: true, for: recording, now: 2)
+        ledger.forget(recording)
+        #expect(ledger.entry(for: recording)?.isTombstone == true, "tombstones are never forgotten")
+        #expect(ledger.decide(incoming: SyncStamp(revision: 1_500, device: "b"), for: recording, now: 2) == .keepLocal)
+    }
+
+    @Test func discardingUncommittedStampsFreesTheLocalVersion() {
+        var ledger = SyncLedger(device: "a")
+        let id = SyncRecordID(.sessionDetails, session)
+        let local = ledger.recordLocalChange(to: id, now: 1)
+        let newer = SyncStamp(revision: local.revision + 10, device: "b")
+        #expect(ledger.decide(incoming: newer, for: id, now: 1) == .apply)
+        #expect(ledger.pending[id] == newer, "accepted, not committed (its write failed)")
+
+        ledger.discardUncommitted()
+        #expect(ledger.pending.isEmpty)
+        #expect(ledger.entry(for: id)?.stamp == local)
+    }
+
     @Test func outOfRangeStampsAreRefusedNotStored() {
         let id = SyncRecordID(.sessionTrim, session)
         var ledger = SyncLedger(device: "a")

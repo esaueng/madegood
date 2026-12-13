@@ -62,6 +62,14 @@ public struct SessionTrimStore: Sendable {
     /// Atomically replaces a trim with retained spans on the original recording clock.
     public func save(_ trim: SessionTrim, for session: RawSession) throws {
         try trim.validate(in: session)
+        try save(trim, sessionId: session.meta.sessionId)
+    }
+
+    /// Atomically replaces a trim without checking it against the recording: for a trim
+    /// another device made (device sync), which can arrive before its recording does.
+    /// Selections still check it when they are made, so a trim that doesn't fit the
+    /// recording shows the original, as a malformed file does.
+    public func save(_ trim: SessionTrim, sessionId: UUID) throws {
         let encoder = JSONEncoder()
         let data: Data
         if trim.retainedRanges.count == 1 {
@@ -72,7 +80,7 @@ public struct SessionTrimStore: Sendable {
             data = try encoder.encode(Record(version: 2, keptSpans: spans))
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: url(for: session.meta.sessionId), options: .atomic)
+        try data.write(to: url(for: sessionId), options: .atomic)
     }
 
     /// Removes only edit metadata. Repeated restores are safe.

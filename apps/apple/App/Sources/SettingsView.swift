@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var exportAllProgress = 0.0
     @State private var exportedAll: SessionDetailView.ShareFile?
     @State private var exportMessage: String?
+    @State private var sync = SyncModel.shared
 
     var body: some View {
         NavigationStack {
@@ -77,6 +78,8 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.sessionDebriefFooter")
                     }
                 }
+
+                SyncSettingsSection(model: sync)
 
                 Section {
                     Button {

@@ -30,10 +30,19 @@ let healthKitEntitlements: [String: Plist.Value] = [
     "com.apple.developer.healthkit.access": [],
 ]
 let healthKit: Entitlements = .dictionary(healthKitEntitlements)
+/// iCloud sync (docs/device-sync.md): the CloudKit private database of the person's own
+/// iCloud account, in a container named after the bundle ID prefix, so a fork that sets its
+/// own BUNDLE_ID_PREFIX gets its own container. `aps-environment` carries the silent pushes
+/// CKSyncEngine subscribes to; it follows the configuration (MADEGOOD_APS_ENVIRONMENT).
+let iCloudEntitlements: [String: Plist.Value] = [
+    "com.apple.developer.icloud-services": ["CloudKit"],
+    "com.apple.developer.icloud-container-identifiers": ["iCloud.$(BUNDLE_ID_PREFIX)"],
+    "aps-environment": "$(MADEGOOD_APS_ENVIRONMENT)",
+]
 let iPhoneEntitlements: Entitlements = .dictionary(
     healthKitEntitlements.merging([
         "com.apple.developer.weatherkit": true,
-    ]) { _, new in new }
+    ]) { _, new in new }.merging(iCloudEntitlements) { _, new in new }
 )
 
 /// Voice log entries (#292) are part of Voyages, which is Debug-only (#138), so their
@@ -93,7 +102,9 @@ let project = Project(
                 // watchOS mode: App Store Connect rejects it in an iPhone app's
                 // UIBackgroundModes, so the phone's own workout session relies on location.
                 // `audio` lets spoken cues (opt-in, per sport) play with the screen locked.
-                "UIBackgroundModes": ["location", "audio"],
+                // `remote-notification` delivers the silent CloudKit pushes that tell iCloud
+                // sync a change is waiting (docs/device-sync.md); nothing is shown.
+                "UIBackgroundModes": ["location", "audio", "remote-notification"],
                 // Lock Screen and Dynamic Island while recording (Widgets/).
                 "NSSupportsLiveActivities": true,
                 // Recordings in Documents are visible in the Files app.
@@ -101,6 +112,8 @@ let project = Project(
                 "LSSupportsOpeningDocumentsInPlace": true,
                 // The website, for the privacy policy link in Settings (Config/MadeGood.xcconfig).
                 "MadeGoodSiteURL": "$(MADEGOOD_SITE_URL)",
+                // The CloudKit container iCloud sync uses (the entitlement above).
+                "MadeGoodCloudKitContainer": "iCloud.$(BUNDLE_ID_PREFIX)",
                 // Only standard HTTPS, so App Store Connect needs no export compliance answer.
                 "ITSAppUsesNonExemptEncryption": false,
             ]),
@@ -111,10 +124,15 @@ let project = Project(
                 .target(name: "MadeGoodWatch"),
                 .target(name: "MadeGoodWidgets"),
                 .external(name: "WaterKit"),
+                // iPhone only: the watch hands sessions to the phone and never syncs itself.
+                .external(name: "SyncKit"),
             ],
             settings: .settings(configurations: [
-                .debug(name: .debug, settings: voiceLogUsageSettings),
-                .release(name: .release),
+                .debug(
+                    name: .debug,
+                    settings: voiceLogUsageSettings.merging(["MADEGOOD_APS_ENVIRONMENT": "development"]) { _, new in new }
+                ),
+                .release(name: .release, settings: ["MADEGOOD_APS_ENVIRONMENT": "production"]),
             ]),
         ),
         .target(

@@ -1,0 +1,313 @@
+import Foundation
+import SyncKit
+import WaterKit
+
+/// Where device sync reads and writes a session's records: the same stores the app uses
+/// (History's recording folders, Recently Deleted, trims and details), under the same lock
+/// (`RecordingTransfer.storageLock` in the app). Tests give each simulated device its own
+/// directories and lock.
+struct SessionSyncStorage: Sendable {
+    var recordingsRoot: URL
+    var recentlyDeleted: RecentlyDeleted
+    var trims: SessionTrimStore
+    var details: SessionDetailsStore
+    /// Where an incoming recording is unpacked before it moves into History, on the same
+    /// volume and outside the recordings folder, so History never lists a partial one.
+    var staging: URL
+    var lock: NSLock
+
+    /// The app's library: the stores `SessionLibrary` uses, outside any demo library.
+    static var app: SessionSyncStorage {
+        SessionSyncStorage(
+            recordingsRoot: RecordingStore.recordingsRoot, recentlyDeleted: .shared,
+            trims: SessionLibrary.trimStore, details: SessionLibrary.detailsStore,
+            staging: SyncStateStore.appDirectory.appendingPathComponent("Incoming", isDirectory: true),
+            lock: RecordingTransfer.storageLock)
+    }
+
+    /// A session as the local library holds it, for stamping what sync hasn't seen yet.
+    struct LocalSession: Equatable, Sendable {
+        var sessionId: UUID
+        /// When it was moved to Recently Deleted; nil when it is in History.
+        var deletedAt: Date?
+        var hasTrim: Bool
+        var hasDetails: Bool
+    }
+
+    /// What applying an incoming record did.
+    enum Outcome: Equatable, Sendable {
+        /// Written (or already so): commit it to the ledger.
+        case applied(Change)
+        /// Not written, and not to be committed: a recording that differs from the one here,
+        /// or a body this version can't read.
+        case skipped
+
+        enum Change: Equatable, Sendable {
+            case none
+            case added
+            case deleted
+            case restored
+            case edited
+        }
+    }
+
+    // MARK: Reading
+
+    /// Finished recordings in History and those in Recently Deleted, by session.
+    func localSessions(isRecording: (URL) -> Bool = { _ in false }) -> [LocalSession] {
+        var sessions: [UUID: LocalSession] = [:]
+        for entry in recentlyDeleted.list().reversed() {
+            guard let id = entry.meta?.sessionId else { continue }
+            sessions[id] = LocalSession(
+                sessionId: id, deletedAt: entry.deletedAt, hasTrim: hasTrim(id), hasDetails: hasDetails(id))
+        }
+        for entry in RecordingStore.list(in: recordingsRoot) {
+            guard let meta = entry.meta, meta.endedAt != nil, !isRecording(entry.folder) else { continue }
+            sessions[meta.sessionId] = LocalSession(
+                sessionId: meta.sessionId, deletedAt: nil, hasTrim: hasTrim(meta.sessionId),
+                hasDetails: hasDetails(meta.sessionId))
+        }
+        return sessions.values.sorted { $0.sessionId.uuidString < $1.sessionId.uuidString }
+    }
+
+    /// The content of a record as this device holds it, or nil when it has none to send (a
+    /// recording that is not in History). Throws when it is there but can't be read now (so
+    /// it is sent later, not dropped). Call under `lock`.
+    func body(for id: SyncRecordID) throws -> Data? {
+        guard let session = id.entity else { return nil }
+        switch id.kind {
+        case .sessionRecording:
+            guard let folder = historyFolder(for: session) else {
+                // A folder whose meta.json can't be read (yet) is there, not gone.
+                let path = recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true)
+                var isDirectory: ObjCBool = false
+                if FileManager.default.fileExists(atPath: path.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                return nil
+            }
+            return try RecordingContainer.pack(folder: folder)
+        case .sessionTrim:
+            return try SessionRecordBodies.encode(trims.load(sessionId: session))
+        case .sessionDetails:
+            return try SessionRecordBodies.encode(details.load(sessionId: session))
+        default:
+            return nil
+        }
+    }
+
+    /// The recording folder in History for a session, if it is there and complete.
+    func historyFolder(for session: UUID) -> URL? {
+        let folder = recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true)
+        guard RecordingStore.entry(in: folder).meta?.sessionId == session else { return nil }
+        return folder
+    }
+
+    func deletedEntry(for session: UUID) -> RecentlyDeleted.Entry? {
+        recentlyDeleted.list().first { $0.meta?.sessionId == session }
+    }
+
+    private func hasTrim(_ id: UUID) -> Bool { (try? trims.load(sessionId: id)) != nil }
+    private func hasDetails(_ id: UUID) -> Bool { (try? details.load(sessionId: id)) != nil }
+
+    /// Whether this device holds a trim or details file for the record's session.
+    func holdsContent(_ id: SyncRecordID) -> Bool {
+        guard let session = id.entity else { return false }
+        switch id.kind {
+        case .sessionTrim: return hasTrim(session)
+        case .sessionDetails: return hasDetails(session)
+        default: return false
+        }
+    }
+
+    /// Removes a session's details and trim (it is deleted here for good), calling `forget`
+    /// for each record right after its own removal succeeds, so a failed removal leaves that
+    /// file and its ledger entry together. Tries both; throws the first error. Call under
+    /// `lock`.
+    func dropMetadata(of session: UUID, forget: (SyncRecordID) -> Void) throws {
+        var failure: (any Error)?
+        do {
+            try details.remove(sessionId: session)
+            forget(SyncRecordID(.sessionDetails, session))
+        } catch {
+            failure = error
+        }
+        do {
+            try trims.restoreOriginal(sessionId: session)
+            forget(SyncRecordID(.sessionTrim, session))
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure { throw failure }
+    }
+
+    // MARK: Applying
+
+    /// Writes an incoming version through the app's stores. Call under `lock`, between
+    /// `SyncLedger.decide` (which said `.apply`) and `commit`. A trim or details for a
+    /// session deleted here for good isn't written (a pull fetches it if the session returns).
+    func apply(_ record: SyncRecord) throws -> Outcome {
+        guard let session = record.id.entity else { return .skipped }
+        switch (record.id.kind, record.body) {
+        case (.sessionRecording, .data(let body)):
+            return try applyRecording(body, session: session)
+        case (.sessionRecording, .tombstone):
+            guard let folder = historyFolder(for: session) else {
+                // Never here, or already deleted for good: `SessionSync` drops any name, notes
+                // or trim that arrived for it (`dropMetadata`) first. One in Recently Deleted
+                // keeps them.
+                return .applied(.none)
+            }
+            // The deletion time is the tombstone's revision, so the 30 days to undo it run
+            // from the same moment on every device.
+            let deletedAt = Date(timeIntervalSince1970: Double(record.stamp.revision) / 1000)
+            try recentlyDeleted.moveIn(folder, now: deletedAt)
+            return .applied(.deleted)
+        case (.sessionTrim, let body):
+            // `try?` would flatten "no trim" (nil) into "unreadable".
+            guard case .success(let trim) = Result(catching: { try SessionRecordBodies.decodeTrim(body) }) else {
+                return .skipped
+            }
+            if let trim {
+                try trims.save(trim, sessionId: session)
+            } else {
+                try trims.restoreOriginal(sessionId: session)
+            }
+            return .applied(.edited)
+        case (.sessionDetails, let body):
+            guard case .success(let details) = Result(catching: { try SessionRecordBodies.decodeDetails(body) }) else {
+                return .skipped
+            }
+            try self.details.save(details ?? SessionDetails(), sessionId: session)
+            return .applied(.edited)
+        default:
+            return .skipped
+        }
+    }
+
+    /// A recording is immutable: one that is already here (in History or Recently Deleted)
+    /// is never overwritten. The same recording in Recently Deleted comes back to History
+    /// (it was recovered on another device); a different one with the same ID is skipped.
+    private func applyRecording(_ body: Data, session: UUID) throws -> Outcome {
+        guard let files = try? RecordingContainer.unpack(body) else { return .skipped }
+        let fm = FileManager.default
+        let destination = recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true)
+        if fm.fileExists(atPath: destination.path) {
+            let here = (try? RecordingContainer.files(in: destination)) ?? []
+            return RecordingContainer.sameRecording(here, files) ? .applied(.none) : .skipped
+        }
+        if let deleted = deletedEntry(for: session) {
+            let here = (try? RecordingContainer.files(in: deleted.recording)) ?? []
+            guard RecordingContainer.sameRecording(here, files) else { return .skipped }
+            try recentlyDeleted.restore(deleted, to: recordingsRoot)
+            return .applied(.restored)
+        }
+        // Unpacked beside History, then moved in whole.
+        let folder = staging.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        do {
+            for file in files {
+                try file.data.write(to: folder.appendingPathComponent(file.name), options: .atomic)
+            }
+            // Only the session it was sent as: its ID names the folder and the record.
+            guard (try? RawSessionReader.readMeta(folder: folder))?.sessionId == session else {
+                try? fm.removeItem(at: folder)
+                return .skipped
+            }
+            try fm.createDirectory(at: recordingsRoot, withIntermediateDirectories: true)
+            try fm.moveItem(at: folder, to: destination)
+        } catch {
+            try? fm.removeItem(at: folder)
+            throw error
+        }
+        return .applied(.added)
+    }
+
+    /// Puts a recording that reappeared in History (the watch sent it again after it was
+    /// deleted) back in Recently Deleted, deleted at `deletedAt`, as on the devices that
+    /// applied the deletion. A copy already there stays the only one. Call under `lock`.
+    /// Returns the History entry it took away.
+    func returnToRecentlyDeleted(_ session: UUID, deletedAt: Date) throws -> RecordingStore.Entry? {
+        guard let folder = historyFolder(for: session) else { return nil }
+        let entry = RecordingStore.entry(in: folder)
+        if let existing = deletedEntry(for: session),
+            let here = try? RecordingContainer.files(in: folder),
+            let there = try? RecordingContainer.files(in: existing.recording),
+            RecordingContainer.sameRecording(here, there)
+        {
+            try FileManager.default.removeItem(at: folder)
+        } else {
+            _ = try recentlyDeleted.moveIn(folder, now: deletedAt)
+        }
+        return entry
+    }
+
+    /// Clears unpacked recordings a stop left behind. Call at launch, before syncing.
+    func removeStaging() {
+        try? FileManager.default.removeItem(at: staging)
+    }
+}
+
+/// The bodies of `session.trim` and `session.details` records (docs/formats.md, "Session
+/// records"): small JSON objects with sorted keys and a version, or an empty body for "none"
+/// (the original recording; no name, notes or wind).
+enum SessionRecordBodies {
+    enum Error: Swift.Error { case unsupportedVersion }
+
+    private struct Trim: Codable {
+        struct Span: Codable {
+            var start: Double
+            var end: Double
+        }
+        var version: Int
+        var keptSpans: [Span]
+    }
+
+    private struct Details: Codable {
+        var version: Int
+        var name: String?
+        var notes: String?
+        var windFromDegreesTrue: Double?
+    }
+
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    static func encode(_ trim: SessionTrim?) throws -> Data {
+        guard let trim else { return Data() }
+        let spans = trim.retainedRanges.map { Trim.Span(start: $0.lowerBound, end: $0.upperBound) }
+        return try encoder.encode(Trim(version: 1, keptSpans: spans))
+    }
+
+    static func encode(_ details: SessionDetails?) throws -> Data {
+        guard let details, !details.isEmpty else { return Data() }
+        return try encoder.encode(
+            Details(
+                version: 1, name: details.name.isEmpty ? nil : details.name,
+                notes: details.notes.isEmpty ? nil : details.notes, windFromDegreesTrue: details.windFromDegreesTrue))
+    }
+
+    /// Nil for the original recording (an empty body, or a tombstone).
+    static func decodeTrim(_ body: SyncRecord.Body) throws -> SessionTrim? {
+        guard case .data(let data) = body, !data.isEmpty else { return nil }
+        let trim = try JSONDecoder().decode(Trim.self, from: data)
+        guard trim.version == 1 else { throw Error.unsupportedVersion }
+        return try SessionTrim(retaining: trim.keptSpans.map { span in
+            guard span.start <= span.end else { throw SessionTrim.Error.invalidBounds }
+            return span.start...span.end
+        })
+    }
+
+    /// Nil for no name, notes or wind (an empty body, or a tombstone).
+    static func decodeDetails(_ body: SyncRecord.Body) throws -> SessionDetails? {
+        guard case .data(let data) = body, !data.isEmpty else { return nil }
+        let details = try JSONDecoder().decode(Details.self, from: data)
+        guard details.version == 1 else { throw Error.unsupportedVersion }
+        let value = SessionDetails(
+            name: details.name ?? "", notes: details.notes ?? "", windFromDegreesTrue: details.windFromDegreesTrue)
+        return value.isEmpty ? nil : value
+    }
+}

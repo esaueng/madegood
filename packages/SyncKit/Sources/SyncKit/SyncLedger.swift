@@ -93,6 +93,24 @@ public struct SyncLedger: Hashable, Sendable, Codable {
         if let waiting = pending[id], waiting <= stamp { pending[id] = nil }
     }
 
+    /// Forgets a record whose content this device dropped (a session's trim or details,
+    /// when the session is deleted here for good), so the same version is applied again if
+    /// it is sent again (an undo on another device re-sends it at its stamp). The clock keeps
+    /// what it observed. A tombstone is never forgotten: that would let an older version of
+    /// its record come back.
+    public mutating func forget(_ id: SyncRecordID) {
+        guard entries[id]?.isTombstone != true else { return }
+        entries[id] = nil
+        pending[id] = nil
+    }
+
+    /// Drops every incoming stamp `decide` said to apply that was never committed, when the
+    /// versions they stand for are gone (this device left the zone they came from), so they
+    /// no longer hold back this device's own versions.
+    public mutating func discardUncommitted() {
+        pending = [:]
+    }
+
     public static func decision(local: SyncStamp?, incoming: SyncStamp) -> MergeDecision {
         guard let local else { return .apply }
         if incoming > local { return .apply }

@@ -280,6 +280,25 @@ import Testing
         #expect(selectedPoints == [1, 2, 4, 5, 6].map { originalPoints[$0] })
     }
 
+    /// Device sync saves a trim from another device before its recording may have arrived:
+    /// nothing to validate against, and the selection checks it once the recording is here.
+    @Test func aTrimSavedWithoutItsRecordingLoadsAndIsCheckedWhenSelected() throws {
+        let raw = Self.session(gps: [2, 4, 6, 8].map { Self.fix($0) }, end: 10)
+        let folder = try TempFolder()
+        let store = SessionTrimStore(directory: folder.url)
+        let fits = try SessionTrim(start: 3, end: 9, removing: [5...6])
+        try store.save(fits, sessionId: raw.meta.sessionId)
+        #expect(try store.load(sessionId: raw.meta.sessionId) == fits)
+        #expect(throws: Never.self) { try SessionSelection(session: raw, trim: fits) }
+
+        let tooLong = try SessionTrim(start: 0, end: 20)
+        try store.save(tooLong, sessionId: raw.meta.sessionId)
+        #expect(try store.load(sessionId: raw.meta.sessionId) == tooLong)
+        #expect(throws: SessionTrim.Error.exceedsRecording(availableEnd: 10)) {
+            try SessionSelection(session: raw, trim: tooLong)
+        }
+    }
+
     @Test func sidecarRoundTripPreservesAShortCutWhoseEndpointsRoundTogether() throws {
         let start = 1.0.nextUp.nextUp
         let cut = 6.0...6.0.nextUp

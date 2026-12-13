@@ -116,6 +116,10 @@ struct SessionDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
             reloads += 1
         }
+        // A trim, name, notes or wind edited on another device.
+        .onReceive(NotificationCenter.default.publisher(for: SyncModel.didApplyChanges)) { _ in
+            reloads += 1
+        }
         .onReceive(NotificationCenter.default.publisher(for: UserSettings.didChangeRemotely)) { _ in
             reloads += 1
         }

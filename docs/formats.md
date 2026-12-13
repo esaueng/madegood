@@ -701,6 +701,59 @@ sync key sent over it (`pairing-transfer`, AAD `madegood.sync.v1.pairing-transfe
 Nearby connections between paired devices use the `nearby-psk` key with identity
 `madegood-sync-v1:<key ID hex>`.
 
+### Session records
+
+What an envelope seals for each session record kind (`apps/apple/App/Sources/Sync/`).
+Voyages, legs and settings don't sync yet.
+
+- **`session.recording`** is a **recording container v1**: one deterministic byte string
+  of a recording folder's files, so every device that holds a recording holds the same
+  body. Integers big-endian:
+
+  | Bytes | Field |
+  |---|---|
+  | 4 | `MGRC` |
+  | 1 | version, `1` |
+  | 2 | file count |
+  | … | files, sorted by the bytes of their UTF-8 names, each: name length (1), name, size (8), bytes |
+
+  Only `meta.json`, the raw streams (plain or gzipped) and the derived `track.json.gz`
+  travel; staging files and transfer markers stay behind. A reader rejects another
+  version, any other name (so nothing can be written outside the folder), names out of
+  order or repeated, a container without `meta.json`, a `meta.json` whose session ID is
+  not the record's, and trailing bytes. A recording is immutable: two containers hold the
+  same recording when their raw files are byte for byte the same (the track is derived
+  and each device writes its own from the raw files and the person's wind direction). A
+  device never overwrites a recording folder it already has with a different one, and a
+  copy in Recently Deleted comes back to History when a newer data version arrives (it
+  was recovered on another device). A tombstone's revision is the deletion time, which
+  starts the 30 days of [Recently Deleted](#recently-deleted-iphone) on every device.
+- **`session.trim`** is `{"keptSpans":[{"end":…,"start":…},…],"version":1}` (sorted keys,
+  spans on the original recording clock, as in [local trim metadata](#local-trim-metadata)),
+  or an empty body for the original recording.
+- **`session.details`** is `{"name":…,"notes":…,"version":1,"windFromDegreesTrue":…}`
+  (sorted keys, absent fields left out, as in [local session details](#local-session-details)),
+  or an empty body for none.
+
+A body of an unknown version is skipped, not applied, and not recorded as applied.
+
+### CloudKit layout
+
+iCloud sync stores records in the private database of the person's own iCloud account,
+in the container `iCloud.<bundle ID prefix>`, in one custom zone, `MadeGoodSync`:
+
+| Record type | Record name | Fields |
+|---|---|---|
+| `SealedRecord` | the record's opaque name (64 hex characters) | `envelope` (bytes) when the envelope is at most 512 KiB, otherwise `envelopeAsset` (asset): exactly one of them |
+| `KeyCheck` | `key-check` | `check` (bytes): the serialized key check |
+
+There are no other fields: no dates, sizes, kinds, session IDs or device names. Apple sees
+CloudKit's own metadata (record sizes and change times). The key check is created with a
+save that succeeds only if the zone has none (`.ifServerRecordUnchanged` on a new record),
+so exactly one device's key wins a race. A device's sync state (its ledger, the pinned
+key ID, CKSyncEngine's state and each record's last server change tag) stays in its
+Application Support folder, outside backups ([device-sync.md](device-sync.md)).
+
 ---
 
 ## Privacy
