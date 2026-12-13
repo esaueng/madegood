@@ -196,12 +196,12 @@ import Testing
         let new = try Envelope.seal(record(.data(Data("new".utf8)), revision: 2000), with: key)
         let old = try Envelope.seal(record(.data(Data("old".utf8)), revision: 1000), with: key)
         let opened = try Envelope.open(new.envelope, named: new.name, with: key)
-        #expect(ledger.decide(incoming: opened.stamp, for: id) == .apply)
-        ledger.commit(opened.stamp, isTombstone: false, for: id)
+        #expect(ledger.decide(incoming: opened.stamp, for: id, now: T) == .apply)
+        ledger.commit(opened.stamp, isTombstone: false, for: id, now: T)
         // The transport serves the older envelope again: authentic, but refused.
         let rolledBack = try Envelope.open(old.envelope, named: old.name, with: key)
-        #expect(ledger.decide(incoming: rolledBack.stamp, for: id) == .keepLocal)
-        ledger.commit(rolledBack.stamp, isTombstone: false, for: id)
+        #expect(ledger.decide(incoming: rolledBack.stamp, for: id, now: T) == .keepLocal)
+        ledger.commit(rolledBack.stamp, isTombstone: false, for: id, now: T)
         #expect(ledger.entry(for: id)?.stamp.revision == 2000)
     }
 
@@ -214,9 +214,9 @@ import Testing
         let deleted = try Envelope.open(
             try Envelope.seal(record(.tombstone, revision: 2000), with: key).envelope,
             named: key.opaqueName(for: id), with: key)
-        #expect(ledger.decide(incoming: deleted.stamp, for: id) == .apply)
-        ledger.commit(deleted.stamp, isTombstone: true, for: id)
-        #expect(ledger.decide(incoming: alive.stamp, for: id) == .keepLocal)
+        #expect(ledger.decide(incoming: deleted.stamp, for: id, now: T) == .apply)
+        ledger.commit(deleted.stamp, isTombstone: true, for: id, now: T)
+        #expect(ledger.decide(incoming: alive.stamp, for: id, now: T) == .keepLocal)
     }
 
     // MARK: Keys

@@ -763,7 +763,10 @@ HMAC-SHA256 under the `name` key of `madegood.sync.v1.name` followed by the reco
 **Stamps** are `[revision, device]`: a hybrid-logical-clock revision in milliseconds (0
 through 253402300799999, the end of the year 9999) and the device's random ID (1–255
 UTF-8 bytes), compared by revision, then device, as in the
-[settings sync snapshot](#settings-sync-snapshot). The newest stamp wins per record; a
+[settings sync snapshot](#settings-sync-snapshot), with two differences: another device's
+stamp moves a device's clock at most one day past its wall clock, and a local change to a
+record is stamped after that record's current stamp. So a far-future stamp affects only
+the record that carries it. The newest stamp wins per record; a
 tombstone is a version like any other, and its revision is the deletion time. Devices
 keep tombstone stamps for good, after Recently Deleted purges the content, so an older
 envelope can't bring a deleted record back.

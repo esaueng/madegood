@@ -21,7 +21,7 @@ import Testing
         let second = clock.next(now: 50, device: "a")
         #expect(second.revision == 100_001)
         // Seeing another device's later stamp moves the clock past it.
-        clock.observe(SyncStamp(revision: 500_000, device: "b"))
+        clock.observe(SyncStamp(revision: 500_000, device: "b"), now: 101)
         #expect(clock.next(now: 101, device: "a").revision == 500_001)
         // Nonsense times don't break it.
         #expect(clock.next(now: .nan, device: "a").revision == 500_002)
@@ -61,19 +61,19 @@ import Testing
         var phone = SyncLedger(device: "phone")
         var pad = SyncLedger(device: "pad")
         let edit = phone.recordLocalChange(to: id, now: 10)
-        #expect(pad.decide(incoming: edit, for: id) == .apply)
-        pad.commit(edit, isTombstone: false, for: id)
+        #expect(pad.decide(incoming: edit, for: id, now: T) == .apply)
+        pad.commit(edit, isTombstone: false, for: id, now: T)
 
         // Deleted on the pad: the tombstone wins over the older edit on the phone.
         let deletion = pad.recordLocalChange(to: id, isTombstone: true, now: 20)
-        #expect(phone.decide(incoming: deletion, for: id) == .apply)
-        phone.commit(deletion, isTombstone: true, for: id)
+        #expect(phone.decide(incoming: deletion, for: id, now: T) == .apply)
+        phone.commit(deletion, isTombstone: true, for: id, now: T)
         #expect(phone.entry(for: id)?.isTombstone == true)
 
         // Restored from Recently Deleted on the phone: a newer write wins over the tombstone.
         let restore = phone.recordLocalChange(to: id, now: 25)
-        #expect(pad.decide(incoming: restore, for: id) == .apply)
-        pad.commit(restore, isTombstone: false, for: id)
+        #expect(pad.decide(incoming: restore, for: id, now: T) == .apply)
+        pad.commit(restore, isTombstone: false, for: id, now: T)
         #expect(pad.entry(for: id) == phone.entry(for: id))
         #expect(pad.entry(for: id)?.isTombstone == false)
     }
@@ -83,12 +83,12 @@ import Testing
         var fast = SyncLedger(device: "fast")
         var slow = SyncLedger(device: "slow")
         let fastEdit = fast.recordLocalChange(to: id, now: 1_000)
-        _ = slow.decide(incoming: fastEdit, for: id)
-        slow.commit(fastEdit, isTombstone: false, for: id)
+        _ = slow.decide(incoming: fastEdit, for: id, now: T)
+        slow.commit(fastEdit, isTombstone: false, for: id, now: T)
         // The slow device's clock is an hour behind, but its edit came after.
         let slowEdit = slow.recordLocalChange(to: id, now: 1_000 - 3600)
         #expect(slowEdit > fastEdit)
-        #expect(fast.decide(incoming: slowEdit, for: id) == .apply)
+        #expect(fast.decide(incoming: slowEdit, for: id, now: T) == .apply)
     }
 
     @Test func devicesConvergeWhateverTheDeliveryOrder() {
@@ -109,8 +109,8 @@ import Testing
         for device in ["x", "y", "z", "w"] {
             var ledger = SyncLedger(device: device)
             for (id, stamp, tombstone) in versions.shuffled(using: &generator) {
-                if ledger.decide(incoming: stamp, for: id) == .apply {
-                    ledger.commit(stamp, isTombstone: tombstone, for: id)
+                if ledger.decide(incoming: stamp, for: id, now: T) == .apply {
+                    ledger.commit(stamp, isTombstone: tombstone, for: id, now: T)
                 }
             }
             results.append(ledger.entries)
@@ -126,9 +126,9 @@ import Testing
     @Test func commitIgnoresOlderAndRepeatedVersions() {
         let id = SyncRecordID(.voyage, session)
         var ledger = SyncLedger(device: "a")
-        ledger.commit(.init(revision: 5, device: "b"), isTombstone: false, for: id)
-        ledger.commit(.init(revision: 3, device: "b"), isTombstone: true, for: id)
-        ledger.commit(.init(revision: 5, device: "b"), isTombstone: true, for: id)
+        ledger.commit(.init(revision: 5, device: "b"), isTombstone: false, for: id, now: T)
+        ledger.commit(.init(revision: 3, device: "b"), isTombstone: true, for: id, now: T)
+        ledger.commit(.init(revision: 5, device: "b"), isTombstone: true, for: id, now: T)
         #expect(ledger.entry(for: id) == .init(stamp: .init(revision: 5, device: "b"), isTombstone: false))
         #expect(ledger.clock.highestSeen == 5)
     }
@@ -141,32 +141,55 @@ import Testing
         let edit = ledger.recordLocalChange(to: id, now: 100)
         ledger.recordLocalChange(to: id, isTombstone: true, now: 200)
         // Long after the 30 days, the transport replays the edit.
-        #expect(ledger.decide(incoming: edit, for: id) == .keepLocal)
+        #expect(ledger.decide(incoming: edit, for: id, now: T) == .keepLocal)
         #expect(ledger.entry(for: id)?.isTombstone == true)
     }
 
-    /// Review of #338: an authentic stamp at Int64.max made the next local change overflow;
-    /// clamping at the limit instead gave two different edits the same stamp.
-    @Test func absurdRevisionsNeitherOverflowNorRepeatStamps() throws {
+    /// Review of #338: an authentic stamp at Int64.max made the next local change overflow.
+    /// Clamping at the limit gave two edits the same stamp; refusing to seal past it stopped
+    /// every later edit. Now a far-future stamp moves the clock at most a day, and only the
+    /// record carrying it orders its edits after it.
+    @Test func farFutureStampsStayOnTheirRecord() throws {
+        let now = 1_765_000_000.0
         var ledger = SyncLedger(device: "a")
-        let other = SyncRecordID(.sessionDetails, UUID())
-        let id = SyncRecordID(.sessionTrim, session)
-        _ = ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: other)
+        let poisoned = SyncRecordID(.sessionDetails, UUID())
+        let unrelated = SyncRecordID(.sessionTrim, session)
+        #expect(ledger.decide(incoming: SyncStamp(revision: .max, device: "b"), for: poisoned, now: now) == .apply)
         #expect(ledger.clock.highestSeen == 0)
-        _ = ledger.decide(incoming: SyncStamp(revision: SyncStamp.maximumRevision, device: "b"), for: other)
-        let first = ledger.recordLocalChange(to: id, now: 100)
-        let second = ledger.recordLocalChange(to: id, now: 100)
+        let absurd = SyncStamp(revision: SyncStamp.maximumRevision, device: "b")
+        _ = ledger.decide(incoming: absurd, for: poisoned, now: now)
+        ledger.commit(absurd, isTombstone: false, for: poisoned, now: now)
+        #expect(ledger.clock.highestSeen == Int64(now * 1000) + SyncClock.maximumDrift)
+
+        // Unrelated edits keep sealable, increasing stamps.
+        let first = ledger.recordLocalChange(to: unrelated, now: now)
+        let second = ledger.recordLocalChange(to: unrelated, now: now)
         #expect(first < second)
-        #expect(first.revision == SyncStamp.maximumRevision + 1)
-        // Such stamps can't be sealed: the edit fails to sync loudly instead of silently.
+        #expect(second.revision <= Int64(now * 1000) + SyncClock.maximumDrift + 2)
+        _ = try Envelope.seal(SyncRecord(id: unrelated, stamp: second, body: .tombstone), with: Fixture.key)
+
+        // An edit of the poisoned record still orders after what this device saw for it, so
+        // it never silently loses; past the limit it can't be sealed, and only it.
+        let edit = ledger.recordLocalChange(to: poisoned, now: now)
+        #expect(edit > absurd)
         #expect(throws: EnvelopeError.invalidRecord) {
-            try Envelope.seal(SyncRecord(id: id, stamp: second, body: .tombstone), with: Fixture.key)
+            try Envelope.seal(SyncRecord(id: poisoned, stamp: edit, body: .tombstone), with: Fixture.key)
         }
-        // A stored clock near overflow is clamped when read back.
+        let again = ledger.recordLocalChange(to: poisoned, now: now)
+        #expect(again > edit)
+
+        // A stored clock beyond the limit is clamped when read back.
         let stored = Data(#"{"highestSeen":9223372036854775807}"#.utf8)
-        var clock = try JSONDecoder().decode(SyncClock.self, from: stored)
-        let a = clock.next(now: 1, device: "a")
-        #expect(clock.next(now: 1, device: "a") > a)
+        #expect(try JSONDecoder().decode(SyncClock.self, from: stored).highestSeen == SyncStamp.maximumRevision)
+    }
+
+    @Test func aStampWithinTheDriftBoundMovesTheClock() {
+        var clock = SyncClock()
+        let now = 1_000.0
+        clock.observe(SyncStamp(revision: 1_000_000 + 3_600_000, device: "b"), now: now)
+        #expect(clock.next(now: now, device: "a").revision == 4_600_001)
+        clock.observe(SyncStamp(revision: 1_000_000 + 10 * SyncClock.maximumDrift, device: "b"), now: now)
+        #expect(clock.highestSeen == 1_000_000 + SyncClock.maximumDrift)
     }
 
     @Test func theLedgerSurvivesStorage() throws {
@@ -182,6 +205,10 @@ import Testing
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(SyncLedger.self, from: bad) }
     }
 }
+
+/// "Now" for merges in tests (unix time, s): in 2033, after every test stamp, so the drift
+/// bound only matters in the tests about it.
+let T: Double = 2_000_000_000
 
 /// A deterministic generator, so shuffles reproduce.
 struct SeededGenerator: RandomNumberGenerator {

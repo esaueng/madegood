@@ -12,9 +12,9 @@ public struct SyncStamp: Comparable, Hashable, Sendable, Codable, CustomStringCo
     /// The longest device ID an envelope can carry, in UTF-8 bytes.
     public static let maximumDeviceByteCount = 255
 
-    /// The latest revision a stamp may carry: the last millisecond of the year 9999. A
-    /// bound, so an authentic but absurd revision from another device can't push the clock
-    /// to where the next local change would overflow.
+    /// The latest revision a stamp may carry: the last millisecond of the year 9999. Keeps
+    /// every revision far from overflow; see `SyncClock` for how far another device's stamps
+    /// can move this device's clock.
     public static let maximumRevision: Int64 = 253_402_300_799_999
 
     public init(revision: Int64, device: String) {
@@ -38,8 +38,18 @@ public struct SyncStamp: Comparable, Hashable, Sendable, Codable, CustomStringCo
 /// `max(now, highest revision seen + 1)`, and every revision observed from another device
 /// raises "highest seen". So revisions never go backwards when the wall clock is corrected,
 /// and a change made after seeing another device's version always wins over it.
+///
+/// Another device can move this clock at most `maximumDrift` past this device's wall
+/// clock, as in a bounded-drift HLC: a stamp from far in the future (a wrong clock, or a
+/// device holding the key that misbehaves) can't drag every later change there. A local
+/// change to a record still orders after that record's current stamp, however far ahead
+/// (`next(now:device:after:)`), so the effect stays on the records that carry such stamps.
 public struct SyncClock: Hashable, Sendable, Codable {
-    /// The highest revision made here or observed from another device.
+    /// How far ahead of this device's wall clock another device can move it: one day.
+    public static let maximumDrift: Int64 = 86_400_000
+
+    /// The highest revision made here or observed from another device, within the drift
+    /// bound. Never above `SyncStamp.maximumRevision` plus `maximumDrift`.
     public private(set) var highestSeen: Int64
 
     public init(highestSeen: Int64 = 0) {
@@ -47,30 +57,31 @@ public struct SyncClock: Hashable, Sendable, Codable {
     }
 
     public init(from decoder: any Decoder) throws {
-        // Clamped like `init(highestSeen:)`, with room for this device's own changes past
-        // the limit (see `next`), so a stored clock can't be near overflow either.
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let stored = try container.decode(Int64.self, forKey: .highestSeen)
-        highestSeen = min(max(0, stored), SyncStamp.maximumRevision * 2)
+        self.init(highestSeen: try container.decode(Int64.self, forKey: .highestSeen))
     }
 
-    /// The stamp for a local change by `device` at `now` (unix time, s). Every call returns a
-    /// new, higher revision. `highestSeen` starts at most at `SyncStamp.maximumRevision` and
-    /// grows by one per change, so it can't overflow. Past that revision (only reachable by
-    /// observing an absurd stamp from another device) stamps can no longer be sealed, which
-    /// fails loudly rather than giving two different versions the same stamp.
-    public mutating func next(now: Double, device: String) -> SyncStamp {
-        let limit = Double(SyncStamp.maximumRevision)
-        let millis = now.isFinite ? Int64(max(0, min(now * 1000, limit)).rounded(.down)) : 0
-        let revision = max(millis, highestSeen + 1)
-        highestSeen = revision
+    /// The stamp for a local change by `device` at `now` (unix time, s), ordered after
+    /// `current`, the changed record's stamp, if any. Successive changes to one record always
+    /// get increasing stamps.
+    public mutating func next(now: Double, device: String, after current: SyncStamp? = nil) -> SyncStamp {
+        let millis = Self.millis(now)
+        var revision = max(millis, highestSeen + 1)
+        if let current { revision = max(revision, current.revision + 1) }
+        highestSeen = max(highestSeen, min(revision, millis + Self.maximumDrift))
         return SyncStamp(revision: revision, device: device)
     }
 
-    /// Notes a stamp from another device, so later local changes order after it.
-    /// Revisions beyond `SyncStamp.maximumRevision` are ignored; envelopes can't carry them.
-    public mutating func observe(_ stamp: SyncStamp) {
+    /// Notes a stamp from another device at `now` (unix time, s), so later local changes
+    /// order after it, within the drift bound.
+    public mutating func observe(_ stamp: SyncStamp, now: Double) {
         guard stamp.revision <= SyncStamp.maximumRevision else { return }
-        highestSeen = max(highestSeen, stamp.revision)
+        highestSeen = max(highestSeen, min(stamp.revision, Self.millis(now) + Self.maximumDrift))
+    }
+
+    /// `now` in whole milliseconds, within 0...`SyncStamp.maximumRevision`.
+    private static func millis(_ now: Double) -> Int64 {
+        guard now.isFinite else { return 0 }
+        return Int64(max(0, min(now * 1000, Double(SyncStamp.maximumRevision))).rounded(.down))
     }
 }

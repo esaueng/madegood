@@ -52,22 +52,23 @@ public struct SyncLedger: Hashable, Sendable, Codable {
     public mutating func recordLocalChange(
         to id: SyncRecordID, isTombstone: Bool = false, now: Double
     ) -> SyncStamp {
-        let stamp = clock.next(now: now, device: device)
+        let stamp = clock.next(now: now, device: device, after: entries[id]?.stamp)
         entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
         return stamp
     }
 
-    /// Decides what to do with an incoming version. Observing its stamp raises the clock
-    /// either way, so the next local change orders after it.
-    public mutating func decide(incoming stamp: SyncStamp, for id: SyncRecordID) -> MergeDecision {
-        clock.observe(stamp)
+    /// Decides what to do with an incoming version received at `now` (unix time, s).
+    /// Observing its stamp raises the clock either way, so the next local change orders
+    /// after it.
+    public mutating func decide(incoming stamp: SyncStamp, for id: SyncRecordID, now: Double) -> MergeDecision {
+        clock.observe(stamp, now: now)
         return Self.decision(local: entries[id]?.stamp, incoming: stamp)
     }
 
     /// Records an incoming version after it has been applied. Ignores one that is not newer
     /// than what the ledger holds, so committing twice or out of order is harmless.
-    public mutating func commit(_ stamp: SyncStamp, isTombstone: Bool, for id: SyncRecordID) {
-        clock.observe(stamp)
+    public mutating func commit(_ stamp: SyncStamp, isTombstone: Bool, for id: SyncRecordID, now: Double) {
+        clock.observe(stamp, now: now)
         guard Self.decision(local: entries[id]?.stamp, incoming: stamp) == .apply else { return }
         entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
     }
