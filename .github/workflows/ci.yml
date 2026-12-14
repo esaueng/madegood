@@ -1,14 +1,8 @@
 name: CI
 
-# One workflow for every area. Each job runs only when its files change (macOS minutes
-# are expensive on a private repo), and the final `CI` job reports one result that
-# branch protection can require: it passes when every job that ran passed and treats
-# skipped jobs as fine.
-#
-# Pull requests run only the fast gates, including the iPhone app's unit tests in the
-# Apple build job. The slow or flaky macOS jobs (WaterKit tests on macOS, iOS + watchOS
-# UI tests) run after merge on main, or on demand with Run workflow on a branch, and the
-# UI tests do not gate `CI`.
+# The CI gate covers builds, unit tests, site checks and test infrastructure.
+# On main, exercise changed Swift packages on macOS as well as Linux.
+# Run workflow runs all areas, including the separate simulator UI suites.
 
 on:
   pull_request:
@@ -22,9 +16,7 @@ permissions:
 
 concurrency:
   # First attempts on a PR share a group, so a new push cancels the superseded run.
-  # Every push to main gets a run-specific group and runs to the end, so each merge
-  # gets a full result from the slow macOS jobs. Reruns, merge queue candidates and
-  # manual runs also have run-specific groups. Deploys run separately from deploy.yml.
+  # Keep main, reruns, merge groups and manual runs independent.
   group: >-
     ${{ (github.run_attempt == 1 && github.event_name == 'pull_request'
     && format('ci-pr-{0}', github.event.pull_request.number))
@@ -46,6 +38,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: scripts/test-ci-changes
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -57,7 +50,8 @@ jobs:
         run: scripts/ci-changes.sh >> "$GITHUB_OUTPUT"
 
   biome:
-    name: Biome
+    name: Biome and site checks
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -71,14 +65,22 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - run: scripts/check-site
+        if: needs.changes.outputs.site == 'true'
+      - name: Wrangler dry run
+        if: needs.changes.outputs.site == 'true'
+        working-directory: site
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: pnpm exec wrangler deploy --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/site-dry-run"
 
   waterkit-linux:
-    name: WaterKit tests (Linux)
+    name: WaterKit and fixture privacy (Linux)
     needs: changes
-    if: needs.changes.outputs.waterkit == 'true'
+    # Keep fixture anonymization on every main push, including non-Swift changes.
+    if: github.event_name == 'push' || needs.changes.outputs.waterkit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # Swift 6.3.3 matches the compiler in Xcode 26.6 used by the Apple job.
     container: swift:6.3.3-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,6 +108,7 @@ jobs:
           FIXTURES_BASE_URL: ${{ vars.FIXTURES_BASE_URL }}
         run: scripts/fetch-fixtures
       - name: Test
+        if: needs.changes.outputs.waterkit == 'true'
         run: swift test --package-path packages/WaterKit --parallel
       - name: Check fixtures are anonymized
         run: swift run --package-path packages/WaterKit waterkit-anonymize --check fixtures
@@ -274,7 +277,7 @@ jobs:
   apple-ui-tests:
     name: ${{ matrix.suite }} UI tests
     needs: changes
-    if: needs.changes.outputs.apple == 'true' && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     # Every step before the upload has its own cap, and the job's cap is their sum
     # plus 5 minutes for job setup and cleanup, so the upload always gets its window
@@ -545,7 +548,7 @@ jobs:
           retention-days: 7
 
   # Fails if an iPhone UI test class is in no shard or in two, so a new suite can't
-  # be skipped by the UI test jobs, which only run after merge. Also checks the UI
+  # be skipped by the UI test jobs, which run on demand. Also checks the UI
   # jobs' simulator helpers against a fake simctl. `plan` reads ci.yml's matrix with
   # Ruby's standard YAML library, which the ubuntu image includes.
   ui-test-shards:
@@ -562,32 +565,6 @@ jobs:
       - run: scripts/ui-test-shards plan
       - run: scripts/test-ci-simulator
 
-  # The static site (site/): the config stays assets-only, links resolve, the preview
-  # publisher accepts the files, and Wrangler reads the config (a dry run with no
-  # credentials, which contacts no Cloudflare account). Biome above formats and lints it.
-  site:
-    name: Site
-    needs: changes
-    if: needs.changes.outputs.site == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: scripts/check-site
-      - name: Wrangler dry run
-        working-directory: site
-        env:
-          WRANGLER_SEND_METRICS: "false"
-        run: pnpm exec wrangler deploy --config wrangler.jsonc --dry-run --outdir "$RUNNER_TEMP/site-dry-run"
-
   ci:
     name: CI
     needs:
@@ -599,7 +576,6 @@ jobs:
       - synckit-macos
       - apple
       - ui-test-shards
-      - site
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Exercise event routing without a checkout of any particular branch or history.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# Supply exactly one valid comparison per test. Unexpected ranges must not look
+# like a successful empty diff.
+git() {
+  case "$1" in
+    rev-parse) [[ "$range" != missing ]] ;;
+    diff)
+      [[ "$*" == "diff --name-only --no-renames $range" ]] || return 1
+      printf '%s\n' "$paths"
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+export -f git
+
+check() {
+  local EVENT=$1 range=$2 paths=$3 expected=$4 actual
+  local PUSH_BEFORE=before GITHUB_SHA=after PR_BASE=base PR_HEAD=topic MQ_BASE=main MQ_HEAD=queue
+  export EVENT range paths PUSH_BEFORE GITHUB_SHA PR_BASE PR_HEAD MQ_BASE MQ_HEAD
+  actual=$(bash scripts/ci-changes.sh 2>&1)
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'Unexpected routing output for %s (%s)\n' "$EVENT" "$range" >&2
+    exit 1
+  fi
+}
+
+areas() {
+  printf 'waterkit=%s\nsynckit=%s\napple=%s\nsite=%s\n' "$1" "$2" "$3" "$4"
+}
+all_areas=$(areas true true true true)
+check push before..after site/public/styles.css "$(areas false false false true)"
+# Neither stdout nor the runner log should contain repository filenames.
+check push before..after $'docs/guide.md\n::notice::example\napps/apple/App/App.swift' "$(areas false false true false)"
+check push before..after docs/PLAN.md "$(areas false false false false)"
+check push before..after apps/apple/Watch/App.swift "$(areas false false true false)"
+check push before..after packages/SyncKit/Sources/SyncKit/Sync.swift "$(areas false true true false)"
+check push before..after packages/WaterKit/Tests/Example.swift "$(areas true false false false)"
+check pull_request base...topic packages/SyncKit/Package.swift "$(areas false true true false)"
+check merge_group main...queue packages/WaterKit/Sources/WaterKit/Track.swift "$(areas true false true false)"
+check push before..after $'fixtures/session.json\nsite/public/index.html' "$(areas true false false true)"
+check push before..after .github/workflows/ci.yml "$all_areas"
+check workflow_dispatch unused '' "$all_areas"
+check push missing '' "$all_areas"
+check push before..after '"apps/apple/a\tb.swift"' "$all_areas"
+check push unavailable '' "$all_areas"
+echo "CI change routing passed"
