@@ -9,26 +9,52 @@
       content="MadeGood keeps your sessions on your own devices: no accounts, no MadeGood server, no analytics."
     >
     <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#0b5470">
+    <meta name="theme-color" content="#faf8f0">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <div class="hero">
-      <header class="container site-header">
-        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">MadeGood</a>
-        <nav class="site-nav" aria-label="Site">
-          <a href="/privacy" aria-current="page">Privacy</a>
-          <a href="/support">Support</a>
-          <a href="https://github.com/esaueng/madegood">GitHub</a>
+    <header>
+      <div class="wrap mast">
+        <a class="brand" href="/"
+          ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
+            <path
+              fill="currentColor"
+              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+            />
+          </svg
+          >MadeGood</a
+        >
+        <nav aria-label="Site">
+          <a href="/#sports">Sports</a><a href="/#how">How it works</a
+          ><a href="/privacy" aria-current="page">Privacy</a><a href="/support">Support</a>
         </nav>
-      </header>
-      <div class="container narrow hero-body">
-        <div>
-          <h1 class="page-title">Privacy policy</h1>
-          <p class="lede">
+        <a class="button code" href="https://github.com/esaueng/madegood"
+          >GitHub
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M6 18 18 6M6 6h12v12" />
+          </svg></a
+        >
+      </div>
+    </header>
+    <main id="main">
+      <div class="page-heading">
+        <div class="wrap">
+          <p class="label">MadeGood</p>
+          <h1>Privacy policy</h1>
+          <p class="lead">
             MadeGood records your time on the water for you, on your own devices. There are no
             MadeGood accounts and no MadeGood server, no ads, no analytics and no tracking, and
             MadeGood never sells or shares your data.
@@ -41,248 +67,278 @@
           </p>
         </div>
       </div>
-    </div>
-
-    <main id="main" class="container narrow prose">
-      <p class="muted">
-        This policy covers the MadeGood iPhone and Apple Watch apps and this website, made by the
-        MadeGood maintainers. MadeGood is open source; a copy of the app that someone else builds
-        and distributes is covered by their policy.
-      </p>
-
-      <nav class="toc card" aria-labelledby="toc">
-        <h2 id="toc">On this page</h2>
-        <ol>
-          <li><a href="#summary">In short</a></li>
-          <li><a href="#on-device">On your iPhone and Apple Watch</a></li>
-          <li><a href="#leaves">What leaves your devices</a></li>
-          <li><a href="#sync">Sync between your own devices</a></li>
-          <li><a href="#sharing">Sharing</a></li>
-          <li><a href="#website">This website</a></li>
-          <li><a href="#control">Your control</a></li>
-          <li><a href="#earlier">Earlier test builds</a></li>
-          <li><a href="#children">Children</a></li>
-          <li><a href="#contact">Changes and contact</a></li>
-        </ol>
-      </nav>
-
-      <h2 id="summary">In short</h2>
-      <ul>
-        <li>
-          Your recordings, their analysis and your history are stored in the app on your iPhone and
-          Apple Watch. There is no account to create and no MadeGood server that receives them. Like
-          other app data, they are included by default in your device backups (iCloud Backup or a
-          computer), when backups are on.
-        </li>
-        <li>
-          MadeGood has no analytics, advertising or tracking code, in the apps or on this website,
-          and sets no cookies.
-        </li>
-        <li>
-          Data leaves your devices only to Apple (for weather, maps and Apple Health, as described
-          below), through sync between your own devices once you turn it on, which is end-to-end
-          encrypted, in your device backups when they are on (iCloud Backup runs automatically), and
-          in files you choose to share.
-        </li>
-      </ul>
-
-      <h2 id="on-device">On your iPhone and Apple Watch</h2>
-      <p>With your permission, the apps use:</p>
-      <ul>
-        <li>
-          <strong>Location</strong>, while you record, to measure your track, speed and course. The
-          iPhone keeps recording with the screen off and shows the system location indicator.
-          Location is also used to ping the ends of a race start line during a countdown, and to
-          mark a man-overboard position and guide you back to it; on the iPhone, man-overboard marks
-          keep receiving location with the screen locked until you clear the last one.
-        </li>
-        <li>
-          <strong>The anchor alarm</strong> on the iPhone. Opening the Anchor Alarm screen reads
-          your location while the screen is open, to show your position and place the anchor point.
-          Once armed, it reads your location in the background for as long as it stays armed and
-          compares each position with the anchor point and swing radius you chose, on the iPhone.
-          With your permission for Alarms, it schedules system alarms that sound if the boat drifts
-          outside the circle or usable positions stop arriving. Disarming stops background location
-          for the alarm and removes the saved anchor point.
-        </li>
-        <li>
-          <strong>Motion</strong> sensors during a session, to count paddle strokes. The samples are
-          kept in the recording on your devices.
-        </li>
-        <li>
-          <strong>Apple Health</strong>: heart rate during a session, shown live and as time in
-          heart-rate zones (worked out on your devices from a maximum heart rate you set), and, for
-          the sports where you turn on Save to Health, saving the session to Health as a workout
-          with its route and heart rate. Health data is not used for advertising and is never sent
-          to MadeGood.
-        </li>
-      </ul>
-      <p>
-        Recordings are stored in the app on your devices; the watch hands each finished recording to
-        your iPhone directly. Settings are stored on each device and kept in step between your watch
-        and iPhone. Sessions can appear in Spotlight and Shortcuts on your iPhone, from an index
-        kept on the device. Where your iPhone supports Apple's on-device language model, the
-        optional Ask Your Logbook and Session Debrief features run on the iPhone and send nothing
-        anywhere. Spoken cues are generated on the device.
-      </p>
-
-      <h2 id="leaves">What leaves your devices</h2>
-      <p>MadeGood sends nothing to its maintainers. Only these leave your devices:</p>
-      <ul>
-        <li>
-          <strong>Apple Weather</strong> (Apple's WeatherKit), for local conditions if you turn them
-          on, and for a sailing session's wind when you tap Compare with Apple Weather. The iPhone
-          rounds your position to a 0.1° grid cell (about 11 km across at the equator) and sends
-          Apple only that cell, plus the session's hours for a comparison, never your exact
-          position. Answers are kept only on the iPhone, in a cache iOS can clear at any time. Apple
-          says this location is used only to provide weather forecasts, is not associated with
-          personally identifiable information and is not tracked between requests; see
-          <a href="https://developer.apple.com/weatherkit/">WeatherKit</a> and Apple's privacy
-          policy.
-        </li>
-        <li>
-          <strong>Apple Maps</strong>: maps in the apps load map images from Apple for the area on
-          screen.
-        </li>
-        <li>
-          <strong>Your own encrypted sync</strong>, once it is available and you turn it on (see the
-          next section).
-        </li>
-        <li>
-          <strong>Your device backups</strong>: if iCloud Backup is on, or you back up your iPhone
-          to a computer, the backup includes MadeGood's data by default, including recordings with
-          their precise positions and times. iOS makes these backups, not MadeGood, under your
-          iPhone's backup settings, where you can leave MadeGood out of iCloud Backup. An iCloud
-          Backup is stored and protected by Apple under its own terms and is end-to-end encrypted
-          only with Advanced Data Protection on.
-        </li>
-        <li>
-          <strong>Files you choose to share or export</strong>: GPX files, raw recordings and ZIP
-          files. They contain precise positions and times; a raw recording also holds the motion
-          samples and, if recorded, heart rate. They go only where you send them.
-        </li>
-        <li>
-          <strong>Crash reports</strong>, only if you turned on sharing with app developers in your
-          iPhone's or watch's settings: Apple then shares crash reports and usage statistics for
-          MadeGood with its maintainers. They help fix crashes and contain no recordings.
-        </li>
-      </ul>
-
-      <h2 id="sync">Sync between your own devices</h2>
-      <p>
-        MadeGood can sync between your own devices, so a session recorded on your watch or one
-        iPhone appears on your other iPhones and iPads. It is
-        <strong>off until you turn it on</strong>, it only ever connects devices of yours, and
-        MadeGood runs no server for it. This is how it works:
-      </p>
-      <ul>
-        <li>
-          <strong>End-to-end encryption.</strong> Your device seals each record (a recording, its
-          details, a setting, a deletion) with a 256-bit key before it leaves the device
-          (AES-256-GCM). Nobody without the key can read it, including Apple and MadeGood.
-        </li>
-        <li>
-          <strong>Through iCloud.</strong> Sealed records are stored in the private database of your
-          own iCloud account. Apple stores only ciphertext and opaque names derived from the key; it
-          can see how large the records are and when they change, not your sports, dates, names,
-          places or tracks. This uses your iCloud storage.
-        </li>
-        <li>
-          <strong>Directly between nearby devices.</strong> Devices on the same network can also
-          exchange the same sealed records over an encrypted local connection that only devices
-          holding your key can open, with no iCloud involved. They find each other under random
-          names that change regularly and say nothing about you or the device.
-        </li>
-        <li>
-          <strong>The key.</strong> It is created on your first device that turns sync on and kept
-          in your iCloud Keychain, which is end-to-end encrypted, so it reaches your other devices
-          without Apple being able to read it. A device without iCloud Keychain is paired by
-          scanning a code shown on a device that has the key; the code works once, for two minutes,
-          and doesn't contain the key. MadeGood uses the camera only to scan that code and records
-          nothing.
-        </li>
-        <li>
-          <strong>Losing the key is permanent.</strong> If you lose every device and your iCloud
-          Keychain, nobody can recover the synced data, including MadeGood. The recordings on your
-          devices are not affected, and Export All Recordings stays available as a backup.
-        </li>
-        <li>
-          <strong>Turning it off</strong> stops syncing. Removing your data from iCloud deletes the
-          sealed records there. Neither touches the recordings on your devices.
-        </li>
-      </ul>
-
-      <h2 id="sharing">Sharing</h2>
-      <p>
-        MadeGood has no public session pages, profiles or live position sharing. To show someone a
-        session, share a file from the iPhone through the share sheet, and send it however you like.
-        Exported files contain precise locations and times, so check them before you post them
-        publicly.
-      </p>
-
-      <h2 id="website">This website</h2>
-      <p>
-        madegood.app is a set of static pages. It has no sign-in, no scripts, no cookies, no
-        analytics and no forms, and it loads nothing from other sites. It is served by Cloudflare,
-        MadeGood's hosting provider, which processes your IP address and the address you request in
-        order to deliver the pages and protect the site from abuse. Cloudflare may keep a sample of
-        requests for security analysis for up to 31 days (<a
-          href="https://developers.cloudflare.com/waf/analytics/security-analytics/"
-          >Cloudflare's documentation</a
-        >). MadeGood keeps no logs of its own.
-      </p>
-
-      <h2 id="control">Your control</h2>
-      <ul>
-        <li>
-          Export a session as GPX or as its raw recording from the session's Share menu, or every
-          recording on the iPhone from Settings → Your Data → Export All Recordings.
-        </li>
-        <li>
-          Delete a session in the app; it stays in Recently Deleted for 30 days, then is removed.
-          Deleting the app deletes everything it stored on that device. Workouts saved to Apple
-          Health stay in Health until you delete them there.
-        </li>
-        <li>
-          Permissions can be changed at any time in the iPhone's Settings app (Privacy &amp;
-          Security) and in the Health app.
-        </li>
-      </ul>
-
-      <h2 id="earlier">Earlier test builds</h2>
-      <p>
-        Some earlier test builds of MadeGood offered an optional account that uploaded sessions to a
-        MadeGood server and a website to view them. The current apps don't use that server and send
-        nothing to it. If you uploaded sessions with such an account and want to ask about or delete
-        that data, contact us as below.
-      </p>
-
-      <h2 id="children">Children</h2>
-      <p>MadeGood is not directed at children and does not knowingly collect their data.</p>
-
-      <h2 id="contact">Changes and contact</h2>
-      <p>
-        When the apps change what they do with your data, this page changes with them, and every
-        version is public in the
-        <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
-          >history of this policy</a
-        >. Questions or requests: email
-        <a href="mailto:support@madegood.app">support@madegood.app</a>, see
-        <a href="/support">Support</a>, or open an issue on
-        <a href="https://github.com/esaueng/madegood/issues">GitHub</a> (issues are public, so leave
-        out personal details). For a security problem, follow the project's
-        <a href="https://github.com/esaueng/madegood/security/policy">security policy</a> instead.
-      </p>
-    </main>
-
-    <footer class="site-footer">
-      <div class="container">
-        <nav aria-label="Footer">
-          <a href="/">Home</a>
-          <a href="/support">Support</a>
-          <a href="https://github.com/esaueng/madegood">Source code</a>
+      <div class="wrap policy">
+        <nav class="toc card" aria-labelledby="toc">
+          <h2 id="toc">On this page</h2>
+          <ol>
+            <li><a href="#summary">In short</a></li>
+            <li><a href="#on-device">On your iPhone and Apple Watch</a></li>
+            <li><a href="#leaves">What leaves your devices</a></li>
+            <li><a href="#sync">Sync between your own devices</a></li>
+            <li><a href="#sharing">Sharing</a></li>
+            <li><a href="#website">This website</a></li>
+            <li><a href="#control">Your control</a></li>
+            <li><a href="#earlier">Earlier test builds</a></li>
+            <li><a href="#children">Children</a></li>
+            <li><a href="#contact">Changes and contact</a></li>
+          </ol>
         </nav>
-        <p>MadeGood is open source under the Apache License 2.0.</p>
+        <article class="prose">
+          <p class="muted">
+            This policy covers the MadeGood iPhone and Apple Watch apps and this website, made by
+            the MadeGood maintainers. MadeGood is open source; a copy of the app that someone else
+            builds and distributes is covered by their policy.
+          </p>
+
+          <h2 id="summary">In short</h2>
+          <ul>
+            <li>
+              Your recordings, their analysis and your history are stored in the app on your iPhone
+              and Apple Watch. There is no account to create and no MadeGood server that receives
+              them. Like other app data, they are included by default in your device backups (iCloud
+              Backup or a computer), when backups are on.
+            </li>
+            <li>
+              MadeGood has no analytics, advertising or tracking code, in the apps or on this
+              website, and sets no cookies.
+            </li>
+            <li>
+              Data leaves your devices only to Apple (for weather, maps and Apple Health, as
+              described below), through sync between your own devices once you turn it on, which is
+              end-to-end encrypted, in your device backups when they are on (iCloud Backup runs
+              automatically), and in files you choose to share.
+            </li>
+          </ul>
+
+          <h2 id="on-device">On your iPhone and Apple Watch</h2>
+          <p>With your permission, the apps use:</p>
+          <ul>
+            <li>
+              <strong>Location</strong>, while you record, to measure your track, speed and course.
+              The iPhone keeps recording with the screen off and shows the system location
+              indicator. Location is also used to ping the ends of a race start line during a
+              countdown, and to mark a man-overboard position and guide you back to it; on the
+              iPhone, man-overboard marks keep receiving location with the screen locked until you
+              clear the last one.
+            </li>
+            <li>
+              <strong>The anchor alarm</strong> on the iPhone. Opening the Anchor Alarm screen reads
+              your location while the screen is open, to show your position and place the anchor
+              point. Once armed, it reads your location in the background for as long as it stays
+              armed and compares each position with the anchor point and swing radius you chose, on
+              the iPhone. With your permission for Alarms, it schedules system alarms that sound if
+              the boat drifts outside the circle or usable positions stop arriving. Disarming stops
+              background location for the alarm and removes the saved anchor point.
+            </li>
+            <li>
+              <strong>Motion</strong> sensors during a session, to count paddle strokes. The samples
+              are kept in the recording on your devices.
+            </li>
+            <li>
+              <strong>Apple Health</strong>: heart rate during a session, shown live and as time in
+              heart-rate zones (worked out on your devices from a maximum heart rate you set), and,
+              for the sports where you turn on Save to Health, saving the session to Health as a
+              workout with its route and heart rate. Health data is not used for advertising and is
+              never sent to MadeGood.
+            </li>
+          </ul>
+          <p>
+            Recordings are stored in the app on your devices; the watch hands each finished
+            recording to your iPhone directly. Settings are stored on each device and kept in step
+            between your watch and iPhone. Sessions can appear in Spotlight and Shortcuts on your
+            iPhone, from an index kept on the device. Where your iPhone supports Apple's on-device
+            language model, the optional Ask Your Logbook and Session Debrief features run on the
+            iPhone and send nothing anywhere. Spoken cues are generated on the device.
+          </p>
+
+          <h2 id="leaves">What leaves your devices</h2>
+          <p>MadeGood sends nothing to its maintainers. Only these leave your devices:</p>
+          <ul>
+            <li>
+              <strong>Apple Weather</strong> (Apple's WeatherKit), for local conditions if you turn
+              them on, and for a sailing session's wind when you tap Compare with Apple Weather. The
+              iPhone rounds your position to a 0.1° grid cell (about 11 km across at the equator)
+              and sends Apple only that cell, plus the session's hours for a comparison, never your
+              exact position. Answers are kept only on the iPhone, in a cache iOS can clear at any
+              time. Apple says this location is used only to provide weather forecasts, is not
+              associated with personally identifiable information and is not tracked between
+              requests; see
+              <a href="https://developer.apple.com/weatherkit/">WeatherKit</a> and Apple's privacy
+              policy.
+            </li>
+            <li>
+              <strong>Apple Maps</strong>: maps in the apps load map images from Apple for the area
+              on screen.
+            </li>
+            <li>
+              <strong>Your own encrypted sync</strong>, when you turn it on (see the next section).
+            </li>
+            <li>
+              <strong>Your device backups</strong>: if iCloud Backup is on, or you back up your
+              iPhone to a computer, the backup includes MadeGood's data by default, including
+              recordings with their precise positions and times. iOS makes these backups, not
+              MadeGood, under your iPhone's backup settings, where you can leave MadeGood out of
+              iCloud Backup. An iCloud Backup is stored and protected by Apple under its own terms
+              and is end-to-end encrypted only with Advanced Data Protection on.
+            </li>
+            <li>
+              <strong>Files you choose to share or export</strong>: GPX files, raw recordings and
+              ZIP files. They contain precise positions and times; a raw recording also holds the
+              motion samples and, if recorded, heart rate. They go only where you send them.
+            </li>
+            <li>
+              <strong>Crash reports</strong>, only if you turned on sharing with app developers in
+              your iPhone's or watch's settings: Apple then shares crash reports and usage
+              statistics for MadeGood with its maintainers. They help fix crashes and contain no
+              recordings.
+            </li>
+          </ul>
+
+          <h2 id="sync">Sync between your own devices</h2>
+          <p>
+            MadeGood can sync between your own devices, so a session recorded on your watch or one
+            iPhone appears on your other iPhones. It is
+            <strong>off until you turn it on</strong>, it only ever connects devices of yours, and
+            MadeGood runs no server for it. This is how it works:
+          </p>
+          <ul>
+            <li>
+              <strong>End-to-end encryption.</strong> Your device seals each record (a recording,
+              its details, a setting, a deletion) with a 256-bit key before it leaves the device
+              (AES-256-GCM). Nobody without the key can read it, including Apple and MadeGood.
+            </li>
+            <li>
+              <strong>Through iCloud.</strong> Sealed records are stored in the private database of
+              your own iCloud account. Apple stores only ciphertext and opaque names derived from
+              the key; it can see how large the records are and when they change, not your sports,
+              dates, names, places or tracks. This uses your iCloud storage.
+            </li>
+            <li>
+              <strong>Directly between nearby devices.</strong> Devices on the same network can also
+              exchange the same sealed records over an encrypted local connection that only devices
+              holding your key can open, with no iCloud involved. They find each other under random
+              names that change regularly and say nothing about you or the device.
+            </li>
+            <li>
+              <strong>The key.</strong> It is created on your first device that turns sync on and
+              kept in your iCloud Keychain, which is end-to-end encrypted, so it reaches your other
+              devices without Apple being able to read it. A device without iCloud Keychain is
+              paired by scanning a code shown on a device that has the key; the code works once, for
+              two minutes, and doesn't contain the key. MadeGood uses the camera only to scan that
+              code and records nothing.
+            </li>
+            <li>
+              <strong>Losing the key is permanent.</strong> If you lose every device and your iCloud
+              Keychain, nobody can recover the synced data, including MadeGood. The recordings on
+              your devices are not affected, and Export All Recordings stays available as a backup.
+            </li>
+            <li>
+              <strong>Turning it off</strong> stops syncing. Removing your data from iCloud deletes
+              the sealed records there. Neither touches the recordings on your devices.
+            </li>
+          </ul>
+
+          <h2 id="sharing">Sharing</h2>
+          <p>
+            MadeGood has no public session pages, profiles or live position sharing. To show someone
+            a session, share a file from the iPhone through the share sheet, and send it however you
+            like. Exported files contain precise locations and times, so check them before you post
+            them publicly.
+          </p>
+
+          <h2 id="website">This website</h2>
+          <p>
+            madegood.app is a set of static pages. It has no sign-in, no scripts, no cookies, no
+            analytics and no forms, and it loads nothing from other sites. It is served by
+            Cloudflare, MadeGood's hosting provider, which processes your IP address and the address
+            you request in order to deliver the pages and protect the site from abuse. Cloudflare
+            may keep a sample of requests for security analysis for up to 31 days (<a
+              href="https://developers.cloudflare.com/waf/analytics/security-analytics/"
+              >Cloudflare's documentation</a
+            >). MadeGood keeps no logs of its own.
+          </p>
+
+          <h2 id="control">Your control</h2>
+          <ul>
+            <li>
+              Export a session as GPX or as its raw recording from the session's Share menu, or
+              every recording on the iPhone from Settings → Your Data → Export All Recordings.
+            </li>
+            <li>
+              Delete a session in the app; it stays in Recently Deleted for 30 days, then is
+              removed. Deleting the app deletes everything it stored on that device. Workouts saved
+              to Apple Health stay in Health until you delete them there.
+            </li>
+            <li>
+              Permissions can be changed at any time in the iPhone's Settings app (Privacy &amp;
+              Security) and in the Health app.
+            </li>
+          </ul>
+
+          <h2 id="earlier">Earlier test builds</h2>
+          <p>
+            Some earlier test builds of MadeGood offered an optional account that uploaded sessions
+            to a MadeGood server and a website to view them. The current apps don't use that server
+            and send nothing to it. If you uploaded sessions with such an account and want to ask
+            about or delete that data, contact us as below.
+          </p>
+
+          <h2 id="children">Children</h2>
+          <p>MadeGood is not directed at children and does not knowingly collect their data.</p>
+
+          <h2 id="contact">Changes and contact</h2>
+          <p>
+            When the apps change what they do with your data, this page changes with them, and every
+            version is public in the
+            <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
+              >history of this policy</a
+            >. Questions or requests: email
+            <a href="mailto:support@madegood.app">support@madegood.app</a>, see
+            <a href="/support">Support</a>, or open an issue on
+            <a href="https://github.com/esaueng/madegood/issues">GitHub</a> (issues are public, so
+            leave out personal details). For a security problem, follow the project's
+            <a href="https://github.com/esaueng/madegood/security/policy">security policy</a>
+            instead.
+          </p>
+        </article>
+      </div>
+    </main>
+    <footer>
+      <div class="wrap">
+        <div class="mast">
+          <a class="brand" href="/"
+            ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
+              <path
+                fill="currentColor"
+                d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+              />
+            </svg
+            >MadeGood</a
+          >
+          <nav aria-label="Footer">
+            <a href="/privacy">Privacy policy</a><a href="/support">Support</a
+            ><a href="https://github.com/esaueng/madegood"
+              >Source code
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 18 18 6M6 6h12v12" />
+              </svg></a
+            >
+          </nav>
+        </div>
+        <p>
+          Open source under the Apache License 2.0. Apple Watch and iPhone are trademarks of Apple
+          Inc.
+        </p>
       </div>
     </footer>
   </body>

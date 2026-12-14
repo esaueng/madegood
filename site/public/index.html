@@ -9,208 +9,325 @@
       content="MadeGood records sailing, windsurfing, paddling and motorboating on Apple Watch and iPhone. Free, open source, and your sessions stay on your own devices."
     >
     <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#0b5470">
+    <meta name="theme-color" content="#faf8f0">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <div class="hero">
-      <header class="container site-header">
-        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="32" height="32">MadeGood</a>
-        <nav class="site-nav" aria-label="Site">
-          <a href="/privacy">Privacy</a>
-          <a href="/support">Support</a>
-          <a href="https://github.com/esaueng/madegood">GitHub</a>
+    <header>
+      <div class="wrap mast">
+        <a class="brand" href="/"
+          ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
+            <path
+              fill="currentColor"
+              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+            />
+          </svg
+          >MadeGood</a
+        >
+        <nav aria-label="Site">
+          <a href="/#sports">Sports</a><a href="/#how">How it works</a><a href="/privacy">Privacy</a
+          ><a href="/support">Support</a>
         </nav>
-      </header>
-      <div class="container hero-body">
-        <div>
-          <p class="eyebrow">Apple Watch and iPhone</p>
-          <h1>Track your time on the water.</h1>
-          <p class="lede">
-            MadeGood records sailing, windsurfing, paddling and motorboating on Apple Watch and
-            iPhone, and turns each session into the numbers your sport cares about. Free, open
-            source, and your sessions stay on your own devices.
-          </p>
-          <div class="actions">
-            <a class="button button-secondary" href="https://github.com/esaueng/madegood"
-              >View on GitHub</a
-            >
-            <!-- App Store link: once the app is live, replace this comment with
-                 <a class="button button-primary" href="https://apps.apple.com/app/idNNNNNNNNNN">Download on the App Store</a>
-                 and update the note below (docs/releasing.md). -->
+        <a class="button code" href="https://github.com/esaueng/madegood"
+          >GitHub
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M6 18 18 6M6 6h12v12" />
+          </svg></a
+        >
+      </div>
+    </header>
+    <main id="main">
+      <section class="sea" aria-labelledby="headline">
+        <div class="wrap">
+          <div class="intro">
+            <p class="label">iPhone &amp; Apple Watch</p>
+            <h1 id="headline">Track your time<br><em>on the water.</em></h1>
+            <p class="lead">
+              Record your route, replay every turn and see the numbers that matter for your sport.
+              Free, open source and private by default.
+            </p>
+            <div class="actions">
+              <a class="button" href="#how"
+                >Explore the app
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  width="20"
+                  height="20"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M12 4v16m-6-6 6 6 6-6" />
+                </svg></a
+              >
+              <!-- App Store link: add the product link here when live and update the note (docs/releasing.md). -->
+              <span class="availability">Coming soon to the App Store</span>
+            </div>
           </div>
-          <p class="store-note">
-            Coming soon to the App Store. Needs iOS 26, and watchOS 26 for the watch app.
-          </p>
         </div>
-        <div class="devices">
-          <picture>
-            <source
-              srcset="/screenshots/iphone-session-map-dark.webp"
-              media="(prefers-color-scheme: dark)"
+      </section>
+      <section class="wrap sports" id="sports">
+        <h2>Choose your sport</h2>
+        <fieldset>
+          <legend class="sr">Choose a sport to see its features</legend>
+          <div class="options">
+            <input type="radio" name="sport" id="sailing" class="choice" checked><label
+              for="sailing"
+              ><img src="/sports/sailing.svg" width="94" height="72" alt="">Sailing</label
+            ><input type="radio" name="sport" id="windsurfing" class="choice"><label
+              for="windsurfing"
+              ><img src="/sports/windsurfing.svg" width="94" height="72" alt="">Windsurfing</label
+            ><input type="radio" name="sport" id="kayaking" class="choice"><label for="kayaking"
+              ><img src="/sports/kayaking.svg" width="94" height="72" alt="">Kayaking</label
+            ><input type="radio" name="sport" id="canoeing" class="choice"><label for="canoeing"
+              ><img src="/sports/canoeing.svg" width="94" height="72" alt="">Canoeing</label
+            ><input type="radio" name="sport" id="sup" class="choice"><label for="sup"
+              ><img src="/sports/sup.svg" width="94" height="72" alt="">SUP</label
+            ><input type="radio" name="sport" id="motorboating" class="choice"><label
+              for="motorboating"
+              ><img src="/sports/motorboating.svg" width="94" height="72" alt="">Motorboating</label
+            >
+            <div class="panels" aria-live="polite">
+              <article class="panel sailing">
+                <div>
+                  <h3>Read the wind</h3>
+                  <p>
+                    See where you tacked and gybed. Check your estimated wind direction and velocity
+                    made good, or use the countdown to time a race start.
+                  </p>
+                </div>
+                <ul>
+                  <li>Tacks &amp; gybes</li>
+                  <li>VMG</li>
+                  <li>Start line</li>
+                </ul>
+              </article>
+              <article class="panel windsurfing">
+                <div>
+                  <h3>Find your fastest run</h3>
+                  <p>
+                    Compare your best sustained speeds across two seconds, ten seconds and a
+                    nautical mile. MadeGood averages GPS Doppler speed over each interval to reduce
+                    the effect of a single spike.
+                  </p>
+                </div>
+                <ul>
+                  <li>2 s &amp; 10 s bests</li>
+                  <li>5 × 10 s</li>
+                  <li>Alpha 500</li>
+                </ul>
+              </article>
+              <article class="panel kayaking">
+                <div>
+                  <h3>Find your rhythm</h3>
+                  <p>
+                    Let Apple Watch count your paddle strokes. Compare your cadence with the
+                    distance you cover on each stroke.
+                  </p>
+                </div>
+                <ul>
+                  <li>Stroke rate</li>
+                  <li>Distance per stroke</li>
+                  <li>Splits</li>
+                </ul>
+              </article>
+              <article class="panel canoeing">
+                <div>
+                  <h3>Follow each stroke</h3>
+                  <p>
+                    See how your stroke count and pace change along the route. Replay the track to
+                    find where the boat picked up speed.
+                  </p>
+                </div>
+                <ul>
+                  <li>Stroke count</li>
+                  <li>Stroke rate</li>
+                  <li>Distance</li>
+                </ul>
+              </article>
+              <article class="panel sup">
+                <div>
+                  <h3>See how far you glide</h3>
+                  <p>
+                    Record a stand-up paddle session from your wrist. Review your distance per
+                    stroke alongside your speed and time on the water.
+                  </p>
+                </div>
+                <ul>
+                  <li>Distance per stroke</li>
+                  <li>Speed</li>
+                  <li>Time</li>
+                </ul>
+              </article>
+              <article class="panel motorboating">
+                <div>
+                  <h3>Keep a trip log</h3>
+                  <p>
+                    Log distance in nautical miles and estimate fuel use. When you stop, you can set
+                    an anchor alarm on your iPhone to help you watch for drift.
+                  </p>
+                </div>
+                <ul>
+                  <li>Trip distance</li>
+                  <li>Fuel estimate</li>
+                  <li>Anchor alarm</li>
+                </ul>
+              </article>
+            </div>
+          </div>
+        </fieldset>
+      </section>
+      <section class="tour" id="how">
+        <div class="wrap pair">
+          <div class="devices">
+            <picture
+              ><source
+                srcset="/screenshots/iphone-session-map-dark.webp"
+                media="(prefers-color-scheme: dark)"
+              >
+              <img
+                class="phone"
+                src="/screenshots/iphone-session-map-light.webp"
+                width="402"
+                height="874"
+                loading="lazy"
+                alt="A sailing track colored by speed on iPhone, with time, speed and distance."
+              ></picture
             >
             <img
-              class="phone"
-              src="/screenshots/iphone-session-map-light.webp"
-              width="402"
-              height="874"
-              alt="A sailing session in MadeGood on iPhone: the track colored by speed on a map, with elapsed time, speed and distance."
-            >
-          </picture>
-          <div class="watch">
-            <img
+              class="watch"
               src="/screenshots/watch-sports.webp"
               width="211"
               height="194"
-              alt="MadeGood on Apple Watch: a list of sports, each with Tap to start."
+              loading="lazy"
+              alt="The Apple Watch sport list with a tap to start each activity."
             >
           </div>
+          <div>
+            <p class="label">How it works</p>
+            <h2>From first splash<br>to <em>playback.</em></h2>
+            <ol>
+              <li>
+                <h3>Start on either device</h3>
+                <p>
+                  Tap your sport on Apple Watch or iPhone. Both record offline, so your phone can
+                  stay ashore.
+                </p>
+              </li>
+              <li>
+                <h3>Replay the session</h3>
+                <p>
+                  Your watch transfers the recording when it reconnects. On iPhone, follow the speed
+                  colors on the map and review splits, charts and personal bests.
+                </p>
+              </li>
+              <li>
+                <h3>Take your data with you</h3>
+                <p>
+                  Save a workout to Apple Health, share a GPX file or export all your recordings in
+                  one ZIP.
+                </p>
+              </li>
+            </ol>
+            <p class="requirements">
+              Requires iOS 26 or later and, for the watch app, watchOS 26 or later.
+            </p>
+          </div>
         </div>
-      </div>
-    </div>
-
-    <main id="main" class="container">
-      <section aria-labelledby="sports">
-        <h2 id="sports">Made for your sport</h2>
-        <p class="muted">
-          Each sport gets its own live page on the watch and its own analysis afterwards.
-        </p>
-        <ul class="grid grid-2">
-          <li class="card">
-            <h3>Sailing</h3>
-            <p>
-              Tacks and gybes, velocity made good, a wind estimate, and a race start countdown with
-              a start line.
-            </p>
-            <ul class="chips" aria-label="Sailing metrics">
-              <li class="time">Tacks and gybes</li>
-              <li class="speed">VMG</li>
-              <li class="distance">Wind estimate</li>
-              <li class="time">Start countdown</li>
-            </ul>
-          </li>
-          <li class="card">
-            <h3>Windsurfing</h3>
-            <p>
-              Speedsurfing bests, measured from GPS Doppler speed over proper windows, never one
-              fix.
-            </p>
-            <ul class="chips" aria-label="Windsurfing metrics">
-              <li class="speed">2 s and 10 s bests</li>
-              <li class="speed">5×10 s</li>
-              <li class="distance">Nautical mile</li>
-              <li class="speed">Alpha 500</li>
-            </ul>
-          </li>
-          <li class="card">
-            <h3>Kayak, canoe and SUP</h3>
-            <p>
-              Strokes counted from the watch's motion sensors, with rate and distance per stroke.
-            </p>
-            <ul class="chips" aria-label="Paddling metrics">
-              <li class="heart">Stroke rate</li>
-              <li class="time">Stroke count</li>
-              <li class="distance">Distance per stroke</li>
-            </ul>
-          </li>
-          <li class="card">
-            <h3>Motorboating</h3>
-            <p>A trip log in nautical miles, a fuel estimate, and an anchor alarm on the iPhone.</p>
-            <ul class="chips" aria-label="Motorboating metrics">
-              <li class="distance">Trip log in nm</li>
-              <li class="speed">Fuel estimate</li>
-              <li class="time">Anchor alarm</li>
-            </ul>
-          </li>
-        </ul>
       </section>
-
-      <section aria-labelledby="how">
-        <h2 id="how">How it works</h2>
-        <ul class="grid grid-3">
-          <li class="card">
-            <h3>Record on your wrist or phone</h3>
-            <p>
-              Either device records alone. The watch hands each finished session to your iPhone, and
-              the iPhone can record by itself in a dry bag or at the helm.
-            </p>
-          </li>
-          <li class="card">
-            <h3>Review on iPhone</h3>
-            <p>
-              A map colored by speed, charts, replay, and the numbers for your sport. Save sessions
-              to Apple Health if you want.
-            </p>
-          </li>
-          <li class="card">
-            <h3>Export what you like</h3>
-            <p>
-              Share a session as a GPX file or its raw recording, or export every recording on your
-              iPhone as one ZIP file.
-            </p>
-          </li>
-        </ul>
+      <section class="wrap pair private" id="private">
+        <div>
+          <p class="label">Privacy</p>
+          <h2>Your tracks,<br><em>your choice.</em></h2>
+        </div>
+        <div>
+          <p>
+            MadeGood stores your sessions on your devices. There’s no account to create, no
+            advertising and no analytics.
+          </p>
+          <p>
+            Want the same history on another device? Turn on end-to-end encrypted sync through your
+            private iCloud database or directly between nearby devices.
+          </p>
+          <a class="link" href="/privacy"
+            >Read the privacy policy
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 12h14m-6-6 6 6-6 6" />
+            </svg></a
+          >
+        </div>
       </section>
-
-      <section aria-labelledby="private">
-        <h2 id="private">Your data stays yours</h2>
-        <ul class="grid grid-2">
-          <li class="card">
-            <h3>On your devices</h3>
-            <p>
-              No account and no MadeGood server. Recordings, analysis and history live on your
-              iPhone and Apple Watch, and work without a connection. No ads, no analytics, no
-              tracking.
-            </p>
-          </li>
-          <li class="card">
-            <h3>Sync between your own devices, end-to-end encrypted</h3>
-            <p>
-              Coming soon: keep your iPhone and iPad in step through your private iCloud database,
-              where Apple stores only ciphertext, or directly between nearby devices. The key never
-              leaves your devices and iCloud Keychain.
-            </p>
-          </li>
-          <li class="card">
-            <h3>Weather without your position</h3>
-            <p>
-              Local conditions and wind come from Apple Weather. The iPhone sends a rounded area
-              about 11 km across, never your exact position.
-            </p>
-          </li>
-          <li class="card">
-            <h3>Open source</h3>
-            <p>
-              Apache 2.0. The apps, the algorithms and this website are on
-              <a href="https://github.com/esaueng/madegood">GitHub</a>.
-            </p>
-          </li>
-        </ul>
-      </section>
-
-      <section aria-labelledby="navigation" class="notice">
+      <aside class="wrap notice" aria-labelledby="navigation">
         <h2 id="navigation">Not for navigation</h2>
         <p>
-          MadeGood is not a navigation app or a certified safety device. Its maps and routes are not
-          charts, and its numbers are personal records, not certified measurements. The anchor alarm
-          and man overboard are aids, not safeguards. Navigate with proper charts and instruments.
+          MadeGood is a recording tool. Its maps and routes aren’t charts, and its measurements are
+          for personal use. The anchor alarm and man overboard features are aids only. Use proper
+          charts and instruments and keep an anchor watch.
+          <a href="/support#navigation">Read the safety notes</a>.
         </p>
-      </section>
+      </aside>
     </main>
-
-    <footer class="site-footer">
-      <div class="container">
-        <nav aria-label="Footer">
-          <a href="/privacy">Privacy policy</a>
-          <a href="/support">Support</a>
-          <a href="https://github.com/esaueng/madegood">Source code</a>
-        </nav>
+    <footer>
+      <div class="wrap">
+        <div class="mast">
+          <a class="brand" href="/"
+            ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
+              <path
+                fill="currentColor"
+                d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+              />
+            </svg
+            >MadeGood</a
+          >
+          <nav aria-label="Footer">
+            <a href="/privacy">Privacy policy</a><a href="/support">Support</a
+            ><a href="https://github.com/esaueng/madegood"
+              >Source code
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="20"
+                height="20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 18 18 6M6 6h12v12" />
+              </svg></a
+            >
+          </nav>
+        </div>
         <p>
-          MadeGood is open source under the Apache License 2.0. Apple Watch, iPhone and iPad are
-          trademarks of Apple Inc.
+          Open source under the Apache License 2.0. Apple Watch and iPhone are trademarks of Apple
+          Inc.
         </p>
       </div>
     </footer>
