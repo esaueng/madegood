@@ -325,11 +325,17 @@ private struct StartView: View {
     @State private var settingsSport: Sport?
     /// The sport just hidden by a swipe, while its Undo toast shows.
     @State private var hiddenSport: Sport?
+    @State private var cardFrames: [Sport: CGRect] = [:]
+    @State private var lift: SportLift?
 
     var body: some View {
+        ScrollViewReader { proxy in startList(proxy) }
+    }
+
+    private func startList(_ proxy: ScrollViewProxy) -> some View {
         let latest = library.latestBySport
         let sports = store.startList(extraUse: latest.mapValues { $0.startedAt.timeIntervalSince1970 })
-        List {
+        return List {
             StartHeader()
                 .contentShape(.rect)
                 .contextMenu { StartHeaderMenu() }
@@ -370,28 +376,34 @@ private struct StartView: View {
             }
 
             Section {
-                ForEach(sports, id: \.self) { sport in
-                    PhoneSportCard(
-                        sport: sport, detail: detail(for: sport, latest: latest[sport]),
-                        countdownMinutes: store[sport].countdownMinutes,
-                        start: { controller.begin(sport) }, openSettings: { settingsSport = sport })
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        // The last visible sport can't be hidden.
-                        if store.canHide(sport) {
-                            Button("Hide", systemImage: "eye.slash") { hide(sport) }
-                                .tint(.gray)
-                                .accessibilityIdentifier("sport.hide.\(sport.rawValue)")
+                ForEach(lift?.order ?? sports, id: \.self) { sport in
+                    sportCard(sport, latest: latest[sport])
+                        .disabled(lift?.sport == sport)
+                        .opacity(lift?.sport == sport ? 0 : 1)
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                            cardFrames[sport] = $0
                         }
-                    }
-                }
-                // Long-press and drag a card to reorder; the order sticks from then on.
-                .onMove { from, to in
-                    var moved = sports
-                    moved.move(fromOffsets: from, toOffset: to)
-                    store.reorderStartList(current: sports, to: moved)
+                        .onDisappear { cardFrames[sport] = nil }
+                        .gesture(reorderGesture(for: sport, sports: sports))
+                        .accessibilityActions {
+                            if sport != sports.first {
+                                Button("Move up") { move(sport, by: -1, in: sports) }
+                            }
+                            if sport != sports.last {
+                                Button("Move down") { move(sport, by: 1, in: sports) }
+                            }
+                        }
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            // The last visible sport can't be hidden.
+                            if store.canHide(sport) {
+                                Button("Hide", systemImage: "eye.slash") { hide(sport) }
+                                    .tint(.gray)
+                                    .accessibilityIdentifier("sport.hide.\(sport.rawValue)")
+                            }
+                        }
                 }
             }
 
@@ -483,7 +495,38 @@ private struct StartView: View {
         // The safe area already clears the status bar; drop the grouped list's extra top
         // margin so the header sits just under the bar.
         .contentMargins(.top, 0, for: .scrollContent)
+        .scrollDisabled(lift != nil)
         .background { StartBackground() }
+        .overlay {
+            // A native List reorder preview becomes translucent as soon as it moves.
+            // Draw one opaque copy above the rows and leave its place empty below.
+            GeometryReader { geometry in
+                if let lift {
+                    let bounds = geometry.frame(in: .global)
+                    let next = lift.scrollTarget(in: bounds, frames: cardFrames)
+                    sportCard(lift.sport, latest: latest[lift.sport])
+                        .frame(width: lift.frame.width, height: lift.frame.height)
+                        .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+                        .scaleEffect(reduceMotion ? 1 : 1.03)
+                        .position(x: lift.frame.midX - bounds.minX, y: lift.centerY - bounds.minY)
+                        .task(id: next) {
+                            guard let next else { return }
+                            try? await Task.sleep(for: .milliseconds(300))
+                            guard
+                                !Task.isCancelled, var current = self.lift,
+                                current.scrollTarget(in: bounds, frames: cardFrames) == next
+                            else { return }
+                            proxy.scrollTo(next)
+                            current.move(to: next)
+                            self.lift = current
+                        }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .onChange(of: sports) { lift = nil }
+        .onDisappear { lift = nil }
         .overlay(alignment: .bottom) {
             if let hidden = hiddenSport {
                 HiddenSportToast(sport: hidden) { undoHide(hidden) }
@@ -525,6 +568,39 @@ private struct StartView: View {
                                 .accessibilityIdentifier("sportSettings.done")
                         }
                     }
+            }
+        }
+    }
+
+    private func sportCard(_ sport: Sport, latest: SessionLibrary.Summary?) -> some View {
+        PhoneSportCard(
+            sport: sport, detail: detail(for: sport, latest: latest),
+            countdownMinutes: store[sport].countdownMinutes,
+            start: { controller.begin(sport) }, openSettings: { settingsSport = sport })
+    }
+
+    private func move(_ sport: Sport, by offset: Int, in sports: [Sport]) {
+        guard let index = sports.firstIndex(of: sport), sports.indices.contains(index + offset) else { return }
+        var moved = sports
+        moved.swapAt(index, index + offset)
+        store.reorderStartList(current: sports, to: moved)
+    }
+
+    private func reorderGesture(for sport: Sport, sports: [Sport]) -> SportReorderGesture {
+        SportReorderGesture { state, translation in
+            switch state {
+            case .began:
+                guard lift == nil, let frame = cardFrames[sport] else { return }
+                lift = SportLift(sport: sport, frame: frame, centerY: frame.midY, order: sports)
+            case .changed:
+                guard lift?.sport == sport else { return }
+                lift?.update(translation: translation, frames: cardFrames)
+            case .ended:
+                guard let drag = lift, drag.sport == sport else { return }
+                if drag.order != sports { store.reorderStartList(current: sports, to: drag.order) }
+                lift = nil
+            default:
+                if lift?.sport == sport { lift = nil }
             }
         }
     }
@@ -599,6 +675,85 @@ private struct StartBackground: View {
     }
 }
 
+/// One recognizer owns the touch only after a hold. A quick swipe or tap passes
+/// through to the list or button, and a recognized drag cancels the button press.
+private struct SportReorderGesture: UIGestureRecognizerRepresentable {
+    let update: (UIGestureRecognizer.State, CGFloat) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var startY: CGFloat = 0
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool { true }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.delegate = context.coordinator
+        press.minimumPressDuration = 0.45
+        return press
+    }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        let y = press.location(in: nil).y
+        if press.state == .began { context.coordinator.startY = y }
+        update(press.state, y - context.coordinator.startY)
+    }
+}
+
+struct SportLift {
+    let sport: Sport
+    let frame: CGRect
+    var centerY: CGFloat
+    var order: [Sport]
+    private(set) var direction: VerticalEdge? = nil
+
+    // Cross the other row’s center before moving. Comparing nearest centers instead
+    // can flip the order back as rows of different heights exchange places.
+    mutating func update(translation: CGFloat, frames: [Sport: CGRect]) {
+        let previous = centerY
+        centerY = frame.midY + translation
+        guard let index = order.firstIndex(of: sport) else { return }
+        if centerY > previous {
+            direction = .bottom
+            if let target = order.dropFirst(index + 1).last(where: { (frames[$0]?.midY ?? .infinity) <= centerY }) {
+                move(to: target)
+            }
+        } else if centerY < previous {
+            direction = .top
+            if let target = order.prefix(index).first(where: { (frames[$0]?.midY ?? -.infinity) >= centerY }) {
+                move(to: target)
+            }
+        }
+    }
+
+    mutating func move(to target: Sport) {
+        guard target != sport, let from = order.firstIndex(of: sport), let to = order.firstIndex(of: target) else {
+            return
+        }
+        order.remove(at: from)
+        order.insert(sport, at: to)
+    }
+
+    /// Holding at either edge reveals one more row at a time on short screens.
+    func scrollTarget(in bounds: CGRect, frames: [Sport: CGRect]) -> Sport? {
+        guard let index = order.firstIndex(of: sport) else { return nil }
+        if direction == .top, centerY < bounds.minY + 36, index > 0 {
+            let above = order[index - 1]
+            if (frames[above]?.minY ?? -.infinity) < bounds.minY { return above }
+        }
+        if direction == .bottom, centerY > bounds.maxY - 36, index + 1 < order.count {
+            let below = order[index + 1]
+            if (frames[below]?.maxY ?? .infinity) > bounds.maxY { return below }
+        }
+        return nil
+    }
+}
+
 /// One full-width row per sport: icon, name over the countdown or last session, and a settings
 /// button. Tapping the rest of the row starts the sport.
 private struct PhoneSportCard: View {
@@ -609,6 +764,7 @@ private struct PhoneSportCard: View {
     let openSettings: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         HStack(spacing: 0) {
             Button(action: start) {
                 HStack(spacing: 12) {
@@ -672,7 +828,6 @@ private struct PhoneSportCard: View {
             .accessibilityIdentifier("sportSettings.open.\(sport.rawValue)")
         }
         .background {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             shape.fill(Theme.card)
                 .overlay(shape.strokeBorder(Color.accentColor.opacity(0.1), lineWidth: 1))
         }
