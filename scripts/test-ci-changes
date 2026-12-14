@@ -22,9 +22,9 @@ check() {
   local EVENT=$1 range=$2 paths=$3 expected=$4 actual
   local PUSH_BEFORE=before GITHUB_SHA=after PR_BASE=base PR_HEAD=topic MQ_BASE=main MQ_HEAD=queue
   export EVENT range paths PUSH_BEFORE GITHUB_SHA PR_BASE PR_HEAD MQ_BASE MQ_HEAD
-  actual=$(bash scripts/ci-changes.sh 2>/dev/null)
+  actual=$(bash scripts/ci-changes.sh 2>&1)
   if [[ "$actual" != "$expected" ]]; then
-    printf '%s (%s) %s\nexpected:\n%s\ngot:\n%s\n' "$EVENT" "$range" "$paths" "$expected" "$actual" >&2
+    printf 'Unexpected routing output for %s (%s)\n' "$EVENT" "$range" >&2
     exit 1
   fi
 }
@@ -34,6 +34,8 @@ areas() {
 }
 all_areas=$(areas true true true true)
 check push before..after site/public/styles.css "$(areas false false false true)"
+# Neither stdout nor the runner log should contain repository filenames.
+check push before..after $'docs/guide.md\n::notice::example\napps/apple/App/App.swift' "$(areas false false true false)"
 check push before..after docs/PLAN.md "$(areas false false false false)"
 check push before..after apps/apple/Watch/App.swift "$(areas false false true false)"
 check push before..after packages/SyncKit/Sources/SyncKit/Sync.swift "$(areas false true true false)"

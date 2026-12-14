@@ -25,8 +25,7 @@ fi
 # Compare the exact trees on push (including force pushes), and the changes
 # since the merge base for PRs and queue candidates.
 files=$(git diff --name-only --no-renames "$base$separator$head") || all
-echo "Changed files:" >&2
-printf '%s\n' "$files" >&2
+# Keep untrusted paths out of the runner log. Only emit the four flags.
 
 matches() { grep -Eq "$1" <<< "$files" && echo true || echo false; }
 
