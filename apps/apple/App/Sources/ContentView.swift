@@ -609,6 +609,7 @@ private struct PhoneSportCard: View {
     let openSettings: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         HStack(spacing: 0) {
             Button(action: start) {
                 HStack(spacing: 12) {
@@ -672,10 +673,11 @@ private struct PhoneSportCard: View {
             .accessibilityIdentifier("sportSettings.open.\(sport.rawValue)")
         }
         .background {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             shape.fill(Theme.card)
                 .overlay(shape.strokeBorder(Color.accentColor.opacity(0.1), lineWidth: 1))
         }
+        // Keep the list row's transparent insets out of the lifted reorder preview.
+        .contentShape(.dragPreview, shape)
     }
 }
 

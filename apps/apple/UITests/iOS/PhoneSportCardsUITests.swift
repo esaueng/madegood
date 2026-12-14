@@ -131,8 +131,9 @@ final class PhoneSportOrderUITests: XCTestCase {
 
     /// Touch and hold a card, drag it above another: the new order shows, survives a
     /// relaunch, and Settings can put it back to most recent first.
-    func testDragReordersSportsAndSticks() {
-        var app = launchDemoApp()
+    @MainActor
+    func testDragReordersSportsAndSticks() throws {
+        var app = launchDemoApp(extraArguments: ["-app.appearance", "dark"])
         let canoe = app.buttons["sport.canoe"]
         let sailing = app.buttons["sport.sailing"]
         XCTAssertTrue(canoe.waitForExistence(timeout: 15))
@@ -150,7 +151,23 @@ final class PhoneSportOrderUITests: XCTestCase {
         let from = origin.withOffset(CGVector(dx: source.midX - bounds.minX, dy: source.midY - bounds.minY))
         let to = origin.withOffset(CGVector(
             dx: source.midX - bounds.minX, dy: destination.minY + destination.height * 0.2 - bounds.minY))
-        from.press(forDuration: 1.5, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1)
+        // Inspect the lift before the finger moves. The rectangular backing disappears on drop.
+        let resting = try XCTUnwrap(Self.edgeColors(at: source))
+        let lifted = expectation(description: "Captured the lifted sport card")
+        let holdDuration = 2.5
+        let holdEnds = ContinuousClock.now.advanced(by: .seconds(holdDuration))
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { timer in
+            let edge = MainActor.assumeIsolated { Self.edgeColors(at: source) }
+            // A vacated row also looks different. Only accept samples during the hold.
+            guard ContinuousClock.now < holdEnds, let edge, edge != resting else { return }
+            timer.invalidate()
+            XCTAssertFalse(edge.contains(0), "Black rectangle around the lifted sport card")
+            lifted.fulfill()
+        }
+        timer.fireDate = Date().addingTimeInterval(1.1)
+        from.press(forDuration: holdDuration, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1)
+        timer.invalidate()
+        wait(for: [lifted], timeout: 1)
         let moved = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in (canoe.frame.minY > sailing.frame.minY) != canoeWasBelow }, object: nil)
         XCTAssertEqual(XCTWaiter().wait(for: [moved], timeout: 5), .completed, "The drag didn't reorder the cards")
@@ -171,6 +188,24 @@ final class PhoneSportOrderUITests: XCTestCase {
         app.tabBars.buttons["Record"].tap()
         XCTAssertTrue(app.buttons["sport.canoe"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.buttons["sport.canoe"].frame.minY > app.buttons["sport.sailing"].frame.minY, canoeWasBelow)
+    }
+
+    /// The card and the canvas are both blue in dark mode. An unmasked reorder
+    /// snapshot paints a solid black strip across the row's transparent insets.
+    @MainActor
+    private static func edgeColors(at source: CGRect) -> [UInt8]? {
+        let image = XCUIScreen.main.screenshot().image
+        let strip = CGRect(x: source.midX, y: source.minY - 8, width: 1, height: 16)
+            .applying(.init(scaleX: image.scale, y: image.scale)).integral
+        guard
+            let crop = image.cgImage?.cropping(to: strip),
+            let context = CGContext(
+                data: nil, width: 1, height: crop.height, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+            let pixels = context.data?.assumingMemoryBound(to: UInt8.self)
+        else { return nil }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: crop.height))
+        return (0..<crop.height).map { pixels[$0 * context.bytesPerRow + 2] }
     }
 }
 
