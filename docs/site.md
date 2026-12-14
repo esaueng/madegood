@@ -32,7 +32,11 @@ GitHub is the policy's version history.
 - `deploy.yml` runs on pushes to `main` that touch `site/` (or by hand). It checks the
   config with `scripts/check-site-config`, runs `wrangler deploy` in `site/`, and checks
   that `/`, `/privacy` and `/support` answer on the Worker's `workers.dev` address.
-- `preview-build.yml` runs on same-repository pull requests that touch `site/`. It has no
+- Previews are opt-in. After the separate preview Worker and environment below are
+  ready, set the repository Actions variable `SITE_PREVIEWS_ENABLED` to `true`.
+  The site checks and production deploy run independently of this setting.
+- With previews enabled, `preview-build.yml` runs on same-repository pull requests
+  that touch `site/`. It has no
   credentials and only packages `site/public/` as an artifact: nothing is installed,
   built or run.
 - `preview-publish.yml` runs from the default branch after a successful preview build. It

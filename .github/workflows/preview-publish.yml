@@ -17,6 +17,7 @@ concurrency:
 jobs:
   source:
     if: >-
+      vars.SITE_PREVIEWS_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -143,7 +144,7 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          body=$(printf '<!-- madegood-preview -->\n**Preview:** %s\n\nBuilt from %s. Static site only, with the Wrangler config from `main`.' "$URL" "$SHA")
+          body=$(printf '<!-- madegood-preview -->\n**Preview:** %s\n\nBuilt from %s. Static site only, with the Wrangler config from main.' "$URL" "$SHA")
           existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate --slurp \
             | jq -r '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- madegood-preview -->")))][0].id // empty')
           if [[ -n "$existing" ]]; then
