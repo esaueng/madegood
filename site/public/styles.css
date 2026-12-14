@@ -410,10 +410,10 @@ fieldset {
 .watch {
   position: absolute;
   bottom: 12%;
-  right: 9%;
-  width: min(36%, 12rem);
+  right: 0;
+  width: min(34%, 11.5rem);
   border: 9px solid #101419;
-  border-radius: 25%;
+  border-radius: 24% / 20%;
 }
 .tour ol {
   list-style: none;
