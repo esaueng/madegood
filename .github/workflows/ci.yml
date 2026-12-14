@@ -449,9 +449,11 @@ jobs:
           # room under the cap. scripts/ui-test-shards places every test class, new ones
           # included, in exactly one shard, and fails rather than skip one.
           shard_classes=$(../../scripts/ui-test-shards classes "$SHARD")
+          classes=()
           filters=()
           while IFS= read -r class; do
             if [[ -n "$class" ]]; then
+              classes+=("$class")
               filters+=("-only-testing:MadeGoodUITests/$class")
             fi
           done <<< "$shard_classes"
@@ -462,14 +464,39 @@ jobs:
           echo "Shard $SHARD runs: $(tr '\n' ' ' <<< "$shard_classes")"
           source ../../scripts/ci-simulator.sh
           sim_ensure_booted "$SIMULATOR_UDID"
-          xcodebuild test-without-building -workspace MadeGood.xcworkspace -scheme MadeGood \
-            -destination "id=$SIMULATOR_UDID" "${filters[@]}" \
-            -parallel-testing-enabled NO \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
-            -maximum-test-execution-time-allowance 600 \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/UITests.xcresult" \
-            2>&1 | tee "$RUNNER_TEMP/ui-tests.log" \
-            | grep --line-buffered -E '(error|warning):|Test [Cc]ase|\*\* TEST'
+          run_ui_tests() {
+            local bundle=$1
+            shift
+            xcodebuild test-without-building -workspace MadeGood.xcworkspace -scheme MadeGood \
+              -destination "id=$SIMULATOR_UDID" "$@" \
+              -parallel-testing-enabled NO \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 600 \
+              -maximum-test-execution-time-allowance 600 \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" -resultBundlePath "$RUNNER_TEMP/$bundle.xcresult" \
+              2>&1 | tee -a "$RUNNER_TEMP/ui-tests.log" \
+              | grep --line-buffered -E '(error|warning):|Test [Cc]ase|\*\* TEST'
+          }
+
+          # On a cold runner XCTest can lose the app's process ID at launch. Only
+          # retry those individual tests, once, after accounting for the whole shard.
+          status=0
+          run_ui_tests UITests "${filters[@]}" || status=$?
+          if ((status != 65)); then exit "$status"; fi
+          # Only the invocation record includes errors outside individual tests.
+          xcrun xcresulttool get object --legacy --format json --path "$RUNNER_TEMP/UITests.xcresult" > "$RUNNER_TEMP/actions.json"
+          cases=$(xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/UITests.xcresult" |
+            ../../scripts/ui-test-shards retry-launches "$RUNNER_TEMP/ui-tests.json" "$RUNNER_TEMP/actions.json" "${classes[@]}")
+          retry=()
+          filters=()
+          while IFS= read -r test; do
+            echo "::warning::Retrying $test after XCTest lost the app process ID"
+            retry+=("$test")
+            filters+=("-only-testing:MadeGoodUITests/${test%()}")
+          done <<< "$cases"
+          sim_ensure_booted "$SIMULATOR_UDID"
+          run_ui_tests UITests-retry "${filters[@]}"
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/UITests-retry.xcresult" |
+            ../../scripts/ui-test-shards verify-retry "${retry[@]}"
 
       # One retry absorbs the watch simulator's occasional failed launch; a test still has
       # to pass on its own run.
@@ -511,6 +538,7 @@ jobs:
           name: apple-ui-test-results-${{ matrix.artifact }}
           path: |
             ${{ runner.temp }}/UITests.xcresult
+            ${{ runner.temp }}/UITests-retry.xcresult
             ${{ runner.temp }}/ui-tests.log
             ${{ runner.temp }}/ui-build.log
             ${{ runner.temp }}/ui-tests.json
