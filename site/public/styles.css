@@ -306,16 +306,23 @@ fieldset {
   color: var(--teal);
 }
 .panels {
+  display: grid;
   grid-column: 1 / -1;
   text-align: left;
 }
+/* Share one grid cell so the longest description sets the height at each width. */
 .panel {
-  display: none;
+  grid-area: 1 / 1;
+  visibility: hidden;
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 2rem;
   padding: 2.25rem 0 0;
   border-top: 1px solid var(--line);
+}
+.panel > div {
+  align-self: start;
 }
 #sailing:checked ~ .panels .sailing,
 #windsurfing:checked ~ .panels .windsurfing,
@@ -323,7 +330,7 @@ fieldset {
 #canoeing:checked ~ .panels .canoeing,
 #sup:checked ~ .panels .sup,
 #motorboating:checked ~ .panels .motorboating {
-  display: flex;
+  visibility: visible;
 }
 .panel p,
 .tour :where(li) p,
