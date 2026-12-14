@@ -92,8 +92,8 @@ h3 {
 }
 h1 {
   font-size: clamp(3rem, 6.2vw, 5.8rem);
-  line-height: 0.99;
-  letter-spacing: -0.05em;
+  line-height: 1.03;
+  letter-spacing: -0.038em;
   word-spacing: 0.045em;
 }
 h2 {
@@ -211,8 +211,7 @@ header {
   display: flex;
   align-items: flex-start;
   min-height: max(36rem, 43vw);
-
-  padding-block: clamp(3.2rem, 5vw, 7rem) max(13rem, 15.8vw);
+  padding-block: clamp(4.8rem, 7vw, 8rem) max(13rem, 15.8vw);
 }
 .intro {
   width: 54%;
