@@ -204,6 +204,53 @@
             XCTAssertEqual(log.all, ["new2"])
             XCTAssertEqual(controller.activityID, "new2")
         }
+
+        func testLiveActivitySendsChangesAtOnceAndOtherwiseEveryFiveSeconds() {
+            typealias State = VoyageActivityAttributes.ContentState
+            let base = State(waypoint: "WP2", distance: "0.4 nm", bearing: "090°T")
+            var closer = base
+            closer.distance = "0.3 nm"
+            var alarmed = base
+            alarmed.alarm = "GPS lost"
+            let at = Date(timeIntervalSince1970: 100)
+            let send = VoyageActivityController.shouldSend
+            XCTAssertTrue(send(base, nil, at, at))
+            XCTAssertFalse(send(base, base, at, at.addingTimeInterval(60)))
+            XCTAssertFalse(send(closer, base, at, at.addingTimeInterval(4)))
+            XCTAssertTrue(send(closer, base, at, at.addingTimeInterval(5)))
+            XCTAssertTrue(send(alarmed, base, at, at.addingTimeInterval(1)))
+            var fixed = base
+            fixed.fixAt = at
+            XCTAssertEqual(VoyageActivityController.staleDate(for: fixed), at.addingTimeInterval(15))
+        }
+
+        func testBearingsTrueOrMagnetic() {
+            let date = Date(timeIntervalSince1970: 1_750_000_000)  // 2025
+            XCTAssertEqual(
+                RouteBearing.text(359.6, reference: .trueNorth, latitude: 10, longitude: -30, date: date).text, "000°T")
+            let magnetic = RouteBearing.text(90, reference: .magnetic, latitude: 10, longitude: -30, date: date)
+            XCTAssertTrue(magnetic.isMagnetic)
+            let declination = MagneticDeclination.declination(latitude: 10, longitude: -30, date: date)!.degrees
+            let expected = Int(MagneticDeclination.magnetic(fromTrue: 90, declination: declination).rounded()) % 360
+            XCTAssertEqual(magnetic.text, String(format: "%03d°M", expected))
+            // Near the north magnetic pole the compass is unreliable: true, and said so.
+            let pole = RouteBearing.text(90, reference: .magnetic, latitude: 85.8, longitude: 139, date: date)
+            XCTAssertFalse(pole.isMagnetic)
+            XCTAssertEqual(pole.text, "090°T")
+        }
+
+        func testSettingsKeepTheirValuesAndDefaultWhatTheyCantRead() throws {
+            var settings = RouteFollowSettings()
+            settings.reference = .magnetic
+            settings.alarms.offCourseLimit = 200
+            settings.save(to: defaults)
+            XCTAssertEqual(RouteFollowSettings.load(from: defaults), settings)
+            defaults.set(Data(#"{"reference":"magnetic","future":1}"#.utf8), forKey: RouteFollowSettings.key)
+            let partial = RouteFollowSettings.load(from: defaults)
+            XCTAssertEqual(partial.reference, .magnetic)
+            XCTAssertEqual(partial.alarms, RouteAlarms.Config())
+            XCTAssertFalse(partial.speakAlarms)
+        }
     }
 
     /// A stand-in for the system's Live Activities. Its first list call can be held until
@@ -294,10 +341,10 @@
 
         private func end(_ id: String, final: Bool) {
             lock.withLock {
-                guard let index = live.firstIndex(of: id) else { return }
-                live.remove(at: index)
+                // Every call, so a second end of one activity shows in `ended`.
                 endedIDs.append(id)
                 finals[id] = final
+                live.removeAll { $0 == id }
             }
         }
     }

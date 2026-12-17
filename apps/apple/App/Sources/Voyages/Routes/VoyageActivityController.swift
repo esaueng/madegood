@@ -117,7 +117,8 @@
             let activities = activities
             enqueue { [weak self] in
                 let listed = await activities.ids()
-                let owned = await self?.owned ?? []
+                // Released meanwhile: end nothing rather than an activity whose end is queued.
+                guard let owned = await self?.owned else { return }
                 for id in listed where !owned.contains(id) {
                     await activities.end(id, nil)
                 }
