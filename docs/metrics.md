@@ -1769,6 +1769,37 @@ true; under **6000 nT** it is marked `caution` for the app to warn. The next mod
 (WMM2030) replaces it in a release before 2030; the table is NOAA's file unchanged,
 checked by a test.
 
+**Route alarms** (`RouteAlarms`, WaterKit `Routes/RouteAlarms.swift`). Fed every reading
+and arrival, and ticked once a second between fixes:
+
+- **Off course:** the cross-track error beyond the limit (default **100 m**, 10 m to 5 km)
+  for **5 s** of fixes, so one noisy fix never alarms. Back on course under **80 %** of the
+  limit. Judged only from a fresh reading with a leg; an arrival, a chosen waypoint or a
+  restarted leg starts it again.
+- **Arrival** at each waypoint, and at the route's end.
+- **Lost GPS:** no fix for **10 s** (the readings show as stale from 5 s). The next fix is
+  "GPS back"; off course is judged again from it, with its 5 s.
+- Off course and lost GPS repeat every **60 s** while they last. A clock that goes back
+  restarts that wait rather than alarming early. Each alarm can be turned off.
+- Several from one update come most urgent first: lost GPS, off course, the route's end,
+  a waypoint, GPS back, back on course.
+
+**On the iPhone** (Voyages, Debug builds until Phase 5 ships). "Follow Route" in a route's
+menu follows it with the positions of the active voyage leg (`RouteNavigator`); ending the
+leg stops it, and a relaunch during the leg follows on from the same waypoint. The
+dashboard shows the chart (north-up or course-up), the next waypoint, bearing (true or
+magnetic by setting, magnetic at the boat's position), distance, the cross-track error with
+the side to steer, VMC and the ETAs to the waypoint and the route's end (the clock time and
+time to go); stale readings are dimmed with the fix's age. A red-on-black night palette
+covers the dashboard's chrome. Each update plays at most one alarm, the most urgent, so a
+second haptic never cuts off the first: a routine haptic through the gate (below), and its
+sentence through spoken cues if "Speak alarms" is on ("Off course, 150 meters right of the
+leg. Steer port."). Nothing plays while the anchor alarm is due or sounding, and man
+overboard drops them as it drops every routine haptic and cue; the banner still shows them.
+The Live Activity shows the next waypoint, distance, bearing and ETA, and the alarm while it
+lasts, at most every 5 s unless the waypoint, alarm or finish changes, and stale 15 s after
+its fix.
+
 ## Heart rate
 
 Current heart rate is the latest reading. Average is the mean of the readings in moving
@@ -1918,8 +1949,9 @@ iPhone), the anchor alarm (the iPhone's warning that its system alarm could not 
 and the turnaround alert ("Turn back", and the confirmation of "Heading back") are
 **safety** haptics; everything else is **routine**: the countdown, sync, recording start,
 Pause and Resume (the watch's controls and Action + Side), laps, marks, distance alerts,
-run callouts, the watch's new record alert, paddling targets, the start line's buzzes, and
-the windward mark's layline cue and ping result. Nothing
+run callouts, the watch's new record alert, paddling targets, the start line's buzzes,
+the windward mark's layline cue and ping result, and the iPhone's route alarms (off course
+and lost GPS, arrivals). Nothing
 plays a haptic around the gate (`HapticGateTests` scans the sources).
 
 - A safety haptic always plays at once, even over a routine one.

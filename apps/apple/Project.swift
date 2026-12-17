@@ -172,7 +172,10 @@ let project = Project(
             infoPlist: plist(versionKeys, [
                 "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
             ]),
-            sources: ["Widgets/Sources/**", "Shared/Sources/LiveActivity/SessionActivityAttributes.swift"],
+            sources: [
+                "Widgets/Sources/**", "Shared/Sources/LiveActivity/SessionActivityAttributes.swift",
+                "Shared/Sources/LiveActivity/VoyageActivityAttributes.swift",
+            ],
             resources: ["Shared/Resources/**"]
         ),
         .target(

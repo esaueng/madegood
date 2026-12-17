@@ -18,6 +18,8 @@
         @State private var name = ""
         @State private var share: SessionDetailView.ShareFile?
         @State private var confirmingDelete = false
+        @State private var following = false
+        @State private var needsLeg = false
         @Environment(\.dismiss) private var dismiss
         /// The planned speed, m/s (SI), kept between routes. 5 kn to start.
         @AppStorage("routes.plannedSpeed") private var plannedSpeed = 5 * 1852 / 3600.0
@@ -55,6 +57,14 @@
                 .sheet(item: $share) { file in
                     ShareSheet(url: file.url) { ExportFiles.discard(file.url) }
                 }
+                .alert("Start a Voyage Leg", isPresented: $needsLeg) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(
+                        "Following a route uses the positions of the active voyage leg. Start a leg, then follow the route."
+                    )
+                }
+                .navigationDestination(isPresented: $following) { RouteFollowView(navigator: .shared) }
             } else {
                 ContentUnavailableView("Route Deleted", systemImage: "trash")
             }
@@ -260,12 +270,31 @@
             return Duration.seconds(seconds).formatted(.units(allowed: [.days, .hours, .minutes], width: .abbreviated))
         }
 
+        // MARK: Following
+
+        /// Follows this route from its first waypoint, with the active leg's positions.
+        private func follow(_ route: Route, _ waypoints: [Waypoint]) {
+            let navigator = RouteNavigator.shared
+            if navigator.routeID == id {
+                following = true
+                return
+            }
+            guard VoyageRecorder.shared.activeLeg != nil else {
+                needsLeg = true
+                return
+            }
+            navigator.start(routeID: id, name: route.name, waypoints: waypoints)
+            following = true
+        }
+
         // MARK: Toolbar
 
         @ToolbarContentBuilder
         private func toolbar(_ route: Route, _ waypoints: [Waypoint]) -> some ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
                 Menu("Route", systemImage: "ellipsis.circle") {
+                    Button("Follow Route", systemImage: "location.north.line") { follow(route, waypoints) }
+                        .disabled(waypoints.isEmpty)
                     Button("Rename", systemImage: "pencil") {
                         name = route.name
                         renaming = true

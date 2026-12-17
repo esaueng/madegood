@@ -216,6 +216,8 @@ enum UserSettings {
             for sport in Sport.allCases {
                 keys += [Key.lastUsed(sport), Key.lastDistance(sport), Key.lastDate(sport)]
             }
+            // Routes (Voyages): the planned speed, following settings and the route followed.
+            keys += ["routes.plannedSpeed", "routes.followSettings", "routes.following"]
             for key in keys { defaults.removeObject(forKey: key) }
             onReset()
         #endif

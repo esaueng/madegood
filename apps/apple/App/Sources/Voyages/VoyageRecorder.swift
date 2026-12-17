@@ -64,11 +64,21 @@ final class VoyageRecorder {
         else { return }
         if perform({ try store?.resumeLeg(at: Self.now, acceptQueuedPositions: true) }) != nil {
             startUpdates()
+            #if MADEGOOD_VOYAGES
+                RouteLibrary.shared.open()
+                RouteNavigator.shared.restore(from: .shared)
+            #endif
         }
     }
 
     func endLeg() {
-        if perform({ try store?.endLeg(at: Self.now) }) != nil { stopUpdates() }
+        if perform({ try store?.endLeg(at: Self.now) }) != nil {
+            stopUpdates()
+            #if MADEGOOD_VOYAGES
+                // Following a route uses the leg's positions: it ends with the leg.
+                RouteNavigator.shared.stop()
+            #endif
+        }
     }
 
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
@@ -241,6 +251,9 @@ final class VoyageRecorder {
         do {
             if try store?.record(position, isStationary: update.stationary, receivedAt: Self.now) == true {
                 locationStatus = "Recording positions"
+                #if MADEGOOD_VOYAGES
+                    if let position { RouteNavigator.shared.ingest(position) }
+                #endif
             }
         } catch VoyageStore.StoreError.clockBehind {
             interrupt(VoyageStore.StoreError.clockBehind.localizedDescription)

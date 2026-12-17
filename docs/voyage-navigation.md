@@ -18,7 +18,9 @@ route is safe.
 - WaterKit has route models, GPX routes, `RouteFollower` and magnetic declination (#376).
   The iPhone stores routes (formats.md, "Route library (iPhone)") and plans them on the
   SwiftUI `Map`: Voyages > Routes, with GPX import and export through the share sheet
-  (#377). There is no chart yet.
+  (#377). It follows a route with the active leg's positions: the dashboard, alarms, the
+  Live Activity, true or magnetic bearings, north-up or course-up and a night palette
+  (#378; metrics.md, "Following a route"). There is no chart yet.
 - WaterKit has the spherical geometry a route needs: distance and initial bearing
   (`Stats/Geo.swift`), and cross-track and along-track distance from a great circle
   (`Stats/StartLine.swift`). It writes GPX (`Export/GPXWriter.swift`) but doesn't read it.
