@@ -154,6 +154,8 @@ person's own encrypted sync.
   arrivals and cross-track error, for the Phase 5 exit (#127).
 - iPhone UI tests with a demo route and synthetic charts the demo writes at run time
   (`-demoCharts`: two made-up regions at 10°N 30°W, no network).
+- A watch UI test with glances the demo sends as the phone would (`-demoRouteGlance`): on
+  the leg, off course, then the next waypoint, with a haptic for each alarm.
 - On the water: an overnight passage with a route, for the Phase 5 exit.
 
 ## Tasks
@@ -168,7 +170,8 @@ Each is one pull request, in order. #124 tracks them.
 5. Charts (#380): `VoyageChartView` (`MKMapView` with `MKTileOverlay`), NOAA region
    downloads from MBTiles, the update check, import and Charts Only, chart source and
    date labels, privacy texts.
-6. Watch: next waypoint, as part of the watch companion (#126).
+6. Watch: next waypoint, as part of the watch companion (#126): the glance from the
+   phone with bearing, distance, cross-track error, ETA and alarm haptics (#381).
 
 ## Still to verify
 
@@ -179,3 +182,5 @@ Each is one pull request, in order. #124 tracks them.
 - That Charts Only stops all Apple map requests, checked with a network trace on a device.
 - A download that the system suspends in the background fails and has to be started
   again; a background `URLSession` would let it finish.
+- The watch glance between a real iPhone and watch: how quickly it arrives, and the alarm
+  haptics on the wrist.

@@ -1800,6 +1800,23 @@ The Live Activity shows the next waypoint, distance, bearing and ETA, and the al
 lasts, at most every 5 s unless the waypoint, alarm or finish changes, and stale 15 s after
 its fix.
 
+**On the watch** (#381, Voyages). While the iPhone follows a route and the watch app is open
+and reachable, the phone sends a glance over WatchConnectivity (`RouteGlance`,
+`WatchRouteLink`): the next waypoint and its number, the bearing as the phone shows it (true
+or magnetic), distance, cross-track error with the side to steer, the ETA to the waypoint,
+the fix time, and the latest alarm. It goes at most every **2 s**, and at once when the
+waypoint, an alarm, lost GPS, off course, the finish or staleness changes. Nothing is queued
+while the watch is out of reach: the watch asks for the latest glance when its app becomes
+active. The watch shows it as a card on the start screen and as a page after the sport's
+pages during a session, with "Not for navigation", the alarm while it lasts, readings dimmed
+when stale or without GPS, and the phone's age from **10 s** without news; it drops the
+glance after **5 minutes** without news or when the phone stops following. Each new alarm
+plays its haptic on the watch once (off course and lost GPS as a warning, an arrival or the
+route's end as a success), through the watch's routine haptic gate, so man overboard and
+the anchor alarm on the watch come first. An alarm older than **15 s** when it reaches the
+watch plays none, an all-clear plays none, and one the phone held for its anchor alarm
+never reaches the watch.
+
 ## Heart rate
 
 Current heart rate is the latest reading. Average is the mean of the readings in moving

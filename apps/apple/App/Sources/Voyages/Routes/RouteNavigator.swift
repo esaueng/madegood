@@ -48,16 +48,27 @@
         private let clock: () -> Date
         private let defaults: UserDefaults
         private let activity: VoyageActivityController?
+        /// Where the watch's glance goes (`WatchRouteLink`): the glance, or nil once following
+        /// stops, and whether it must go now (an alarm).
+        private let watch: (@MainActor (RouteGlance?, _ urgent: Bool) -> Void)?
+        /// One following of a route, for the watch.
+        private var followID = UUID()
+        private var lastAlarm: RouteGlance.Alarm?
+        private var alarmSequence = 0
+        /// An alarm was announced since the last publish: the watch hears now.
+        private var urgent = false
 
         init(
             output: RouteAlarmOutput = RouteAlarmOutput(), clock: @escaping () -> Date = { Date() },
-            defaults: UserDefaults = .standard, liveActivity: Bool = true
+            defaults: UserDefaults = .standard, liveActivity: Bool = true,
+            watch: (@MainActor (RouteGlance?, _ urgent: Bool) -> Void)? = { WatchRouteLink.shared.send($0, urgent: $1) }
         ) {
             self.output = output
             self.clock = clock
             self.defaults = defaults
             self.settings = RouteFollowSettings.load(from: defaults)
             self.activity = liveActivity ? VoyageActivityController() : nil
+            self.watch = watch
         }
 
         // MARK: Following
@@ -70,6 +81,9 @@
             self.routeName = name
             self.waypoints = waypoints
             self.follower = follower
+            followID = UUID()
+            lastAlarm = nil
+            alarmSequence = 0
             alarms = RouteAlarms(config: settings.alarms, startedAt: now)
             remember()
             if tick { startTicking() }
@@ -80,7 +94,10 @@
         func stop() {
             tickTask?.cancel()
             tickTask = nil
-            if follower != nil { activity?.end(state()) }
+            if follower != nil {
+                activity?.end(state())
+                watch?(nil, true)
+            }
             follower = nil
             alarms = nil
             routeID = nil
@@ -197,6 +214,12 @@
             let unit = UserSettings.display(for: .sailing).distance
             banner = Banner(alarm: first, text: first.sentence(unit: unit), at: clock())
             output.announce(first, unit: unit, speak: settings.speakAlarms)
+            if let kind = Self.watchKind(of: first), !output.isAnchorAlarmActive() {
+                alarmSequence += 1
+                lastAlarm = RouteGlance.Alarm(
+                    kind: kind, sequence: alarmSequence, text: first.sentence(unit: unit), at: now)
+            }
+            urgent = true
         }
 
         /// Updates what the screens show, and the Live Activity.
@@ -210,6 +233,42 @@
 
         private func publish() {
             activity?.update(state())
+            watch?(glance(), urgent)
+            urgent = false
+        }
+
+        /// The alarms the watch plays a haptic for: the all-clears have none, as here.
+        private static func watchKind(of alarm: RouteAlarms.Alarm) -> RouteGlance.Alarm.Kind? {
+            switch alarm {
+            case .gpsLost: .gpsLost
+            case .offCourse: .offCourse
+            case .arrival: .arrival
+            case .routeEnd: .routeEnd
+            case .gpsRestored, .backOnCourse: nil
+            }
+        }
+
+        /// The watch's glance (#381), or nil when not following.
+        func glance() -> RouteGlance? {
+            guard let follower else { return nil }
+            let finished = isFinished || follower.isFinished
+            let index = finished ? max(waypoints.count - 1, 0) : activeIndex
+            let waypoint = reading.map(\.waypoint) ?? (waypoints.indices.contains(index) ? waypoints[index] : nil)
+            var glance = RouteGlance(
+                followID: followID, routeName: routeName, waypointName: waypoint?.name ?? "",
+                waypointNumber: min(max(1, index + 1), max(1, waypoints.count)), waypointCount: max(1, waypoints.count),
+                isGPSLost: isGPSLost, isOffCourse: isOffCourse, isFinished: finished, alarm: lastAlarm)
+            if let reading, !finished {
+                glance.waypointNumber = min(reading.waypointIndex + 1, glance.waypointCount)
+                glance.bearing = bearing(of: reading)?.text
+                glance.distance = reading.distance
+                glance.crossTrack = reading.crossTrack.map(abs)
+                glance.steer = reading.steer
+                glance.eta = reading.waypointArrivalTime
+                glance.fixAt = reading.t
+                glance.isStale = reading.isStale
+            }
+            return glance
         }
 
         /// The Live Activity's content.

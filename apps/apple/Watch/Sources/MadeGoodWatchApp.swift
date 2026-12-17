@@ -24,6 +24,10 @@ struct MadeGoodWatchApp: App {
                 // go by message while the iPhone is reachable; in the background, as files.
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     RecordingTransfer.shared.setForeground(phase != .background)
+                    #if MADEGOOD_VOYAGES
+                        // The route the iPhone is following, if any (#381).
+                        if phase == .active { RouteGlanceModel.shared.request() }
+                    #endif
                 }
         }
         // The phone's acknowledgments wake a suspended app; each one queues the next parts

@@ -1952,6 +1952,39 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
     #endif
 
+    // MARK: Route glance (#381)
+
+    #if MADEGOOD_VOYAGES
+        #if os(iOS)
+            /// The watch asks for the route the phone is following (its app became active).
+            nonisolated func session(
+                _ session: WCSession, didReceiveMessage message: [String: Any],
+                replyHandler: @escaping ([String: Any]) -> Void
+            ) {
+                guard message[RouteGlance.requestKey] != nil else {
+                    replyHandler([:])
+                    return
+                }
+                let reply = SendableReply(send: replyHandler)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { reply.send(WatchRouteLink.shared.reply()) }
+                }
+            }
+
+            private struct SendableReply: @unchecked Sendable {
+                let send: ([String: Any]) -> Void
+            }
+        #else
+            /// The route the phone is following, or that it stopped (`WatchRouteLink`).
+            nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+                guard let received = RouteGlance.read(message) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received) }
+                }
+            }
+        #endif
+    #endif
+
     // MARK: Settings (both ways)
 
     // Each device sends its whole settings snapshot as its application context (only the
