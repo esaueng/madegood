@@ -224,11 +224,9 @@
                 .mapStyle(.standard(pointsOfInterest: .excludingAll))
                 .onMapCameraChange(frequency: .onEnd) { context in
                     let region = context.region
-                    visible = ChartBounds(
-                        west: max(-180, region.center.longitude - region.span.longitudeDelta / 2),
-                        south: max(-90, region.center.latitude - region.span.latitudeDelta / 2),
-                        east: min(180, region.center.longitude + region.span.longitudeDelta / 2),
-                        north: min(90, region.center.latitude + region.span.latitudeDelta / 2))
+                    visible = ChartBounds.visible(
+                        latitude: region.center.latitude, longitude: region.center.longitude,
+                        latitudeSpan: region.span.latitudeDelta, longitudeSpan: region.span.longitudeDelta)
                 }
                 .onTapGesture { point in
                     guard let coordinate = proxy.convert(point, from: .local) else { return }

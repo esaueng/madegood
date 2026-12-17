@@ -121,7 +121,9 @@
         }
 
         /// Looks for newer NOAA files once a day while the Charts screen is open, if the
-        /// setting is on and there are NOAA charts: Wi-Fi only, failing quietly.
+        /// setting is on and there are NOAA charts: Wi-Fi only, failing quietly. A request
+        /// that reached the network counts, answered or not; one that couldn't leave the
+        /// iPhone (no Wi-Fi) doesn't.
         func checkForUpdatesIfDue(now: Date = .now) async {
             guard checksForUpdates, charts.contains(where: { $0.source == .noaa }) else { return }
             let last = defaults.object(forKey: Self.lastCheckKey) as? Date
@@ -129,6 +131,7 @@
             if await fetchCatalog(wifiOnly: true) { defaults.set(now, forKey: Self.lastCheckKey) }
         }
 
+        /// Whether a request left the iPhone.
         @discardableResult
         private func fetchCatalog(wifiOnly: Bool) async -> Bool {
             guard catalogState != .loading else { return false }
@@ -141,8 +144,15 @@
                 return true
             } catch {
                 catalogState = .failed("Couldn’t reach NOAA. \(Self.describe(error))")
-                return false
+                return !Self.neverSent(error)
             }
+        }
+
+        /// No connection, or none allowed (Wi-Fi only on cellular, Low Data Mode).
+        static func neverSent(_ error: any Error) -> Bool {
+            guard let error = error as? URLError else { return false }
+            return [.notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive]
+                .contains(error.code)
         }
 
         // MARK: Downloads

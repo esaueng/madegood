@@ -184,12 +184,10 @@
             func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
                 turnBoat(in: mapView)
                 let region = mapView.region
-                let bounds = ChartBounds(
-                    west: max(-180, region.center.longitude - region.span.longitudeDelta / 2),
-                    south: max(-90, region.center.latitude - region.span.latitudeDelta / 2),
-                    east: min(180, region.center.longitude + region.span.longitudeDelta / 2),
-                    north: min(90, region.center.latitude + region.span.latitudeDelta / 2))
-                onVisibleBoundsChange(bounds)
+                onVisibleBoundsChange(
+                    ChartBounds.visible(
+                        latitude: region.center.latitude, longitude: region.center.longitude,
+                        latitudeSpan: region.span.latitudeDelta, longitudeSpan: region.span.longitudeDelta))
             }
 
             /// The arrow points along the course on screen: annotation views don't turn with

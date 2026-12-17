@@ -11,6 +11,10 @@
     /// unless `canReplaceMapContent` hides it. Not for navigation.
     final class ChartTileOverlay: MKTileOverlay, @unchecked Sendable {
         static let maxOverzoom = 4
+        /// A tile wider or taller than this is treated as missing: chart tiles are 256 or
+        /// 512 px, and a small file can declare a huge image that would exhaust memory when
+        /// decoded.
+        static let maxTilePixels = 1024
 
         let files: [MBTilesFile]
 
@@ -39,18 +43,31 @@
             let area = bounds(z: z, x: x, y: y)
             let candidates = files.filter { $0.metadata.bounds.map { $0.intersects(area) } ?? true }
             for file in candidates where (file.metadata.minZoom...file.metadata.maxZoom).contains(z) {
-                if let data = file.tile(z: z, x: x, y: y) { return data }
+                if let data = file.tile(z: z, x: x, y: y), isDrawable(data) { return data }
             }
             for file in candidates.sorted(by: { $0.metadata.maxZoom > $1.metadata.maxZoom }) {
                 let levels = z - file.metadata.maxZoom
                 guard (1...maxOverzoom).contains(levels) else { continue }
                 let parent = file.tile(z: file.metadata.maxZoom, x: x >> levels, y: y >> levels)
                 let mask = (1 << levels) - 1
-                if let parent, let data = enlarge(parent, levels: levels, column: x & mask, row: y & mask) {
+                if let parent, isDrawable(parent),
+                    let data = enlarge(parent, levels: levels, column: x & mask, row: y & mask)
+                {
                     return data
                 }
             }
             return nil
+        }
+
+        /// Whether the image's header declares a size MapKit can safely decode, read without
+        /// decoding it.
+        static func isDrawable(_ tile: Data) -> Bool {
+            guard let source = CGImageSourceCreateWithData(tile as CFData, nil),
+                let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                let height = properties[kCGImagePropertyPixelHeight] as? Int
+            else { return false }
+            return (1...maxTilePixels).contains(width) && (1...maxTilePixels).contains(height)
         }
 
         /// The part of `tile` at `column`, `row` (from the top left) of its 2^levels × 2^levels

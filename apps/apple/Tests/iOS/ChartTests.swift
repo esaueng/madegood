@@ -1,4 +1,5 @@
 #if MADEGOOD_VOYAGES
+    import SQLite3
     import UIKit
     import XCTest
 
@@ -272,14 +273,109 @@
             XCTAssertEqual(network.catalogRequests, [true, false], "the picker asks on any network")
         }
 
+        // MARK: Review fixes
+
+        func testTilesThatDeclareAHugeImageAreMissing() throws {
+            // A small file whose header declares an image far larger than a chart tile.
+            let wide = UIGraphicsImageRenderer(
+                size: CGSize(width: ChartTileOverlay.maxTilePixels + 1, height: 4),
+                format: {
+                    let format = UIGraphicsImageRendererFormat(); format.scale = 1; return format
+                }()
+            ).pngData { _ in }
+            let url = directory.appending(path: "wide.mbtiles")
+            try MBTilesWriter.write(to: url, name: "Wide", bounds: bounds, zooms: 8...8) { _, _, _ in wide }
+            let file = try MBTilesFile(url: url)
+            let tile = ChartTileOverlay.tile(z: 8, latitude: 10, longitude: -30)
+            XCTAssertNotNil(file.tile(z: 8, x: tile.x, y: tile.y), "the file has the tile")
+            XCTAssertNil(ChartTileOverlay.tile(z: 8, x: tile.x, y: tile.y, from: [file]))
+            let deep = ChartTileOverlay.tile(z: 10, latitude: 10, longitude: -30)
+            XCTAssertNil(ChartTileOverlay.tile(z: 10, x: deep.x, y: deep.y, from: [file]), "never enlarged")
+            XCTAssertTrue(ChartTileOverlay.isDrawable(MBTilesWriter.gridTile(z: 8, x: 0, y: 0)))
+        }
+
+        func testAFileWhoseDescriptionTakesTooLongIsNotOpened() throws {
+            let url = try chartFile("slow")
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+            let slow = """
+                DROP TABLE metadata;
+                CREATE VIEW metadata AS
+                    WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c)
+                    SELECT 'name' AS name, (SELECT count(*) FROM c WHERE x < 0 LIMIT 1) AS value;
+                """
+            XCTAssertEqual(sqlite3_exec(db, slow, nil, nil, nil), SQLITE_OK)
+            sqlite3_close(db)
+
+            let start = Date()
+            XCTAssertThrowsError(try MBTilesFile(url: url)) { error in
+                XCTAssertEqual(error as? MBTilesFile.OpenError, .tooSlow)
+            }
+            XCTAssertLessThan(Date().timeIntervalSince(start), MBTilesFile.openTimeLimit + 2)
+        }
+
+        func testANewVersionReplacesTheOldFileOnlyAfterTheIndexNamesIt() throws {
+            let root = directory.appending(path: "Charts", directoryHint: .isDirectory)
+            let store = try ChartStore(root: root)
+            var chart = InstalledChart(
+                id: "ncds_99a", title: "Region 99a", source: .noaa, edition: ChartDemo.edition, bytes: 1,
+                bounds: nil, installed: .now)
+            let first = try store.install(try chartFile("first"), as: chart)
+            chart.edition = ChartDemo.edition.addingTimeInterval(7 * 86400)
+            let second = try store.install(try chartFile("second"), as: chart)
+            XCTAssertNotEqual(first.fileName, second.fileName, "a new file for every version")
+            let files = try FileManager.default.contentsOfDirectory(atPath: root.path).filter {
+                $0.hasSuffix(".mbtiles")
+            }
+            XCTAssertEqual(files, [second.fileName], "the old version is gone")
+            let reopened = try ChartStore(root: root)
+            XCTAssertEqual(reopened.charts.map(\.edition), [chart.edition])
+            XCTAssertEqual(try MBTilesFile(url: reopened.url(of: reopened.charts[0])).metadata.name, "Test second")
+        }
+
+        func testVisibleBoundsWrapAcrossTheAntimeridian() {
+            let view = ChartBounds.visible(latitude: 50, longitude: 179, latitudeSpan: 4, longitudeSpan: 6)
+            XCTAssertEqual(view.west, 176, accuracy: 1e-9)
+            XCTAssertEqual(view.east, -178, accuracy: 1e-9)
+            XCTAssertTrue(view.intersects(ChartBounds(west: -180, south: 44.7, east: -173.4, north: 61.58)))
+            XCTAssertTrue(view.intersects(ChartBounds(west: 165.67, south: 47.87, east: 180, north: 68)))
+            let world = ChartBounds.visible(latitude: 0, longitude: 0, latitudeSpan: 170, longitudeSpan: 400)
+            XCTAssertEqual(world.west, -180)
+            XCTAssertEqual(world.east, 180)
+        }
+
+        func testAFailedUpdateCheckCountsTowardTheDailyLimitUnlessNothingWasSent() async throws {
+            let now = Date(timeIntervalSince1970: 1_797_000_000)
+            for (failure, expected) in [
+                (ChartNetworkError.http(503) as any Error, [true]),
+                (URLError(.notConnectedToInternet) as any Error, [true, true]),
+            ] {
+                let defaults = try XCTUnwrap(UserDefaults(suiteName: "ChartTests-\(UUID().uuidString)"))
+                let network = CountingNetwork()
+                let library = ChartLibrary(
+                    root: directory.appending(path: "Charts-\(UUID().uuidString)", directoryHint: .isDirectory),
+                    network: network, defaults: defaults)
+                library.open()
+                library.download(ChartDemo.regions[0])
+                for _ in 0..<100 where library.download != nil { try await Task.sleep(for: .milliseconds(20)) }
+                network.failure = failure
+                await library.checkForUpdatesIfDue(now: now)
+                await library.checkForUpdatesIfDue(now: now.addingTimeInterval(60))
+                XCTAssertEqual(network.catalogRequests, expected, "\(failure)")
+            }
+        }
+
         /// The demo's synthetic charts, with NOAA listing a newer 99a.
         private final class CountingNetwork: ChartNetwork, @unchecked Sendable {
             private let lock = NSLock()
             private var requests: [Bool] = []
             var catalogRequests: [Bool] { lock.withLock { requests } }
+            /// Every catalog request fails with this, when set.
+            var failure: (any Error)?
 
             func catalog(wifiOnly: Bool) async throws -> Data {
                 lock.withLock { requests.append(wifiOnly) }
+                if let failure { throw failure }
                 var regions = ChartDemo.regions
                 regions[0].edition = ChartDemo.edition.addingTimeInterval(86400)
                 return ChartDemo.catalogJSON(regions)

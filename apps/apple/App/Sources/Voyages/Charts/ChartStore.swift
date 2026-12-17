@@ -17,8 +17,11 @@
         var bytes: Int64
         var bounds: ChartBounds?
         var installed: Date
+        /// The file in the store: the ID and a new suffix for every version, so a new
+        /// version never overwrites the file the index names.
+        var file: String?
 
-        var fileName: String { "\(id).mbtiles" }
+        var fileName: String { file ?? "\(id).mbtiles" }
     }
 
     /// The charts on this iPhone (docs/voyage-navigation.md, "Charts"): MBTiles files and a
@@ -60,16 +63,26 @@
                 var chart = chart
                 let opened = try Self.check(staged)
                 if chart.bounds == nil { chart.bounds = opened.metadata.bounds }
+                chart.file = "\(chart.id)-\(UUID().uuidString.prefix(8)).mbtiles"
                 let destination = url(of: chart)
-                if fileManager.fileExists(atPath: destination.path(percentEncoded: false)) {
-                    _ = try fileManager.replaceItemAt(destination, withItemAt: staged)
-                } else {
-                    try fileManager.moveItem(at: staged, to: destination)
-                }
+                try fileManager.moveItem(at: staged, to: destination)
+                // The index names the new file before the old one goes: a crash in between
+                // leaves the old version, or the new one, never a mix of the two.
+                let previous = charts.first { $0.id == chart.id }
+                let before = charts
                 charts.removeAll { $0.id == chart.id }
                 charts.append(chart)
                 charts.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-                try writeIndex()
+                do {
+                    try writeIndex()
+                } catch {
+                    charts = before
+                    try? fileManager.removeItem(at: destination)
+                    throw error
+                }
+                if let previous, previous.fileName != chart.fileName {
+                    try? fileManager.removeItem(at: url(of: previous))
+                }
                 return chart
             } catch {
                 try? fileManager.removeItem(at: staged)
@@ -107,9 +120,9 @@
 
         func delete(_ id: String) throws {
             guard let chart = charts.first(where: { $0.id == id }) else { return }
-            try? fileManager.removeItem(at: url(of: chart))
             charts.removeAll { $0.id == id }
             try writeIndex()
+            try? fileManager.removeItem(at: url(of: chart))
         }
 
         /// Opens the file as MBTiles MapKit can draw, or throws.
@@ -141,7 +154,10 @@
             guard let data = try? Data(contentsOf: indexURL),
                 let index = try? Self.decoder.decode(Index.self, from: data), index.version == 1
             else { return [] }
-            return index.charts.filter { $0.id.wholeMatch(of: /[A-Za-z0-9_\-]{1,80}/) != nil }
+            return index.charts.filter {
+                $0.id.wholeMatch(of: /[A-Za-z0-9_\-]{1,80}/) != nil
+                    && $0.fileName.wholeMatch(of: /[A-Za-z0-9_\-]{1,100}\.mbtiles/) != nil
+            }
         }
 
         private func writeIndex() throws {

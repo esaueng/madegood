@@ -15,6 +15,8 @@
             case notMBTiles
             /// Tiles in a format MapKit can't draw (vector tiles, for example).
             case unsupportedFormat(String)
+            /// Reading the file's description took longer than `openTimeLimit`.
+            case tooSlow
         }
 
         struct Metadata: Equatable, Sendable {
@@ -30,12 +32,17 @@
         /// A tile larger than this is treated as missing: chart tiles are a few kB to tens of kB.
         static let maxTileBytes = 2 << 20
         static let drawableFormats: Set<String> = ["png", "jpg", "jpeg", "webp"]
+        /// Untrusted files can hold views that take arbitrarily long: SQLite stops a query
+        /// past these limits, s.
+        static let openTimeLimit: Double = 3
+        static let tileTimeLimit: Double = 0.25
 
         let url: URL
         let metadata: Metadata
         private let lock = NSLock()
         private var db: OpaquePointer?
         private var tileQuery: OpaquePointer?
+        private let budget = QueryBudget()
 
         init(url: URL) throws {
             self.url = url
@@ -49,8 +56,11 @@
                 sqlite3_close(handle)
                 throw OpenError.unreadable
             }
-            // Untrusted files: no functions or virtual tables from the schema, and no writes.
+            // Untrusted files: no functions or virtual tables from the schema, no writes, and
+            // no query longer than its time limit.
             sqlite3_exec(handle, "PRAGMA trusted_schema = OFF; PRAGMA query_only = ON;", nil, nil, nil)
+            budget.install(on: handle)
+            budget.start(Self.openTimeLimit)
             // SQLite opens any file lazily: the first read shows whether it is a database.
             guard sqlite3_exec(handle, "SELECT count(*) FROM sqlite_master", nil, nil, nil) == SQLITE_OK else {
                 sqlite3_close(handle)
@@ -58,9 +68,11 @@
             }
             do {
                 metadata = try Self.readMetadata(handle)
+                // A query SQLite stopped reads as no answer: past the limit, nothing counts.
+                if budget.isSpent { throw OpenError.tooSlow }
             } catch {
                 sqlite3_close(handle)
-                throw error
+                throw budget.isSpent ? OpenError.tooSlow : error
             }
             var query: OpaquePointer?
             let sql = "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1"
@@ -87,6 +99,7 @@
             defer { lock.unlock() }
             guard let tileQuery else { return nil }
             defer { sqlite3_reset(tileQuery) }
+            budget.start(Self.tileTimeLimit)
             sqlite3_bind_int(tileQuery, 1, Int32(z))
             sqlite3_bind_int(tileQuery, 2, Int32(x))
             sqlite3_bind_int(tileQuery, 3, Int32(row))
@@ -96,6 +109,26 @@
                 return nil
             }
             return Data(bytes: bytes, count: count)
+        }
+
+        /// Stops a query once its time is up (`sqlite3_progress_handler`).
+        private final class QueryBudget: @unchecked Sendable {
+            private var deadline: UInt64 = .max
+
+            func start(_ seconds: Double) {
+                deadline = DispatchTime.now().uptimeNanoseconds + UInt64(seconds * 1e9)
+            }
+
+            var isSpent: Bool { DispatchTime.now().uptimeNanoseconds > deadline }
+
+            func install(on db: OpaquePointer) {
+                sqlite3_progress_handler(
+                    db, 1000,
+                    { context in
+                        guard let context else { return 0 }
+                        return Unmanaged<QueryBudget>.fromOpaque(context).takeUnretainedValue().isSpent ? 1 : 0
+                    }, Unmanaged.passUnretained(self).toOpaque())
+            }
         }
 
         // MARK: Metadata
@@ -109,9 +142,14 @@
             var values: [String: String] = [:]
             var query: OpaquePointer?
             if sqlite3_prepare_v2(db, "SELECT name, value FROM metadata LIMIT 200", -1, &query, nil) == SQLITE_OK {
-                while sqlite3_step(query) == SQLITE_ROW {
-                    guard let name = text(query, 0), let value = text(query, 1) else { continue }
-                    values[name] = value
+                var step = sqlite3_step(query)
+                while step == SQLITE_ROW {
+                    if let name = text(query, 0), let value = text(query, 1) { values[name] = value }
+                    step = sqlite3_step(query)
+                }
+                if step == SQLITE_INTERRUPT {
+                    sqlite3_finalize(query)
+                    throw OpenError.tooSlow
                 }
             }
             sqlite3_finalize(query)
@@ -189,6 +227,23 @@
         var isValid: Bool {
             [west, east].allSatisfy { (-180...180).contains($0) } && (-90...90).contains(south)
                 && (-90...90).contains(north) && south < north
+        }
+
+        /// The area a map shows: longitudes wrap across the antimeridian (west greater than
+        /// east), and a view wider than the world covers every longitude.
+        static func visible(latitude: Double, longitude: Double, latitudeSpan: Double, longitudeSpan: Double)
+            -> ChartBounds
+        {
+            let south = max(-90, latitude - latitudeSpan / 2)
+            let north = min(90, latitude + latitudeSpan / 2)
+            guard longitudeSpan < 360 else { return ChartBounds(west: -180, south: south, east: 180, north: north) }
+            func wrap(_ value: Double) -> Double {
+                let wrapped = (value + 180).truncatingRemainder(dividingBy: 360)
+                return (wrapped < 0 ? wrapped + 360 : wrapped) - 180
+            }
+            return ChartBounds(
+                west: wrap(longitude - longitudeSpan / 2), south: south, east: wrap(longitude + longitudeSpan / 2),
+                north: north)
         }
 
         /// Whether the point is inside, edges included.
