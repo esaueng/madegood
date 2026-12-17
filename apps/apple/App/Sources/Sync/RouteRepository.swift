@@ -155,8 +155,7 @@ final class RouteRepository: @unchecked Sendable {
     ///   that deleted it, so the waypoint is only kept meanwhile.
     /// - A waypoint replaces this device's copy, used by a route or not (yet).
     /// - A deleted route goes. A waypoint the ledger holds deleted goes once no route uses
-    ///   it. A waypoint this device stamped itself that a newer version of its route left
-    ///   unused is deleted, as a change of its own (`restamp`, as a tombstone).
+    ///   it.
     /// - A deleted waypoint goes when no route uses it. A route here newer than the deletion
     ///   that still uses it keeps it (`superseded`). An older one keeps it until the version
     ///   that dropped it arrives.
@@ -167,7 +166,6 @@ final class RouteRepository: @unchecked Sendable {
         var store = try storeLocked()
         var routes = store.routes
         var waypoints = store.waypoints
-        let usedBefore = Set(routes.first { $0.id == entity }?.waypointIDs ?? [])
         var restamp: [SyncRecordID: Bool] = [:]
         let change: SessionSyncStorage.Outcome.Change
         switch (record.id.kind, record.body) {
@@ -223,17 +221,8 @@ final class RouteRepository: @unchecked Sendable {
             let id = SyncRecordID(.waypoint, waypoint.id)
             // The incoming waypoint itself, used by no route yet: it is what is written.
             if id == record.id { return false }
-            guard let entry = ledger.entry(for: id) else { return false }
             // Kept only for a route that no longer uses it, and deleted in the ledger.
-            if entry.isTombstone { return true }
-            // A waypoint this device stamped (kept over a deletion, say) that the incoming
-            // version of its route dropped: deleted, as a change of this device's own, so
-            // it can't outlive the route everywhere.
-            if usedBefore.contains(waypoint.id), entry.stamp.device == ledger.device {
-                restamp[id] = true
-                return true
-            }
-            return false
+            return ledger.entry(for: id)?.isTombstone == true
         }
         do {
             try store.replace(routes: routes, waypoints: waypoints)

@@ -190,45 +190,6 @@ final class RouteSyncTests: XCTestCase {
         XCTAssertNotNil(try repository.lock.withLock { try repository.body(for: id) }, "it can be sent")
     }
 
-    /// Review finding (#385): R uses W; A removes W (10), B renames R still using it (20),
-    /// then A deletes R (30). A device that gets B's rename before W's deletion keeps W over
-    /// the deletion; when R's deletion arrives, W goes too, as this device's own deletion,
-    /// so no unused waypoint outlives the route anywhere.
-    func testAWaypointKeptForARouteThatIsThenDeletedGoesWithIt() throws {
-        let repository = repository()
-        var ledger = SyncLedger(device: "here")
-        let w = point("One", -30)
-        let route = Route(name: "Passage", waypointIDs: [w.id], created: day)
-        let id = SyncRecordID(.waypoint, w.id)
-        try merge(routeRecord(route, [w], at: 5), into: repository, ledger: &ledger)
-        try merge(waypointRecord(w, at: 5), into: repository, ledger: &ledger)
-
-        var renamed = route
-        renamed.name = "Renamed"
-        try merge(routeRecord(renamed, [w], at: 20), into: repository, ledger: &ledger)
-        XCTAssertEqual(try merge(deletion(id, at: 10), into: repository, ledger: &ledger), .superseded)
-        XCTAssertEqual(ledger.entry(for: id)?.stamp.device, "here")
-
-        XCTAssertEqual(
-            try merge(deletion(.init(.route, route.id), at: 30), into: repository, ledger: &ledger),
-            .applied(.deleted, restamp: [id: true]))
-        XCTAssertTrue(try repository.current().routes.isEmpty)
-        XCTAssertTrue(try repository.current().waypoints.isEmpty)
-        let entry = try XCTUnwrap(ledger.entry(for: id))
-        XCTAssertTrue(entry.isTombstone)
-        XCTAssertGreaterThan(entry.stamp, stamp(30))
-
-        // A waypoint another device stamped stays until its own deletion arrives.
-        let other = point("Two", -29.99)
-        let second = Route(name: "Second", waypointIDs: [other.id], created: day)
-        try merge(routeRecord(second, [other], at: 40), into: repository, ledger: &ledger)
-        try merge(waypointRecord(other, at: 40), into: repository, ledger: &ledger)
-        XCTAssertEqual(
-            try merge(deletion(.init(.route, second.id), at: 50), into: repository, ledger: &ledger),
-            .applied(.deleted))
-        XCTAssertEqual(try repository.current().waypoints, [other])
-    }
-
     func testADeletedRouteGoesAndAnUnusedDeletedWaypointWithIt() throws {
         let repository = repository()
         var ledger = SyncLedger(device: "here")
