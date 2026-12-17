@@ -63,9 +63,10 @@ struct SessionSyncStorage: Sendable {
 
     /// What applying an incoming record did.
     enum Outcome: Equatable, Sendable {
-        /// Written (or already so): commit it to the ledger, then record `restamp` as a
-        /// change made here (waypoints a newer route brought back from a deletion).
-        case applied(Change, restamp: [SyncRecordID] = [])
+        /// Written (or already so): commit it to the ledger, then record `restamp` (record →
+        /// whether it is now a tombstone) as one change made here: waypoints a newer route
+        /// brought back from a deletion, or ones this device stamped that it dropped.
+        case applied(Change, restamp: [SyncRecordID: Bool] = [:])
         /// Not written, and not to be committed: a recording that differs from the one here,
         /// or a body this version can't read.
         case skipped

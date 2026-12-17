@@ -155,7 +155,8 @@ final class RouteRepository: @unchecked Sendable {
     ///   that deleted it, so the waypoint is only kept meanwhile.
     /// - A waypoint replaces this device's copy, used by a route or not (yet).
     /// - A deleted route goes. A waypoint the ledger holds deleted goes once no route uses
-    ///   it.
+    ///   it. A waypoint this device stamped itself that a newer version of its route left
+    ///   unused is deleted, as a change of its own (`restamp`, as a tombstone).
     /// - A deleted waypoint goes when no route uses it. A route here newer than the deletion
     ///   that still uses it keeps it (`superseded`). An older one keeps it until the version
     ///   that dropped it arrives.
@@ -166,32 +167,33 @@ final class RouteRepository: @unchecked Sendable {
         var store = try storeLocked()
         var routes = store.routes
         var waypoints = store.waypoints
-        var outcome: SessionSyncStorage.Outcome
+        let usedBefore = Set(routes.first { $0.id == entity }?.waypointIDs ?? [])
+        var restamp: [SyncRecordID: Bool] = [:]
+        let change: SessionSyncStorage.Outcome.Change
         switch (record.id.kind, record.body) {
         case (.route, .data(let data)):
             guard let incoming = try? RouteRecordBodies.decodeRoute(data, id: entity) else { return .skipped }
-            var restamp: [SyncRecordID] = []
             var here = Set(waypoints.map(\.id))
             for waypoint in incoming.waypoints {
                 if here.insert(waypoint.id).inserted { waypoints.append(waypoint) }
                 let id = SyncRecordID(.waypoint, waypoint.id)
                 if let entry = ledger.entry(for: id), entry.isTombstone, entry.stamp < record.stamp {
-                    restamp.append(id)
+                    restamp[id] = false
                 }
             }
             if let index = routes.firstIndex(where: { $0.id == entity }) {
                 routes[index] = incoming.route
-                outcome = .applied(.edited, restamp: restamp)
+                change = .edited
             } else {
                 // Newest first, as the library keeps them.
                 let index = routes.firstIndex { $0.created < incoming.route.created } ?? routes.endIndex
                 routes.insert(incoming.route, at: index)
-                outcome = .applied(.added, restamp: restamp)
+                change = .added
             }
         case (.route, .tombstone):
             guard routes.contains(where: { $0.id == entity }) else { return .applied(.none) }
             routes.removeAll { $0.id == entity }
-            outcome = .applied(.deleted)
+            change = .deleted
         case (.waypoint, .data(let data)):
             guard let incoming = try? RouteRecordBodies.decodeWaypoint(data, id: entity) else { return .skipped }
             if let index = waypoints.firstIndex(where: { $0.id == entity }) {
@@ -199,7 +201,7 @@ final class RouteRepository: @unchecked Sendable {
             } else {
                 waypoints.append(incoming)
             }
-            outcome = .applied(.edited)
+            change = .edited
         case (.waypoint, .tombstone):
             let users = routes.filter { $0.waypointIDs.contains(entity) }
             if users.contains(where: { route in
@@ -211,15 +213,27 @@ final class RouteRepository: @unchecked Sendable {
             guard users.isEmpty else { return .applied(.none) }
             guard waypoints.contains(where: { $0.id == entity }) else { return .applied(.none) }
             waypoints.removeAll { $0.id == entity }
-            outcome = .applied(.deleted)
+            change = .deleted
         default:
             return .skipped
         }
-        // Waypoints the ledger holds deleted that were kept only for a route that no longer
-        // uses them.
         let used = Set(routes.flatMap(\.waypointIDs))
         waypoints.removeAll { waypoint in
-            !used.contains(waypoint.id) && ledger.entry(for: SyncRecordID(.waypoint, waypoint.id))?.isTombstone == true
+            guard !used.contains(waypoint.id) else { return false }
+            let id = SyncRecordID(.waypoint, waypoint.id)
+            // The incoming waypoint itself, used by no route yet: it is what is written.
+            if id == record.id { return false }
+            guard let entry = ledger.entry(for: id) else { return false }
+            // Kept only for a route that no longer uses it, and deleted in the ledger.
+            if entry.isTombstone { return true }
+            // A waypoint this device stamped (kept over a deletion, say) that the incoming
+            // version of its route dropped: deleted, as a change of this device's own, so
+            // it can't outlive the route everywhere.
+            if usedBefore.contains(waypoint.id), entry.stamp.device == ledger.device {
+                restamp[id] = true
+                return true
+            }
+            return false
         }
         do {
             try store.replace(routes: routes, waypoints: waypoints)
@@ -229,7 +243,7 @@ final class RouteRepository: @unchecked Sendable {
             return .skipped
         }
         opened = store
-        return outcome
+        return .applied(change, restamp: restamp)
     }
 }
 

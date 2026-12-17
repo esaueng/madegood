@@ -876,7 +876,9 @@ route and its waypoints meet:
 - A route newer than the deletion of a waypoint it uses brings the waypoint back the same
   way: the device adds it from the route's body and stamps it. An edit on the device to a
   route still using such a waypoint stamps the waypoint again too.
-- A deleted route goes; its waypoints go with their own tombstones.
+- A deleted route goes; its waypoints go with their own tombstones. A waypoint the device
+  stamped itself (kept over a deletion, say) that a newer version of its route leaves
+  unused is deleted with a tombstone of the device's own, so it can't outlive its route.
 
 ### CloudKit layout
 

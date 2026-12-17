@@ -899,7 +899,7 @@ actor SessionSync: SyncTransportDelegate {
                     return .failed
                 }
                 let change: SessionSyncStorage.Outcome.Change
-                let restamp: [SyncRecordID]
+                let restamp: [SyncRecordID: Bool]
                 switch outcome {
                 case .applied(let applied, let ids):
                     (change, restamp) = (applied, ids)
@@ -917,11 +917,8 @@ actor SessionSync: SyncTransportDelegate {
                 }
                 store.update(persist: false) { state in
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
-                    if state.ledger.recordLocalChanges(
-                        Dictionary(restamp.map { ($0, false) }, uniquingKeysWith: { first, _ in first }), now: time)
-                        != nil
-                    {
-                        state.pending.formUnion(restamp)
+                    if state.ledger.recordLocalChanges(restamp, now: time) != nil {
+                        state.pending.formUnion(restamp.keys)
                     }
                     // Whatever the change here (added, back from Recently Deleted, or already
                     // written before a crash): pulls are idempotent.
