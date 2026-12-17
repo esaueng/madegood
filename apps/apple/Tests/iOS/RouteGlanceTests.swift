@@ -70,14 +70,35 @@
         /// after the end) is dropped, so it can't bring back an older route or replay its alarm.
         func testWatchTakesOnlyNewerMessagesFromOneRunOfThePhoneApp() throws {
             var ordering = RouteGlanceOrdering()
+            let at = Date(timeIntervalSince1970: 2_000_000)
             let run = UUID()
-            XCTAssertTrue(ordering.accept(.init(link: run, serial: 2)))
-            XCTAssertFalse(ordering.accept(.init(link: run, serial: 1)))
-            XCTAssertFalse(ordering.accept(.init(link: run, serial: 2)))
-            XCTAssertTrue(ordering.accept(.init(link: run, serial: 3)))
-            XCTAssertTrue(ordering.accept(nil))
-            // The phone app started again: its count starts again.
-            XCTAssertTrue(ordering.accept(.init(link: UUID(), serial: 1)))
+            func order(_ serial: Int) -> RouteGlance.Order { .init(link: run, launched: 1_000_000, serial: serial) }
+            XCTAssertTrue(ordering.accept(order(2), now: at))
+            XCTAssertFalse(ordering.accept(order(1), now: at))
+            XCTAssertFalse(ordering.accept(order(2), now: at))
+            XCTAssertTrue(ordering.accept(order(3), now: at))
+            XCTAssertTrue(ordering.accept(nil, now: at))
+        }
+
+        /// Re-check of #389: a late reply from a run of the phone app that has since ended
+        /// can't bring its route back once a later run has spoken.
+        func testWatchDropsALateReplyFromAnEarlierRunOfThePhoneApp() {
+            var ordering = RouteGlanceOrdering()
+            var now = Date(timeIntervalSince1970: 2_000_000)
+            let first = RouteGlance.Order(link: UUID(), launched: 1_000_000, serial: 7)
+            let second = RouteGlance.Order(link: UUID(), launched: 1_000_500, serial: 1)
+            XCTAssertTrue(ordering.accept(second, now: now))
+            now += 1
+            XCTAssertFalse(ordering.accept(first, now: now))
+            // A later run (the phone app started again): its count starts again.
+            XCTAssertTrue(ordering.accept(.init(link: UUID(), launched: 1_000_600, serial: 1), now: now))
+            // A run whose phone clock was set back is held out only while the watch hears
+            // from the other run, at most `keptFor` after the last message it took.
+            let setBack = RouteGlance.Order(link: UUID(), launched: 900_000, serial: 1)
+            now += 60
+            XCTAssertFalse(ordering.accept(setBack, now: now))
+            now += RouteGlance.keptFor
+            XCTAssertTrue(ordering.accept(setBack, now: now))
         }
 
         func testLinkNumbersPushesAndRepliesInOneOrder() throws {
@@ -88,13 +109,31 @@
             let reply = link.reply()
             now += 3
             link.send(nil, urgent: true)
-            let orders = try (sent + [reply]).map { try XCTUnwrap(RouteGlance.Order(of: $0)) }
+            let orders = try (sent + [reply]).map { try XCTUnwrap(RouteGlance.readOrdered($0)?.order) }
             XCTAssertEqual(Set(orders.map(\.link)).count, 1)
+            XCTAssertEqual(Set(orders.map(\.launched)), [1_000_000])
             XCTAssertEqual(orders.map(\.serial), [1, 3, 2])
             // The watch got the push, then the end, then the late reply: it keeps the end.
             var ordering = RouteGlanceOrdering()
-            XCTAssertEqual(orders.map { ordering.accept($0) }, [true, true, false])
-            XCTAssertNil(RouteGlance.Order(of: [RouteGlance.linkKey: "not a uuid", RouteGlance.serialKey: 1]))
+            XCTAssertEqual(orders.map { ordering.accept($0, now: now) }, [true, true, false])
+        }
+
+        /// Re-check of #389: a message from the phone without a valid order is dropped, not
+        /// taken as unordered.
+        func testWatchDropsMessagesWithoutAValidOrder() throws {
+            let order = RouteGlance.Order(link: UUID(), launched: 1_000_000, serial: 1)
+            let valid = RouteGlance.message(for: glance(), order: order)
+            XCTAssertEqual(RouteGlance.readOrdered(valid)?.order, order)
+            XCTAssertNil(RouteGlance.readOrdered(RouteGlance.message(for: glance())))
+            XCTAssertNil(RouteGlance.readOrdered(RouteGlance.message(for: nil)))
+            for (key, bad) in [
+                (RouteGlance.linkKey, "not a uuid" as Any), (RouteGlance.launchedKey, Double.nan),
+                (RouteGlance.launchedKey, "1"), (RouteGlance.serialKey, "1"),
+            ] {
+                var message = valid
+                message[key] = bad
+                XCTAssertNil(RouteGlance.readOrdered(message), "\(key) = \(bad)")
+            }
         }
 
         // MARK: Watch haptics

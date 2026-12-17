@@ -34,7 +34,7 @@
 
         /// A message from the phone; one older than the last taken (`order`) is dropped.
         func receive(_ received: RouteGlance.Received, order: RouteGlance.Order? = nil) {
-            guard ordering.accept(order) else { return }
+            guard ordering.accept(order, now: clock()) else { return }
             switch received {
             case .ended:
                 clear()
@@ -76,8 +76,7 @@
             session.sendMessage(
                 [RouteGlance.requestKey: true],
                 replyHandler: { reply in
-                    guard let received = RouteGlance.read(reply) else { return }
-                    let order = RouteGlance.Order(of: reply)
+                    guard let (received, order) = RouteGlance.readOrdered(reply) else { return }
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
                     }

@@ -19,6 +19,7 @@
         private var sentEnded = true
         /// This run of the app's messages, in order (`RouteGlance.Order`).
         private let link = UUID()
+        private let launched: Double
         private var serial = 0
 
         private let isReachable: @MainActor () -> Bool
@@ -39,6 +40,7 @@
             self.isReachable = isReachable
             self.transmit = transmit
             self.clock = clock
+            self.launched = clock().timeIntervalSince1970
         }
 
         /// The navigator's glance (nil once following stops); `urgent` for an alarm.
@@ -74,7 +76,7 @@
         /// The next message in order.
         private func message(for glance: RouteGlance?) -> [String: Any] {
             serial += 1
-            return RouteGlance.message(for: glance, order: .init(link: link, serial: serial))
+            return RouteGlance.message(for: glance, order: .init(link: link, launched: launched, serial: serial))
         }
 
         /// A change the watch shows at once: another following, waypoint, alarm or state.

@@ -68,26 +68,31 @@
         static let requestKey = "routeGlanceRequest"
 
         static let linkKey = "routeGlanceLink"
+        static let launchedKey = "routeGlanceLaunched"
         static let serialKey = "routeGlanceSerial"
 
         /// Where a message stands among the phone's messages: pushes and replies to the
         /// watch's requests can arrive out of order, and the watch keeps only the newest.
-        /// `link` is new each time the phone app starts; `serial` counts up within it.
+        /// `link` is new each time the phone app starts, `launched` is when (Unix s), and
+        /// `serial` counts up within it.
         struct Order: Equatable, Sendable {
             var link: UUID
+            var launched: Double
             var serial: Int
 
-            init(link: UUID, serial: Int) {
+            init(link: UUID, launched: Double, serial: Int) {
                 self.link = link
+                self.launched = launched
                 self.serial = serial
             }
 
             /// A message's order, if it has a valid one.
             init?(of message: [String: Any]) {
                 guard let text = message[RouteGlance.linkKey] as? String, let link = UUID(uuidString: text),
+                    let launched = message[RouteGlance.launchedKey] as? Double, launched.isFinite,
                     let serial = message[RouteGlance.serialKey] as? Int
                 else { return nil }
-                self.init(link: link, serial: serial)
+                self.init(link: link, launched: launched, serial: serial)
             }
         }
 
@@ -99,6 +104,7 @@
                 }
             if let order {
                 message[linkKey] = order.link.uuidString
+                message[launchedKey] = order.launched
                 message[serialKey] = order.serial
             }
             return message
@@ -118,6 +124,13 @@
             return .glance(glance)
         }
 
+        /// A message from the phone with its order: none without a valid order, so a
+        /// message can't skip the watch's ordering.
+        static func readOrdered(_ message: [String: Any]) -> (received: Received, order: Order)? {
+            guard let received = read(message), let order = Order(of: message) else { return nil }
+            return (received, order)
+        }
+
         /// Plain values only: short texts, a waypoint within the route, distances from 0 to
         /// 100 000 km and times from 1970 to 2286, so no value overflows a display.
         var isValid: Bool {
@@ -131,15 +144,28 @@
         }
     }
 
-    /// Which of the phone's messages the watch takes (#381): only one newer than the last it
-    /// took from the same run of the phone app. One without an order is taken.
+    /// Which of the phone's messages the watch takes (#381): from the same run of the phone
+    /// app, only one newer than the last it took; from another run, only one that started
+    /// later, so a late reply from a run that has since ended never comes back. A phone
+    /// clock set back between runs could hold a new run out: after `RouteGlance.keptFor`
+    /// with nothing taken (on the watch's clock), any run is taken. The demo's glances have
+    /// no order and are always taken.
     struct RouteGlanceOrdering: Sendable {
         private var last: RouteGlance.Order?
+        private var takenAt: Date?
 
-        mutating func accept(_ order: RouteGlance.Order?) -> Bool {
+        mutating func accept(_ order: RouteGlance.Order?, now: Date) -> Bool {
             guard let order else { return true }
-            if let last, last.link == order.link, order.serial <= last.serial { return false }
+            if let last {
+                if order.link == last.link {
+                    guard order.serial > last.serial else { return false }
+                } else {
+                    let quiet = takenAt.map { now.timeIntervalSince($0) >= RouteGlance.keptFor || now < $0 } ?? true
+                    guard order.launched > last.launched || quiet else { return false }
+                }
+            }
             last = order
+            takenAt = now
             return true
         }
     }

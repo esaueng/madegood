@@ -1981,8 +1981,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         #else
             /// The route the phone is following, or that it stopped (`WatchRouteLink`).
             nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-                guard let received = RouteGlance.read(message) else { return }
-                let order = RouteGlance.Order(of: message)
+                guard let (received, order) = RouteGlance.readOrdered(message) else { return }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
                 }
