@@ -46,8 +46,9 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 
 - Android or Wear OS.
 - Certified speed records (GPS-TC style). Ours are personal bests.
-- A certified chartplotter. Routes use OpenSeaMap/NOAA overlays and are labeled
-  "not for navigation". No official (ENC/S-63) chart licensing.
+- A certified chartplotter or ECDIS. Voyages are a navigation aid: NOAA chart tiles,
+  OpenSeaMap seamarks, routes and alarms, all labeled "not for navigation"
+  ([voyage-navigation.md](voyage-navigation.md)). No licensed (S-63) charts.
 - Weather routing, AIS, satellite (offshore) tracking.
 - Social feed, comments, likes.
 - A MadeGood server, accounts, web app, public session pages or live position sharing
@@ -260,8 +261,11 @@ waypoints). Voyages reuse the Sessions engine, track format, and device sync.
 - Following a route: active waypoint, bearing and distance to it, cross-track error,
   velocity made good on course, ETA / time to go, auto-advance on arrival radius,
   laylines to the waypoint when wind is known.
-- Maps: MapKit + OpenSeaMap seamark overlay; NOAA chart tiles as an optional US layer;
-  offline region downloads. Clearly labeled "not for navigation".
+- Alarms: off course, arrival and lost GPS. Bearings true or magnetic (World Magnetic
+  Model declination in WaterKit).
+- Charts: MapKit with NOAA chart tiles (US) from regional MBTiles the person downloads
+  from NOAA for offline use, and an online OpenSeaMap seamark overlay. Clearly labeled
+  "not for navigation". Design and tasks: [voyage-navigation.md](voyage-navigation.md).
 
 ### Sharing a voyage
 - No live tracking for people ashore (§1 non-goals). A voyage or leg is shared as a GPX
@@ -436,8 +440,10 @@ device with iCloud off; the CloudKit dashboard shows only opaque names and ciphe
 1. Voyage/leg/log-entry models, adaptive multi-day recording on iPhone, auto departure/arrival.
 2. Log entry UI (one-tap buttons, hourly automatic entries, barometer), voyage stats, PDF/CSV export.
 3. Voyages through device sync (voyage, log and leg-journal records).
-4. Routes and waypoints: planner on phone, GPX import/export, navigation
-   data (bearing, distance, XTE, ETA), OpenSeaMap overlay, offline regions.
+4. Routes and waypoints ([voyage-navigation.md](voyage-navigation.md)): WaterKit route
+   models, GPX routes and the route follower (bearing, distance, XTE, VMC, ETA,
+   arrival); planner on phone; following a route with alarms; route sync records; NOAA
+   chart tiles with offline regions and the OpenSeaMap overlay.
 5. Watch companion: voyage glance, next waypoint, MOB, quick log entry.
 
 **Exit:** a real overnight passage recorded with ≤ 25 % phone battery per 24 h
@@ -492,6 +498,7 @@ outrigger, dragon boat).
 | Apple Developer account (team ID) | Phase 0 task 4 | Needed for device builds, HealthKit, TestFlight |
 | ~~TestFlight via Xcode Cloud or GitHub Actions + fastlane~~ | Phase 1 | Decided: GitHub Actions with plain `xcodebuild` and an App Store Connect API key, no fastlane (docs/releasing.md) |
 | ~~Fixture data hosting: public R2 bucket vs Git LFS~~ | Phase 0 | Decided: public R2 bucket, with checksums pinned in Git (fixtures/README.md) |
+| Charts outside the US: own vector charts from ENC (MapLibre) or the Navionics SDK | After Phase 5 task 4 | US NOAA tiles on MapKit first ([voyage-navigation.md](voyage-navigation.md#charts)); either option changes §2 or the privacy label |
 
 ## 11. Risks
 
@@ -504,7 +511,10 @@ outrigger, dragon boat).
 - **CloudKit quotas** count against the user's iCloud storage; raw recordings are large.
   Show the size and let the user leave raw streams out of sync.
 - **Navigation liability.** Routes and charts must be labeled "not for navigation", with a
-  first-run disclaimer; never present OpenSeaMap data as official charts.
+  first-run disclaimer; never present OpenSeaMap or NOAA tiles as official charts, and
+  never claim a route is clear of hazards.
+- **Chart services** can change terms, go down or move. NOAA charts are downloaded per
+  region and kept on the device; the OpenSeaMap overlay is optional and online only.
 - **Multi-day background recording** on iPhone can be killed by iOS or drain the battery.
   Mitigate with adaptive sampling, recovery after relaunch, and a dropout indicator.
 - **Instrument variety.** NMEA output differs across gateways; rely on recorded logs from
