@@ -161,12 +161,15 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
   Remaining app-store.md items: 14 (screen recording of a real session), 18 (the App
   Store link).
 - ⬜ Export compliance: `ITSAppUsesNonExemptEncryption` is still `false`, but sync seals
-  records with AES-GCM and nearby sync uses TLS with a pre-shared key (owner decision,
-  app-store.md item 19).
+  records with AES-GCM and nearby sync uses TLS 1.2 with a pre-shared key (owner
+  decision, #369, app-store.md item 19).
+- ⬜ Sync sends a recording made before raw format 2 as stored, with device-uptime
+  readings, which the privacy manifest's 8FFB.1 basis rules out; convert it first, as
+  ZIP export does (#371, app-store.md item 4).
 - ⬜ The listing description and review notes leave out device sync, which ships in
   1.0.0 (app-store.md item 20).
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
-  reviewer (left open in #209).
+  reviewer (#370, left open in #209).
 
 ## Sport additions
 
@@ -265,13 +268,15 @@ Outside the phase plan, open on `main`:
 - #272: spoken cues activate the audio session on the main thread.
 - #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
 - #315: recover an active watch workout after a crash or relaunch.
+- #275: the Voyages availability UI test crashed the app once; not yet reproduced.
 - #320 and #321: iPhone UI tests that fail intermittently or at the test level. Since
   #367 the simulator UI suites run only from Actions > CI > Run workflow.
 - #311, #314: Logbook period editor and "ask your logbook" follow-ups; #299: cold
   Siri totals can hit the intent time limit.
 
-Closed as obsolete with the backend's removal (#336): #116, #117, #125, #240, #275, #303,
-#305 and #327. #115 and #123 were rewritten for device sync.
+Closed as obsolete with the backend's removal (#336): #116, #117, #125, #240, #303, #305
+and #327. #115, #123 and #127 were rewritten for device sync, and #275 was narrowed to
+its Voyages test crash.
 
 ## Later
 
