@@ -149,7 +149,8 @@
     /// later, so a late reply from a run that has since ended never comes back. A phone
     /// clock set back between runs could hold a new run out: after `RouteGlance.keptFor`
     /// with nothing taken (on the watch's clock), any run is taken. A run replaced by
-    /// another is retired: nothing from it is taken again, whatever its clock says. The
+    /// another is retired: nothing from it is taken again, whatever its clock says, while it
+    /// is among the last 64 retired since the watch app started. The
     /// demo's glances have no order and are always taken.
     struct RouteGlanceOrdering: Sendable {
         private var last: RouteGlance.Order?
