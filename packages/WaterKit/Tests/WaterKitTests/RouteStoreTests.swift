@@ -129,10 +129,25 @@ import Testing
         #expect(points[0].longitude == -180)
         #expect(store.waypoints(of: first[0].id)?.map(\.id) != points.map(\.id))
 
+        // Past Int.max, the first free number: WP2 is taken by the imports.
         let added = try store.addWaypoint(to: first[0].id, latitude: 3, longitude: 3, date: later)
-        #expect(added.name == "WP3")
+        let next = try store.addWaypoint(to: first[0].id, latitude: 3, longitude: 3.1, date: later)
+        #expect([added.name, next.name] == ["WP1", "WP3"])
         let reopened = try RouteStore(root: folder.url)
-        #expect(reopened.routes.count == 2 && reopened.waypoints.count == 5)
+        #expect(reopened.routes.count == 2 && reopened.waypoints.count == 6)
+    }
+
+    /// Consecutive waypoints get distinct names at large numbers (re-check of #383).
+    @Test func namesConsecutiveWaypointsDistinctly() throws {
+        let folder = try TempFolder()
+        var store = try RouteStore(root: folder.url)
+        let file = GPXRoutes(
+            routes: [.init(name: "R", waypoints: [Waypoint(name: "WP999999999", latitude: 1, longitude: 1)])],
+            waypoints: [])
+        let route = try #require(store.importGPX(file, fallbackName: "", at: day).first)
+        let a = try store.addWaypoint(to: route.id, latitude: 1, longitude: 1.1, date: day)
+        let b = try store.addWaypoint(to: route.id, latitude: 1, longitude: 1.2, date: day)
+        #expect([a.name, b.name] == ["WP1000000000", "WP1000000001"])
     }
 
     @Test func refusesAnUnknownVersionOrAnInconsistentFile() throws {

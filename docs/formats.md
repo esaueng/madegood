@@ -580,7 +580,7 @@ file is replaced atomically on every change. Not for navigation.
 - A route has at most 1 000 waypoints. Names are one line of plain text, cleaned as GPX
   import cleans them; an empty route name becomes "Route" and a number, and a new
   waypoint is named "WP" and the next number above every "WP" name in the library
-  (numbers of a billion or more are ignored).
+  (or, when that number would overflow, the first number no "WP" name uses).
 - A GPX import ("GPX routes") adds each route with new waypoints, new IDs and longitudes
   wrapped as above, so the same file can be imported twice. A file of only `<wpt>` becomes
   one route through them in file order; when a file has routes, its separate `<wpt>` are

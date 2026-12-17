@@ -255,16 +255,19 @@ public struct RouteStore {
         return "Route \(number)"
     }
 
-    /// "WP" and the first number above every "WP" name in the library. Numbers of a billion
-    /// or more (an imported "WP9223372036854775807") are ignored, so this never overflows.
+    /// "WP" and the first number above every "WP" name in the library, or, once that would
+    /// overflow (an imported "WP9223372036854775807"), the first number no "WP" name uses.
     static func nextWaypointName(in library: Library) -> String {
-        let numbers = library.waypoints.compactMap { waypoint -> Int? in
-            guard waypoint.name.hasPrefix("WP"), let number = Int(waypoint.name.dropFirst(2)),
-                number < 1_000_000_000
-            else { return nil }
-            return number
-        }
-        return "WP\((numbers.max() ?? 0) + 1)"
+        let numbers = Set(
+            library.waypoints.compactMap { waypoint -> Int? in
+                guard waypoint.name.hasPrefix("WP") else { return nil }
+                return Int(waypoint.name.dropFirst(2))
+            })
+        let (next, overflow) = (numbers.max() ?? 0).addingReportingOverflow(1)
+        guard overflow else { return "WP\(next)" }
+        var free = 1
+        while numbers.contains(free) { free += 1 }
+        return "WP\(free)"
     }
 
     private static func removeUnused(from library: inout Library) {
