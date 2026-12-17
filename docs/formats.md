@@ -395,8 +395,9 @@ Rules:
 ## GPX routes
 
 Routes leave and enter the app as GPX 1.1 (`GPXRouteWriter`, `GPXRouteReader` in WaterKit,
-`Routes/GPXRoutes.swift`). Not for navigation. Routes and waypoints are otherwise stored
-and synced in their own formats (docs/voyage-navigation.md, later tasks).
+`Routes/GPXRoutes.swift`). Not for navigation. On the iPhone, routes and waypoints are
+otherwise stored as in "Route library (iPhone)"; sync is a later task
+(docs/voyage-navigation.md).
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -552,6 +553,35 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
 The library stays on the device. Log entries are not part of track v1. How spoken
 entries are read is in
 [voyage-log.md](voyage-log.md).
+
+## Route library (iPhone)
+
+Routes and waypoints exist only in Debug builds, with Voyages. WaterKit's `RouteStore`
+(`Routes/RouteStore.swift`) keeps them in one `routes.json` in an app-owned `Routes`
+directory in Application Support, beside `Voyages` and, like it, excluded from backup. The
+file is replaced atomically on every change. Not for navigation.
+
+```json
+{"routes":[{"created":1000,"id":"…","modified":2000,"name":"Harbor run","waypointIDs":["…"]}],
+ "version":1,
+ "waypoints":[{"arrivalRadius":100,"id":"…","latitude":10,"longitude":-30,"name":"WP1"}]}
+```
+
+- **Version 1.** The reader refuses any other version, and a file that is not a version 1
+  library: a waypoint with an invalid position or arrival radius, a duplicate route or
+  waypoint ID, or a route naming a waypoint the file doesn't have.
+- IDs are UUID strings (uppercase as written). `created` and `modified` are Unix seconds.
+  Positions are WGS 84 degrees (the app writes longitudes in [−180, 180));
+  `arrivalRadius` is in metres and positive.
+- Routes are newest first; `waypointIDs` is a route's order, and a waypoint may be in
+  several routes. A waypoint no route uses is removed with the change that left it
+  unused, so the file holds no orphans.
+- A route has at most 1 000 waypoints. Names are one line of plain text, cleaned as GPX
+  import cleans them; an empty route name becomes "Route" and a number, and a new
+  waypoint is named "WP" and the next number above every "WP" name in the library.
+
+The library stays on the device. Routes leave it only as a GPX file the user shares
+("GPX routes"); syncing them is a later task (docs/voyage-navigation.md).
 
 ---
 

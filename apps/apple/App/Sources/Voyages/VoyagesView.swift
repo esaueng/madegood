@@ -34,6 +34,16 @@ struct VoyagesView: View {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
                 }
+                #if MADEGOOD_VOYAGES
+                    Section {
+                        NavigationLink {
+                            RoutesView(library: .shared)
+                        } label: {
+                            Label("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                        }
+                        .accessibilityIdentifier("voyages.routes")
+                    }
+                #endif
                 if !recorder.isAvailable {
                     Button("Retry Opening Voyages", action: recorder.openLibrary)
                 } else if recorder.voyages.isEmpty {

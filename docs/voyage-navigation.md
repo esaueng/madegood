@@ -14,8 +14,11 @@ route is safe.
 
 - Every map is a SwiftUI `Map` on Apple's standard style: session replay, the live views,
   the anchor alarm, man overboard and the watch. None draws a tile layer.
-- Voyages record legs with typed and spoken log entries (#53, #217, #310). There is no
-  route, waypoint or chart yet.
+- Voyages record legs with typed and spoken log entries (#53, #217, #310).
+- WaterKit has route models, GPX routes, `RouteFollower` and magnetic declination (#376).
+  The iPhone stores routes (formats.md, "Route library (iPhone)") and plans them on the
+  SwiftUI `Map`: Voyages > Routes, with GPX import and export through the share sheet
+  (#377). There is no chart yet.
 - WaterKit has the spherical geometry a route needs: distance and initial bearing
   (`Stats/Geo.swift`), and cross-track and along-track distance from a great circle
   (`Stats/StartLine.swift`). It writes GPX (`Export/GPXWriter.swift`) but doesn't read it.
