@@ -148,14 +148,18 @@
     /// app, only one newer than the last it took; from another run, only one that started
     /// later, so a late reply from a run that has since ended never comes back. A phone
     /// clock set back between runs could hold a new run out: after `RouteGlance.keptFor`
-    /// with nothing taken (on the watch's clock), any run is taken. The demo's glances have
-    /// no order and are always taken.
+    /// with nothing taken (on the watch's clock), any run is taken. A run replaced by
+    /// another is retired: nothing from it is taken again, whatever its clock says. The
+    /// demo's glances have no order and are always taken.
     struct RouteGlanceOrdering: Sendable {
         private var last: RouteGlance.Order?
         private var takenAt: Date?
+        /// The runs replaced since the watch app started, the latest last (at most 64).
+        private var retired: [UUID] = []
 
         mutating func accept(_ order: RouteGlance.Order?, now: Date) -> Bool {
             guard let order else { return true }
+            if retired.contains(order.link) { return false }
             if let last {
                 if order.link == last.link {
                     guard order.serial > last.serial else { return false }
@@ -163,6 +167,10 @@
                     let quiet = takenAt.map { now.timeIntervalSince($0) >= RouteGlance.keptFor || now < $0 } ?? true
                     guard order.launched > last.launched || quiet else { return false }
                 }
+            }
+            if let last, last.link != order.link {
+                retired.append(last.link)
+                if retired.count > 64 { retired.removeFirst() }
             }
             last = order
             takenAt = now

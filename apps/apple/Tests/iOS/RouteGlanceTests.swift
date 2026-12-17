@@ -99,6 +99,13 @@
             XCTAssertFalse(ordering.accept(setBack, now: now))
             now += RouteGlance.keptFor
             XCTAssertTrue(ordering.accept(setBack, now: now))
+            // Second re-check of #389: the runs it replaced never come back, though their
+            // clocks say they started later.
+            now += 1
+            XCTAssertFalse(ordering.accept(.init(link: second.link, launched: second.launched, serial: 9), now: now))
+            now += RouteGlance.keptFor
+            XCTAssertFalse(ordering.accept(.init(link: second.link, launched: second.launched, serial: 10), now: now))
+            XCTAssertTrue(ordering.accept(.init(link: setBack.link, launched: setBack.launched, serial: 2), now: now))
         }
 
         func testLinkNumbersPushesAndRepliesInOneOrder() throws {

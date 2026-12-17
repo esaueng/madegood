@@ -1812,7 +1812,7 @@ Each message carries its place in the phone's order (the phone app's run, when t
 started, and a count), and the watch drops one without it: a late reply never replaces a
 newer glance or the end, even from a run of the phone app that has since ended. A run that
 started earlier, as with a phone clock set back, is taken once the watch has taken nothing
-for 5 minutes. Values beyond any display (a distance over 100 000 km, a time outside
+for 5 minutes; a run replaced by another is never taken again. Values beyond any display (a distance over 100 000 km, a time outside
 1970–2286) make the watch drop the glance, and it shows no ETA 7 days or more ahead. The watch shows it as a card on the start screen and as a page after the sport's
 pages during a session, with "Not for navigation", the alarm while it lasts, readings dimmed
 when stale or without GPS, and the phone's age from **10 s** without news; it drops the
