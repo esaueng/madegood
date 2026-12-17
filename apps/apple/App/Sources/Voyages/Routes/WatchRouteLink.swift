@@ -17,6 +17,9 @@
         private var lastSent: RouteGlance?
         private var lastSentAt: Date?
         private var sentEnded = true
+        /// This run of the app's messages, in order (`RouteGlance.Order`).
+        private let link = UUID()
+        private var serial = 0
 
         private let isReachable: @MainActor () -> Bool
         private let transmit: @MainActor ([String: Any]) -> Void
@@ -44,7 +47,7 @@
             guard isReachable() else { return }
             guard let glance else {
                 if !sentEnded {
-                    transmit(RouteGlance.message(for: nil))
+                    transmit(message(for: nil))
                     sentEnded = true
                     lastSent = nil
                     lastSentAt = nil
@@ -56,7 +59,7 @@
                 urgent || lastSent.map { Self.changed(from: $0, to: glance) } ?? true
                 || lastSentAt.map { now.timeIntervalSince($0) >= RouteGlance.interval || $0 > now } ?? true
             guard due else { return }
-            transmit(RouteGlance.message(for: glance))
+            transmit(message(for: glance))
             lastSent = glance
             lastSentAt = now
             sentEnded = false
@@ -65,7 +68,13 @@
         /// The answer to the watch's request: the glance now, or that nothing is followed.
         func reply() -> [String: Any] {
             if latest != nil { sentEnded = false }
-            return RouteGlance.message(for: latest)
+            return message(for: latest)
+        }
+
+        /// The next message in order.
+        private func message(for glance: RouteGlance?) -> [String: Any] {
+            serial += 1
+            return RouteGlance.message(for: glance, order: .init(link: link, serial: serial))
         }
 
         /// A change the watch shows at once: another following, waypoint, alarm or state.

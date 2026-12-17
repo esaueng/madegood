@@ -67,10 +67,41 @@
         static let endedKey = "routeGlanceEnded"
         static let requestKey = "routeGlanceRequest"
 
-        /// The message the phone sends: the glance, or that following ended.
-        static func message(for glance: RouteGlance?) -> [String: Any] {
-            guard let glance, let data = try? JSONEncoder().encode(glance) else { return [endedKey: true] }
-            return [messageKey: data]
+        static let linkKey = "routeGlanceLink"
+        static let serialKey = "routeGlanceSerial"
+
+        /// Where a message stands among the phone's messages: pushes and replies to the
+        /// watch's requests can arrive out of order, and the watch keeps only the newest.
+        /// `link` is new each time the phone app starts; `serial` counts up within it.
+        struct Order: Equatable, Sendable {
+            var link: UUID
+            var serial: Int
+
+            init(link: UUID, serial: Int) {
+                self.link = link
+                self.serial = serial
+            }
+
+            /// A message's order, if it has a valid one.
+            init?(of message: [String: Any]) {
+                guard let text = message[RouteGlance.linkKey] as? String, let link = UUID(uuidString: text),
+                    let serial = message[RouteGlance.serialKey] as? Int
+                else { return nil }
+                self.init(link: link, serial: serial)
+            }
+        }
+
+        /// The message the phone sends: the glance, or that following ended, and its order.
+        static func message(for glance: RouteGlance?, order: Order? = nil) -> [String: Any] {
+            var message: [String: Any] =
+                if let glance, let data = try? JSONEncoder().encode(glance) { [messageKey: data] } else {
+                    [endedKey: true]
+                }
+            if let order {
+                message[linkKey] = order.link.uuidString
+                message[serialKey] = order.serial
+            }
+            return message
         }
 
         /// What a message from the phone says: a glance, `.ended`, or nothing this type knows.
@@ -87,13 +118,29 @@
             return .glance(glance)
         }
 
-        /// Plain values only: short texts, finite numbers, a waypoint within the route.
+        /// Plain values only: short texts, a waypoint within the route, distances from 0 to
+        /// 100 000 km and times from 1970 to 2286, so no value overflows a display.
         var isValid: Bool {
             let texts = [routeName, waypointName, bearing ?? "", alarm?.text ?? ""]
-            let numbers = [distance, crossTrack, eta, fixAt, alarm?.at].compactMap { $0 }
-            return texts.allSatisfy { $0.count <= 200 } && numbers.allSatisfy(\.isFinite)
+            let distances = [distance, crossTrack].compactMap { $0 }
+            let times = [eta, fixAt, alarm?.at].compactMap { $0 }
+            return texts.allSatisfy { $0.count <= 200 } && distances.allSatisfy { (0...1e8).contains($0) }
+                && times.allSatisfy { (0...1e10).contains($0) }
                 && (1...10_000).contains(waypointCount) && (1...waypointCount).contains(waypointNumber)
-                && (distance ?? 0) >= 0 && (crossTrack ?? 0) >= 0
+                && (alarm.map { $0.sequence >= 1 } ?? true)
+        }
+    }
+
+    /// Which of the phone's messages the watch takes (#381): only one newer than the last it
+    /// took from the same run of the phone app. One without an order is taken.
+    struct RouteGlanceOrdering: Sendable {
+        private var last: RouteGlance.Order?
+
+        mutating func accept(_ order: RouteGlance.Order?) -> Bool {
+            guard let order else { return true }
+            if let last, last.link == order.link, order.serial <= last.serial { return false }
+            last = order
+            return true
         }
     }
 

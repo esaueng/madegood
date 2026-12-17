@@ -19,6 +19,7 @@
         private(set) var hapticsPlayed = 0
 
         @ObservationIgnored private var judge = RouteAlarmJudge()
+        @ObservationIgnored private var ordering = RouteGlanceOrdering()
         @ObservationIgnored private var expiry: Task<Void, Never>?
         @ObservationIgnored private let clock: () -> Date
         @ObservationIgnored private let playHaptic: @MainActor (Haptics.Event) -> Bool
@@ -31,12 +32,15 @@
             self.playHaptic = playHaptic
         }
 
-        func receive(_ received: RouteGlance.Received) {
+        /// A message from the phone; one older than the last taken (`order`) is dropped.
+        func receive(_ received: RouteGlance.Received, order: RouteGlance.Order? = nil) {
+            guard ordering.accept(order) else { return }
             switch received {
             case .ended:
                 clear()
             case .glance(let glance):
-                if let alarm = glance.alarm, judge.shouldPlay(alarm, of: glance.followID, now: clock().timeIntervalSince1970),
+                if let alarm = glance.alarm,
+                    judge.shouldPlay(alarm, of: glance.followID, now: clock().timeIntervalSince1970),
                     playHaptic(alarm.haptic)
                 {
                     hapticsPlayed += 1
@@ -73,8 +77,9 @@
                 [RouteGlance.requestKey: true],
                 replyHandler: { reply in
                     guard let received = RouteGlance.read(reply) else { return }
+                    let order = RouteGlance.Order(of: reply)
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received) }
+                        MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
                     }
                 }, errorHandler: nil)
         }
@@ -89,9 +94,12 @@
             if let glance = model.glance {
                 Button(action: open) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Label(glance.routeName.isEmpty ? "Route" : glance.routeName, systemImage: "location.north.line.fill")
-                            .font(.headline)
-                            .lineLimit(1)
+                        Label(
+                            glance.routeName.isEmpty ? "Route" : glance.routeName,
+                            systemImage: "location.north.line.fill"
+                        )
+                        .font(.headline)
+                        .lineLimit(1)
                         Text(RouteGlanceView.summary(glance))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -137,11 +145,13 @@
                         .foregroundStyle(.secondary)
                 }
                 if let alarm = alarmText(glance) {
-                    Label(alarm, systemImage: glance.isGPSLost ? "location.slash.fill" : "exclamationmark.triangle.fill")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.orange)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("route.alarm")
+                    Label(
+                        alarm, systemImage: glance.isGPSLost ? "location.slash.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("route.alarm")
                 }
                 if !glance.isFinished {
                     Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 4) {
@@ -203,7 +213,10 @@
         private func etaText(_ eta: Double?, now: Date) -> String {
             guard let eta else { return "–" }
             let date = Date(timeIntervalSince1970: eta)
-            let toGo = Duration.seconds(max(0, date.timeIntervalSince(now)).rounded()).formatted(
+            // As on the phone, no ETA 7 days or more ahead.
+            let seconds = max(0, date.timeIntervalSince(now))
+            guard seconds < 7 * 86_400 else { return "–" }
+            let toGo = Duration.seconds(seconds.rounded()).formatted(
                 .units(allowed: [.days, .hours, .minutes], width: .narrow))
             return "\(date.formatted(.dateTime.hour().minute())) · \(toGo)"
         }

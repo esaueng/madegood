@@ -48,13 +48,53 @@
             XCTAssertNil(read { $0.distance = -1 })
             XCTAssertNil(read { $0.crossTrack = -1 })
             XCTAssertNil(read { $0.routeName = String(repeating: "x", count: 201) })
-            XCTAssertNil(read { $0.alarm = .init(kind: .arrival, sequence: 1, text: String(repeating: "x", count: 201), at: 0) })
+            XCTAssertNil(
+                read { $0.alarm = .init(kind: .arrival, sequence: 1, text: String(repeating: "x", count: 201), at: 0) })
             // JSON can't carry a NaN, but a peer could write a huge number that decodes as one.
             var json = String(decoding: try JSONEncoder().encode(glance()), as: UTF8.self)
             json = json.replacingOccurrences(of: "\"distance\":1000", with: "\"distance\":1e999")
             XCTAssertNil(RouteGlance.read([RouteGlance.messageKey: Data(json.utf8)]))
+            // Review of #389: finite but beyond any display (a Duration traps on an ETA of 1e100).
+            XCTAssertNil(read { $0.eta = 1e100 })
+            XCTAssertNil(read { $0.fixAt = -1 })
+            XCTAssertNil(read { $0.distance = 1e9 })
+            XCTAssertNil(read { $0.alarm = .init(kind: .arrival, sequence: 1, text: "", at: 1e11) })
+            XCTAssertNil(read { $0.alarm = .init(kind: .arrival, sequence: 0, text: "", at: 0) })
             // Too large to be a glance.
             XCTAssertNil(RouteGlance.read([RouteGlance.messageKey: Data(count: 16 << 10)]))
+        }
+
+        // MARK: Order
+
+        /// Review of #389: a reply to the watch's request that arrives after a newer push (or
+        /// after the end) is dropped, so it can't bring back an older route or replay its alarm.
+        func testWatchTakesOnlyNewerMessagesFromOneRunOfThePhoneApp() throws {
+            var ordering = RouteGlanceOrdering()
+            let run = UUID()
+            XCTAssertTrue(ordering.accept(.init(link: run, serial: 2)))
+            XCTAssertFalse(ordering.accept(.init(link: run, serial: 1)))
+            XCTAssertFalse(ordering.accept(.init(link: run, serial: 2)))
+            XCTAssertTrue(ordering.accept(.init(link: run, serial: 3)))
+            XCTAssertTrue(ordering.accept(nil))
+            // The phone app started again: its count starts again.
+            XCTAssertTrue(ordering.accept(.init(link: UUID(), serial: 1)))
+        }
+
+        func testLinkNumbersPushesAndRepliesInOneOrder() throws {
+            var sent: [[String: Any]] = []
+            var now = Date(timeIntervalSince1970: 1_000_000)
+            let link = WatchRouteLink(isReachable: { true }, transmit: { sent.append($0) }, clock: { now })
+            link.send(glance(), urgent: false)
+            let reply = link.reply()
+            now += 3
+            link.send(nil, urgent: true)
+            let orders = try (sent + [reply]).map { try XCTUnwrap(RouteGlance.Order(of: $0)) }
+            XCTAssertEqual(Set(orders.map(\.link)).count, 1)
+            XCTAssertEqual(orders.map(\.serial), [1, 3, 2])
+            // The watch got the push, then the end, then the late reply: it keeps the end.
+            var ordering = RouteGlanceOrdering()
+            XCTAssertEqual(orders.map { ordering.accept($0) }, [true, true, false])
+            XCTAssertNil(RouteGlance.Order(of: [RouteGlance.linkKey: "not a uuid", RouteGlance.serialKey: 1]))
         }
 
         // MARK: Watch haptics

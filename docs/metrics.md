@@ -1807,7 +1807,10 @@ or magnetic), distance, cross-track error with the side to steer, the ETA to the
 the fix time, and the latest alarm. It goes at most every **2 s**, and at once when the
 waypoint, an alarm, lost GPS, off course, the finish or staleness changes. Nothing is queued
 while the watch is out of reach: the watch asks for the latest glance when its app becomes
-active. The watch shows it as a card on the start screen and as a page after the sport's
+active, when its connection to the phone is ready, and when the phone comes back in reach.
+Each message carries its place in the phone's order, so a late reply never replaces a newer
+glance or the end. Values beyond any display (a distance over 100 000 km, a time outside
+1970–2286) make the watch drop the glance, and it shows no ETA 7 days or more ahead. The watch shows it as a card on the start screen and as a page after the sport's
 pages during a session, with "Not for navigation", the alarm while it lasts, readings dimmed
 when stale or without GPS, and the phone's age from **10 s** without news; it drops the
 glance after **5 minutes** without news or when the phone stops following. Each new alarm
