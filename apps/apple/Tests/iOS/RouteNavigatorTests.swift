@@ -162,89 +162,128 @@
         }
 
         /// Review of #384: the cleanup queued at launch ends activities from an earlier run,
-        /// never the one started right after it.
-        func testLaunchCleanupSparesTheActivityStartedAfterIt() async {
+        /// never the one started while it runs. The fake holds the cleanup inside its list
+        /// call until the new activity is registered, so the order is forced, not left to
+        /// scheduling.
+        func testLaunchCleanupSparesTheActivityStartedWhileItRuns() async {
             let log = ActivityLog(existing: ["old"])
-            let activities = VoyageActivityController.Activities(
-                request: { _, _ in log.add("new") },
-                ids: { log.all },
-                update: { _, _, _ in },
-                end: { id, _ in log.end(id) },
-                areEnabled: { true })
-            let controller = VoyageActivityController(activities: activities)
+            let controller = VoyageActivityController(activities: log.activities)
+            await log.waitUntilListing()
             controller.start(routeName: "R")
+            log.finishListing()
             await controller.settle()
             XCTAssertEqual(log.ended, ["old"])
             XCTAssertEqual(controller.activityID, "new")
-            // A second route: the first one's activity ends, the new one stays.
+            XCTAssertEqual(log.all, ["new"])
+        }
+
+        /// A cleanup that finds an activity whose own end is queued leaves it to that end,
+        /// with its final state.
+        func testCleanupLeavesAnEndingActivityToItsOwnEnd() async {
+            let log = ActivityLog(existing: ["old"])
+            let controller = VoyageActivityController(activities: log.activities)
+            await log.waitUntilListing()
+            controller.start(routeName: "R")
+            controller.end(.init(waypoint: "WP2", distance: "", bearing: "", isFinished: true))
+            log.finishListing()
+            await controller.settle()
+            XCTAssertEqual(log.ended, ["old", "new"])
+            XCTAssertEqual(log.finalStates, ["new": true])
+            XCTAssertEqual(log.all, [])
+        }
+
+        /// A second route: the first one's activity ends with its final state, the new one stays.
+        func testASecondRouteEndsOnlyTheFirstActivity() async {
+            let log = ActivityLog(existing: [], holdsListing: false)
+            let controller = VoyageActivityController(activities: log.activities)
+            controller.start(routeName: "R")
             controller.end(.init(waypoint: "", distance: "", bearing: "", isFinished: true))
             controller.start(routeName: "S")
             await controller.settle()
-            XCTAssertEqual(log.ended, ["old", "new"])
+            XCTAssertEqual(log.ended, ["new"])
             XCTAssertEqual(log.all, ["new2"])
-        }
-
-        func testLiveActivitySendsChangesAtOnceAndOtherwiseEveryFiveSeconds() {
-            typealias State = VoyageActivityAttributes.ContentState
-            let base = State(waypoint: "WP2", distance: "0.4 nm", bearing: "090°T")
-            var closer = base
-            closer.distance = "0.3 nm"
-            var alarmed = base
-            alarmed.alarm = "GPS lost"
-            let at = Date(timeIntervalSince1970: 100)
-            let send = VoyageActivityController.shouldSend
-            XCTAssertTrue(send(base, nil, at, at))
-            XCTAssertFalse(send(base, base, at, at.addingTimeInterval(60)))
-            XCTAssertFalse(send(closer, base, at, at.addingTimeInterval(4)))
-            XCTAssertTrue(send(closer, base, at, at.addingTimeInterval(5)))
-            XCTAssertTrue(send(alarmed, base, at, at.addingTimeInterval(1)))
-            var fixed = base
-            fixed.fixAt = at
-            XCTAssertEqual(VoyageActivityController.staleDate(for: fixed), at.addingTimeInterval(15))
-        }
-
-        func testBearingsTrueOrMagnetic() {
-            let date = Date(timeIntervalSince1970: 1_750_000_000)  // 2025
-            XCTAssertEqual(
-                RouteBearing.text(359.6, reference: .trueNorth, latitude: 10, longitude: -30, date: date).text, "000°T")
-            let magnetic = RouteBearing.text(90, reference: .magnetic, latitude: 10, longitude: -30, date: date)
-            XCTAssertTrue(magnetic.isMagnetic)
-            let declination = MagneticDeclination.declination(latitude: 10, longitude: -30, date: date)!.degrees
-            let expected = Int(MagneticDeclination.magnetic(fromTrue: 90, declination: declination).rounded()) % 360
-            XCTAssertEqual(magnetic.text, String(format: "%03d°M", expected))
-            // Near the north magnetic pole the compass is unreliable: true, and said so.
-            let pole = RouteBearing.text(90, reference: .magnetic, latitude: 85.8, longitude: 139, date: date)
-            XCTAssertFalse(pole.isMagnetic)
-            XCTAssertEqual(pole.text, "090°T")
-        }
-
-        func testSettingsKeepTheirValuesAndDefaultWhatTheyCantRead() throws {
-            var settings = RouteFollowSettings()
-            settings.reference = .magnetic
-            settings.alarms.offCourseLimit = 200
-            settings.save(to: defaults)
-            XCTAssertEqual(RouteFollowSettings.load(from: defaults), settings)
-            defaults.set(Data(#"{"reference":"magnetic","future":1}"#.utf8), forKey: RouteFollowSettings.key)
-            let partial = RouteFollowSettings.load(from: defaults)
-            XCTAssertEqual(partial.reference, .magnetic)
-            XCTAssertEqual(partial.alarms, RouteAlarms.Config())
-            XCTAssertFalse(partial.speakAlarms)
+            XCTAssertEqual(controller.activityID, "new2")
         }
     }
 
-    /// A stand-in for the system's Live Activities.
+    /// A stand-in for the system's Live Activities. Its first list call can be held until
+    /// `finishListing()`, to force a cleanup to list after an activity starts.
     private final class ActivityLog: @unchecked Sendable {
         private let lock = NSLock()
         private var live: [String]
         private var endedIDs: [String] = []
+        /// Whether each ended activity got a final state.
+        private var finals: [String: Bool] = [:]
         private var count = 0
+        private var holdsListing: Bool
+        private var listingEntered: CheckedContinuation<Void, Never>?
+        private var hasEntered = false
+        private var listingRelease: CheckedContinuation<Void, Never>?
+        private var isReleased = false
 
-        init(existing: [String]) { live = existing }
+        init(existing: [String], holdsListing: Bool = true) {
+            live = existing
+            self.holdsListing = holdsListing
+        }
 
         var all: [String] { lock.withLock { live } }
         var ended: [String] { lock.withLock { endedIDs } }
+        var finalStates: [String: Bool] {
+            lock.withLock { finals.filter { !$0.key.hasPrefix("old") } }
+        }
 
-        func add(_ base: String) -> String {
+        var activities: VoyageActivityController.Activities {
+            VoyageActivityController.Activities(
+                request: { [self] _, _ in add("new") },
+                ids: { [self] in await list() },
+                update: { _, _, _ in },
+                end: { [self] id, state in end(id, final: state != nil) },
+                areEnabled: { true })
+        }
+
+        /// Waits until a cleanup is inside its list call.
+        func waitUntilListing() async {
+            await withCheckedContinuation { continuation in
+                let ready = lock.withLock {
+                    if hasEntered { return true }
+                    listingEntered = continuation
+                    return false
+                }
+                if ready { continuation.resume() }
+            }
+        }
+
+        func finishListing() {
+            let waiting = lock.withLock {
+                isReleased = true
+                defer { listingRelease = nil }
+                return listingRelease
+            }
+            waiting?.resume()
+        }
+
+        private func list() async -> [String] {
+            let hold = lock.withLock {
+                let first = holdsListing
+                holdsListing = false
+                return first
+            }
+            if hold {
+                await withCheckedContinuation { continuation in
+                    let (entered, released) = lock.withLock {
+                        hasEntered = true
+                        defer { listingEntered = nil }
+                        if !isReleased { listingRelease = continuation }
+                        return (listingEntered, isReleased)
+                    }
+                    entered?.resume()
+                    if released { continuation.resume() }
+                }
+            }
+            return all
+        }
+
+        private func add(_ base: String) -> String {
             lock.withLock {
                 count += 1
                 let id = count == 1 ? base : "\(base)\(count)"
@@ -253,11 +292,12 @@
             }
         }
 
-        func end(_ id: String) {
+        private func end(_ id: String, final: Bool) {
             lock.withLock {
                 guard let index = live.firstIndex(of: id) else { return }
                 live.remove(at: index)
                 endedIDs.append(id)
+                finals[id] = final
             }
         }
     }

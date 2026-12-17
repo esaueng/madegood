@@ -47,6 +47,8 @@
 
         private let activities: Activities
         private(set) var activityID: String?
+        /// Activities whose own end is queued, so a cleanup leaves them to it.
+        private var ending: Set<String> = []
         private var lastUpdate = Date.distantPast
         private var lastState: State?
         private var queue: Task<Void, Never>?
@@ -85,8 +87,21 @@
             guard let id = activityID else { return }
             activityID = nil
             lastState = nil
+            ending.insert(id)
             let end = activities.end
-            enqueue { await end(id, state) }
+            enqueue { [weak self] in
+                await end(id, state)
+                await self?.ended(id)
+            }
+        }
+
+        private func ended(_ id: String) {
+            ending.remove(id)
+        }
+
+        /// The activities this controller still owns: the current one and those ending.
+        private var owned: Set<String> {
+            ending.union(activityID.map { [$0] } ?? [])
         }
 
         /// Waits for the queued operations (tests).
@@ -94,14 +109,16 @@
             await queue?.value
         }
 
-        /// Ends every activity but the current one, read when the cleanup runs, not when it
-        /// was queued: a cleanup queued at launch or for an earlier route never ends an
-        /// activity started after it (review of #384).
+        /// Ends every activity this controller doesn't own (review of #384). The list is
+        /// taken first and the owned ones read after it, both when the cleanup runs: an
+        /// activity started before the list is owned by then, one started after it isn't in
+        /// the list, and one whose end is queued is left to that end and its final state.
         private func endOthers() {
             let activities = activities
             enqueue { [weak self] in
-                let keep = await self?.activityID
-                for id in await activities.ids() where id != keep {
+                let listed = await activities.ids()
+                let owned = await self?.owned ?? []
+                for id in listed where !owned.contains(id) {
                     await activities.end(id, nil)
                 }
             }
