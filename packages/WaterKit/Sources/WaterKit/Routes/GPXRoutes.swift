@@ -120,13 +120,26 @@ public enum GPXRouteReader {
     static func encodingFailure(_ data: Data) -> Failure? {
         guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { return .encoding }
         let body = text.hasPrefix("\u{FEFF}") ? text.dropFirst() : Substring(text)
-        guard body.hasPrefix("<?xml"), let end = body.range(of: "?>") else { return nil }
+        // The XML declaration is `<?xml` and white space; `<?xml-stylesheet …?>` is not one.
+        guard body.hasPrefix("<?xml"), body.dropFirst(5).first?.isXMLSpace == true,
+            let end = body.range(of: "?>")
+        else { return nil }
         let declaration = body[..<end.lowerBound]
-        guard let attribute = declaration.range(of: "encoding") else { return nil }
-        let rest = declaration[attribute.upperBound...].drop { $0 == " " || $0 == "=" || $0 == "\t" }
-        guard let quote = rest.first, quote == "\"" || quote == "'" else { return .encoding }
-        let value = rest.dropFirst().prefix { $0 != quote }.lowercased()
-        return ["utf-8", "utf8", "us-ascii", "ascii"].contains(value) ? nil : .encoding
+        // `encoding` as a pseudo-attribute: after white space, then `=` with optional white space.
+        var search = declaration.startIndex
+        while let found = declaration.range(of: "encoding", range: search..<declaration.endIndex) {
+            search = found.upperBound
+            guard found.lowerBound > declaration.startIndex,
+                declaration[declaration.index(before: found.lowerBound)].isXMLSpace
+            else { continue }
+            var rest = declaration[found.upperBound...].drop { $0.isXMLSpace }
+            guard rest.first == "=" else { continue }
+            rest = rest.dropFirst().drop { $0.isXMLSpace }
+            guard let quote = rest.first, quote == "\"" || quote == "'" else { return .encoding }
+            let value = rest.dropFirst().prefix { $0 != quote }.lowercased()
+            return ["utf-8", "utf8", "us-ascii", "ascii"].contains(value) ? nil : .encoding
+        }
+        return nil
     }
 
     /// A coordinate attribute: a plain decimal number in `range`, else nil.
@@ -246,6 +259,11 @@ public enum GPXRouteReader {
             parser.abortParsing()
         }
     }
+}
+
+extension Character {
+    /// XML's white space: space, tab, line feed, carriage return.
+    fileprivate var isXMLSpace: Bool { self == " " || self == "\t" || self == "\n" || self == "\r" || self == "\r\n" }
 }
 
 /// Writes a route as GPX 1.1 for other apps (docs/formats.md, "GPX routes").

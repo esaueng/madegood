@@ -1748,7 +1748,7 @@ waypoint before. Making a waypoint active by hand uses the leg from the waypoint
   the fix time plus these.
 - **Arrival:** inside the waypoint's arrival radius (default **100 m**, 10 m to 5 km), or on
   passing the line through the waypoint at right angles to the leg, having been before
-  that line on this leg (a boat that misses the circle still moves on; one already past
+  that line on this leg (each by more than **1 m**, so a fix on the line is neither) (a boat that misses the circle still moves on; one already past
   the line when the leg starts must reach the circle). The next waypoint then becomes
   active and the same fix is checked against it. Reaching the last one finishes the route.
 - **Laylines** to the active waypoint use the wind the caller gives (where it is from and

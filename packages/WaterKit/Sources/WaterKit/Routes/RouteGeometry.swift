@@ -6,6 +6,9 @@ import Foundation
 public enum RouteGeometry {
     /// Legs shorter than this have no direction, m.
     public static let zeroLength = 1.0
+    /// Within this distance of the line abeam a leg's end, a position is neither before nor
+    /// past it, m.
+    public static let abeamMargin = 1.0
 
     /// A unit vector from the Earth's center: x toward 0° N 0° E, y toward 0° N 90° E,
     /// z toward the north pole.
@@ -47,10 +50,11 @@ public enum RouteGeometry {
         /// from its start to its end), negative to the left.
         public var crossTrack: Double
         /// Whether the position is past the line through the leg's end at right angles to the
-        /// leg (on the far side of it from the leg's start).
+        /// leg (on the far side of it from the leg's start) by more than `abeamMargin`.
         public var isPastEnd: Bool
-        /// Whether it is before that line (on the leg's start side). A position exactly on the
-        /// line is neither.
+        /// Whether it is before that line (on the leg's start side) by more than
+        /// `abeamMargin`. A position within the margin of the line is neither, whatever the
+        /// rounding.
         public var isBeforeEnd: Bool
     }
 
@@ -75,7 +79,10 @@ public enum RouteGeometry {
         let left = max(-1, min(1, p.dot(pole)))
         // The direction of travel at b, along the leg.
         let ahead = pole.cross(b)
-        let along = p.dot(ahead)
-        return LegPosition(crossTrack: -asin(left) * Geo.earthRadius, isPastEnd: along > 0, isBeforeEnd: along < 0)
+        // The distance from the line abeam b, along the great circle through p at right angles
+        // to it: positive past the line.
+        let along = asin(max(-1, min(1, p.dot(ahead)))) * Geo.earthRadius
+        return LegPosition(
+            crossTrack: -asin(left) * Geo.earthRadius, isPastEnd: along > abeamMargin, isBeforeEnd: along < -abeamMargin)
     }
 }

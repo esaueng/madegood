@@ -230,6 +230,20 @@ private func waypoint(_ name: String, _ latitude: Double, _ longitude: Double, r
         #expect(follower.latest?.waypointIndex == 1)
     }
 
+    /// Re-check of #382: rounding must not put a fix on the line on its near side.
+    @Test func aFixOnTheLineAbeamIsNeitherSideWhateverTheRounding() throws {
+        let points = [waypoint("West", 0, 1.99), waypoint("A", 0, 2)]
+        let on = try #require(RouteGeometry.position(latitude: 0.002, longitude: 2, from: (0, 1.99), to: (0, 2)))
+        #expect(!on.isPastEnd && !on.isBeforeEnd)
+        var follower = try #require(RouteFollower(waypoints: points, startingAt: 1))
+        #expect(follower.ingest(GPSFix(t: 1, latitude: 0.002, longitude: 2, speed: 1, course: 90)).isEmpty)
+        #expect(follower.ingest(GPSFix(t: 2, latitude: 0.002, longitude: 2.000_01, speed: 1, course: 90)).isEmpty)
+        // A metre and more either side counts.
+        let before = try #require(
+            RouteGeometry.position(latitude: 0.002, longitude: 2 - 2 / meterPerDegree, from: (0, 1.99), to: (0, 2)))
+        #expect(before.isBeforeEnd)
+    }
+
     @Test func noTimeToGoWhileNotClosing() throws {
         var follower = try #require(RouteFollower(waypoints: route))
         var boat = Boat(t: 0, latitude: 0, longitude: 0)

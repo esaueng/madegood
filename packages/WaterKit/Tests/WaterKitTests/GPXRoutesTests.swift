@@ -123,6 +123,24 @@ import Testing
         }
     }
 
+    /// Re-check of #382: a processing instruction that starts with `xml` is no declaration,
+    /// and a declaration may break lines around `=`.
+    @Test func readsDeclarationsAsXMLDoes() throws {
+        let stylesheet = Data(
+            """
+            <?xml-stylesheet type="text/xsl" href="encoding.xsl"?>
+            <gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="1"/></gpx>
+            """.utf8)
+        #expect(try GPXRouteReader.read(stylesheet).waypoints.count == 1)
+        let broken = Data(
+            "<?xml version=\"1.0\"\nencoding\n=\n\"UTF-8\"?>\n<gpx xmlns=\"http://www.topografix.com/GPX/1/1\"><wpt lat=\"1\" lon=\"1\"/></gpx>"
+                .utf8)
+        #expect(try GPXRouteReader.read(broken).waypoints.count == 1)
+        let latin = Data(
+            "<?xml version=\"1.0\"\r\nencoding = 'latin1'?><gpx xmlns=\"http://www.topografix.com/GPX/1/1\"/>".utf8)
+        #expect(throws: GPXRouteReader.Failure.encoding) { try GPXRouteReader.read(latin) }
+    }
+
     /// Review of #382: the same text inside a name is only text.
     @Test func aDocumentTypeMarkerInsideANameIsText() throws {
         let read = try GPXRouteReader.read(
