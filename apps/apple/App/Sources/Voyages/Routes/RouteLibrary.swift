@@ -5,13 +5,21 @@
 
     /// The iPhone's route library (docs/formats.md, "Route library (iPhone)"): WaterKit's
     /// `RouteStore` in an app-owned `Routes` directory in Application Support, beside the
-    /// voyage library and, like it, excluded from backup. Not for navigation.
+    /// voyage library and, like it, excluded from backup. Shared with device sync through
+    /// `RouteRepository`, which records every edit in the sync ledger; this is the screens'
+    /// copy, read again when sync applies changes. Not for navigation.
     @MainActor @Observable
     final class RouteLibrary {
-        static let shared = RouteLibrary()
+        static let shared = RouteLibrary(repository: .app)
 
+        @ObservationIgnored private let repository: RouteRepository
         private var store: RouteStore?
         private(set) var lastError: String?
+        @ObservationIgnored private var observer: (any NSObjectProtocol)?
+
+        init(repository: RouteRepository) {
+            self.repository = repository
+        }
 
         var routes: [Route] { store?.routes ?? [] }
         var isAvailable: Bool { store != nil }
@@ -19,18 +27,13 @@
         func open() {
             guard store == nil else { return }
             do {
-                var root = URL.applicationSupportDirectory.appending(path: "Routes", directoryHint: .isDirectory)
-                #if DEBUG
-                    if let testRoot = VoyageRecorder.testLibraryRoot() {
-                        root = testRoot.appending(path: "Routes", directoryHint: .isDirectory)
-                    }
-                #endif
-                let library = try RouteStore(root: root)
-                var attributes = URLResourceValues()
-                attributes.isExcludedFromBackup = true
-                try root.setResourceValues(attributes)
-                store = library
+                store = try repository.current()
                 lastError = nil
+                observer = NotificationCenter.default.addObserver(
+                    forName: SyncModel.didApplyChanges, object: nil, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.reload() }
+                }
                 #if DEBUG
                     seedDemoRouteIfRequested()
                 #endif
@@ -39,43 +42,49 @@
             }
         }
 
+        /// Reads the library again: device sync changed it.
+        func reload() {
+            guard store != nil, let current = try? repository.current() else { return }
+            if current.routes != store?.routes || current.waypoints != store?.waypoints { store = current }
+        }
+
         func route(_ id: UUID) -> Route? { store?.route(id) }
 
         func waypoints(of id: UUID) -> [Waypoint] { store?.waypoints(of: id) ?? [] }
 
         func createRoute() -> Route? {
-            perform { try store?.createRoute(named: "", at: .now) }
+            perform { try $0.createRoute(named: "", at: .now) }
         }
 
         func rename(_ id: UUID, to name: String) {
-            perform { try store?.renameRoute(id, to: name, at: .now) }
+            perform { try $0.renameRoute(id, to: name, at: .now) }
         }
 
         func delete(_ id: UUID) {
-            perform { try store?.deleteRoute(id) }
+            perform { try $0.deleteRoute(id) }
         }
 
         func reverse(_ id: UUID) {
-            perform { try store?.reverseRoute(id, at: .now) }
+            perform { try $0.reverseRoute(id, at: .now) }
         }
 
         @discardableResult
         func addWaypoint(to id: UUID, latitude: Double, longitude: Double, at index: Int? = nil) -> Waypoint? {
-            perform { try store?.addWaypoint(to: id, latitude: latitude, longitude: longitude, at: index, date: .now) }
+            perform { try $0.addWaypoint(to: id, latitude: latitude, longitude: longitude, at: index, date: .now) }
         }
 
         func insertWaypoint(inLeg legIndex: Int, of id: UUID) {
-            perform { try store?.insertWaypoint(inLeg: legIndex, of: id, date: .now) }
+            perform { try $0.insertWaypoint(inLeg: legIndex, of: id, date: .now) }
         }
 
         func moveWaypoint(_ waypointID: UUID, in id: UUID, latitude: Double, longitude: Double) {
             perform {
-                try store?.moveWaypoint(waypointID, in: id, latitude: latitude, longitude: longitude, date: .now)
+                try $0.moveWaypoint(waypointID, in: id, latitude: latitude, longitude: longitude, date: .now)
             }
         }
 
         func removeWaypoint(at index: Int, from id: UUID) {
-            perform { try store?.removeWaypoint(at: index, from: id, date: .now) }
+            perform { try $0.removeWaypoint(at: index, from: id, date: .now) }
         }
 
         /// Imports the routes in the GPX file at `url` (from the file picker). Returns the new
@@ -89,7 +98,7 @@
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
                 let gpx = try GPXRouteReader.read(data)
                 return perform {
-                    try store?.importGPX(gpx, fallbackName: url.deletingPathExtension().lastPathComponent, at: .now)
+                    try $0.importGPX(gpx, fallbackName: url.deletingPathExtension().lastPathComponent, at: .now)
                 } ?? []
             } catch let failure as GPXRouteReader.Failure {
                 lastError = Self.message(for: failure)
@@ -133,10 +142,14 @@
             }
         }
 
+        /// Runs an edit through the repository (which records it for sync) and takes the
+        /// library as it left it.
         @discardableResult
-        private func perform<Result>(_ operation: () throws -> Result?) -> Result? {
+        private func perform<Result>(_ operation: (inout RouteStore) throws -> Result) -> Result? {
+            guard store != nil else { return nil }
+            defer { if let current = try? repository.current() { store = current } }
             do {
-                let result = try operation()
+                let result = try repository.edit(operation)
                 lastError = nil
                 return result
             } catch {
@@ -161,7 +174,7 @@
             func seedRoute(named name: String, at points: [(Double, Double)]) -> Route? {
                 guard let store else { return nil }
                 if let existing = store.routes.first(where: { $0.name == name }) { return existing }
-                guard let route = perform({ try self.store?.createRoute(named: name, at: .now) }) else { return nil }
+                guard let route = perform({ try $0.createRoute(named: name, at: .now) }) else { return nil }
                 for (latitude, longitude) in points {
                     addWaypoint(to: route.id, latitude: latitude, longitude: longitude)
                 }

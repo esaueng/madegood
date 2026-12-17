@@ -1398,6 +1398,187 @@ final class DeviceSyncTests: XCTestCase {
 
     /// B purged a named session and A undid the deletion: B has it back in History, its name
     /// still to pull. Shared by the tests below.
+    // MARK: Routes and waypoints
+
+    /// A route through `count` waypoints in open water (synthetic positions), planned on
+    /// `phone`.
+    @discardableResult
+    private func plannedRoute(on phone: Phone, name: String = "Passage", count: Int = 3) async throws -> Route {
+        let now = clock.now
+        return try await phone.editRoutes { store in
+            let route = try store.createRoute(named: name, at: now)
+            for index in 0..<count {
+                try store.addWaypoint(to: route.id, latitude: 10, longitude: -30 + Double(index) * 0.01, date: now)
+            }
+            return try XCTUnwrap(store.route(route.id))
+        }
+    }
+
+    /// Syncs every phone in turn, `rounds` times.
+    private func syncAll(_ phones: [Phone], rounds: Int = 2) async {
+        for _ in 0..<rounds {
+            for phone in phones { await phone.syncNow() }
+        }
+    }
+
+    private func assertSameRoutes(_ a: Phone, _ b: Phone, file: StaticString = #filePath, line: UInt = #line) throws {
+        let (libraryA, libraryB) = (try a.routeLibrary, try b.routeLibrary)
+        XCTAssertEqual(Set(libraryA.routes), Set(libraryB.routes), "routes", file: file, line: line)
+        XCTAssertEqual(Set(libraryA.waypoints), Set(libraryB.waypoints), "waypoints", file: file, line: line)
+        XCTAssertEqual(a.store.state.ledger.entries, b.store.state.ledger.entries, "ledgers", file: file, line: line)
+        XCTAssertTrue(a.store.state.pending.isEmpty, "A sent everything", file: file, line: line)
+        XCTAssertTrue(b.store.state.pending.isEmpty, "B sent everything", file: file, line: line)
+        XCTAssertTrue(a.store.state.unapplied.isEmpty && b.store.state.unapplied.isEmpty, file: file, line: line)
+    }
+
+    func testRoutesAndWaypointsSyncEditsAndDeletions() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let route = try await plannedRoute(on: a)
+        await syncAll([a, b])
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try b.routeLibrary.waypoints(of: route.id)?.map(\.name), ["WP1", "WP2", "WP3"])
+        XCTAssertEqual(try b.routeLibrary.route(route.id)?.name, "Passage")
+
+        // Renamed and a waypoint moved on B.
+        clock.advance(10)
+        let moved = try XCTUnwrap(try b.routeLibrary.waypoints(of: route.id)?[1])
+        let now = clock.now
+        try await b.editRoutes { store in
+            try store.renameRoute(route.id, to: "Harbor run", at: now)
+            try store.moveWaypoint(moved.id, in: route.id, latitude: 10.02, longitude: -29.99, date: now)
+        }
+        await syncAll([b, a])
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try a.routeLibrary.route(route.id)?.name, "Harbor run")
+        XCTAssertEqual(try a.routeLibrary.waypoints(of: route.id)?[1].latitude, 10.02)
+
+        // A waypoint removed on A goes on B too, with its record.
+        clock.advance(10)
+        let removed = try XCTUnwrap(try a.routeLibrary.waypoints(of: route.id)?.first)
+        try await a.editRoutes { try $0.removeWaypoint(at: 0, from: route.id, date: now) }
+        await syncAll([a, b])
+        try assertSameRoutes(a, b)
+        XCTAssertFalse(try b.routeLibrary.waypoints.contains { $0.id == removed.id })
+        XCTAssertEqual(b.store.state.ledger.entry(for: .init(.waypoint, removed.id))?.isTombstone, true)
+
+        // The route deleted on A: nothing of it stays on B.
+        clock.advance(10)
+        try await a.editRoutes { try $0.deleteRoute(route.id) }
+        await syncAll([a, b])
+        try assertSameRoutes(a, b)
+        XCTAssertTrue(try b.routeLibrary.routes.isEmpty)
+        XCTAssertTrue(try b.routeLibrary.waypoints.isEmpty)
+    }
+
+    func testConflictingEditsOfARouteEndWithTheNewerOneEverywhere() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let route = try await plannedRoute(on: a)
+        await syncAll([a, b])
+
+        // Both rename it before hearing of the other; B's is newer.
+        clock.advance(10)
+        let first = clock.now
+        try await a.editRoutes { try $0.renameRoute(route.id, to: "From A", at: first) }
+        clock.advance(10)
+        let second = clock.now
+        try await b.editRoutes { try $0.renameRoute(route.id, to: "From B", at: second) }
+        await syncAll([a, b])
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try a.routeLibrary.route(route.id)?.name, "From B")
+    }
+
+    /// A waypoint removed on A while B, later, moved another one of the same route: B's
+    /// version of the route wins, so the removed waypoint comes back everywhere rather than
+    /// leaving a route that names a deleted waypoint.
+    func testAWaypointDeletedWhileANewerEditStillUsesItComesBack() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let route = try await plannedRoute(on: a)
+        await syncAll([a, b])
+        let points = try XCTUnwrap(try a.routeLibrary.waypoints(of: route.id))
+
+        clock.advance(10)
+        let first = clock.now
+        try await a.editRoutes { try $0.removeWaypoint(at: 0, from: route.id, date: first) }
+        clock.advance(10)
+        let second = clock.now
+        try await b.editRoutes {
+            try $0.moveWaypoint(points[1].id, in: route.id, latitude: 10.03, longitude: -29.99, date: second)
+        }
+        await syncAll([a, b], rounds: 3)
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try a.routeLibrary.route(route.id)?.waypointIDs, points.map(\.id))
+        XCTAssertEqual(try a.routeLibrary.waypoints(of: route.id)?[1].latitude, 10.03)
+        XCTAssertEqual(a.store.state.ledger.entry(for: .init(.waypoint, points[0].id))?.isTombstone, false)
+    }
+
+    func testADeletedRouteStaysDeletedOverAnOlderEditAndComesBackForANewerOne() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let route = try await plannedRoute(on: a, name: "Older edit")
+        await syncAll([a, b])
+
+        // B's move is older than A's deletion: the route is gone everywhere.
+        clock.advance(10)
+        let moveTime = clock.now
+        let point = try XCTUnwrap(try b.routeLibrary.waypoints(of: route.id)?[1])
+        try await b.editRoutes {
+            try $0.moveWaypoint(point.id, in: route.id, latitude: 10.05, longitude: -29.99, date: moveTime)
+        }
+        clock.advance(10)
+        try await a.editRoutes { try $0.deleteRoute(route.id) }
+        await syncAll([a, b], rounds: 3)
+        try assertSameRoutes(a, b)
+        XCTAssertTrue(try b.routeLibrary.routes.isEmpty)
+        XCTAssertTrue(try b.routeLibrary.waypoints.isEmpty)
+
+        // Deleted on A, then renamed on B later: B's edit brings it back, whole, on A.
+        let kept = try await plannedRoute(on: a, name: "Newer edit")
+        await syncAll([a, b])
+        clock.advance(10)
+        try await a.editRoutes { try $0.deleteRoute(kept.id) }
+        clock.advance(10)
+        let renameTime = clock.now
+        try await b.editRoutes { try $0.renameRoute(kept.id, to: "Kept", at: renameTime) }
+        await syncAll([a, b], rounds: 3)
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try a.routeLibrary.route(kept.id)?.name, "Kept")
+        XCTAssertEqual(try a.routeLibrary.waypoints(of: kept.id)?.count, 3)
+        for waypoint in kept.waypointIDs {
+            let entry = a.store.state.ledger.entry(for: .init(.waypoint, waypoint))
+            XCTAssertEqual(entry?.isTombstone, false, "live again")
+        }
+    }
+
+    func testRoutesPlannedBeforeSyncWasSetUpAreSent() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let route = try await plannedRoute(on: a)
+        XCTAssertNil(a.store.state.ledger.entry(for: .init(.route, route.id)), "no ledger before sync")
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        await syncAll([a, b])
+        try assertSameRoutes(a, b)
+        XCTAssertEqual(try b.routeLibrary.waypoints(of: route.id)?.count, 3)
+    }
+
+    func testNoRouteOrWaypointReachesTheZoneInTheClear() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let route = try await plannedRoute(on: a, name: "Secret Anchorage Run")
+        await syncAll([a, b])
+        XCTAssertEqual(try b.routeLibrary.route(route.id)?.name, "Secret Anchorage Run", "the test synced something")
+        let waypoint = try XCTUnwrap(try a.routeLibrary.waypoints(of: route.id)?.first)
+        let stored = await cloud.storedBytes()
+        let needles = [
+            route.id.uuidString, route.id.uuidString.lowercased(), waypoint.id.uuidString.lowercased(),
+            "Secret Anchorage Run", "WP1", "route/", "waypoint", "latitude", "waypointIDs",
+        ]
+        for needle in needles {
+            for data in stored {
+                XCTAssertNil(data.range(of: Data(needle.utf8)), "the zone holds \(needle) in the clear")
+            }
+        }
+    }
+
     private func purgedOnBThenRecoveredOnA(name: String = "Named") async throws -> (Phone, Phone, UUID) {
         let (a, b) = try await twoSyncedPhones()
         let session = UUID()
@@ -1657,13 +1838,14 @@ final class Phone: @unchecked Sendable {
     private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
 
     init(directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock, retryBase: Duration) {
+        store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
         storage = SessionSyncStorage(
             recordingsRoot: directory.appendingPathComponent("Recordings"),
             recentlyDeleted: RecentlyDeleted(directory: directory.appendingPathComponent("RecentlyDeleted")),
             trims: SessionTrimStore(directory: directory.appendingPathComponent("Trims")),
             details: SessionDetailsStore(directory: directory.appendingPathComponent("Details")),
-            staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock())
-        store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
+            staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock(),
+            routes: RouteRepository(root: directory.appendingPathComponent("Routes"), sync: store))
         detailsDirectory = directory.appendingPathComponent("Details")
         trimsDirectory = directory.appendingPathComponent("Trims")
         self.keys = keys
@@ -1746,6 +1928,19 @@ final class Phone: @unchecked Sendable {
     }
 
     // The library's write paths: write under the lock, record the change, queue it.
+
+    /// The route library as it is now.
+    var routeLibrary: RouteStore {
+        get throws { try storage.routes.current() }
+    }
+
+    /// A route edit, as `RouteLibrary` makes one: through the repository, which records it.
+    @discardableResult
+    func editRoutes<T>(_ body: (inout RouteStore) throws -> T) async throws -> T {
+        let result = try storage.routes.edit(at: clock.now, body)
+        await sync.localChangesRecorded()
+        return result
+    }
 
     func editDetails(_ session: UUID, name: String, notes: String) async throws {
         try storage.lock.withLock {

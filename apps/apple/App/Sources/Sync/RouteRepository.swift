@@ -1,0 +1,328 @@
+import Foundation
+import SyncKit
+import WaterKit
+
+/// The route library (docs/formats.md, "Route library (iPhone)") as the planner and device
+/// sync share it: one `RouteStore`, read and changed only under `lock`, so a version from
+/// another device and an edit here never land between a write and its ledger entry. Local
+/// edits go through `edit`, which records what they changed in the sync ledger with one
+/// stamp; sync reads and writes through `body(for:)` and `apply(_:ledger:)`
+/// (docs/formats.md, "Route and waypoint records"). Not for navigation.
+final class RouteRepository: @unchecked Sendable {
+    let root: URL
+    let lock: NSLock
+    /// Where local edits are recorded; nil when this library never syncs (demo and test
+    /// launches).
+    private let sync: SyncStateStore?
+    /// Called after an edit was recorded in the ledger, outside the lock.
+    private let recorded: @Sendable () -> Void
+    private var opened: RouteStore?
+
+    init(
+        root: URL, lock: NSLock = NSLock(), sync: SyncStateStore?, recorded: @escaping @Sendable () -> Void = {}
+    ) {
+        self.root = root
+        self.lock = lock
+        self.sync = sync
+        self.recorded = recorded
+    }
+
+    /// The app's library, in Application Support (a UI test's own library in Debug, which
+    /// never syncs).
+    @MainActor static let app: RouteRepository = {
+        var root = URL.applicationSupportDirectory.appending(path: "Routes", directoryHint: .isDirectory)
+        var testLibrary = false
+        #if MADEGOOD_VOYAGES && DEBUG
+            if let testRoot = VoyageRecorder.testLibraryRoot() {
+                root = testRoot.appending(path: "Routes", directoryHint: .isDirectory)
+                testLibrary = true
+            }
+        #endif
+        let syncs = !testLibrary && SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments)
+        return RouteRepository(
+            root: root, sync: syncs ? .app : nil, recorded: { SyncModel.recordedLocalChange() })
+    }()
+
+    /// The library as it is now, opening it the first time. Throws when it can't be read.
+    func current() throws -> RouteStore {
+        try lock.withLock { try storeLocked() }
+    }
+
+    /// Opens the library (creating its folder, left out of backups) once. Call under `lock`.
+    private func storeLocked() throws -> RouteStore {
+        if let opened { return opened }
+        let store = try RouteStore(root: root)
+        var url = root
+        var attributes = URLResourceValues()
+        attributes.isExcludedFromBackup = true
+        try url.setResourceValues(attributes)
+        opened = store
+        return store
+    }
+
+    // MARK: Editing here
+
+    /// Runs an edit made on this device, then records every route and waypoint it changed,
+    /// added or removed in the sync ledger with one stamp (so concurrent edits win or lose
+    /// as a whole), if sync was ever set up here. A waypoint the ledger holds deleted that an
+    /// edited route still uses is recorded again too: the edit came after the deletion.
+    /// What the edit saved is kept and recorded even when it throws afterwards.
+    func edit<T>(at date: Date = .now, _ body: (inout RouteStore) throws -> T) throws -> T {
+        let (result, didRecord): (Result<T, any Error>, Bool) = try lock.withLock {
+            let before = try storeLocked()
+            var store = before
+            let result = Result { try body(&store) }
+            opened = store
+            let didRecord =
+                sync?.recordLocalChanges(now: date) { ledger in
+                    Self.changes(from: before, to: store, ledger: ledger)
+                } ?? false
+            return (result, didRecord)
+        }
+        if didRecord { recorded() }
+        return try result.get()
+    }
+
+    /// The records an edit from `before` to `after` changed: true for a deletion.
+    static func changes(from before: RouteStore, to after: RouteStore, ledger: SyncLedger) -> [SyncRecordID: Bool] {
+        var changes: [SyncRecordID: Bool] = [:]
+        func diff<Item: Identifiable & Equatable>(_ old: [Item], _ new: [Item], _ kind: SyncRecordID.Kind)
+        where Item.ID == UUID {
+            let oldByID = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let newByID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for id in oldByID.keys where newByID[id] == nil { changes[SyncRecordID(kind, id)] = true }
+            for (id, item) in newByID where oldByID[id] != item { changes[SyncRecordID(kind, id)] = false }
+        }
+        diff(before.routes, after.routes, .route)
+        diff(before.waypoints, after.waypoints, .waypoint)
+        for route in after.routes where changes[SyncRecordID(.route, route.id)] == false {
+            for waypoint in route.waypointIDs
+            where ledger.entry(for: SyncRecordID(.waypoint, waypoint))?.isTombstone == true {
+                changes[SyncRecordID(.waypoint, waypoint)] = false
+            }
+        }
+        return changes
+    }
+
+    // MARK: Device sync
+
+    /// Routes the ledger doesn't know (made before sync was set up here), with the waypoints
+    /// they use that it doesn't know or holds deleted, to stamp as this device's. Waypoints
+    /// of routes it knows are left alone: one that came with its route waits for its own
+    /// record.
+    static func unstamped(in store: RouteStore, ledger: SyncLedger) -> [SyncRecordID: Bool] {
+        var changes: [SyncRecordID: Bool] = [:]
+        for route in store.routes where ledger.entry(for: SyncRecordID(.route, route.id)) == nil {
+            changes[SyncRecordID(.route, route.id)] = false
+            for waypoint in route.waypointIDs {
+                let id = SyncRecordID(.waypoint, waypoint)
+                if ledger.entry(for: id).map(\.isTombstone) ?? true { changes[id] = false }
+            }
+        }
+        return changes
+    }
+
+    /// The library for stamping what the ledger doesn't know (`unstamped`); nil when it
+    /// can't be read. Call under `lock`.
+    func storeForScan() -> RouteStore? {
+        try? storeLocked()
+    }
+
+    /// The content of a route or waypoint record, or nil when this device doesn't hold it.
+    /// Throws when the library can't be read now. Call under `lock`.
+    func body(for id: SyncRecordID) throws -> Data? {
+        guard let entity = id.entity else { return nil }
+        let store = try storeLocked()
+        switch id.kind {
+        case .route:
+            guard let route = store.route(entity) else { return nil }
+            return try RouteRecordBodies.encode(route, waypoints: store.waypoints)
+        case .waypoint:
+            guard let waypoint = store.waypoints.first(where: { $0.id == entity }) else { return nil }
+            return try RouteRecordBodies.encode(waypoint)
+        default:
+            return nil
+        }
+    }
+
+    /// Writes a version from another device, decided newer by `ledger`, which holds every
+    /// other record's newest version here (docs/formats.md, "Route and waypoint records"):
+    ///
+    /// - A route replaces this device's copy. A waypoint it uses that isn't here is added
+    ///   from its body. A waypoint it uses that the ledger holds deleted is recorded again
+    ///   (`restamp`) when the route is newer than the deletion: the edit came after it. When
+    ///   the deletion is newer, the route is about to be replaced by the version of the edit
+    ///   that deleted it, so the waypoint is only kept meanwhile.
+    /// - A waypoint replaces this device's copy, used by a route or not (yet).
+    /// - A deleted route goes. A waypoint the ledger holds deleted goes once no route uses
+    ///   it.
+    /// - A deleted waypoint goes when no route uses it. A route here newer than the deletion
+    ///   that still uses it keeps it (`superseded`). An older one keeps it until the version
+    ///   that dropped it arrives.
+    ///
+    /// Call under `lock`.
+    func apply(_ record: SyncRecord, ledger: SyncLedger) throws -> SessionSyncStorage.Outcome {
+        guard let entity = record.id.entity else { return .skipped }
+        var store = try storeLocked()
+        var routes = store.routes
+        var waypoints = store.waypoints
+        var outcome: SessionSyncStorage.Outcome
+        switch (record.id.kind, record.body) {
+        case (.route, .data(let data)):
+            guard let incoming = try? RouteRecordBodies.decodeRoute(data, id: entity) else { return .skipped }
+            var restamp: [SyncRecordID] = []
+            var here = Set(waypoints.map(\.id))
+            for waypoint in incoming.waypoints {
+                if here.insert(waypoint.id).inserted { waypoints.append(waypoint) }
+                let id = SyncRecordID(.waypoint, waypoint.id)
+                if let entry = ledger.entry(for: id), entry.isTombstone, entry.stamp < record.stamp {
+                    restamp.append(id)
+                }
+            }
+            if let index = routes.firstIndex(where: { $0.id == entity }) {
+                routes[index] = incoming.route
+                outcome = .applied(.edited, restamp: restamp)
+            } else {
+                // Newest first, as the library keeps them.
+                let index = routes.firstIndex { $0.created < incoming.route.created } ?? routes.endIndex
+                routes.insert(incoming.route, at: index)
+                outcome = .applied(.added, restamp: restamp)
+            }
+        case (.route, .tombstone):
+            guard routes.contains(where: { $0.id == entity }) else { return .applied(.none) }
+            routes.removeAll { $0.id == entity }
+            outcome = .applied(.deleted)
+        case (.waypoint, .data(let data)):
+            guard let incoming = try? RouteRecordBodies.decodeWaypoint(data, id: entity) else { return .skipped }
+            if let index = waypoints.firstIndex(where: { $0.id == entity }) {
+                waypoints[index] = incoming
+            } else {
+                waypoints.append(incoming)
+            }
+            outcome = .applied(.edited)
+        case (.waypoint, .tombstone):
+            let users = routes.filter { $0.waypointIDs.contains(entity) }
+            if users.contains(where: { route in
+                // A route the ledger doesn't know is this device's own, newer than anything.
+                ledger.entry(for: SyncRecordID(.route, route.id)).map { $0.stamp > record.stamp } ?? true
+            }) {
+                return .superseded
+            }
+            guard users.isEmpty else { return .applied(.none) }
+            guard waypoints.contains(where: { $0.id == entity }) else { return .applied(.none) }
+            waypoints.removeAll { $0.id == entity }
+            outcome = .applied(.deleted)
+        default:
+            return .skipped
+        }
+        // Waypoints the ledger holds deleted that were kept only for a route that no longer
+        // uses them.
+        let used = Set(routes.flatMap(\.waypointIDs))
+        waypoints.removeAll { waypoint in
+            !used.contains(waypoint.id) && ledger.entry(for: SyncRecordID(.waypoint, waypoint.id))?.isTombstone == true
+        }
+        do {
+            try store.replace(routes: routes, waypoints: waypoints)
+        } catch RouteStore.StoreError.unreadable {
+            // A version that can't be part of a valid library here (a waypoint over the
+            // limit, say): not written.
+            return .skipped
+        }
+        opened = store
+        return outcome
+    }
+}
+
+/// The bodies of `route` and `waypoint` records (docs/formats.md, "Route and waypoint
+/// records"): JSON with sorted keys and a version. A route carries the waypoints it uses, so
+/// it can be written before their own records arrive.
+enum RouteRecordBodies {
+    enum Error: Swift.Error { case unsupportedVersion, invalid }
+
+    private struct Point: Codable {
+        var version: Int?
+        var id: String?
+        var name: String
+        var latitude: Double
+        var longitude: Double
+        var arrivalRadius: Double
+    }
+
+    private struct RouteBody: Codable {
+        var version: Int
+        var name: String
+        var created: Double
+        var modified: Double
+        var waypointIDs: [String]
+        var waypoints: [Point]
+    }
+
+    private static var encoder: JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return encoder
+    }
+
+    private static func point(_ waypoint: Waypoint, withID: Bool) -> Point {
+        Point(
+            version: withID ? nil : 1, id: withID ? waypoint.id.uuidString.lowercased() : nil, name: waypoint.name,
+            latitude: waypoint.latitude, longitude: waypoint.longitude, arrivalRadius: waypoint.arrivalRadius)
+    }
+
+    static func encode(_ waypoint: Waypoint) throws -> Data {
+        try encoder.encode(point(waypoint, withID: false))
+    }
+
+    /// Throws when a waypoint the route uses isn't in `waypoints`.
+    static func encode(_ route: Route, waypoints: [Waypoint]) throws -> Data {
+        let byID = Dictionary(waypoints.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<UUID>()
+        let used = try route.waypointIDs.compactMap { id -> Point? in
+            guard let waypoint = byID[id] else { throw Error.invalid }
+            return seen.insert(id).inserted ? point(waypoint, withID: true) : nil
+        }
+        return try encoder.encode(
+            RouteBody(
+                version: 1, name: route.name, created: route.created.timeIntervalSince1970,
+                modified: route.modified.timeIntervalSince1970,
+                waypointIDs: route.waypointIDs.map { $0.uuidString.lowercased() }, waypoints: used))
+    }
+
+    static func decodeWaypoint(_ data: Data, id: UUID) throws -> Waypoint {
+        let point = try JSONDecoder().decode(Point.self, from: data)
+        guard point.version == 1 else { throw Error.unsupportedVersion }
+        return try waypoint(point, id: id)
+    }
+
+    /// The route and the waypoints it uses, each once.
+    static func decodeRoute(_ data: Data, id: UUID) throws -> (route: Route, waypoints: [Waypoint]) {
+        let body = try JSONDecoder().decode(RouteBody.self, from: data)
+        guard body.version == 1 else { throw Error.unsupportedVersion }
+        guard body.created.isFinite, body.modified.isFinite, body.waypointIDs.count <= RouteStore.maximumWaypoints
+        else { throw Error.invalid }
+        let order = try body.waypointIDs.map { text in
+            guard let id = UUID(uuidString: text) else { throw Error.invalid }
+            return id
+        }
+        let waypoints = try body.waypoints.map { point in
+            guard let text = point.id, let id = UUID(uuidString: text) else { throw Error.invalid }
+            return try waypoint(point, id: id)
+        }
+        // Exactly the waypoints the route uses, each once.
+        guard Set(waypoints.map(\.id)).count == waypoints.count, Set(waypoints.map(\.id)) == Set(order) else {
+            throw Error.invalid
+        }
+        let route = Route(
+            id: id, name: Waypoint.cleanName(body.name), waypointIDs: order,
+            created: Date(timeIntervalSince1970: body.created), modified: Date(timeIntervalSince1970: body.modified))
+        return (route, waypoints)
+    }
+
+    private static func waypoint(_ point: Point, id: UUID) throws -> Waypoint {
+        let waypoint = Waypoint(
+            id: id, name: Waypoint.cleanName(point.name), latitude: point.latitude, longitude: point.longitude,
+            arrivalRadius: Waypoint.clampedArrivalRadius(point.arrivalRadius))
+        guard waypoint.isValid else { throw Error.invalid }
+        return waypoint
+    }
+}

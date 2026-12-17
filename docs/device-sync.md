@@ -1,11 +1,12 @@
 # Device sync (contributors)
 
 How the iPhone app syncs sessions between a person's own devices (PLAN.md §7, #336). The
-formats are in [formats.md](formats.md): "Sync envelope v1", "Session records" and
-"CloudKit layout". This page covers how the code fits together and how to test it.
+formats are in [formats.md](formats.md): "Sync envelope v1", "Session records", "Route and
+waypoint records" and "CloudKit layout". This page covers how the code fits together and how to test it.
 
-Today: **sessions** (recordings, trims, details, deletions) **over iCloud and directly
-with nearby iPhones** on the same network. Voyages and legs sync later (PLAN.md Phase 5).
+Today: **sessions** (recordings, trims, details, deletions) and **routes and waypoints**
+**over iCloud and directly with nearby iPhones** on the same network. Voyages and legs
+sync later (PLAN.md Phase 5).
 The watch never syncs over the network: it hands sessions to the phone, and only the
 iPhone app links `packages/SyncKit`.
 
@@ -18,6 +19,7 @@ iPhone app links `packages/SyncKit`.
 | `SyncTransport` | `App/Sources/Sync/SyncTransport.swift` | The protocol between the coordinator and storage, shaped like CKSyncEngine: queue names, seal on send, deliver fetched records. |
 | `CloudKitTransport` | `App/Sources/Sync/CloudKitTransport.swift` | CKSyncEngine on the private database, one zone; the key check read and created directly; `CloudKitRecordMapping` turns sealed records into CKRecords. |
 | `SessionSyncStorage` | `App/Sources/Sync/SessionSyncStorage.swift` | Reads a record's body from the app's stores and writes incoming ones through them (History, Recently Deleted, trims, details), under `RecordingTransfer.storageLock`. |
+| `RouteRepository` | `App/Sources/Sync/RouteRepository.swift` | The route library as the planner and sync share it, under its own lock: records each local edit with one stamp, gives route and waypoint bodies, and applies incoming ones by the merge rules in formats.md. |
 | `RecordingContainer` | `App/Sources/Sync/RecordingContainer.swift` | Packs a recording folder into one deterministic body. |
 | `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
 | `KeychainSyncKeyStore` | `App/Sources/Sync/SyncKeyStore.swift` | The key in the iCloud Keychain: synchronizable generic passwords, after first unlock, service `app.madegood.sync-key`, account = key ID hex. |
@@ -54,6 +56,13 @@ iPhone app links `packages/SyncKit`.
   recording in History whose ledger entry is a tombstone can only be the watch sending it
   again (it missed the acknowledgment): the scan puts it back in Recently Deleted, deleted
   when it was deleted elsewhere.
+- **Routes.** `RouteLibrary` edits through `RouteRepository.edit`, which writes and stamps
+  every route and waypoint the edit changed, with one stamp, under the route library's
+  lock (not the storage lock, so planning never waits for a recording to seal or unpack).
+  The scan stamps routes the ledger doesn't know (planned before sync was set up) with
+  their waypoints. Applying a route or waypoint can record a change of this device's own
+  (a waypoint a newer route still uses, kept over its deletion): it is stamped after the
+  incoming version and sent, and nearby devices are told.
 - **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
   coordinator reads the body and the ledger's stamp together under the lock and seals
   them. A save confirms the version only if the ledger still holds that stamp. A record

@@ -180,6 +180,42 @@ import Testing
         #expect(throws: RouteStore.StoreError.unreadable) { try RouteStore(root: folder.url) }
     }
 
+    @Test func syncReplacesTheLibraryAndAnEditLeavesWaypointsItDidNotUse() throws {
+        let folder = try TempFolder()
+        var store = try RouteStore(root: folder.url)
+        let other = try store.createRoute(named: "Other", at: day)
+        let kept = try store.addWaypoint(to: other.id, latitude: 10, longitude: -30, date: day)
+        // A waypoint that arrived ahead of its route, and a route that arrived with its own.
+        let early = Waypoint(name: "Early", latitude: 10.1, longitude: -30)
+        let synced = Waypoint(name: "Synced", latitude: 10.2, longitude: -30)
+        let route = Route(name: "Synced route", waypointIDs: [synced.id], created: later)
+        try store.replace(routes: [route] + store.routes, waypoints: store.waypoints + [early, synced])
+        #expect(store.routes.map(\.name) == ["Synced route", "Other"])
+
+        // Editing another route keeps the early waypoint; the edit's own orphan goes.
+        try store.removeWaypoint(at: 0, from: other.id, date: later)
+        #expect(Set(store.waypoints.map(\.id)) == [early.id, synced.id])
+        try store.deleteRoute(route.id)
+        #expect(store.waypoints.map(\.id) == [early.id])
+        #expect(!store.waypoints.contains { $0.id == kept.id })
+        let reopened = try RouteStore(root: folder.url)
+        #expect(reopened.waypoints.map(\.id) == [early.id])
+
+        // A replacement that isn't a valid library changes nothing.
+        let dangling = Route(name: "Dangling", waypointIDs: [UUID()], created: later)
+        #expect(throws: RouteStore.StoreError.unreadable) {
+            try store.replace(routes: [dangling], waypoints: store.waypoints)
+        }
+        #expect(throws: RouteStore.StoreError.unreadable) {
+            try store.replace(routes: [], waypoints: [early, early])
+        }
+        #expect(throws: RouteStore.StoreError.unreadable) {
+            try store.replace(routes: [], waypoints: [Waypoint(name: "", latitude: 91, longitude: 0)])
+        }
+        #expect(store.routes.map(\.name) == ["Other"])
+        #expect(try RouteStore(root: folder.url).routes.map(\.name) == ["Other"])
+    }
+
     /// The file format in docs/formats.md, "Route library (iPhone)".
     @Test func writesTheDocumentedFormat() throws {
         let folder = try TempFolder()

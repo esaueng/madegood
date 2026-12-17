@@ -71,6 +71,22 @@ public struct SyncLedger: Hashable, Sendable, Codable {
         return stamp
     }
 
+    /// Stamps one change made on this device at `now` (unix time, s) to several records
+    /// (`changes`: record → whether it is now a tombstone) with a single stamp, ordered after
+    /// every one of them, and records it. Concurrent edits that change the same records
+    /// then win or lose as a whole. Returns the stamp, or nil when `changes` is empty.
+    @discardableResult
+    public mutating func recordLocalChanges(_ changes: [SyncRecordID: Bool], now: Double) -> SyncStamp? {
+        guard !changes.isEmpty else { return nil }
+        let floor = changes.keys.flatMap { [entries[$0]?.stamp, pending[$0]] }.compactMap { $0 }.max()
+        let stamp = clock.next(now: now, device: device, after: floor)
+        for (id, isTombstone) in changes {
+            entries[id] = Entry(stamp: stamp, isTombstone: isTombstone)
+            pending[id] = nil
+        }
+        return stamp
+    }
+
     /// Decides what to do with an incoming version received at `now` (unix time, s).
     /// Observing its stamp raises the clock either way, so the next local change orders
     /// after it.

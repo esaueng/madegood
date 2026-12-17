@@ -93,6 +93,9 @@ actor SessionSync: SyncTransportDelegate {
     /// out of inventories, so nearby devices don't ask for them again. Kept until relaunch.
     private var tooLargeForNearby: [SyncRecordID: SyncStamp] = [:]
     private var onNearbyKeyChange: @Sendable () -> Void = {}
+    /// Called when merging recorded a change of this device's own (a waypoint a newer route
+    /// still uses, kept over its deletion), for nearby devices to hear of it.
+    private var onLocalChange: @Sendable () -> Void = {}
 
     init(
         store: SyncStateStore, storage: SessionSyncStorage, keyStore: any SyncKeyStore, transport: any SyncTransport,
@@ -117,6 +120,11 @@ actor SessionSync: SyncTransportDelegate {
         self.onChange = onChange
         self.onApplied = applied
         publish()
+    }
+
+    /// Called when merging recorded a change of this device's own.
+    func observeLocalChanges(_ changed: @escaping @Sendable () -> Void) {
+        onLocalChange = changed
     }
 
     /// Called when nearby connections must start again with another key (iCloud sync began
@@ -470,7 +478,8 @@ actor SessionSync: SyncTransportDelegate {
 
     /// Stamps local sessions the ledger doesn't know: finished recordings in History (and
     /// their trims and details), and those in Recently Deleted as tombstones at their
-    /// deletion time. Returns whether it stamped any.
+    /// deletion time; and routes it doesn't know, with their waypoints
+    /// (`RouteRepository.unstamped`). Returns whether it stamped any.
     ///
     /// A recording in History that the ledger knows as deleted came back from outside sync:
     /// the watch sent it again because it missed the phone's acknowledgment. Every local
@@ -547,11 +556,20 @@ actor SessionSync: SyncTransportDelegate {
                 return stamped
             }
         }
+        let stampedRoutes = storage.routes.lock.withLock {
+            guard let routes = storage.routes.storeForScan() else { return false }
+            return store.update { state in
+                let changes = RouteRepository.unstamped(in: routes, ledger: state.ledger)
+                guard state.ledger.recordLocalChanges(changes, now: now) != nil else { return false }
+                state.pending.formUnion(changes.keys)
+                return true
+            }
+        }
         if !returned.isEmpty {
             onApplied(returned)
             publish()
         }
-        return stamped
+        return stamped || stampedRoutes
     }
 
     private func enqueuePending() async {
@@ -597,7 +615,7 @@ actor SessionSync: SyncTransportDelegate {
     private func seal(
         _ id: SyncRecordID, with key: SyncKey, maximumEnvelopeLength: Int? = nil
     ) -> (Sealing, SyncStamp?) {
-        storage.lock.withLock {
+        storage.lock(for: id).withLock {
             let ledger = store.state.ledger
             guard let entry = ledger.entry(for: id) else { return (.nothing, nil) }
             // A newer version from another device is waiting to be written here: this one
@@ -734,6 +752,8 @@ actor SessionSync: SyncTransportDelegate {
         var deleted: [RecordingStore.Entry] = []
         var keepLocal: [String] = []
         var failed = false
+        /// Merging recorded changes of this device's own, to send.
+        var restamped = false
     }
 
     /// Opens, merges and applies received records. `retrying`: they were kept to apply later
@@ -766,12 +786,16 @@ actor SessionSync: SyncTransportDelegate {
         }
         for (_, item) in ordered {
             switch merge(item.record, name: item.name, retrying: retrying, relay: relay) {
-            case .applied(let deleted):
+            case .applied(let deleted, let restamped):
                 batch.changed = true
                 batch.deleted += deleted
+                batch.restamped = batch.restamped || restamped
                 forget(item.name, upTo: item.waiting.stamp)
             case .keepLocal:
                 batch.keepLocal.append(item.name)
+                forget(item.name, upTo: item.waiting.stamp)
+            case .superseded:
+                batch.restamped = true
                 forget(item.name, upTo: item.waiting.stamp)
             case .failed:
                 keep(item.waiting, named: item.name)
@@ -794,6 +818,11 @@ actor SessionSync: SyncTransportDelegate {
             // device asks for it by itself: this device's inventory shows it newer.)
             await transport.enqueue(batch.keepLocal.compactMap { name in names[name].map(key.opaqueName(for:)) })
         }
+        if batch.restamped {
+            // New versions of this device's own, which no inventory sent so far shows.
+            onLocalChange()
+            await enqueuePending()
+        }
     }
 
     /// Keeps a received version to apply later, unless a newer one is kept already.
@@ -812,21 +841,25 @@ actor SessionSync: SyncTransportDelegate {
     }
 
     private enum MergeResult {
-        case applied(deleted: [RecordingStore.Entry])
+        case applied(deleted: [RecordingStore.Entry], restamped: Bool)
         case keepLocal
+        /// Not written: this device's own version, stamped again, is newer now.
+        case superseded
         /// The write failed: kept, and tried again.
         case failed
         case none
     }
 
-    /// decide → apply → commit, under the storage lock.
+    /// decide → apply → commit, under the record's storage lock.
     private func merge(_ record: SyncRecord, name: String, retrying: Bool, relay: Bool) -> MergeResult {
         let time = now().timeIntervalSince1970
-        return storage.lock.withLock {
+        return storage.lock(for: record.id).withLock {
             // A trim or details of a session deleted here for good isn't written, kept or
             // even decided (that would keep its stamp, and so its ID, here): if the session
             // comes back, its pull fetches the zone's version.
-            if record.id.kind != .sessionRecording, let session = record.id.entity, recordingIsGone(session) {
+            if record.id.kind == .sessionTrim || record.id.kind == .sessionDetails, let session = record.id.entity,
+                recordingIsGone(session)
+            {
                 return .none
             }
             let decision = store.update(persist: false) {
@@ -859,18 +892,37 @@ actor SessionSync: SyncTransportDelegate {
                             store.update(persist: false) { $0.forgetDropped(id) }
                         }
                     }
-                    outcome = try storage.apply(record)
+                    outcome = try storage.apply(record, ledger: store.state.ledger)
                 } catch {
                     // Not written: not committed. The ledger keeps its stamp as pending, so a
                     // local change orders after it and older versions aren't sent over it.
                     return .failed
                 }
-                guard case .applied(let change) = outcome else {
+                let change: SessionSyncStorage.Outcome.Change
+                let restamp: [SyncRecordID]
+                switch outcome {
+                case .applied(let applied, let ids):
+                    (change, restamp) = (applied, ids)
+                case .skipped:
                     skipped += 1
                     return .none
+                case .superseded:
+                    // Kept, as a change made here after the incoming version (its stamp is
+                    // still the ledger's pending one, so the new stamp orders after it).
+                    store.update(persist: false) { state in
+                        state.ledger.recordLocalChanges([record.id: false], now: time)
+                        state.pending.insert(record.id)
+                    }
+                    return .superseded
                 }
                 store.update(persist: false) { state in
                     state.ledger.commit(record.stamp, isTombstone: record.isTombstone, for: record.id, now: time)
+                    if state.ledger.recordLocalChanges(
+                        Dictionary(restamp.map { ($0, false) }, uniquingKeysWith: { first, _ in first }), now: time)
+                        != nil
+                    {
+                        state.pending.formUnion(restamp)
+                    }
                     // Whatever the change here (added, back from Recently Deleted, or already
                     // written before a crash): pulls are idempotent.
                     if restoresSession { state.startPull(session) }
@@ -878,8 +930,9 @@ actor SessionSync: SyncTransportDelegate {
                     // meets the same version there and stops.
                     if relay { state.pending.insert(record.id) }
                 }
-                if change == .none { return .none }
-                return .applied(deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [])
+                if change == .none, restamp.isEmpty { return .none }
+                return .applied(
+                    deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [], restamped: !restamp.isEmpty)
             case .keepLocal:
                 // A kept version that is older than this device's: nothing to answer.
                 if retrying { return .none }

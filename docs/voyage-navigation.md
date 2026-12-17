@@ -20,7 +20,9 @@ route is safe.
   SwiftUI `Map`: Voyages > Routes, with GPX import and export through the share sheet
   (#377). It follows a route with the active leg's positions: the dashboard, alarms, the
   Live Activity, true or magnetic bearings, north-up or course-up and a night palette
-  (#378; metrics.md, "Following a route"). There is no chart yet.
+  (#378; metrics.md, "Following a route"). Routes and waypoints sync between the
+  person's iPhones over iCloud and nearby (#379; formats.md, "Route and waypoint
+  records"). There is no chart yet.
 - WaterKit has the spherical geometry a route needs: distance and initial bearing
   (`Stats/Geo.swift`), and cross-track and along-track distance from a great circle
   (`Stats/StartLine.swift`). It writes GPX (`Export/GPXWriter.swift`) but doesn't read it.
@@ -69,7 +71,9 @@ and by whether hazard checking along a route is wanted.
   chart; reverse a route; total distance and the time at a planned speed.
 - **Storage and sync:** routes and waypoints are files beside the voyage store, and sync
   as new record kinds (`route`, `waypoint`, with tombstones). SyncKit and
-  docs/formats.md (Sync envelope v1) define them before any transport sends one.
+  docs/formats.md (Sync envelope v1) define them before any transport sends one. An
+  edit stamps all the records it changed with one stamp, and a route carries the
+  waypoints it uses, so a waypoint deleted while a newer edit still uses it comes back.
 
 ## Following a route
 

@@ -185,14 +185,89 @@ final class SyncBodiesTests: XCTestCase {
             recentlyDeleted: RecentlyDeleted(directory: root.appendingPathComponent("RecentlyDeleted")),
             trims: SessionTrimStore(directory: root.appendingPathComponent("Trims")),
             details: SessionDetailsStore(directory: root.appendingPathComponent("Details")),
-            staging: root.appendingPathComponent("Incoming"), lock: NSLock())
+            staging: root.appendingPathComponent("Incoming"), lock: NSLock(),
+            routes: RouteRepository(root: root.appendingPathComponent("Routes"), sync: nil))
         let session = UUID()
         try storage.details.save(SessionDetails(name: "Mine"), sessionId: session)
         let record = SyncRecord(
             id: .init(.sessionDetails, session), stamp: SyncStamp(revision: 5, device: "d"),
             body: .data(Data("{\"version\":2,\"name\":\"Theirs\"}".utf8)))
-        XCTAssertEqual(try storage.apply(record), .skipped)
+        XCTAssertEqual(try storage.apply(record, ledger: SyncLedger(device: "here")), .skipped)
         XCTAssertEqual(try storage.details.load(sessionId: session)?.name, "Mine")
+    }
+
+    // MARK: Route and waypoint records
+
+    /// The bodies in docs/formats.md, "Route and waypoint records".
+    func testRouteAndWaypointBodiesAreTheDocumentedJSON() throws {
+        let a = Waypoint(
+            id: UUID(uuidString: "6F1C1D52-3C2B-4D7E-9A51-0B8E3F6C2A10")!, name: "WP1", latitude: 10, longitude: -30)
+        let b = Waypoint(
+            id: UUID(uuidString: "0B8E3F6C-2A10-4D7E-9A51-6F1C1D523C2B")!, name: "Mark", latitude: 10.5,
+            longitude: -30.25, arrivalRadius: 50)
+        let route = Route(
+            name: "Harbor run", waypointIDs: [a.id, b.id, a.id], created: Date(timeIntervalSince1970: 1000),
+            modified: Date(timeIntervalSince1970: 2000.5))
+        XCTAssertEqual(
+            String(decoding: try RouteRecordBodies.encode(a), as: UTF8.self),
+            #"{"arrivalRadius":100,"latitude":10,"longitude":-30,"name":"WP1","version":1}"#)
+        let body = try RouteRecordBodies.encode(route, waypoints: [b, a])
+        XCTAssertEqual(
+            String(decoding: body, as: UTF8.self),
+            #"{"created":1000,"modified":2000.5,"name":"Harbor run","version":1,"#
+                + #""waypointIDs":["6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10","0b8e3f6c-2a10-4d7e-9a51-6f1c1d523c2b","#
+                + #""6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10"],"#
+                + #""waypoints":[{"arrivalRadius":100,"id":"6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10","#
+                + #""latitude":10,"longitude":-30,"name":"WP1"},"#
+                + #"{"arrivalRadius":50,"id":"0b8e3f6c-2a10-4d7e-9a51-6f1c1d523c2b","#
+                + #""latitude":10.5,"longitude":-30.25,"name":"Mark"}]}"#)
+        let decoded = try RouteRecordBodies.decodeRoute(body, id: route.id)
+        XCTAssertEqual(decoded.route, route)
+        XCTAssertEqual(decoded.waypoints, [a, b])
+        XCTAssertEqual(try RouteRecordBodies.decodeWaypoint(RouteRecordBodies.encode(b), id: b.id), b)
+        // A route naming a waypoint the library doesn't hold has no body.
+        XCTAssertThrowsError(try RouteRecordBodies.encode(route, waypoints: [a]))
+    }
+
+    /// A route or waypoint body of another version, or one that isn't a valid route, is not
+    /// read; names are cleaned and radii clamped as an import does.
+    func testRouteAndWaypointBodiesAreChecked() throws {
+        let id = UUID()
+        let w = UUID().uuidString.lowercased()
+        func point(id: String = w, latitude: Double = 10) -> String {
+            #"{"arrivalRadius":100,"id":"\#(id)","latitude":\#(latitude),"longitude":-30,"name":"P"}"#
+        }
+        func route(_ ids: [String], _ points: [String], version: Int = 1) -> Data {
+            let order = ids.map { #""\#($0)""# }.joined(separator: ",")
+            return Data(
+                (#"{"created":1,"modified":1,"name":"R","version":\#(version),"#
+                    + #""waypointIDs":[\#(order)],"waypoints":[\#(points.joined(separator: ","))]}"#).utf8)
+        }
+        XCTAssertNoThrow(try RouteRecordBodies.decodeRoute(route([w], [point()]), id: id))
+        for bad in [
+            // Another version.
+            route([w], [point()], version: 2),
+            // A waypoint the route uses is missing, or one it doesn't use is there.
+            route([w, UUID().uuidString], [point()]),
+            route([], [point()]),
+            // A waypoint twice, a position off the map, an ID that isn't one.
+            route([w], [point(), point()]),
+            route([w], [point(latitude: 91)]),
+            route(["x"], []),
+            route([w], [point(id: "x")]),
+            // Over the waypoint limit.
+            route(Array(repeating: w, count: RouteStore.maximumWaypoints + 1), [point()]),
+        ] {
+            XCTAssertThrowsError(
+                try RouteRecordBodies.decodeRoute(bad, id: id), String(decoding: bad.prefix(200), as: UTF8.self))
+        }
+        XCTAssertThrowsError(
+            try RouteRecordBodies.decodeWaypoint(
+                Data(#"{"arrivalRadius":100,"latitude":10,"longitude":-30,"name":"P","version":2}"#.utf8), id: id))
+        let cleaned = try RouteRecordBodies.decodeWaypoint(
+            Data(#"{"arrivalRadius":1e9,"latitude":10,"longitude":-30,"name":" A\nB ","version":1}"#.utf8), id: id)
+        XCTAssertEqual(cleaned.name, "A B")
+        XCTAssertEqual(cleaned.arrivalRadius, Waypoint.arrivalRadiusRange.upperBound)
     }
 }
 
