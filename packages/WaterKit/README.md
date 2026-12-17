@@ -17,6 +17,9 @@ On Linux, install the zlib headers first (`apt-get install zlib1g-dev`).
 - **Raw recording v1:** `RawFormat` defines the files the recorder writes, and
   `RawSessionReader` loads a session folder onto one timeline.
 - **GPX export:** `GPXWriter` writes a track as GPX 1.1.
+- **Routes:** `Waypoint`, `Route`, `RouteLeg`, `RouteFollower` (cross-track error, VMC,
+  times to go, arrivals), GPX routes (`GPXRouteReader`, `GPXRouteWriter`) and
+  `MagneticDeclination` (World Magnetic Model 2025).
 - **Display units:** `SpeedUnit` and `DistanceUnit` convert SI values for display and
   format them with sensible precision.
 - **Gzip:** `Gzip` compresses to and decompresses from the gzip container, using the
