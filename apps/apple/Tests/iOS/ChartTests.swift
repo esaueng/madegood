@@ -344,7 +344,8 @@
             defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
             XCTAssertThrowsError(try store.delete("ncds_99a"))
             XCTAssertEqual(store.charts.map(\.id), ["ncds_99a"], "still listed, as on disk")
-            XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(of: store.charts[0]).path))
+            let kept = try XCTUnwrap(store.charts.first)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(of: kept).path))
         }
 
         func testVisibleBoundsWrapAcrossTheAntimeridian() {
