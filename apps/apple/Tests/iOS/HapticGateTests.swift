@@ -183,7 +183,7 @@ final class HapticGateTests: XCTestCase {
         let routine: [Haptics.Event] = [
             .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused, .resumed, .lap,
             .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure, .targetLow, .targetHigh,
-            .targetBack, .layline,
+            .targetBack, .layline, .routeWarning, .routeArrival,
         ]
         XCTAssertTrue(safety.allSatisfy { $0.priority == .safety })
         XCTAssertTrue(routine.allSatisfy { $0.priority == .routine })

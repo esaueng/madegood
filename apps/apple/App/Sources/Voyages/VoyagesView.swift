@@ -35,6 +35,16 @@ struct VoyagesView: View {
                         .foregroundStyle(.secondary)
                 }
                 #if MADEGOOD_VOYAGES
+                    if RouteNavigator.shared.isFollowing {
+                        Section("Following") {
+                            NavigationLink {
+                                RouteFollowView(navigator: .shared)
+                            } label: {
+                                Label(RouteNavigator.shared.routeName, systemImage: "location.north.line.fill")
+                            }
+                            .accessibilityIdentifier("voyages.following")
+                        }
+                    }
                     Section {
                         NavigationLink {
                             RoutesView(library: .shared)
@@ -58,6 +68,9 @@ struct VoyagesView: View {
                     }
                 }
             }
+            #if DEBUG && MADEGOOD_VOYAGES
+                .task { RouteFollowDemo.startIfRequested(library: .shared, navigator: .shared) }
+            #endif
             .navigationTitle("Voyages")
             .task { recorder.openLibrary() }
             .toolbar {

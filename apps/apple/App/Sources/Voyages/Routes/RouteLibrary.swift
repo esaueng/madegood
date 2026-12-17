@@ -151,14 +151,21 @@
             static let demoRouteName = "Demo route"
 
             private func seedDemoRouteIfRequested() {
-                guard ProcessInfo.processInfo.arguments.contains("-demoRoute"), let store,
-                    !store.routes.contains(where: { $0.name == Self.demoRouteName })
-                else { return }
-                guard let route = perform({ try self.store?.createRoute(named: Self.demoRouteName, at: .now) })
-                else { return }
-                for (latitude, longitude) in [(10.0, -30.0), (10.0, -29.95), (10.04, -29.92)] {
+                guard ProcessInfo.processInfo.arguments.contains("-demoRoute") else { return }
+                seedRoute(named: Self.demoRouteName, at: [(10.0, -30.0), (10.0, -29.95), (10.04, -29.92)])
+            }
+
+            /// A synthetic route named `name` through `points`, added once: the existing one
+            /// when the library has it.
+            @discardableResult
+            func seedRoute(named name: String, at points: [(Double, Double)]) -> Route? {
+                guard let store else { return nil }
+                if let existing = store.routes.first(where: { $0.name == name }) { return existing }
+                guard let route = perform({ try self.store?.createRoute(named: name, at: .now) }) else { return nil }
+                for (latitude, longitude) in points {
                     addWaypoint(to: route.id, latitude: latitude, longitude: longitude)
                 }
+                return self.route(route.id)
             }
         #endif
     }

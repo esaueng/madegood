@@ -6,6 +6,9 @@ import WidgetKit
 struct MadeGoodWidgets: WidgetBundle {
     var body: some Widget {
         SessionLiveActivity()
+        #if MADEGOOD_VOYAGES
+            VoyageLiveActivity()
+        #endif
     }
 }
 
