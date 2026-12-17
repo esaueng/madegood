@@ -49,6 +49,9 @@ public enum RouteGeometry {
         /// Whether the position is past the line through the leg's end at right angles to the
         /// leg (on the far side of it from the leg's start).
         public var isPastEnd: Bool
+        /// Whether it is before that line (on the leg's start side). A position exactly on the
+        /// line is neither.
+        public var isBeforeEnd: Bool
     }
 
     /// The position of (`latitude`, `longitude`) relative to the leg from `from` to `to`;
@@ -72,6 +75,7 @@ public enum RouteGeometry {
         let left = max(-1, min(1, p.dot(pole)))
         // The direction of travel at b, along the leg.
         let ahead = pole.cross(b)
-        return LegPosition(crossTrack: -asin(left) * Geo.earthRadius, isPastEnd: p.dot(ahead) > 0)
+        let along = p.dot(ahead)
+        return LegPosition(crossTrack: -asin(left) * Geo.earthRadius, isPastEnd: along > 0, isBeforeEnd: along < 0)
     }
 }

@@ -214,6 +214,22 @@ private func waypoint(_ name: String, _ latitude: Double, _ longitude: Double, r
         #expect(follower.reading(at: boat.t)?.waypointIndex == 1)
     }
 
+    /// Review of #382: a fix exactly on the line abeam the waypoint is not before it, so the
+    /// next fix past the line is no passing.
+    @Test func aFixOnTheLineAbeamIsNotBeforeIt() throws {
+        let points = [waypoint("West", 0, -0.01), waypoint("A", 0, 0)]
+        var follower = try #require(RouteFollower(waypoints: points, startingAt: 1))
+        // 0.002° (about 222 m) north of A, outside its 100 m circle.
+        let on = GPSFix(t: 1, latitude: 0.002, longitude: 0, speed: 1, course: 90)
+        let past = GPSFix(t: 2, latitude: 0.002, longitude: 0.000_01, speed: 1, course: 90)
+        let position = try #require(
+            RouteGeometry.position(latitude: on.latitude, longitude: on.longitude, from: (0, -0.01), to: (0, 0)))
+        #expect(!position.isPastEnd && !position.isBeforeEnd)
+        #expect(follower.ingest(on).isEmpty)
+        #expect(follower.ingest(past).isEmpty)
+        #expect(follower.latest?.waypointIndex == 1)
+    }
+
     @Test func noTimeToGoWhileNotClosing() throws {
         var follower = try #require(RouteFollower(waypoints: route))
         var boat = Boat(t: 0, latitude: 0, longitude: 0)

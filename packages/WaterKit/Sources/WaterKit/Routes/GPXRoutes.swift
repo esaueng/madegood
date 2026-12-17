@@ -33,6 +33,8 @@ public enum GPXRouteReader {
 
     public enum Failure: Error, Sendable, Hashable {
         case tooLarge
+        /// Not UTF-8, or a declaration naming another encoding.
+        case encoding
         case documentType
         /// Not well-formed XML, or the root is not `gpx`.
         case notGPX
@@ -47,6 +49,7 @@ public enum GPXRouteReader {
 
     public static func read(_ data: Data) throws(Failure) -> GPXRoutes {
         guard data.count <= maximumBytes else { throw .tooLarge }
+        if let failure = encodingFailure(data) { throw failure }
         if containsDocumentType(data) { throw .documentType }
         let reader = Reader()
         let parser = XMLParser(data: data)
@@ -62,27 +65,68 @@ public enum GPXRouteReader {
         return result
     }
 
-    /// Whether `data` declares a document type, which could define entities.
+    /// Whether `data` declares a document type, which could define entities: a `<!DOCTYPE`
+    /// (any case) in the prolog, before the root element, where XML allows one. Comments and
+    /// processing instructions there are skipped; the same text later (in a name, a comment or
+    /// CDATA) is only text. Call it only on data `encodingFailure` accepts.
     static func containsDocumentType(_ data: Data) -> Bool {
-        let marker = Array("<!DOCTYPE".utf8)
         let bytes = [UInt8](data)
-        guard bytes.count >= marker.count else { return false }
-        for start in 0...(bytes.count - marker.count) where bytes[start] == marker[0] {
-            var matches = true
-            for offset in 1..<marker.count {
-                // ASCII case-insensitive.
-                let byte = bytes[start + offset]
-                let lowered = (0x41...0x5A).contains(byte) ? byte + 0x20 : byte
-                let expected = marker[offset]
-                let expectedLowered = (0x41...0x5A).contains(expected) ? expected + 0x20 : expected
-                if lowered != expectedLowered {
-                    matches = false
-                    break
-                }
+        var index = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? 3 : 0
+        func hasPrefix(_ text: String, at offset: Int, ignoringCase: Bool = false) -> Bool {
+            let marker = Array(text.utf8)
+            guard offset + marker.count <= bytes.count else { return false }
+            for (position, expected) in marker.enumerated() {
+                let byte = bytes[offset + position]
+                let folded = ignoringCase && (0x61...0x7A).contains(byte) ? byte - 0x20 : byte
+                if folded != expected { return false }
             }
-            if matches { return true }
+            return true
+        }
+        func skip(past terminator: String, from offset: Int) -> Int? {
+            var position = offset
+            while position < bytes.count {
+                if hasPrefix(terminator, at: position) { return position + terminator.utf8.count }
+                position += 1
+            }
+            return nil
+        }
+        while index < bytes.count {
+            switch bytes[index] {
+            case 0x20, 0x09, 0x0A, 0x0D:
+                index += 1
+            case UInt8(ascii: "<"):
+                if hasPrefix("<!--", at: index) {
+                    guard let next = skip(past: "-->", from: index + 4) else { return false }
+                    index = next
+                } else if hasPrefix("<?", at: index) {
+                    guard let next = skip(past: "?>", from: index + 2) else { return false }
+                    index = next
+                } else {
+                    // The root element (or something the parser refuses) ends the prolog.
+                    return hasPrefix("<!DOCTYPE", at: index, ignoringCase: true)
+                }
+            default:
+                // Not XML: the parser refuses it.
+                return false
+            }
         }
         return false
+    }
+
+    /// Why `data` is not plain UTF-8 XML, if it is not. Only UTF-8 is read, so the prolog check
+    /// above sees the same characters the parser does: no NUL bytes (which UTF-16 and UTF-32
+    /// put in every ASCII character, and XML forbids), valid UTF-8, and an XML declaration
+    /// naming no encoding but UTF-8 (or its subset US-ASCII).
+    static func encodingFailure(_ data: Data) -> Failure? {
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { return .encoding }
+        let body = text.hasPrefix("\u{FEFF}") ? text.dropFirst() : Substring(text)
+        guard body.hasPrefix("<?xml"), let end = body.range(of: "?>") else { return nil }
+        let declaration = body[..<end.lowerBound]
+        guard let attribute = declaration.range(of: "encoding") else { return nil }
+        let rest = declaration[attribute.upperBound...].drop { $0 == " " || $0 == "=" || $0 == "\t" }
+        guard let quote = rest.first, quote == "\"" || quote == "'" else { return .encoding }
+        let value = rest.dropFirst().prefix { $0 != quote }.lowercased()
+        return ["utf-8", "utf8", "us-ascii", "ascii"].contains(value) ? nil : .encoding
     }
 
     /// A coordinate attribute: a plain decimal number in `range`, else nil.
@@ -182,6 +226,19 @@ public enum GPXRouteReader {
             case .other:
                 break
             }
+        }
+
+        // The prolog check refuses any document type before parsing; should one still reach
+        // the parser, its first entity declaration stops it.
+        func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) {
+            stop(parser, .documentType)
+        }
+
+        func parser(
+            _ parser: XMLParser, foundExternalEntityDeclarationWithName name: String, publicID: String?,
+            systemID: String?
+        ) {
+            stop(parser, .documentType)
         }
 
         private func stop(_ parser: XMLParser, _ failure: Failure) {

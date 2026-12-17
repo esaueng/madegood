@@ -85,6 +85,49 @@ import Testing
         #expect(throws: GPXRouteReader.Failure.documentType) { try GPXRouteReader.read(bomb) }
         #expect(GPXRouteReader.containsDocumentType(Data("<!DocType x>".utf8)))
         #expect(!GPXRouteReader.containsDocumentType(Data("<!-- doctype -->".utf8)))
+        // After a byte order mark, comments and processing instructions, still in the prolog.
+        let late = Data(
+            "\u{FEFF}<?xml version=\"1.0\"?>\n<!-- <gpx> --><?pi <x> ?>\n<!DOCTYPE gpx><gpx/>".utf8)
+        #expect(GPXRouteReader.containsDocumentType(late))
+        #expect(throws: GPXRouteReader.Failure.documentType) { try GPXRouteReader.read(late) }
+    }
+
+    /// Review of #382: the prolog check reads bytes, so the parser must see the same bytes as
+    /// UTF-8. A UTF-16 file (whose every ASCII character carries a NUL) or a declaration naming
+    /// another encoding is refused before parsing.
+    @Test func onlyUTF8IsRead() throws {
+        let document = """
+            <?xml version="1.0"?><!DOCTYPE gpx [<!ENTITY a "x">]>
+            <gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="1"><name>&a;</name></wpt></gpx>
+            """
+        for encoding in [String.Encoding.utf16, .utf16LittleEndian, .utf16BigEndian, .utf32] {
+            let data = try #require(document.data(using: encoding))
+            #expect(throws: GPXRouteReader.Failure.encoding) { try GPXRouteReader.read(data) }
+        }
+        for declared in ["UTF-7", "UTF-16", "ISO-8859-1", "ebcdic-cp-us"] {
+            let data = Data(
+                """
+                <?xml version="1.0" encoding="\(declared)"?>
+                <gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="1"/></gpx>
+                """.utf8)
+            #expect(throws: GPXRouteReader.Failure.encoding) { try GPXRouteReader.read(data) }
+        }
+        #expect(throws: GPXRouteReader.Failure.encoding) { try GPXRouteReader.read(Data([0x3C, 0xFF, 0x3E])) }
+        for declared in ["UTF-8", "utf-8", "US-ASCII"] {
+            let data = Data(
+                """
+                <?xml version='1.0' encoding = '\(declared)'?>
+                <gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="1" lon="1"/></gpx>
+                """.utf8)
+            #expect((try? GPXRouteReader.read(data))?.waypoints.count == 1)
+        }
+    }
+
+    /// Review of #382: the same text inside a name is only text.
+    @Test func aDocumentTypeMarkerInsideANameIsText() throws {
+        let read = try GPXRouteReader.read(
+            gpx(#"<rte><name><![CDATA[<!DOCTYPE run>]]></name><rtept lat="1" lon="1"/></rte>"#))
+        #expect(read.routes.first?.name == "<!DOCTYPE run>")
     }
 
     @Test(arguments: [

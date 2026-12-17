@@ -297,11 +297,8 @@ public struct RouteFollower: Sendable {
             lat1: fix.latitude, lon1: fix.longitude, lat2: waypoint.latitude, lon2: waypoint.longitude)
         if distance <= waypoint.arrivalRadius { return .radius }
         guard let position = legPosition(of: fix) else { return nil }
-        if !position.isPastEnd {
-            beenBeforeAbeam = true
-            return nil
-        }
-        return beenBeforeAbeam ? .passedAbeam : nil
+        if position.isBeforeEnd { beenBeforeAbeam = true }
+        return position.isPastEnd && beenBeforeAbeam ? .passedAbeam : nil
     }
 
     private func usableCourse(_ fix: GPSFix, speed: Double?) -> Double? {

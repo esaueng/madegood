@@ -419,9 +419,14 @@ Coordinates as in "GPX export" (WGS 84, up to 7 decimals, `.` separator, no expo
 
 **Import.** The file is untrusted:
 
-- At most **10 MiB** and **10 000** points (`<rtept>` and `<wpt>` together). A file with a
-  document type declaration (`<!DOCTYPE`, any case) is refused before parsing, so no
-  entity is ever expanded; external entities are never resolved.
+- At most **10 MiB** and **10 000** points (`<rtept>` and `<wpt>` together).
+- UTF-8 only: a file with a NUL byte (UTF-16 and UTF-32 put one in every ASCII
+  character), invalid UTF-8, or an XML declaration naming any encoding but UTF-8 or
+  US-ASCII is refused, so the check below sees what the parser would.
+- A document type declaration (`<!DOCTYPE`, any case) in the prolog, before the root
+  element, is refused before parsing, so no entity is ever expanded; should one reach the
+  parser anyway, its first entity declaration stops it. External entities are never
+  resolved. The same text later in the file (a name, CDATA) is only text.
 - The root must be `gpx` in the GPX 1.1 or 1.0 namespace. Each top-level `<rte>` with at
   least one `<rtept>` becomes a route, and each top-level `<wpt>` a waypoint. Tracks, route
   points outside a route and waypoints inside one are ignored.
