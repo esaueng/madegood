@@ -1014,6 +1014,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         /// Called by WatchConnectivity when the phone becomes reachable or stops being so.
         nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
             let reachable = session.isReachable
+            #if MADEGOOD_VOYAGES
+                // The route the iPhone follows may have changed or ended out of reach (#381).
+                if reachable { Self.requestRouteGlance() }
+            #endif
             sendQueue.async {
                 if reachable {
                     self.fastPathNext()
@@ -1952,6 +1956,46 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
     #endif
 
+    // MARK: Route glance (#381)
+
+    #if MADEGOOD_VOYAGES
+        #if os(iOS)
+            /// The watch asks for the route the phone is following (its app became active).
+            nonisolated func session(
+                _ session: WCSession, didReceiveMessage message: [String: Any],
+                replyHandler: @escaping ([String: Any]) -> Void
+            ) {
+                guard message[RouteGlance.requestKey] != nil else {
+                    replyHandler([:])
+                    return
+                }
+                let reply = SendableReply(send: replyHandler)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { reply.send(WatchRouteLink.shared.reply()) }
+                }
+            }
+
+            private struct SendableReply: @unchecked Sendable {
+                let send: ([String: Any]) -> Void
+            }
+        #else
+            /// The route the phone is following, or that it stopped (`WatchRouteLink`).
+            nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+                guard let (received, order) = RouteGlance.readOrdered(message) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
+                }
+            }
+
+            /// Asks the phone for its route glance, if the watch app is active.
+            nonisolated static func requestRouteGlance() {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { RouteGlanceModel.shared.request() }
+                }
+            }
+        #endif
+    #endif
+
     // MARK: Settings (both ways)
 
     // Each device sends its whole settings snapshot as its application context (only the
@@ -2089,6 +2133,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             resumeRetries()
             // Transfers left stuck since an earlier launch go again.
             sendAllPending(requeue: .stuck)
+            #if MADEGOOD_VOYAGES
+                // A launch that became active before the session did asked too early (#381).
+                Self.requestRouteGlance()
+            #endif
         #else
             finishInterruptedJoins()
         #endif

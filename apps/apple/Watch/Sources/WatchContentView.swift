@@ -69,6 +69,9 @@ struct WatchContentView: View {
                 reload()
             }
             reload()
+            #if DEBUG && MADEGOOD_VOYAGES
+                RouteGlanceDemo.startIfRequested()
+            #endif
             #if DEBUG
                 // A press with no position to mark, for UI tests of a waiting press (with
                 // `-demoLocationIssue`, the demo gives no position outside a session).
@@ -98,11 +101,18 @@ private struct StartScreen: View {
     var showsAbout = true
     @State private var store = SettingsStore.shared
     @State private var settingsSport: Sport?
+    #if MADEGOOD_VOYAGES
+        @State private var showsRoute = false
+    #endif
     @State private var titleScale: CGFloat = 1
 
     var body: some View {
         ScrollView {
             VStack(spacing: 5) {
+                #if MADEGOOD_VOYAGES
+                    // The route the iPhone is following, above the sports (#381).
+                    RouteGlanceCard(model: .shared) { showsRoute = true }
+                #endif
                 ForEach(store.startList(), id: \.self) { sport in
                     SportCard(
                         sport: sport, detail: detail(for: sport), countdownMinutes: store[sport].countdownMinutes,
@@ -154,6 +164,12 @@ private struct StartScreen: View {
         .navigationDestination(item: $settingsSport) { sport in
             SportSettingsForm(sport: sport)
         }
+        #if MADEGOOD_VOYAGES
+            .navigationDestination(isPresented: $showsRoute) {
+                ScrollView { RouteGlanceView(model: .shared) }
+                    .navigationTitle("Route")
+            }
+        #endif
     }
 
     private func detail(for sport: Sport) -> String? {
@@ -552,7 +568,7 @@ private struct SessionPages: View {
     // Only a visible alert takes precedence over other pages' warnings.
     private var showingTurnaround: Bool { turnBackBanner && page == .launch }
 
-    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch, mark }
+    enum Page { case manOverboard, controls, metrics, strokes, speed, sailing, motorboat, map, launch, mark, route }
 
     init(recorder: SessionRecorder, startedAt: Date, sport: Sport) {
         self.recorder = recorder
@@ -611,6 +627,13 @@ private struct SessionPages: View {
                 WindwardMarkPage(recorder: recorder, sport: sport)
                     .tag(Page.mark)
             }
+            #if MADEGOOD_VOYAGES
+                // The route the iPhone is following (#381), while it is.
+                if RouteGlanceModel.shared.glance != nil {
+                    ScrollView { RouteGlanceView(model: .shared) }
+                        .tag(Page.route)
+                }
+            #endif
             // The map can be the first page, several swipes from Pause: a button goes
             // straight to the controls.
             VStack(spacing: 0) {

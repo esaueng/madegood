@@ -12,6 +12,9 @@
         private var haptics: [Haptics.Event] = []
         private var spoken: [String] = []
         private var anchorAlarm = false
+        /// What the navigator sent the watch: the glance, or nil once following stopped, and
+        /// whether it was urgent.
+        private var watch: [(glance: RouteGlance?, urgent: Bool)] = []
         private var defaults: UserDefaults!
         private let suite = "RouteNavigatorTests"
 
@@ -36,7 +39,8 @@
                 },
                 isAnchorAlarmActive: { [unowned self] in anchorAlarm })
             let navigator = RouteNavigator(
-                output: output, clock: { [unowned self] in now }, defaults: defaults, liveActivity: false)
+                output: output, clock: { [unowned self] in now }, defaults: defaults, liveActivity: false,
+                watch: { [unowned self] in watch.append(($0, $1)) })
             navigator.settings.speakAlarms = speak
             return navigator
         }
@@ -237,6 +241,92 @@
             let pole = RouteBearing.text(90, reference: .magnetic, latitude: 85.8, longitude: 139, date: date)
             XCTAssertFalse(pole.isMagnetic)
             XCTAssertEqual(pole.text, "090°T")
+        }
+
+        // MARK: The watch's glance (#381)
+
+        func testWatchGlanceHasTheNextWaypointBearingAndOffCourseAlarm() throws {
+            let navigator = makeNavigator(speak: false)
+            navigator.start(routeID: UUID(), name: "R", waypoints: [wp1, wp2], at: 1, tick: false)
+            navigator.ingest(fix(east: 0, north: 0))
+            let onLeg = try XCTUnwrap(watch.last?.glance)
+            XCTAssertEqual(onLeg.routeName, "R")
+            XCTAssertEqual(onLeg.waypointName, "WP2")
+            XCTAssertEqual(onLeg.waypointNumber, 2)
+            XCTAssertEqual(onLeg.waypointCount, 2)
+            XCTAssertEqual(onLeg.bearing, "090°T")
+            XCTAssertEqual(try XCTUnwrap(onLeg.distance), 1096, accuracy: 5)
+            XCTAssertEqual(onLeg.fixAt, now.timeIntervalSince1970)
+            XCTAssertNil(onLeg.alarm)
+            XCTAssertFalse(onLeg.isOffCourse)
+            watch = []
+            for east in stride(from: 10.0, through: 60, by: 10) {
+                step()
+                navigator.ingest(fix(east: east, north: 150))
+            }
+            XCTAssertEqual(haptics, [.routeWarning])
+            // The alarm goes at once; the updates around it may wait.
+            let alarmed = try XCTUnwrap(watch.first { $0.glance?.alarm != nil })
+            XCTAssertTrue(alarmed.urgent)
+            XCTAssertEqual(watch.filter(\.urgent).count, 1)
+            let offCourse = try XCTUnwrap(watch.last?.glance)
+            XCTAssertTrue(offCourse.isOffCourse)
+            XCTAssertEqual(offCourse.steer, .starboard)
+            XCTAssertEqual(try XCTUnwrap(offCourse.crossTrack), 150, accuracy: 2)
+            XCTAssertEqual(offCourse.eta, navigator.reading?.waypointArrivalTime)
+            XCTAssertNotNil(offCourse.eta)
+            let alarm = try XCTUnwrap(offCourse.alarm)
+            XCTAssertEqual(alarm.kind, .offCourse)
+            XCTAssertEqual(alarm.sequence, 1)
+            XCTAssertEqual(alarm.haptic, .routeWarning)
+            XCTAssertTrue(alarm.text.hasSuffix("Steer starboard."), alarm.text)
+            XCTAssertEqual(offCourse.followID, onLeg.followID)
+            // Back on the leg: the all-clear plays nothing on the watch and keeps the sequence.
+            step()
+            navigator.ingest(fix(east: 70, north: 0))
+            let back = try XCTUnwrap(watch.last?.glance)
+            XCTAssertFalse(back.isOffCourse)
+            XCTAssertEqual(back.alarm?.sequence, 1)
+        }
+
+        /// The anchor alarm holds route alarms on the phone; the watch gets none to play either.
+        func testWatchGlanceCarriesNoAlarmHeldForTheAnchorAlarm() {
+            let navigator = makeNavigator(speak: false)
+            navigator.start(routeID: UUID(), name: "R", waypoints: [wp1, wp2], tick: false)
+            navigator.ingest(fix(east: -500, north: 0))
+            anchorAlarm = true
+            step(10)
+            navigator.tick()
+            XCTAssertEqual(watch.last?.glance?.isGPSLost, true)
+            XCTAssertNil(watch.last?.glance?.alarm)
+            anchorAlarm = false
+            step(60)
+            navigator.tick()
+            XCTAssertEqual(watch.last?.glance?.alarm?.kind, .gpsLost)
+            XCTAssertEqual(watch.last?.urgent, true)
+        }
+
+        func testWatchGlanceFinishesEndsOnStopAndRestartsTheSequence() throws {
+            let navigator = makeNavigator(speak: false)
+            navigator.start(routeID: UUID(), name: "R", waypoints: [wp1, wp2], at: 1, tick: false)
+            navigator.ingest(fix(east: 0, north: 0))
+            let first = try XCTUnwrap(watch.last?.glance?.followID)
+            step()
+            navigator.ingest(fix(east: 1000, north: 0))
+            let finished = try XCTUnwrap(watch.last?.glance)
+            XCTAssertTrue(finished.isFinished)
+            XCTAssertEqual(finished.alarm?.kind, .routeEnd)
+            XCTAssertEqual(finished.alarm?.haptic, .routeArrival)
+            XCTAssertNil(finished.distance)
+            navigator.stop()
+            XCTAssertNil(watch.last?.glance)
+            XCTAssertEqual(watch.last?.urgent, true)
+            XCTAssertNil(navigator.glance())
+            navigator.start(routeID: UUID(), name: "R", waypoints: [wp1, wp2], at: 1, tick: false)
+            navigator.ingest(fix(east: 0, north: 0))
+            let second = try XCTUnwrap(watch.last?.glance)
+            XCTAssertNotEqual(second.followID, first)
+            XCTAssertNil(second.alarm)
         }
 
         func testSettingsKeepTheirValuesAndDefaultWhatTheyCantRead() throws {
