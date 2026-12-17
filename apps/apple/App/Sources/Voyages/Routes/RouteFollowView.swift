@@ -13,6 +13,8 @@
         @State private var cameraDistance: Double = 3000
         @State private var showingSettings = false
         @State private var confirmingStop = false
+        @State private var chartBounds: ChartBounds?
+        private let charts = ChartLibrary.shared
         @Environment(\.dismiss) private var dismiss
 
         private var display: LiveDisplay { UserSettings.display(for: .sailing) }
@@ -47,6 +49,7 @@
                     }
                     Button("Cancel", role: .cancel) {}
                 }
+                .onAppear { charts.open() }
                 .onChange(of: navigator.position) { followBoat() }
                 .onChange(of: settings.orientation) { followBoat() }
             } else {
@@ -58,7 +61,68 @@
 
         // MARK: Chart
 
-        private var map: some View {
+        /// NOAA or imported charts when this iPhone has any (`VoyageChartView`), else
+        /// Apple's map.
+        @ViewBuilder private var map: some View {
+            if charts.hasCharts {
+                chartMap
+            } else {
+                appleMap
+            }
+        }
+
+        private var chartMap: some View {
+            VoyageChartView(
+                library: charts,
+                route: navigator.waypoints.enumerated().map { index, waypoint in
+                    VoyageChartView.Mark(
+                        id: waypoint.id, name: waypoint.name, number: index + 1, latitude: waypoint.latitude,
+                        longitude: waypoint.longitude, isActive: index == navigator.activeIndex && !navigator.isFinished
+                    )
+                },
+                boat: navigator.position.map {
+                    VoyageChartView.Boat(latitude: $0.latitude, longitude: $0.longitude, course: $0.course)
+                },
+                follow: navigator.position.map {
+                    VoyageChartView.Follow(
+                        latitude: $0.latitude, longitude: $0.longitude,
+                        heading: settings.orientation == .courseUp ? ($0.course ?? 0) : 0)
+                },
+                palette: palette, night: settings.nightPalette,
+                onVisibleBoundsChange: { chartBounds = $0 }
+            )
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 6) {
+                    notForNavigation
+                    ChartLabels(charts: chartBounds.map(charts.charts(in:)) ?? charts.charts, palette: palette)
+                }
+                .padding(8)
+            }
+            .overlay(alignment: .bottomTrailing) { orientationLabel }
+        }
+
+        private var notForNavigation: some View {
+            Text("Not for navigation")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(palette.capsule, in: Capsule())
+                .foregroundStyle(palette.primary)
+                .accessibilityIdentifier("follow.notForNavigation")
+        }
+
+        private var orientationLabel: some View {
+            Text(settings.orientation == .courseUp ? "Course up" : "North up")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(palette.capsule, in: Capsule())
+                .foregroundStyle(palette.primary)
+                .padding(8)
+                .accessibilityIdentifier("follow.orientationLabel")
+        }
+
+        private var appleMap: some View {
             Map(position: $camera) {
                 let coordinates = navigator.waypoints.map(Self.coordinate(of:))
                 if coordinates.count > 1 {
@@ -88,27 +152,9 @@
             }
             .mapStyle(.standard(emphasis: settings.nightPalette ? .muted : .automatic))
             .onMapCameraChange(frequency: .onEnd) { context in cameraDistance = context.camera.distance }
-            .overlay(alignment: .topLeading) {
-                Text("Not for navigation")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(palette.capsule, in: Capsule())
-                    .foregroundStyle(palette.primary)
-                    .padding(8)
-                    .accessibilityIdentifier("follow.notForNavigation")
-            }
+            .overlay(alignment: .topLeading) { notForNavigation.padding(8) }
             // Bottom corner: course-up puts the map's compass in the top one.
-            .overlay(alignment: .bottomTrailing) {
-                Text(settings.orientation == .courseUp ? "Course up" : "North up")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(palette.capsule, in: Capsule())
-                    .foregroundStyle(palette.primary)
-                    .padding(8)
-                    .accessibilityIdentifier("follow.orientationLabel")
-            }
+            .overlay(alignment: .bottomTrailing) { orientationLabel }
         }
 
         /// North-up: the arrow turns with the course. Course-up: the chart turns, the arrow

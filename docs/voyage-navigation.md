@@ -31,31 +31,61 @@ route is safe.
 
 | Option | Coverage | Summary |
 |---|---|---|
-| **A. NOAA chart tiles on MapKit (chosen)** | US waters | NOAA's Chart Display Service renders the official NOAA ENC charts as raster tiles, updated weekly, and offers regional MBTiles downloads. The app draws them over Apple's map with `MKTileOverlay`. Fits the decided stack (§2). |
+| **A. NOAA chart tiles on MapKit (chosen)** | US waters | NOAA's Chart Display Service (NCDS) renders NOAA's ENC charts as raster tiles and offers them as regional MBTiles downloads. The app draws them over Apple's map with `MKTileOverlay`. Fits the decided stack (§2). The MBTiles files have not changed since 28 May 2024 (see below). |
 | B. Own vector charts from NOAA ENC (S-57) | US waters | Convert the S-57 cells to vector tiles in CI (for example GDAL, then tippecanoe, to PMTiles), host them as static files and draw them with MapLibre Native. Own symbology, safety depth, night palette, hazard checks along a route. A new map library (a §2 change), a weekly pipeline and tile hosting. |
 | C. Garmin Navionics Mobile SDK | Worldwide | Closed binary with a developer token; charts sold through an in-app purchase plan. The only practical worldwide source, but paid, unusable in forks, and its data collection would have to be checked against "Data Not Collected". |
 
 Option A first. B or C is a later decision (PLAN §10), driven by demand outside the US
 and by whether hazard checking along a route is wanted.
 
-### Option A in detail
+### Option A in detail (#380)
 
+The rule: the app downloads whole chart regions ahead of time and never fetches chart
+tiles while sailing.
+
+- **Regions.** NOAA lists its 47 NCDS regions in one public ArcGIS layer
+  (`gis.charttools.noaa.gov/.../MarineChart_Services/ncds_tilecache_metadata/MapServer/0`),
+  the same list its download page reads: name (`ncds_19c`), file date, size and outline.
+  One query returns every region. The region picker draws the outlines over Apple's map
+  and lists the regions, with the ones on screen first. The app builds each download URL
+  itself (`distribution.charts.noaa.gov/ncds/mbtiles/<name>.mbtiles`) and never follows a
+  URL from NOAA's answer.
+- **Frozen files.** Checked on 2026-12-17: every region is dated 28 May 2024, 35 to 777 MB
+  each (about 21 GB for all 47), and community reports say the MBTiles stopped updating
+  then. NOAA's live tile service has bulk download turned off (`exportTilesAllowed: false`),
+  so it is not a way around this. The app uses the May 2024 files and says so: every chart
+  screen shows the edition with "out of date" (more than 180 days old), and the Charts
+  screen explains that they miss later changes. #387 looks at drawing NOAA's weekly ENCs on
+  the device instead.
+- **Storage.** `ChartStore`: the MBTiles files and a `charts.json` index (ID, title,
+  source, NOAA's edition date, size, bounds) in an app-owned `Charts` directory in
+  Application Support, excluded from iCloud Backup and never synced. Every file is opened
+  and checked before it is added: raster tiles (PNG, JPEG or WebP) in a `tiles` table or
+  view. Downloads go straight from NOAA in an ephemeral `URLSession` (no cookies or
+  cache), one at a time, with progress and Cancel.
+- **Update check.** When the Charts screen opens, at most once a day, on Wi-Fi only
+  (no cellular or Low Data Mode), and only if NOAA charts are installed: the same single
+  request for every region, so it shows NOAA nothing about which regions this iPhone has.
+  A newer date offers Update. Settings → Check for Updates turns it off.
 - **Map view.** SwiftUI `Map` has no tile overlays, so the voyage chart is an `MKMapView`
-  in a `UIViewRepresentable` (`VoyageChartView`): an `MKTileOverlay` subclass serves
-  tiles from local MBTiles files (SQLite, read with the system `libsqlite3`), with the
-  route, track and boat as overlays and annotations. Other screens keep the SwiftUI `Map`.
-- **NOAA charts offline.** The person downloads a region's MBTiles from NOAA directly;
-  no MadeGood server is involved. The file lives in Application Support, excluded from
-  sync and iCloud Backup, with its NOAA edition date shown and a weekly "update
-  available" check. The chart layer works with no network once a region is downloaded.
-- **Seamarks.** OpenSeaMap's seamark overlay as an optional online layer over the base
-  map, with attribution. Its tile usage policy is checked before implementation; no
-  bulk downloads from its servers. Offline seamarks would need tiles rendered from
-  OpenStreetMap data ourselves and are out of scope for now.
+  in a `UIViewRepresentable` (`VoyageChartView`): `ChartTileOverlay`, an `MKTileOverlay`
+  subclass, serves tiles from the local MBTiles files (system SQLite, read-only, untrusted
+  schema), and enlarges a file's deepest tile up to four zoom levels further. The route,
+  waypoints and boat are drawn on top. The route dashboard uses it whenever a chart is
+  installed; otherwise it keeps Apple's map. Night dims the chart.
+- **Advanced.** Import MBTiles from Files (including files received by AirDrop): any
+  raster MBTiles file, labelled "Imported chart" without an edition date. **Charts Only**
+  (off by default) sets `canReplaceMapContent`, so MapKit draws and loads no map of its own
+  under the charts; outside the charts the screen is blank.
+- **No live layers.** The OpenSeaMap seamark overlay is dropped: it would fetch tiles for
+  the area on screen while sailing.
 - **Outside the US**, the route, navigation data and alarms all still work on Apple's
-  map; there is just no chart layer.
+  map; there is just no chart layer unless the person imports one.
 - **Labels.** NOAA says its chart display service is not suitable for navigation; every
-  chart screen carries "Not for navigation" and the source and date of the chart shown.
+  chart screen carries "Not for navigation" and the source and date of the charts in view
+  ("NOAA chart · May 2024 · out of date"). The region picker links to NOAA's ENC User
+  Agreement, which allows downloading and using the data and says copies are not
+  official.
 
 ## Routes and waypoints
 
@@ -105,12 +135,14 @@ on the Live Activity; and the watch companion's next-waypoint glance (#126).
 
 ## Privacy
 
-Chart and seamark requests go from the phone to NOAA and OpenSeaMap: they see the
-phone's IP address and which tiles it asks for, which shows roughly where the person is
-or plans to go. Downloading a region tells NOAA only the region. `/privacy` and
-docs/app-store.md say so before the chart layer ships, as they do for WeatherKit. These
-are third parties the person reaches through the app, not data MadeGood collects. Routes
-and waypoints stay on the device and in the person's own encrypted sync.
+Charts download directly from NOAA, which sees the iPhone's IP address and which region
+it downloads. Nothing is sent while sailing: no tile requests, and the update check is a
+single request for every region. The download screens say so in those words, and so do
+`/privacy` and docs/app-store.md. NOAA is a third party the person reaches through the
+app, not data MadeGood collects; there is no MadeGood relay or server (#336). Apple's map
+under the charts still loads from Apple for the area on screen, as on every map in the
+app, unless Charts Only is on. Routes and waypoints stay on the device and in the
+person's own encrypted sync.
 
 ## Testing
 
@@ -120,7 +152,8 @@ and waypoints stay on the device and in the person's own encrypted sync.
   test values.
 - A replayed fixture track that follows a planned route, with expected waypoint
   arrivals and cross-track error, for the Phase 5 exit (#127).
-- iPhone UI tests with a demo route and a bundled tiny MBTiles file (no network).
+- iPhone UI tests with a demo route and synthetic charts the demo writes at run time
+  (`-demoCharts`: two made-up regions at 10°N 30°W, no network).
 - On the water: an overnight passage with a route, for the Phase 5 exit.
 
 ## Tasks
@@ -132,14 +165,17 @@ Each is one pull request, in order. #124 tracks them.
 2. iPhone: route storage, the planner on the SwiftUI `Map`, GPX import and export.
 3. iPhone: following a route: dashboard, alarms, Live Activity, true or magnetic setting.
 4. Sync: `route` and `waypoint` records in SyncKit, formats.md and the app.
-5. Charts: `VoyageChartView` (`MKMapView` with `MKTileOverlay`), NOAA region downloads
-   from MBTiles, the OpenSeaMap seamark layer, chart source and date labels, privacy
-   texts.
+5. Charts (#380): `VoyageChartView` (`MKMapView` with `MKTileOverlay`), NOAA region
+   downloads from MBTiles, the update check, import and Charts Only, chart source and
+   date labels, privacy texts.
 6. Watch: next waypoint, as part of the watch companion (#126).
 
 ## Still to verify
 
-- NOAA's regional MBTiles sizes and update cadence, and that the ENC user agreement
-  covers an app that downloads them for the person (MadeGood redistributes nothing).
-- OpenSeaMap's tile usage policy for an app that shows its overlay.
+- Downloading a real region on a device: `distribution.charts.noaa.gov` didn't answer from
+  the development machine on 2026-12-17 (the region list did). A third-party check in
+  November 2026 got the files.
 - `MKTileOverlay` memory and battery over a multi-hour passage with the screen on.
+- That Charts Only stops all Apple map requests, checked with a network trace on a device.
+- A download that the system suspends in the background fails and has to be started
+  again; a background `URLSession` would let it finish.

@@ -52,6 +52,12 @@ struct VoyagesView: View {
                             Label("Routes", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
                         }
                         .accessibilityIdentifier("voyages.routes")
+                        NavigationLink {
+                            ChartsView(library: .shared)
+                        } label: {
+                            Label("Charts", systemImage: "map")
+                        }
+                        .accessibilityIdentifier("voyages.charts")
                     }
                 #endif
                 if !recorder.isAvailable {
