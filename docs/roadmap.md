@@ -163,9 +163,6 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
 - ⬜ Export compliance: `ITSAppUsesNonExemptEncryption` is still `false`, but sync seals
   records with AES-GCM and nearby sync uses TLS 1.2 with a pre-shared key (owner
   decision, #369, app-store.md item 19).
-- ⬜ Sync sends a recording made before raw format 2 as stored, with device-uptime
-  readings, which the privacy manifest's 8FFB.1 basis rules out; convert it first, as
-  ZIP export does (#371, app-store.md item 4).
 - ⬜ The listing description and review notes leave out device sync, which ships in
   1.0.0 (app-store.md item 20).
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
