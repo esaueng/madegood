@@ -1716,6 +1716,58 @@ runs.
 - **Not calibrated on the water yet.** The gates, the 100° default, the margins and the
   30 s interval come from synthetic tracks; no recorded race has checked them.
 
+## Following a route
+
+Voyages. The phone follows a planned route and shows the next waypoint, the cross-track
+error, VMC and the times to go (docs/voyage-navigation.md). `RouteFollower` in WaterKit
+(`Routes/RouteFollower.swift`) is the reference, fed every fix the engine accepts, in time
+order. **Not for navigation:** a phone's GPS, a spherical Earth and the boat's own Doppler
+readings; no tide, current, leeway, depth or hazard is known.
+
+**Geometry.** Legs are great circles between waypoints, on a sphere of the mean Earth
+radius (accurate to about 0.5 % against WGS 84, well inside GPS noise for these
+distances). The math uses unit vectors, so legs across the antimeridian or near a pole
+need no special case. The first leg runs from where the boat was at the first fix after
+following starts (or after "restart leg") to the first waypoint; each later leg from the
+waypoint before. Making a waypoint active by hand uses the leg from the waypoint before it.
+
+- **Distance and bearing** to the active waypoint: great-circle distance and initial
+  bearing, degrees true; no bearing within 1 m.
+- **Cross-track error:** the distance off the leg's great circle, positive to the right of
+  the leg (steer port), negative to the left (steer starboard). Within **1 m** of the leg
+  there is no side. A leg shorter than 1 m (a waypoint repeated) has none.
+- **VMC:** velocity made good on course to the active waypoint, the time-weighted mean of
+  Doppler speed × cos(course − bearing) over the last **30 s**, as for the windward mark: a
+  course counts only at **0.5 m/s** or more with a course accuracy of **30°** or better
+  (none reported counts), a trusted speed under 0.5 m/s counts as 0, and a gap over **5 s**
+  or a new GPS anchor clears the window. A new leg clears it too.
+- **Time to go** to the waypoint is distance ÷ VMC, shown only while VMC is at least
+  **0.3 m/s** and the time is under **7 days**. To the route's end it adds the legs after
+  the active waypoint at the mean Doppler speed over the same window (the boat is assumed
+  to sail them straight at its current speed); none when either part is unknown. ETAs are
+  the fix time plus these.
+- **Arrival:** inside the waypoint's arrival radius (default **100 m**, 10 m to 5 km), or on
+  passing the line through the waypoint at right angles to the leg, having been before
+  that line on this leg (a boat that misses the circle still moves on; one already past
+  the line when the leg starts must reach the circle). The next waypoint then becomes
+  active and the same fix is checked against it. Reaching the last one finishes the route.
+- **Laylines** to the active waypoint use the wind the caller gives (where it is from and
+  the tacking angle), with the same geometry as the windward mark's (`LaylineStatus.toward`).
+  None without a wind, inside the arrival radius, or with the waypoint downwind.
+- **Position age:** a reading more than **5 s** older than now is stale.
+
+**Magnetic bearings.** Bearings are degrees true inside. For steering by compass the app
+can show them magnetic, with the declination from the World Magnetic Model 2025
+(`MagneticDeclination`, NOAA NCEI's public-domain WMM2025 coefficients, degree 12, valid
+2025.0 to 2030.0). Magnetic = true − declination (east positive). It is computed for the
+boat's position at sea level and the date in UTC, and matches every one of NOAA's 100
+published WMM2025 test values (X, Y, Z within 0.001 nT; D to the file's 0.01°). There is
+none outside the model's dates or at a geographic pole. Where the horizontal field is
+under **2000 nT** (near the magnetic poles) the compass is unreliable and bearings stay
+true; under **6000 nT** it is marked `caution` for the app to warn. The next model
+(WMM2030) replaces it in a release before 2030; the table is NOAA's file unchanged,
+checked by a test.
+
 ## Heart rate
 
 Current heart rate is the latest reading. Average is the mean of the readings in moving

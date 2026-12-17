@@ -107,6 +107,21 @@ public enum LaylineStatus: Sendable, Hashable {
     case reached(LaylineSide, beyond: Double)
 }
 
+extension LaylineStatus {
+    /// Where a boat whose mark lies at `bearing` (degrees true) is relative to the laylines
+    /// for a wind from `windFrom` (degrees true) and a tacking angle of `tackAngle` degrees.
+    /// The laylines run downwind from the mark at half the tacking angle either side of the
+    /// wind; a mark more than 90° off the wind is downwind (`.markDownwind`).
+    public static func toward(bearing: Double, windFrom: Double, tackAngle: Double) -> LaylineStatus {
+        let half = tackAngle / 2
+        // The bearing to the mark relative to the wind: positive to the right of it.
+        let offWind = GPSFilter.signedDifference(from: windFrom, to: bearing)
+        if abs(offWind) > 90 { return .unavailable(.markDownwind) }
+        if abs(offWind) >= half { return .reached(offWind > 0 ? .port : .starboard, beyond: abs(offWind) - half) }
+        return .inside
+    }
+}
+
 /// The readings toward the mark from one fix.
 public struct WindwardMarkReading: Sendable, Hashable {
     /// The fix's time, session s.
@@ -621,14 +636,7 @@ public struct WindwardMarkTracker: Sendable {
         let wind = windSetting
 
         let (tackAngle, measured) = tackAngle(for: wind, sailing: sailing)
-        let half = tackAngle / 2
-        // The bearing to the mark relative to the wind: positive to the right of it.
-        let offWind = GPSFilter.signedDifference(from: wind, to: bearing)
-        if abs(offWind) > 90 { return (.unavailable(.markDownwind), wind, tackAngle, measured) }
-        if abs(offWind) >= half {
-            return (.reached(offWind > 0 ? .port : .starboard, beyond: abs(offWind) - half), wind, tackAngle, measured)
-        }
-        return (.inside, wind, tackAngle, measured)
+        return (LaylineStatus.toward(bearing: bearing, windFrom: wind, tackAngle: tackAngle), wind, tackAngle, measured)
     }
 
     /// The end of the axis through `axis` nearest `direction`.

@@ -392,6 +392,50 @@ Rules:
 
 ---
 
+## GPX routes
+
+Routes leave and enter the app as GPX 1.1 (`GPXRouteWriter`, `GPXRouteReader` in WaterKit,
+`Routes/GPXRoutes.swift`). Not for navigation. Routes and waypoints are otherwise stored
+and synced in their own formats (docs/voyage-navigation.md, later tasks).
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="MadeGood" xmlns="http://www.topografix.com/GPX/1/1" …>
+  <metadata>
+    <name>Harbor run</name>
+  </metadata>
+  <rte>
+    <name>Harbor run</name>
+    <rtept lat="10.1234567" lon="-30"><name>Entrance</name></rtept>
+    <rtept lat="10.2" lon="-30.1"></rtept>
+  </rte>
+</gpx>
+```
+
+**Export.** One `<rte>` with the route's name (also in `metadata/name`; both left out when
+it is empty) and a `<rtept>` per waypoint in order, with its name when it has one.
+Coordinates as in "GPX export" (WGS 84, up to 7 decimals, `.` separator, no exponent,
+180° written as −180). Text is escaped as there. Arrival radii and IDs are not exported.
+
+**Import.** The file is untrusted:
+
+- At most **10 MiB** and **10 000** points (`<rtept>` and `<wpt>` together). A file with a
+  document type declaration (`<!DOCTYPE`, any case) is refused before parsing, so no
+  entity is ever expanded; external entities are never resolved.
+- The root must be `gpx` in the GPX 1.1 or 1.0 namespace. Each top-level `<rte>` with at
+  least one `<rtept>` becomes a route, and each top-level `<wpt>` a waypoint. Tracks, route
+  points outside a route and waypoints inside one are ignored.
+- Only positions and names are read: `name` directly inside `rte`, `rtept` or `wpt`.
+  Everything else (`desc`, `sym`, extensions, other namespaces) is ignored.
+- `lat` and `lon` must be plain decimal numbers (digits, sign, `.`, exponent), finite, with
+  |lat| ≤ 90 and |lon| ≤ 180. One point without a valid position fails the whole import,
+  so a route never loses a point quietly.
+- Names become one line of plain text: line breaks and tabs turn into spaces, other
+  control and format characters (bidirectional overrides among them, the zero-width joiner
+  kept for emoji) are removed, white space is trimmed, and at most 100 characters are kept.
+- Every imported waypoint gets a new ID and the default arrival radius (100 m). A file with
+  no routes and no waypoints is refused.
+
 ## Local trim metadata
 
 The trim store keeps one JSON file per session, named `<lowercase-session-id>.json`
