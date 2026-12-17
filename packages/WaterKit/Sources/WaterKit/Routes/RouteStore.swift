@@ -170,9 +170,11 @@ public struct RouteStore {
 
     // MARK: GPX
 
-    /// Adds the routes in a GPX file, each with new waypoints. A file with waypoints but no
-    /// routes becomes one route through its waypoints in file order. Unnamed routes are
-    /// named after `fallbackName` (the file's name), unnamed waypoints by number.
+    /// Adds the routes in a GPX file, each with new waypoints (new IDs, so the same file can be
+    /// imported twice). A file with waypoints but no routes becomes one route through its
+    /// waypoints in file order; a file with routes keeps only their points, since the library
+    /// holds no waypoint outside a route. Unnamed routes are named after `fallbackName` (the
+    /// file's name), unnamed waypoints by number.
     @discardableResult
     public mutating func importGPX(_ gpx: GPXRoutes, fallbackName: String, at date: Date) throws -> [Route] {
         var imported = gpx.routes
@@ -188,9 +190,14 @@ public struct RouteStore {
         for (number, item) in imported.enumerated() {
             let base = Waypoint.cleanName(item.name).isEmpty ? Waypoint.cleanName(fallbackName) : item.name
             let name = imported.count > 1 && item.name.isEmpty ? "\(base) \(number + 1)" : base
-            var points = item.waypoints
-            for index in points.indices where points[index].name.isEmpty {
-                points[index].name = "WP\(index + 1)"
+            let points = try item.waypoints.enumerated().map { index, point in
+                let name = Waypoint.cleanName(point.name)
+                let waypoint = Waypoint(
+                    name: name.isEmpty ? "WP\(index + 1)" : name, latitude: point.latitude,
+                    longitude: Self.normalizedLongitude(point.longitude),
+                    arrivalRadius: Waypoint.clampedArrivalRadius(point.arrivalRadius))
+                guard waypoint.isValid else { throw StoreError.invalidPosition }
+                return waypoint
             }
             let route = Route(name: Self.routeName(name, in: next), waypointIDs: points.map(\.id), created: date)
             next.routes.insert(route, at: 0)
@@ -248,11 +255,14 @@ public struct RouteStore {
         return "Route \(number)"
     }
 
-    /// "WP" and the first number above every "WP" name in the library.
+    /// "WP" and the first number above every "WP" name in the library. Numbers of a billion
+    /// or more (an imported "WP9223372036854775807") are ignored, so this never overflows.
     static func nextWaypointName(in library: Library) -> String {
         let numbers = library.waypoints.compactMap { waypoint -> Int? in
-            guard waypoint.name.hasPrefix("WP") else { return nil }
-            return Int(waypoint.name.dropFirst(2))
+            guard waypoint.name.hasPrefix("WP"), let number = Int(waypoint.name.dropFirst(2)),
+                number < 1_000_000_000
+            else { return nil }
+            return number
         }
         return "WP\((numbers.max() ?? 0) + 1)"
     }
@@ -289,6 +299,7 @@ public struct RouteStore {
         let ids = Set(library.waypoints.map(\.id))
         guard library.waypoints.allSatisfy(\.isValid), ids.count == library.waypoints.count,
             Set(library.routes.map(\.id)).count == library.routes.count,
+            library.routes.allSatisfy({ $0.waypointIDs.count <= maximumWaypoints }),
             library.routes.allSatisfy({ $0.waypointIDs.allSatisfy(ids.contains) })
         else { throw StoreError.unreadable }
         return library

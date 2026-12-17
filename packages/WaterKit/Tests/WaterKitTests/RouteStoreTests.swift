@@ -108,6 +108,33 @@ import Testing
         #expect(store.waypoints(of: back[0].id)?.map(\.latitude) == [4, 5])
     }
 
+    /// Review of #383: the same parsed file imported twice, a point on the antimeridian, and a
+    /// "WP" name at `Int.max`.
+    @Test func importsTheSameFileTwiceAndSurvivesHugeWaypointNumbers() throws {
+        let folder = try TempFolder()
+        var store = try RouteStore(root: folder.url)
+        let file = GPXRoutes(
+            routes: [
+                .init(
+                    name: "Out",
+                    waypoints: [
+                        Waypoint(name: "WP9223372036854775807", latitude: 1, longitude: 180),
+                        Waypoint(name: "", latitude: 2, longitude: 2),
+                    ])
+            ], waypoints: [])
+        let first = try store.importGPX(file, fallbackName: "", at: day)
+        let second = try store.importGPX(file, fallbackName: "", at: day)
+        #expect(Set(store.waypoints.map(\.id)).count == 4)
+        let points = try #require(store.waypoints(of: second[0].id))
+        #expect(points[0].longitude == -180)
+        #expect(store.waypoints(of: first[0].id)?.map(\.id) != points.map(\.id))
+
+        let added = try store.addWaypoint(to: first[0].id, latitude: 3, longitude: 3, date: later)
+        #expect(added.name == "WP3")
+        let reopened = try RouteStore(root: folder.url)
+        #expect(reopened.routes.count == 2 && reopened.waypoints.count == 5)
+    }
+
     @Test func refusesAnUnknownVersionOrAnInconsistentFile() throws {
         let folder = try TempFolder()
         let file = folder.url.appendingPathComponent("routes.json")
@@ -124,6 +151,16 @@ import Testing
         try Data(
             #"{"version":1,"routes":[],"waypoints":[{"id":"\#(UUID())","name":"","latitude":95,"longitude":0,"arrivalRadius":100}]}"#
                 .utf8
+        ).write(to: file)
+        #expect(throws: RouteStore.StoreError.unreadable) { try RouteStore(root: folder.url) }
+
+        // A route over the waypoint limit.
+        let ids = (0...RouteStore.maximumWaypoints).map { _ in UUID() }
+        let waypoints = ids.map { #"{"id":"\#($0)","name":"","latitude":1,"longitude":1,"arrivalRadius":100}"# }
+        let list = ids.map { #""\#($0)""# }.joined(separator: ",")
+        try Data(
+            (#"{"version":1,"routes":[{"id":"\#(UUID())","name":"R","waypointIDs":[\#(list)],"created":1,"modified":1}],"#
+                + #""waypoints":[\#(waypoints.joined(separator: ","))]}"#).utf8
         ).write(to: file)
         #expect(throws: RouteStore.StoreError.unreadable) { try RouteStore(root: folder.url) }
     }

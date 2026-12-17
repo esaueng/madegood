@@ -569,7 +569,8 @@ file is replaced atomically on every change. Not for navigation.
 
 - **Version 1.** The reader refuses any other version, and a file that is not a version 1
   library: a waypoint with an invalid position or arrival radius, a duplicate route or
-  waypoint ID, or a route naming a waypoint the file doesn't have.
+  waypoint ID, a route naming a waypoint the file doesn't have, or a route over the
+  waypoint limit.
 - IDs are UUID strings (uppercase as written). `created` and `modified` are Unix seconds.
   Positions are WGS 84 degrees (the app writes longitudes in [−180, 180));
   `arrivalRadius` is in metres and positive.
@@ -578,7 +579,12 @@ file is replaced atomically on every change. Not for navigation.
   unused, so the file holds no orphans.
 - A route has at most 1 000 waypoints. Names are one line of plain text, cleaned as GPX
   import cleans them; an empty route name becomes "Route" and a number, and a new
-  waypoint is named "WP" and the next number above every "WP" name in the library.
+  waypoint is named "WP" and the next number above every "WP" name in the library
+  (numbers of a billion or more are ignored).
+- A GPX import ("GPX routes") adds each route with new waypoints, new IDs and longitudes
+  wrapped as above, so the same file can be imported twice. A file of only `<wpt>` becomes
+  one route through them in file order; when a file has routes, its separate `<wpt>` are
+  not imported, as the library keeps no waypoint outside a route.
 
 The library stays on the device. Routes leave it only as a GPX file the user shares
 ("GPX routes"); syncing them is a later task (docs/voyage-navigation.md).
