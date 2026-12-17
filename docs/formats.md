@@ -264,7 +264,8 @@ Shared and exported as it is: version 2 holds no device-uptime reading.
 
 Recordings made before version 2. Readers convert them on reading, and the iPhone converts
 one before sharing it (`RawFormatConversion`, streamed and cached per target version and
-revision), so a shared raw recording is always version 2 or later and holds only the
+revision) and before device sync sends it (#371), so a shared or synced raw recording is
+always version 2 or later and holds only the
 recording's own files: a version 1 recording is converted to version 3, with every value as
 recorded. A conversion that hits anything but a truncated or damaged last gzip member (a
 read error, a stream that is not gzip, the inflate limit) fails and leaves nothing behind.
@@ -722,9 +723,13 @@ Voyages, legs and settings don't sync yet.
   travel; staging files and transfer markers stay behind. A reader rejects another
   version, any other name (so nothing can be written outside the folder), names out of
   order or repeated, a container without `meta.json`, a `meta.json` whose session ID is
-  not the record's, and trailing bytes. A recording is immutable: two containers hold the
-  same recording when their raw files are byte for byte the same (the track is derived
-  and each device writes its own from the raw files and the person's wind direction). A
+  not the record's, and trailing bytes. A recording made before raw format 2 travels
+  converted to version 3, as sharing sends it ([Raw recording v1](#raw-recording-v1)), so
+  no device-uptime reading leaves the device; the folder it came from stays as recorded.
+  A recording is immutable: two containers hold the same recording when their raw files
+  are byte for byte the same, or are once a version 1 recording on either side is
+  converted (the track is derived and each device writes its own from the raw files and
+  the person's wind direction). A
   device never overwrites a recording folder it already has with a different one, and a
   copy in Recently Deleted comes back to History when a newer data version arrives (it
   was recovered on another device). A tombstone's revision is the deletion time, which

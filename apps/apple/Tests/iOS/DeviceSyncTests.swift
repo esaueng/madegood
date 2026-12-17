@@ -222,6 +222,112 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertGreaterThan(skipped, 0)
     }
 
+    // MARK: Recordings from before raw format 2 (#371)
+
+    /// A recording made before raw format 2 holds device-uptime readings. It reaches the
+    /// other phone converted, as sharing sends it, the same body every time, and stays as
+    /// recorded on the phone that has it.
+    func testARecordingFromBeforeFormat2TravelsConverted() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(session)
+        let asRecorded = try RecordingContainer.files(in: folder)
+        XCTAssertTrue(try Phone.text(in: folder).contains("uptime"), "the test recording has uptime readings")
+
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        await a.syncNow()
+
+        let received = try XCTUnwrap(b.storage.historyFolder(for: session))
+        XCTAssertFalse(try Phone.text(in: received).contains("uptime"), "no device-uptime reading leaves A")
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: received).sessionId, session)
+        XCTAssertNotNil(
+            FileManager.default.contents(atPath: received.appendingPathComponent(RecordingStore.trackFileName).path),
+            "the track travels with it")
+        XCTAssertEqual(try RecordingContainer.files(in: folder), asRecorded, "A's recording stays as recorded")
+        let skippedOnA = await a.status.skipped
+        let skippedOnB = await b.status.skipped
+        XCTAssertEqual(skippedOnA, 0, "A takes its converted recording as the one it has")
+        XCTAssertEqual(skippedOnB, 0)
+
+        let id = SyncRecordID(.sessionRecording, session)
+        let first = try XCTUnwrap(try a.storage.lock.withLock { try a.storage.body(for: id) })
+        let second = try a.storage.lock.withLock { try a.storage.body(for: id) }
+        XCTAssertEqual(first, second, "the same body every time")
+        XCTAssertEqual(try a.storage.recordingBodyLength(for: session), first.count)
+        let leftOver = (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? []
+        XCTAssertEqual(leftOver, [], "the converted copy is removed")
+    }
+
+    /// Undo on the phone that received the converted copy restores the recording on the phone
+    /// that still holds it as recorded: the two are the same recording.
+    func testUndoingADeletionOfARecordingFromBeforeFormat2ReachesThePhoneThatRecordedIt() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(session)
+        let asRecorded = try RecordingContainer.files(in: folder)
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNotNil(b.storage.deletedEntry(for: session))
+
+        clock.advance(10)
+        try await b.recover(session)
+        await b.syncNow()
+        await a.syncNow()
+
+        let restored = try XCTUnwrap(a.storage.historyFolder(for: session), "back in History on A")
+        XCTAssertNil(a.storage.deletedEntry(for: session))
+        XCTAssertEqual(try RecordingContainer.files(in: restored), asRecorded, "A's copy, as recorded")
+        let skipped = await a.status.skipped
+        XCTAssertEqual(skipped, 0)
+    }
+
+    /// Two phones can hold the same recording in different forms: as recorded (both restored
+    /// from one backup) and converted, or converted here while a phone on an older version
+    /// sent it as stored. Either way it is the same recording, never a different one.
+    func testBothFormsOfARecordingFromBeforeFormat2AreTheSameRecording() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let c = phone("C", keys: keychain)
+        let session = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(session)
+        let onB = b.storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: b.storage.recordingsRoot, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: folder, to: onB)
+        let asRecorded = try RecordingContainer.files(in: onB)
+
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        await c.sync.turnOn()
+        await a.syncNow()
+        await b.syncNow()
+        await c.syncNow()
+        let skippedOnB = await b.status.skipped
+        XCTAssertEqual(skippedOnB, 0, "B's copy as recorded is the recording A sent converted")
+        XCTAssertEqual(try RecordingContainer.files(in: onB), asRecorded, "and stays as recorded")
+
+        // A phone on an older version sends the recording as stored, with a newer stamp.
+        let id = SyncRecordID(.sessionRecording, session)
+        let key = try XCTUnwrap(try keychain.keys(preferring: a.store.state.pinnedKey).first)
+        let stamp = try XCTUnwrap(a.store.state.ledger.entry(for: id)?.stamp)
+        let asStored = RecordingContainer.pack(asRecorded)
+        let newer = SyncStamp(revision: stamp.revision + 1, device: stamp.device)
+        let older = try Envelope.seal(SyncRecord(id: id, stamp: newer, body: .data(asStored)), with: key)
+        await cloud.inject(name: older.name, envelope: older.envelope)
+        await c.syncNow()
+        let skippedOnC = await c.status.skipped
+        XCTAssertEqual(skippedOnC, 0, "C's converted copy is the recording the older version sent")
+        XCTAssertFalse(try Phone.text(in: try XCTUnwrap(c.storage.historyFolder(for: session))).contains("uptime"))
+    }
+
     // MARK: Keys
 
     func testTwoPhonesTurningOnAtOnceAgreeOnOneKey() async throws {
@@ -1475,6 +1581,36 @@ final class Phone: @unchecked Sendable {
         try RawFormat.encodeMeta(meta).write(to: folder.appendingPathComponent(RawFormat.metaFileName))
         try Data("{\"note\":\"\(track)\"}\n".utf8).write(to: folder.appendingPathComponent("gps.ndjson"))
         try Data([0x1f, 0x8b, 1, 2, 3]).write(to: folder.appendingPathComponent(RecordingStore.trackFileName))
+    }
+
+    /// A finished recording made before raw format 2: device uptime in its clocks and motion,
+    /// as `ExportFilesTests` builds one, with a derived track. Returns its folder.
+    @discardableResult
+    func addRecordingFromBeforeFormat2(_ session: UUID) throws -> URL {
+        let folder = storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased())
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let start = clock.now.timeIntervalSince1970 - 3600
+        let meta = RawFormat.Meta(
+            sessionId: session, sport: .kayak, startedAt: start, endedAt: start + 60,
+            device: .init(kind: "watch", model: "Watch0,0", os: "watchOS 26.0"), app: .init(version: "0", build: "0"))
+        try RawFormat.V1.encodeMeta(meta, clock: .init(unix: start, uptime: 5_000))
+            .write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        let motion = try RawFormat.line(
+            RawFormat.MotionLine(
+                ts: 5_000.5, userAcceleration: .zero, gravity: .zero, rotationRate: .zero, attitude: .identity))
+        try Gzip.compress(motion).write(to: folder.appendingPathComponent("motion.ndjson.gz"))
+        try Gzip.compress(RawFormat.line(RawFormat.V1.ClockAnchor(unix: start + 1, uptime: 5_001)))
+            .write(to: folder.appendingPathComponent("clock.ndjson.gz"))
+        try Data("{\"note\":\"recorded\"}\n".utf8).write(to: folder.appendingPathComponent("gps.ndjson"))
+        try Data([0x1f, 0x8b, 1, 2, 3]).write(to: folder.appendingPathComponent(RecordingStore.trackFileName))
+        return folder
+    }
+
+    /// The text of a recording's files, gzipped ones decompressed (the derived track left out).
+    static func text(in folder: URL) throws -> String {
+        try RecordingContainer.files(in: folder).filter { RecordingContainer.isRaw($0.name) }.map { file in
+            String(decoding: Gzip.isGzipped(file.data) ? try Gzip.decompress(file.data) : file.data, as: UTF8.self)
+        }.joined()
     }
 
     func rawFiles(_ session: UUID) throws -> [RecordingContainer.File] {

@@ -76,7 +76,7 @@ struct SessionSyncStorage: Sendable {
     /// reading them; nil when it is not in History.
     func recordingBodyLength(for session: UUID) throws -> Int? {
         guard let folder = historyFolder(for: session) else { return nil }
-        return try RecordingContainer.packedLength(folder: folder)
+        return try inSentForm(folder) { try RecordingContainer.packedLength(folder: $0) }
     }
 
     /// The content of a record as this device holds it, or nil when it has none to send (a
@@ -95,7 +95,7 @@ struct SessionSyncStorage: Sendable {
                 }
                 return nil
             }
-            return try RecordingContainer.pack(folder: folder)
+            return try inSentForm(folder) { try RecordingContainer.pack(folder: $0) }
         case .sessionTrim:
             return try SessionRecordBodies.encode(trims.load(sessionId: session))
         case .sessionDetails:
@@ -103,6 +103,55 @@ struct SessionSyncStorage: Sendable {
         default:
             return nil
         }
+    }
+
+    /// Runs `body` on the recording in `folder` as sync sends it. A recording made before raw
+    /// format 2 holds device-uptime readings, so it goes converted to the current format, as
+    /// sharing sends it (`RawFormatConversion`, docs/formats.md "Raw recording v1"): a copy
+    /// in `staging`, with the derived track, removed afterwards. The folder itself is never
+    /// changed (a recording is immutable). Any other recording is read where it is (#371).
+    func inSentForm<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T {
+        let converted = staging.appendingPathComponent("converted-" + UUID().uuidString.lowercased(), isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: converted) }
+        guard try RawFormatConversion.convertToCurrent(folder: folder, into: converted) else { return try body(folder) }
+        let name = RecordingStore.trackFileName
+        let track = folder.appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: track.path) {
+            try FileManager.default.copyItem(at: track, to: converted.appendingPathComponent(name))
+        }
+        return try body(converted)
+    }
+
+    /// Whether `folder` holds the recording in `files`: the same raw files byte for byte, or
+    /// the same once a recording made before raw format 2, on either side, is in the form
+    /// sync sends (a device that sent it converted, or one on an older version that sent it
+    /// as stored). False when the folder can't be read.
+    func holdsRecording(_ folder: URL, _ files: [RecordingContainer.File]) -> Bool {
+        guard let here = try? RecordingContainer.files(in: folder) else { return false }
+        if RecordingContainer.sameRecording(here, files) { return true }
+        guard Self.isBeforeFormat2(here) || Self.isBeforeFormat2(files) else { return false }
+        guard let sentHere = try? inSentForm(folder, RecordingContainer.files(in:)),
+            let sentThere = try? sentForm(of: files)
+        else { return false }
+        return RecordingContainer.sameRecording(sentHere, sentThere)
+    }
+
+    /// `files` as sync sends them: written to `staging`, then read in their sent form.
+    private func sentForm(of files: [RecordingContainer.File]) throws -> [RecordingContainer.File] {
+        let folder = staging.appendingPathComponent("compare-" + UUID().uuidString.lowercased(), isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in files { try file.data.write(to: folder.appendingPathComponent(file.name)) }
+        return try inSentForm(folder, RecordingContainer.files(in:))
+    }
+
+    /// Whether a recording's `meta.json` is from before raw format 2: it has the start's
+    /// device-uptime `clock` anchor.
+    static func isBeforeFormat2(_ files: [RecordingContainer.File]) -> Bool {
+        guard let meta = files.first(where: { $0.name == RawFormat.metaFileName }),
+            let object = try? JSONSerialization.jsonObject(with: meta.data) as? [String: Any]
+        else { return false }
+        return object["clock"] != nil
     }
 
     /// The recording folder in History for a session, if it is there and complete.
@@ -202,12 +251,10 @@ struct SessionSyncStorage: Sendable {
         let fm = FileManager.default
         let destination = recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true)
         if fm.fileExists(atPath: destination.path) {
-            let here = (try? RecordingContainer.files(in: destination)) ?? []
-            return RecordingContainer.sameRecording(here, files) ? .applied(.none) : .skipped
+            return holdsRecording(destination, files) ? .applied(.none) : .skipped
         }
         if let deleted = deletedEntry(for: session) {
-            let here = (try? RecordingContainer.files(in: deleted.recording)) ?? []
-            guard RecordingContainer.sameRecording(here, files) else { return .skipped }
+            guard holdsRecording(deleted.recording, files) else { return .skipped }
             try recentlyDeleted.restore(deleted, to: recordingsRoot)
             return .applied(.restored)
         }
@@ -240,9 +287,8 @@ struct SessionSyncStorage: Sendable {
         guard let folder = historyFolder(for: session) else { return nil }
         let entry = RecordingStore.entry(in: folder)
         if let existing = deletedEntry(for: session),
-            let here = try? RecordingContainer.files(in: folder),
             let there = try? RecordingContainer.files(in: existing.recording),
-            RecordingContainer.sameRecording(here, there)
+            holdsRecording(folder, there)
         {
             try FileManager.default.removeItem(at: folder)
         } else {
