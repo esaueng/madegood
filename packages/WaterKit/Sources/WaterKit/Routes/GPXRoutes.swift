@@ -59,7 +59,11 @@ public enum GPXRouteReader {
         parser.delegate = reader
         let parsed = parser.parse()
         if let failure = reader.failure { throw failure }
-        guard parsed, reader.sawRoot else { throw .notGPX }
+        // FoundationXML on Linux can finish a malformed document without `parse()` failing:
+        // any reported error, or an element left open, refuses it too.
+        guard parsed, parser.parserError == nil, !reader.sawError, reader.sawRoot, reader.isClosed else {
+            throw .notGPX
+        }
         let result = GPXRoutes(routes: reader.routes, waypoints: reader.waypoints)
         guard !result.isEmpty else { throw .empty }
         return result
@@ -156,6 +160,9 @@ public enum GPXRouteReader {
         var waypoints: [Waypoint] = []
         var failure: Failure?
         var sawRoot = false
+        var sawError = false
+        /// Every element opened was closed.
+        var isClosed: Bool { stack.isEmpty }
 
         private enum Element {
             case route
@@ -190,7 +197,8 @@ public enum GPXRouteReader {
             case ("rte", _) where stack.count == 1:
                 currentRoute = GPXRoutes.ImportedRoute(name: "", waypoints: [])
                 element = .route
-            case ("rtept", .route?), ("wpt", _) where elementName == "rtept" || stack.count == 1:
+            case ("rtept", .route?),
+                ("wpt", _) where elementName == "rtept" || stack.count == 1:
                 points += 1
                 guard points <= GPXRouteReader.maximumPoints else { return stop(parser, .tooManyPoints) }
                 guard let latitude = GPXRouteReader.coordinate(attributes["lat"], within: -90...90),
@@ -212,6 +220,19 @@ public enum GPXRouteReader {
             // Names are cut later; keep the text bounded however much the file holds.
             if text.count < Waypoint.maximumNameLength * 4 { text += string }
             name = text
+        }
+
+        /// CDATA is text too. FoundationXML on Linux reports it only here.
+        func parser(_ parser: XMLParser, foundCDATA cdataBlock: Data) {
+            self.parser(parser, foundCharacters: String(decoding: cdataBlock, as: UTF8.self))
+        }
+
+        func parser(_ parser: XMLParser, parseErrorOccurred parseError: Error) {
+            sawError = true
+        }
+
+        func parser(_ parser: XMLParser, validationErrorOccurred validationError: Error) {
+            sawError = true
         }
 
         func parser(
