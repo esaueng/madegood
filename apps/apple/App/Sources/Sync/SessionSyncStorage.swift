@@ -100,8 +100,9 @@ struct SessionSyncStorage: Sendable {
     /// Removes the converted copy `recordingBodyLength(for:)` kept, when the record won't be
     /// sealed after all (too large to send).
     func discardSentCopy(for session: UUID) {
-        guard let folder = historyFolder(for: session) else { return }
-        discardSentCopy(of: folder)
+        // By the folder's path, not a History lookup: the recording may have left History
+        // since it was measured (moved in the Files app), and its copy must still go.
+        discardSentCopy(of: recordingsRoot.appendingPathComponent(session.uuidString.lowercased(), isDirectory: true))
     }
 
     /// The content of a record as this device holds it, or nil when it has none to send (a

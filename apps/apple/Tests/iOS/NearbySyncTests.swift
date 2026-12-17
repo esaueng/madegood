@@ -668,13 +668,14 @@ final class NearbySyncTests: XCTestCase {
         try handle.truncate(atOffset: UInt64(NearbyWire.maximumEnvelopeLength) + 1)
         try handle.close()
         let isCopy = { (name: String) in name.hasPrefix("sent-") }
-        RecordingContainer.packed.withLock { $0 = $0.filter { !isCopy($0.key) } }
+        RecordingContainer.packed.withLock { $0 = $0.filter { !isCopy($0.key) && $0.key != folder.lastPathComponent } }
 
         let result = try await syncNearby(a, b)
         XCTAssertEqual(result.b.absent, 1)
         XCTAssertNil(b.storage.historyFolder(for: large))
         let packs = RecordingContainer.packed.withLock { $0.keys.filter(isCopy) }
         XCTAssertEqual(packs, [], "the converted copy is never packed")
+        XCTAssertNil(RecordingContainer.packed.withLock { $0[folder.lastPathComponent] }, "nor the original")
         let staged = (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? []
         XCTAssertEqual(staged, [], "and removed")
     }
