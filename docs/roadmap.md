@@ -10,12 +10,14 @@ Legend: ✅ done · 🟡 partly done · ⬜ not started
 
 ## Summary
 
-The code for Phases 0–2 is merged, and 1.0.0 is scoped for the App Store (Phase 4) with
+The code for Phases 0–3 is merged, and 1.0.0 is scoped for the App Store (Phase 4) with
 Voyages hidden in Release (#138). Phase 3 changed (#336): MadeGood dropped its Cloudflare
-backend and web app for on-device storage, with end-to-end encrypted sync between the
-user's own devices to follow. Before 1.0.0, a design overhaul (iPhone #172–#185),
-design-review fixes (#225, #229, #232) and a metric accuracy pass (#219, #221, #223,
-#224, #226–#228, #231) merged.
+backend and web app for on-device storage, and end-to-end encrypted sync between the
+user's own devices merged in five parts (#337–#340, #342). It ships in Release builds.
+Before 1.0.0, a design overhaul (iPhone #172–#185), design-review fixes (#225, #229,
+#232), a metric accuracy pass (#219, #221, #223, #224, #226–#228, #231), a recording and
+Record screen refresh (#325, #328, #331–#333, #335) and a website redesign (#363–#366)
+merged.
 
 What stands between the phases and their exit criteria is real-world verification and
 App Store work, which only the owner can do:
@@ -28,14 +30,17 @@ App Store work, which only the owner can do:
    transfers, so the handoff cannot be checked there. Transfers were reworked in
    #165–#170, #176 and #222 and still need a device check.
 4. The anchor alarm on a locked physical iPhone over several hours.
-5. Device sync (Phase 3) and its exit check on real devices: a watch session on a second
-   iPhone or iPad within a minute, over iCloud and nearby.
-6. App Store submission: a public TestFlight link, the App Store Connect listing and
-   the remaining items in docs/app-store.md (Phase 4).
+5. Device sync's exit check on real devices (Phase 3, #115): a watch session on a
+   second iPhone or iPad within a minute, over iCloud and nearby. TestFlight builds use
+   the CloudKit production environment, so deploy the schema there first.
+6. App Store submission: the export compliance answer for sync's encryption, a public
+   TestFlight link, the App Store Connect listing and the remaining items in
+   docs/app-store.md (Phase 4).
 
 Next for the sports already in the app: the [sport additions](#sport-additions). The
 first wave has merged: spoken cues, back to launch, paddling targets and windsurf run
 callouts. So have the turnaround alert, personal records and the sailing windward mark.
+Next in code: wire adaptive sampling into the Voyages recorder (#216, Phase 5).
 
 ## Phase 0: Foundations
 
@@ -120,19 +125,23 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
 
 | Task | Status | Pull requests |
 |---|---|---|
-| 1. Remove the Worker, API, OpenAPI client, accounts and uploads; static landing, privacy and support pages | 🟡 | this change (part 2 of 5 of #336) |
-| 2. Sync core: records, stamps and merge, sealed envelope, opaque names, key handling | ⬜ | |
-| 3. iCloud transport: CloudKit zone, change tokens, subscriptions, key in iCloud Keychain | ⬜ | |
-| 4. Nearby transport: Bonjour + TLS-PSK, QR pairing with fingerprints | ⬜ | |
-| 5. Settings and status UI, privacy policy and App Store privacy answers | ⬜ | |
+| 1. Remove the Worker, API, OpenAPI client, accounts and uploads; static landing, privacy and support pages | ✅ | plan: #337; removal and static site: #339; madegood.app moved to the static site and the old backend retired on 2026-12-13: #357; site redesign: #363–#366 |
+| 2. Sync core: records, stamps and merge, sealed envelope, opaque names, key handling | ✅ | `packages/SyncKit`: #338 |
+| 3. iCloud transport: CloudKit zone, change tokens, subscriptions, key in iCloud Keychain | ✅ | #340 |
+| 4. Nearby transport: Bonjour + TLS-PSK, QR pairing with fingerprints | ✅ | #342 |
+| 5. Settings and status UI, privacy policy and App Store privacy answers | ✅ | Settings sync section: #340; `/privacy` sync section: #339, #342; Local Network and camera strings: #342 |
 
 **Left**
 
-- ⬜ Move madegood.app to the static site's Worker and decide how to retire the old
-  backend and the data test users uploaded (docs/site.md; maintainers, by hand).
 - ⬜ **Exit criterion:** a session recorded on the watch appears on a second iPhone or
   iPad on the same iCloud account within a minute, and on a nearby device with iCloud
-  off; the CloudKit dashboard shows only opaque names and ciphertext.
+  off; the CloudKit dashboard shows only opaque names and ciphertext (#115).
+  **Unverified**: CloudKit and Bonjour need signed builds on real devices
+  (docs/device-sync.md, "Trying it with real iCloud" and "Trying nearby sync on two
+  iPhones").
+- ⬜ Deploy the CloudKit schema to the production environment before the first
+  TestFlight build with sync (docs/device-sync.md; owner, in the CloudKit console).
+- ⬜ Rare edge cases the merges left open: iCloud (#341) and nearby (#344).
 
 ## Phase 4: Public launch (Sessions)
 
@@ -151,6 +160,11 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
 - ⬜ App Store Connect listing, nutrition label, review notes, submission (owner; #120).
   Remaining app-store.md items: 14 (screen recording of a real session), 18 (the App
   Store link).
+- ⬜ Export compliance: `ITSAppUsesNonExemptEncryption` is still `false`, but sync seals
+  records with AES-GCM and nearby sync uses TLS with a pre-shared key (owner decision,
+  app-store.md item 19).
+- ⬜ The listing description and review notes leave out device sync, which ships in
+  1.0.0 (app-store.md item 20).
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
   reviewer (left open in #209).
 
@@ -204,12 +218,13 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 |---|---|---|
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Voyages are hidden in Release builds until Phase 5 ships (#138) |
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310 |
-| 3. Voyages through device sync (voyage, log and leg-journal records) | ⬜ | the server-based private voyage sync (#55) was removed in Phase 3 task 1 |
+| 3. Voyages through device sync (voyage, log and leg-journal records) | ⬜ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342 |
 | 4. Routes and waypoints, navigation data, OpenSeaMap, offline regions | ⬜ | |
 | 5. Watch companion | ⬜ | |
 
 Live position sharing for people ashore is out of scope (PLAN §1, #336); its loopback
-prototype (#56) was removed in Phase 3 task 1. A voyage is shared as a file.
+prototype (#56) was removed in Phase 3 task 1, and its issue (#125) is closed. A voyage
+is shared as a file.
 
 **Left**
 
@@ -218,7 +233,7 @@ prototype (#56) was removed in Phase 3 task 1. A voyage is shared as a file.
   recorder, with device checks, is open in #216.
 - ⬜ Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export
   (#122).
-- ⬜ Voyages through device sync, after Phase 3 (#123).
+- ⬜ Voyages through device sync, now that sessions sync (#123).
 - ⬜ Routes and waypoints on the phone, GPX routes, XTE/ETA, OpenSeaMap overlay
   labeled "not for navigation", offline regions (#124).
 - ⬜ Watch companion: voyage glance, next waypoint, MOB, quick log entry (#126).
@@ -249,8 +264,14 @@ Outside the phase plan, open on `main`:
   after it.
 - #272: spoken cues activate the audio session on the main thread.
 - #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
-- #275 and #240 were about the removed session sync and sharing; they can be closed with
-  Phase 3 task 1.
+- #315: recover an active watch workout after a crash or relaunch.
+- #320 and #321: iPhone UI tests that fail intermittently or at the test level. Since
+  #367 the simulator UI suites run only from Actions > CI > Run workflow.
+- #311, #314: Logbook period editor and "ask your logbook" follow-ups; #299: cold
+  Siri totals can hit the intent time limit.
+
+Closed as obsolete with the backend's removal (#336): #116, #117, #125, #240, #275, #303,
+#305 and #327. #115 and #123 were rewritten for device sync.
 
 ## Later
 

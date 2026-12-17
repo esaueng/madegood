@@ -17,7 +17,7 @@ get a rejection.
 | 2 | ~~Sign in with Apple tokens are not revoked on deletion.~~ Obsolete (#336): the app no longer offers Sign in with Apple and has no `com.apple.developer.applesignin` entitlement. | Apple asks apps to revoke tokens they hold when an account is deleted. |
 | 3 | ~~No privacy policy.~~ Done: the website serves it at `/privacy`, linked from the landing page footer and iPhone Settings → About → Privacy Policy (`MADEGOOD_SITE_URL` in `Config/MadeGood.xcconfig`). Use `<site>/privacy` as the App Store Connect privacy policy URL. | Required in App Store Connect for every app, and for HealthKit apps in particular. |
 | 4 | ~~No privacy manifest.~~ Done: `App/Resources/PrivacyInfo.xcprivacy` and `Watch/Resources/PrivacyInfo.xcprivacy` declare tracking off, no collected data (the label below is Data Not Collected), and the required-reason APIs in use: UserDefaults (CA92.1), system boot time via `ProcessInfo.systemUptime` (35F9.1 for on-device timers; 8FFB.1 for the absolute timestamps calculated from it, sample timestamps, clean stop timestamps and clock anchors in each recording, which leave the device with the recording; since raw recording v2 (#87) no file holds the boot-time reading itself, and every way a recording leaves the phone sends version 2 or later only: Share raw recording (#87) and Export All Recordings (#91), which converts an older recording first) and file timestamps of the app's own recordings (C617.1). No disk-space or active-keyboard APIs are used; the widget extensions use none of these APIs. | Apps that use required-reason APIs must declare a reason in a privacy manifest. |
-| 5 | ~~TestFlight builds have no sync.~~ Obsolete (#336): there is no MadeGood server, so the archive carries no server address. Device-to-device sync (#336) is a later change; until it ships, the listing and notes describe a build that keeps everything on the device. | The listing, review notes and label below describe what the build does. |
+| 5 | ~~TestFlight builds have no sync.~~ Obsolete (#336): there is no MadeGood server, so the archive carries no server address. Device-to-device sync (#340, #342) has since merged and ships in 1.0.0; item 20 covers the listing and notes. | The listing, review notes and label below describe what the build does. |
 | 6 | ~~Health permission strings.~~ Done: the Health, motion and location strings in `Project.swift` now say what the app does (saves workouts with route and heart rate; motion counts paddle strokes). | Reviewers check that purpose strings describe what the app actually does (5.1.1(i)). |
 | 7 | ~~No full data export.~~ Done: iPhone Settings → Your Data → Export All Recordings zips every recording on the phone, and each session shares as GPX. There is no server copy to export. | Not an App Store requirement; the privacy policy describes it. |
 | 8 | ~~Listing copy predates #77–#102.~~ Done: [Listing](#listing) has the final name, subtitle, promotional text, description, keywords, URLs and What's New, with character counts. It covers the start line (#77), iPhone man-overboard (#81), public profiles and route previews (#95, #96; removed again with sharing, item 17), heart-rate zones (#97), windsurf planing and gybes (#100), the anchor alarm (#101) and stroke intervals (#102), and leaves out Voyages. | Metadata must describe what the build does (2.3.1). |
@@ -31,6 +31,8 @@ get a rejection.
 | 16 | ~~WeatherKit server key and the 4 Worker secrets.~~ Obsolete (#336): the server-side WeatherKit path is gone and all weather comes from WeatherKit on the device. Revoke the old WeatherKit key once the old Worker is retired ([site.md](site.md#the-old-api-worker)). | No server key is needed. |
 | 17 | ~~Session sharing and the public web views of sessions and profiles.~~ Removed (#336): there is no server and no web view of a session. A user shares a session only as an exported file through the share sheet, so the label has no **Data shared publicly** entry. | Keeps the app out of location sharing with other people, and the metadata must describe what the build does (2.3.1). |
 | 18 | **Add the App Store link when the app is live (owner).** Right after App Review approves 1.0.0 and it is on sale, add the `https://apps.apple.com` product URL to `site/public/index.html` ([releasing.md](releasing.md#publish-the-landing-page-download-link)). Until then the landing page says "Coming soon to the App Store" and has no download button. | Otherwise the website keeps saying "coming soon" after launch. |
+| 19 | **Answer export compliance for device sync (owner).** `ITSAppUsesNonExemptEncryption` is still `false` in `Project.swift`, set when the app used only HTTPS. Device sync seals records with AES-256-GCM (CryptoKit) and nearby sync runs TLS 1.3 with a pre-shared key derived from the sync key, both to protect the user's own data ([device-sync.md](device-sync.md)). Decide the answer in App Store Connect and set the key to match before submitting. | A wrong answer can hold the build in review or require the documentation Apple asks for under export compliance. |
+| 20 | **The description and review notes leave out device sync.** iCloud and nearby sync (#340, #342) ship in 1.0.0, in iPhone Settings. The [Listing](#listing) description, its PRIVACY paragraph and the review notes predate them. | Metadata must describe what the build does (2.3.1), and a reviewer who finds the Local Network or camera prompt should know why it is there. |
 
 ## Privacy nutrition label
 
@@ -84,11 +86,11 @@ WatchConnectivity.
 Both privacy manifests declare tracking off and no collected data types
 (`PrivacyManifestTests`).
 
-**When device sync ships** (Phase 3 tasks 2–5, docs/PLAN.md §7), sealed records go to
-the user's own private iCloud database or straight to the user's other devices. The
-developer cannot read them (end-to-end encrypted, opaque names) and has no access to a
-user's private CloudKit database. Re-check this answer, the manifests and `/privacy`
-with that change (Phase 3 task 5).
+**Device sync** (#340, #342, docs/PLAN.md §7): when the user turns it on, sealed
+records go to the user's own private iCloud database or straight to the user's other
+devices. The developer cannot read them (end-to-end encrypted, opaque names) and has no
+access to a user's private CloudKit database, so they are not collected. `/privacy`
+describes both transports.
 
 **The website** (madegood.app) is static: no scripts, cookies, analytics or forms
 ([site.md](site.md)). Cloudflare serves it and keeps sampled security records, as
@@ -395,8 +397,8 @@ Final copy for App Store Connect. Counts are characters as App Store Connect cou
 - **Promotional text** can change without a new build, so it stays general; use it
   later for news.
 - **Description:** 2,514 of 4,000 characters. It claims only what this build does,
-  says "Not for navigation", says there is no account, and leaves out Voyages and device
-  sync (not in this build).
+  says "Not for navigation", says there is no account, and leaves out Voyages. It
+  predates device sync, which this build has (item 20).
 
 ```text
 MadeGood records your time on the water with Apple Watch, iPhone, or both. Start a session, put the phone in a dry bag or the watch on your wrist, and review your track, speed and sport-specific numbers afterwards. There is no account to create: sessions are recorded and stored on your devices.
@@ -450,7 +452,8 @@ Requires iOS 26. The Apple Watch app requires watchOS 26.
 - **Age rating:** 4+ (no objectionable content; no unrestricted web access; no
   user-to-user communication). Nothing a user writes is shown to anyone else. Confirm the user-generated content answer in the current
   questionnaire.
-- **Export compliance:** `ITSAppUsesNonExemptEncryption = false` is set (HTTPS only).
+- **Export compliance:** `ITSAppUsesNonExemptEncryption = false` is set from when the
+  app used HTTPS only. Device sync's own encryption reopens the answer (item 19).
 - **Screenshots:** `scripts/app-store-screenshots` (after generating the Xcode project)
   runs the `PhoneAppStoreScreenshots` and `WatchAppStoreScreenshots` UI test classes on
   its own iPhone 18 Pro Max and Apple Watch Ultra 4 (49mm) simulators, with the status
