@@ -1113,6 +1113,7 @@ actor SessionSync: SyncTransportDelegate {
             let length = storage.lock.withLock({ try? storage.recordingBodyLength(for: session) }),
             Envelope.sealedLength(id: id, stamp: entry.stamp, bodyLength: length) > NearbyWire.maximumEnvelopeLength
         {
+            storage.lock.withLock { storage.discardSentCopy(for: session) }
             tooLargeForNearby[id] = entry.stamp
             return nil
         }

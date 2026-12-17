@@ -252,14 +252,70 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(skippedOnB, 0)
 
         let id = SyncRecordID(.sessionRecording, session)
+        let staged = { (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? [] }
+        // Review of #374, re-check 1: nearby measures the converted copy on disk, then seals
+        // that same copy, so a recording is converted once and never read to be measured.
+        let length = try a.storage.lock.withLock { try a.storage.recordingBodyLength(for: session) }
+        XCTAssertEqual(staged().count, 1, "the measured copy waits for sealing")
         let first = try XCTUnwrap(try a.storage.lock.withLock { try a.storage.body(for: id) })
+        XCTAssertEqual(length, first.count, "measured as sent")
+        XCTAssertEqual(staged(), [], "sealing removes the copy")
         let second = try a.storage.lock.withLock { try a.storage.body(for: id) }
         XCTAssertEqual(first, second, "the same body every time")
-        XCTAssertNil(
-            try a.storage.recordingBodyLength(for: session),
-            "no length from the stored files: only the converted body has it, and it isn't converted twice")
-        let leftOver = (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? []
-        XCTAssertEqual(leftOver, [], "the converted copy is removed")
+        XCTAssertEqual(staged(), [], "the converted copy is removed")
+
+        // A copy measured but not sealed (too large to send) is removed.
+        _ = try a.storage.lock.withLock { try a.storage.recordingBodyLength(for: session) }
+        a.storage.lock.withLock { a.storage.discardSentCopy(for: session) }
+        XCTAssertEqual(staged(), [])
+    }
+
+    /// Review of #374, re-check 2: a watch retry lands in History while the copy in Recently
+    /// Deleted is the converted one and the two can't be compared now (staging unwritable).
+    /// It still leaves History: both copies stay in Recently Deleted, as for any other copy.
+    func testAWatchRetryThatCannotBeComparedYetStillLeavesHistory() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        let asRecorded = try a.addRecordingFromBeforeFormat2(session)
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        let deletedAt = try await b.delete(session)
+        XCTAssertNotNil(b.storage.deletedEntry(for: session), "B's converted copy in Recently Deleted")
+        try FileManager.default.copyItem(
+            at: asRecorded, to: b.storage.recordingsRoot.appendingPathComponent(session.uuidString.lowercased()))
+
+        try FileManager.default.createDirectory(at: b.storage.staging, withIntermediateDirectories: true)
+        try await b.withReadOnly(b.storage.staging) {
+            let moved = try b.storage.lock.withLock {
+                try b.storage.returnToRecentlyDeleted(session, deletedAt: deletedAt)
+            }
+            XCTAssertNotNil(moved)
+        }
+        XCTAssertNil(b.storage.historyFolder(for: session), "not left in History")
+        let copies = b.storage.recentlyDeleted.list().filter { $0.meta?.sessionId == session }
+        XCTAssertEqual(copies.count, 2, "both kept, as nothing could tell them apart")
+    }
+
+    /// Review of #374, re-check 3: a damaged recording from before raw format 2 whose clocks
+    /// overflow when converted is a different recording, not one to retry forever.
+    func testARecordingWhoseConversionOverflowsIsADifferentRecording() async throws {
+        let a = phone("A", keys: MemorySyncKeyStore())
+        let session = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(session)
+        // The motion timestamp moves by (1e308 − −1e308), which is infinite.
+        let meta = try RawSessionReader.readMeta(folder: folder)
+        try RawFormat.V1.encodeMeta(meta, clock: .init(unix: meta.startedAt, uptime: -1e308))
+            .write(to: folder.appendingPathComponent(RawFormat.metaFileName))
+        let motion = try RawFormat.line(
+            RawFormat.MotionLine(
+                ts: 1e308, userAcceleration: .zero, gravity: .zero, rotationRate: .zero, attitude: .identity))
+        try Gzip.compress(motion).write(to: folder.appendingPathComponent("motion.ndjson.gz"))
+        var other = try RecordingContainer.files(in: folder)
+        let gps = try XCTUnwrap(other.firstIndex { $0.name == "gps.ndjson" })
+        other[gps].data = Data("{\"note\":\"elsewhere\"}\n".utf8)
+
+        XCTAssertFalse(try a.storage.lock.withLock { try a.storage.holdsRecording(folder, other) })
     }
 
     /// Undo on the phone that received the converted copy restores the recording on the phone

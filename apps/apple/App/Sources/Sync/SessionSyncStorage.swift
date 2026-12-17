@@ -1,5 +1,6 @@
 import Foundation
 import SyncKit
+import Synchronization
 import WaterKit
 
 /// Where device sync reads and writes a session's records: the same stores the app uses
@@ -15,6 +16,21 @@ struct SessionSyncStorage: Sendable {
     /// volume and outside the recordings folder, so History never lists a partial one.
     var staging: URL
     var lock: NSLock
+    /// Converted copies of recordings from before raw format 2 (`sentCopy(of:)`).
+    var sentCopies = SentCopies()
+
+    /// Converted copies of recordings from before raw format 2, by the path of the folder
+    /// each came from, kept from sizing a record to sealing it so a recording is converted
+    /// once (nearby sync measures a recording, then seals it). A copy is used only while its
+    /// source's files are unchanged.
+    final class SentCopies: Sendable {
+        struct Copy: Sendable {
+            var revision: [RawSessionReader.FileRevision]
+            var folder: URL
+        }
+
+        let copies = Mutex<[String: Copy]>([:])
+    }
 
     /// The app's library: the stores `SessionLibrary` uses, outside any demo library.
     static var app: SessionSyncStorage {
@@ -73,12 +89,19 @@ struct SessionSyncStorage: Sendable {
     }
 
     /// The length of a recording's body (its container) from the sizes of its files, without
-    /// reading them; nil when it is not in History, or when it is from before raw format 2,
-    /// whose body is a converted copy: only sealing it gives the length, so a caller checks
-    /// the sealed length instead of converting it twice.
+    /// reading them; nil when it is not in History. A recording from before raw format 2 is
+    /// measured as its converted copy, which stays for `body(for:)` to seal (or until
+    /// `discardSentCopy(for:)`), so it is converted once.
     func recordingBodyLength(for session: UUID) throws -> Int? {
-        guard let folder = historyFolder(for: session), !Self.isBeforeFormat2(folder: folder) else { return nil }
-        return try RecordingContainer.packedLength(folder: folder)
+        guard let folder = historyFolder(for: session) else { return nil }
+        return try RecordingContainer.packedLength(folder: sentCopy(of: folder) ?? folder)
+    }
+
+    /// Removes the converted copy `recordingBodyLength(for:)` kept, when the record won't be
+    /// sealed after all (too large to send).
+    func discardSentCopy(for session: UUID) {
+        guard let folder = historyFolder(for: session) else { return }
+        discardSentCopy(of: folder)
     }
 
     /// The content of a record as this device holds it, or nil when it has none to send (a
@@ -107,29 +130,57 @@ struct SessionSyncStorage: Sendable {
         }
     }
 
-    /// Runs `body` on the recording in `folder` as sync sends it. A recording made before raw
-    /// format 2 holds device-uptime readings, so it goes converted to the current format, as
-    /// sharing sends it (`RawFormatConversion`, docs/formats.md "Raw recording v1"): a copy
-    /// in `staging`, with the derived track, removed afterwards. The folder itself is never
-    /// changed (a recording is immutable). Any other recording is read where it is (#371).
+    /// Runs `body` on the recording in `folder` as sync sends it (#371), then removes any
+    /// converted copy: see `sentCopy(of:)`.
     func inSentForm<T>(_ folder: URL, _ body: (URL) throws -> T) throws -> T {
-        let converted = staging.appendingPathComponent("converted-" + UUID().uuidString.lowercased(), isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: converted) }
-        guard try RawFormatConversion.convertToCurrent(folder: folder, into: converted) else { return try body(folder) }
-        let name = RecordingStore.trackFileName
-        let track = folder.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: track.path) {
-            try FileManager.default.copyItem(at: track, to: converted.appendingPathComponent(name))
+        guard let sent = try sentCopy(of: folder) else { return try body(folder) }
+        defer { discardSentCopy(of: folder) }
+        return try body(sent)
+    }
+
+    /// The form of the recording in `folder` that sync sends, when it isn't the folder itself.
+    /// A recording made before raw format 2 holds device-uptime readings, so it goes converted
+    /// to the current format, as sharing sends it (`RawFormatConversion`, docs/formats.md "Raw
+    /// recording v1"): a copy in `staging`, with the derived track. The folder itself is never
+    /// changed (a recording is immutable). Nil for any other recording, which goes as it is.
+    func sentCopy(of folder: URL) throws -> URL? {
+        guard Self.isBeforeFormat2(folder: folder) else { return nil }
+        let fm = FileManager.default
+        let revision = RawSessionReader.revision(of: folder)
+        if let copy = sentCopies.copies.withLock({ $0[folder.path] }), copy.revision == revision,
+            fm.fileExists(atPath: copy.folder.path)
+        {
+            return copy.folder
         }
-        return try body(converted)
+        discardSentCopy(of: folder)
+        let converted = staging.appendingPathComponent("sent-" + UUID().uuidString.lowercased(), isDirectory: true)
+        do {
+            guard try RawFormatConversion.convertToCurrent(folder: folder, into: converted) else { return nil }
+            let name = RecordingStore.trackFileName
+            let track = folder.appendingPathComponent(name)
+            if fm.fileExists(atPath: track.path) {
+                try fm.copyItem(at: track, to: converted.appendingPathComponent(name))
+            }
+        } catch {
+            try? fm.removeItem(at: converted)
+            throw error
+        }
+        sentCopies.copies.withLock { $0[folder.path] = .init(revision: revision, folder: converted) }
+        return converted
+    }
+
+    private func discardSentCopy(of folder: URL) {
+        guard let copy = sentCopies.copies.withLock({ $0.removeValue(forKey: folder.path) }) else { return }
+        try? FileManager.default.removeItem(at: copy.folder)
     }
 
     /// Whether `folder` holds the recording in `files`: the same raw files byte for byte, or
     /// the same once a recording made before raw format 2, on either side, is in the form
     /// sync sends (a device that sent it converted, or one on an older version that sent it
-    /// as stored). False when the folder can't be read, or when either side isn't a readable
-    /// recording. Throws when converting fails otherwise (a full disk, say), so the record
-    /// is applied again later rather than skipped.
+    /// as stored). False when the folder can't be read, or when either side isn't a recording
+    /// that converts (unreadable, or values the conversion can't write). Throws when
+    /// converting fails otherwise (a full disk, say), so the record is applied again later
+    /// rather than skipped.
     func holdsRecording(_ folder: URL, _ files: [RecordingContainer.File]) throws -> Bool {
         guard let here = try? RecordingContainer.files(in: folder) else { return false }
         if RecordingContainer.sameRecording(here, files) { return true }
@@ -137,7 +188,7 @@ struct SessionSyncStorage: Sendable {
         do {
             let sentHere = try inSentForm(folder, RecordingContainer.files(in:))
             return RecordingContainer.sameRecording(sentHere, try sentForm(of: files))
-        } catch let error where RawFormatConversion.isInvalidRecording(error) {
+        } catch let error where RawFormatConversion.isInvalidRecording(error) || error is EncodingError {
             return false
         }
     }
@@ -300,7 +351,8 @@ struct SessionSyncStorage: Sendable {
         let entry = RecordingStore.entry(in: folder)
         if let existing = deletedEntry(for: session),
             let there = try? RecordingContainer.files(in: existing.recording),
-            try holdsRecording(folder, there)
+            // Unknown now (a full disk): keep both copies rather than leave it in History.
+            (try? holdsRecording(folder, there)) == true
         {
             try FileManager.default.removeItem(at: folder)
         } else {
