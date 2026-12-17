@@ -46,8 +46,8 @@ bundle prefix `app.madegood` (forks override it in `Local.xcconfig`) · GitHub r
 
 - Android or Wear OS.
 - Certified speed records (GPS-TC style). Ours are personal bests.
-- A certified chartplotter or ECDIS. Voyages are a navigation aid: NOAA chart tiles,
-  OpenSeaMap seamarks, routes and alarms, all labeled "not for navigation"
+- A certified chartplotter or ECDIS. Voyages are a navigation aid: offline NOAA chart
+  tiles, routes and alarms, all labeled "not for navigation"
   ([voyage-navigation.md](voyage-navigation.md)). No licensed (S-63) charts.
 - Weather routing, AIS, satellite (offshore) tracking.
 - Social feed, comments, likes.
@@ -264,7 +264,8 @@ waypoints). Voyages reuse the Sessions engine, track format, and device sync.
 - Alarms: off course, arrival and lost GPS. Bearings true or magnetic (World Magnetic
   Model declination in WaterKit).
 - Charts: MapKit with NOAA chart tiles (US) from regional MBTiles the person downloads
-  from NOAA for offline use, and an online OpenSeaMap seamark overlay. Clearly labeled
+  from NOAA ahead of time; nothing is fetched while sailing. NOAA's files date from May
+  2024, so they are labeled out of date (#387 looks at current ENCs). Clearly labeled
   "not for navigation". Design and tasks: [voyage-navigation.md](voyage-navigation.md).
 
 ### Sharing a voyage
@@ -443,7 +444,7 @@ device with iCloud off; the CloudKit dashboard shows only opaque names and ciphe
 4. Routes and waypoints ([voyage-navigation.md](voyage-navigation.md)): WaterKit route
    models, GPX routes and the route follower (bearing, distance, XTE, VMC, ETA,
    arrival); planner on phone; following a route with alarms; route sync records; NOAA
-   chart tiles with offline regions and the OpenSeaMap overlay.
+   chart tiles with offline regions.
 5. Watch companion: voyage glance, next waypoint, MOB, quick log entry.
 
 **Exit:** a real overnight passage recorded with ≤ 25 % phone battery per 24 h
@@ -514,7 +515,7 @@ outrigger, dragon boat).
   first-run disclaimer; never present OpenSeaMap or NOAA tiles as official charts, and
   never claim a route is clear of hazards.
 - **Chart services** can change terms, go down or move. NOAA charts are downloaded per
-  region and kept on the device; the OpenSeaMap overlay is optional and online only.
+  region and kept on the device. NOAA's MBTiles stopped updating in May 2024 (#380).
 - **Multi-day background recording** on iPhone can be killed by iOS or drain the battery.
   Mitigate with adaptive sampling, recovery after relaunch, and a dropout indicator.
 - **Instrument variety.** NMEA output differs across gateways; rely on recorded logs from

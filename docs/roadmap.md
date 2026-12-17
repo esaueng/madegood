@@ -219,7 +219,7 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Voyages are hidden in Release builds until Phase 5 ships (#138) |
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310 |
 | 3. Voyages through device sync (voyage, log and leg-journal records) | ⬜ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342 |
-| 4. Routes and waypoints, navigation data, charts, offline regions | 🟡 | planned in [voyage-navigation.md](voyage-navigation.md) (six tasks under #124). WaterKit route models, GPX routes, `RouteFollower` and magnetic declination: #376. iPhone route library, planner and GPX import/export: #377. Following a route (dashboard, alarms, Live Activity, true or magnetic): #378. Route and waypoint sync: #379 |
+| 4. Routes and waypoints, navigation data, charts, offline regions | 🟡 | planned in [voyage-navigation.md](voyage-navigation.md) (six tasks under #124). WaterKit route models, GPX routes, `RouteFollower` and magnetic declination: #376. iPhone route library, planner and GPX import/export: #377. Following a route (dashboard, alarms, Live Activity, true or magnetic): #378. Route and waypoint sync: #379. Offline NOAA chart regions: #380 |
 | 5. Watch companion | ⬜ | |
 
 Live position sharing for people ashore is out of scope (PLAN §1, #336); its loopback
@@ -235,7 +235,7 @@ is shared as a file.
   (#122).
 - ⬜ Voyages through device sync, now that sessions sync (#123).
 - ⬜ Routes and waypoints on the phone, GPX routes, XTE/VMC/ETA and alarms, NOAA chart
-  tiles with offline regions and the OpenSeaMap overlay, labeled "not for navigation"
+  tiles with offline regions, labeled "not for navigation"
   (#124, docs/voyage-navigation.md).
 - ⬜ Watch companion: voyage glance, next waypoint, MOB, quick log entry (#126).
 - ⬜ **Exit criterion:** overnight passage at ≤ 25 % battery per 24 h, synced to a second

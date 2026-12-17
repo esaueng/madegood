@@ -68,6 +68,12 @@ Apple or where the user sends it:
   ([WeatherKit](https://developer.apple.com/weatherkit/)). Not declared: the data goes
   to Apple.
 - **Apple Maps** loads map images for the area on screen. Not declared, as above.
+- **NOAA charts (#380), Debug-only with Voyages for now.** Charts download directly from
+  NOAA, which sees your IP address and which region you download. Nothing is sent while
+  you sail. With NOAA charts installed, the Charts screen asks NOAA for its list of every
+  region at most once a day on Wi-Fi (Settings: Check for Updates). The request goes to
+  NOAA, a third party, carries no identifier from the app, and never reaches the
+  developer. Not declared; recheck this when Voyages ships in Release.
 - **Apple Health.** When Save to Health is on, the workout, its pause and resume events,
   route, heart rate and the recording UUID (as the HealthKit sync identifier) go to
   Apple Health on the user's devices. Not collected by MadeGood.
