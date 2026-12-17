@@ -333,6 +333,20 @@
             XCTAssertEqual(try MBTilesFile(url: reopened.url(of: reopened.charts[0])).metadata.name, "Test second")
         }
 
+        func testADeleteThatCantWriteTheIndexKeepsTheChart() throws {
+            let root = directory.appending(path: "Charts", directoryHint: .isDirectory)
+            let store = try ChartStore(root: root)
+            let chart = InstalledChart(
+                id: "ncds_99a", title: "Region 99a", source: .noaa, edition: nil, bytes: 1, bounds: nil,
+                installed: .now)
+            try store.install(try chartFile(), as: chart)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+            XCTAssertThrowsError(try store.delete("ncds_99a"))
+            XCTAssertEqual(store.charts.map(\.id), ["ncds_99a"], "still listed, as on disk")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: store.url(of: store.charts[0]).path))
+        }
+
         func testVisibleBoundsWrapAcrossTheAntimeridian() {
             let view = ChartBounds.visible(latitude: 50, longitude: 179, latitudeSpan: 4, longitudeSpan: 6)
             XCTAssertEqual(view.west, 176, accuracy: 1e-9)

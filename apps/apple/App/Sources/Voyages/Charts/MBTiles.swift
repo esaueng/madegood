@@ -76,10 +76,10 @@
             }
             var query: OpaquePointer?
             let sql = "SELECT tile_data FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ? LIMIT 1"
-            guard sqlite3_prepare_v2(handle, sql, -1, &query, nil) == SQLITE_OK else {
+            guard sqlite3_prepare_v2(handle, sql, -1, &query, nil) == SQLITE_OK, !budget.isSpent else {
                 sqlite3_finalize(query)
                 sqlite3_close(handle)
-                throw OpenError.notMBTiles
+                throw budget.isSpent ? OpenError.tooSlow : OpenError.notMBTiles
             }
             db = handle
             tileQuery = query

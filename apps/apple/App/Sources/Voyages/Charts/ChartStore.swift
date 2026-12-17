@@ -120,8 +120,14 @@
 
         func delete(_ id: String) throws {
             guard let chart = charts.first(where: { $0.id == id }) else { return }
+            let before = charts
             charts.removeAll { $0.id == id }
-            try writeIndex()
+            do {
+                try writeIndex()
+            } catch {
+                charts = before
+                throw error
+            }
             try? fileManager.removeItem(at: url(of: chart))
         }
 
