@@ -126,7 +126,8 @@
             XCTAssertTrue(navigator.isFinished)
             XCTAssertEqual(haptics, [.routeArrival])
             XCTAssertEqual(navigator.state().isFinished, true)
-            XCTAssertNotNil(defaults.dictionary(forKey: "routes.following"))
+            // Review of #384: a finished route is not followed again after a relaunch.
+            XCTAssertNil(defaults.dictionary(forKey: "routes.following"))
             navigator.stop()
             XCTAssertFalse(navigator.isFollowing)
             XCTAssertNil(defaults.dictionary(forKey: "routes.following"))
@@ -141,6 +142,46 @@
             XCTAssertEqual(state.bearing, "090°T")
             XCTAssertNil(state.alarm)
             XCTAssertEqual(state.fixAt, now)
+        }
+
+        /// Review of #384: the ETA is the fix's time plus the time to go, so it holds still
+        /// while no new fix comes.
+        func testETAHoldsStillBetweenFixes() throws {
+            let navigator = makeNavigator(speak: false)
+            navigator.start(routeID: UUID(), name: "R", waypoints: [wp1, wp2], at: 1, tick: false)
+            for east in stride(from: 0.0, through: 200, by: 5) {
+                navigator.ingest(fix(east: east, north: 0))
+                step()
+            }
+            let eta = try XCTUnwrap(navigator.state().eta)
+            let reading = try XCTUnwrap(navigator.reading)
+            XCTAssertEqual(eta.timeIntervalSince1970, try XCTUnwrap(reading.waypointArrivalTime), accuracy: 0.001)
+            step(3)
+            navigator.tick()
+            XCTAssertEqual(navigator.state().eta, eta)
+        }
+
+        /// Review of #384: the cleanup queued at launch ends activities from an earlier run,
+        /// never the one started right after it.
+        func testLaunchCleanupSparesTheActivityStartedAfterIt() async {
+            let log = ActivityLog(existing: ["old"])
+            let activities = VoyageActivityController.Activities(
+                request: { _, _ in log.add("new") },
+                ids: { log.all },
+                update: { _, _, _ in },
+                end: { id, _ in log.end(id) },
+                areEnabled: { true })
+            let controller = VoyageActivityController(activities: activities)
+            controller.start(routeName: "R")
+            await controller.settle()
+            XCTAssertEqual(log.ended, ["old"])
+            XCTAssertEqual(controller.activityID, "new")
+            // A second route: the first one's activity ends, the new one stays.
+            controller.end(.init(waypoint: "", distance: "", bearing: "", isFinished: true))
+            controller.start(routeName: "S")
+            await controller.settle()
+            XCTAssertEqual(log.ended, ["old", "new"])
+            XCTAssertEqual(log.all, ["new2"])
         }
 
         func testLiveActivitySendsChangesAtOnceAndOtherwiseEveryFiveSeconds() {
@@ -188,6 +229,36 @@
             XCTAssertEqual(partial.reference, .magnetic)
             XCTAssertEqual(partial.alarms, RouteAlarms.Config())
             XCTAssertFalse(partial.speakAlarms)
+        }
+    }
+
+    /// A stand-in for the system's Live Activities.
+    private final class ActivityLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var live: [String]
+        private var endedIDs: [String] = []
+        private var count = 0
+
+        init(existing: [String]) { live = existing }
+
+        var all: [String] { lock.withLock { live } }
+        var ended: [String] { lock.withLock { endedIDs } }
+
+        func add(_ base: String) -> String {
+            lock.withLock {
+                count += 1
+                let id = count == 1 ? base : "\(base)\(count)"
+                live.append(id)
+                return id
+            }
+        }
+
+        func end(_ id: String) {
+            lock.withLock {
+                guard let index = live.firstIndex(of: id) else { return }
+                live.remove(at: index)
+                endedIDs.append(id)
+            }
         }
     }
 #endif

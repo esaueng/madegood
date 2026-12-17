@@ -128,7 +128,12 @@
             if follower.isFinished { finishedAt = clock() }
             let due = alarms.fix(follower.reading(at: fix.t) ?? follower.latest, arrivals: arrived, at: fix.t)
             self.alarms = alarms
-            if !arrived.isEmpty { remember() }
+            if follower.isFinished {
+                // A finished route is not followed again after a relaunch (review of #384).
+                defaults.removeObject(forKey: Self.followingKey)
+            } else if !arrived.isEmpty {
+                remember()
+            }
             announce(due)
             refresh()
         }
@@ -145,7 +150,8 @@
         /// The bearing of `reading` as the settings show it, magnetic at the boat's position.
         func bearing(of reading: RouteReading) -> RouteBearing.Shown? {
             guard let bearing = reading.bearing else { return nil }
-            let place = position.map { ($0.latitude, $0.longitude) } ?? (reading.waypoint.latitude, reading.waypoint.longitude)
+            let place =
+                position.map { ($0.latitude, $0.longitude) } ?? (reading.waypoint.latitude, reading.waypoint.longitude)
             return RouteBearing.text(
                 bearing, reference: settings.reference, latitude: place.0, longitude: place.1, date: clock())
         }
@@ -228,7 +234,8 @@
             return .init(
                 waypoint: reading.waypoint.name, distance: display.distance.display(reading.distance).text,
                 bearing: bearing ?? "–",
-                eta: reading.timeToWaypoint.map { date.addingTimeInterval($0) },
+                // From the fix's time, so it holds still while no new fix comes (review of #384).
+                eta: reading.waypointArrivalTime.map { Date(timeIntervalSince1970: $0) },
                 alarm: alarm, fixAt: Date(timeIntervalSince1970: reading.t))
         }
     }

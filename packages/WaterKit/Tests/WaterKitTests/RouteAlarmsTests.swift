@@ -40,6 +40,18 @@ import Testing
         #expect(!alarms.isOffCourse)
     }
 
+    /// Review of #384: two fixes beyond the limit either side of a 9 s gap are not 5 s off
+    /// course; the wait starts again from the fix after the gap.
+    @Test func aGapBetweenFixesStartsTheOffCourseWaitAgain() {
+        var alarms = RouteAlarms(startedAt: 0)
+        #expect(alarms.fix(reading(0, crossTrack: 150), arrivals: [], at: 0).isEmpty)
+        #expect(alarms.fix(reading(9, crossTrack: 150), arrivals: [], at: 9).isEmpty)
+        for t in 10...13 {
+            #expect(alarms.fix(reading(Double(t), crossTrack: 150), arrivals: [], at: Double(t)).isEmpty)
+        }
+        #expect(alarms.fix(reading(14, crossTrack: 150), arrivals: [], at: 14).count == 1)
+    }
+
     @Test func aStaleReadingOrNoLegNeverJudgesTheCourse() {
         var alarms = RouteAlarms(startedAt: 0)
         for t in 1...10 {
@@ -60,10 +72,11 @@ import Testing
         #expect(!alarms.isGPSLost)
         #expect(alarms.tick(at: 180.9).isEmpty)
         #expect(alarms.tick(at: 181) == [.gpsLost])
-        // A clock that went back (to 4 s after the last fix) alarms neither then nor early.
+        // A clock that went back (to 4 s after the last fix) restarts the repeat's wait from
+        // then: not early, and not on the old schedule either (review of #384).
         #expect(alarms.tick(at: 175).isEmpty)
-        #expect(alarms.tick(at: 240).isEmpty)
-        #expect(alarms.tick(at: 241) == [.gpsLost])
+        #expect(alarms.tick(at: 234).isEmpty)
+        #expect(alarms.tick(at: 235) == [.gpsLost])
     }
 
     @Test func lostGPSEndsAnOffCourseAlarmUntilTheCourseIsJudgedAgain() {

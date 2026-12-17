@@ -234,8 +234,8 @@
                     tile("VMC", display.speed(reading?.vmc), id: "follow.vmc")
                 }
                 GridRow {
-                    tile("ETA waypoint", etaText(reading?.timeToWaypoint), id: "follow.etaWaypoint")
-                    tile("ETA end", etaText(reading?.timeToEnd), id: "follow.etaEnd")
+                    tile("ETA waypoint", etaText(reading?.waypointArrivalTime), id: "follow.etaWaypoint")
+                    tile("ETA end", etaText(reading?.endArrivalTime), id: "follow.etaEnd")
                 }
             }
             .opacity(reading?.isStale == true ? 0.55 : 1)
@@ -298,12 +298,14 @@
             return "\(display.distance(abs(crossTrack))) · \(steer == .port ? "steer port" : "steer stbd")"
         }
 
-        private func etaText(_ seconds: Double?) -> String {
-            guard let seconds else { return "–" }
-            let time = Date.now.addingTimeInterval(seconds).formatted(.dateTime.hour().minute())
-            let toGo = Duration.seconds(seconds.rounded()).formatted(
+        /// The arrival time (Unix s, the fix's time plus the time to go, so it holds still
+        /// between fixes) and the time left until it.
+        private func etaText(_ arrival: Double?) -> String {
+            guard let arrival else { return "–" }
+            let date = Date(timeIntervalSince1970: arrival)
+            let toGo = Duration.seconds(max(0, date.timeIntervalSinceNow).rounded()).formatted(
                 .units(allowed: [.days, .hours, .minutes], width: .narrow))
-            return "\(time) · \(toGo)"
+            return "\(date.formatted(.dateTime.hour().minute())) · \(toGo)"
         }
 
         // MARK: Toolbar

@@ -11,63 +11,104 @@
         /// an old distance showing as current.
         nonisolated static let staleAfter: TimeInterval = 15
 
-        private var activityID: String?
+        typealias State = VoyageActivityAttributes.ContentState
+
+        /// The system's Live Activities, replaceable in tests. `request` runs on the main
+        /// actor and returns the new activity's ID; the others run in order, off it.
+        struct Activities: Sendable {
+            var request: @MainActor (String, State) throws -> String
+            var ids: @Sendable () async -> [String]
+            var update: @Sendable (String, State, Date?) async -> Void
+            /// Ends the activity with this ID, with a final state or immediately without one.
+            var end: @Sendable (String, State?) async -> Void
+            var areEnabled: @MainActor () -> Bool
+
+            static let system = Activities(
+                request: { routeName, state in
+                    try Activity.request(
+                        attributes: VoyageActivityAttributes(routeName: routeName),
+                        content: ActivityContent(state: state, staleDate: nil)
+                    ).id
+                },
+                ids: { Activity<VoyageActivityAttributes>.activities.map(\.id) },
+                update: { id, state, staleDate in
+                    // Look the activity up inside the task: Activity is not Sendable.
+                    for activity in Activity<VoyageActivityAttributes>.activities where activity.id == id {
+                        await activity.update(.init(state: state, staleDate: staleDate))
+                    }
+                },
+                end: { id, state in
+                    for activity in Activity<VoyageActivityAttributes>.activities where activity.id == id {
+                        await activity.end(state.map { .init(state: $0, staleDate: nil) }, dismissalPolicy: .immediate)
+                    }
+                },
+                areEnabled: { ActivityAuthorizationInfo().areActivitiesEnabled })
+        }
+
+        private let activities: Activities
+        private(set) var activityID: String?
         private var lastUpdate = Date.distantPast
-        private var lastState: VoyageActivityAttributes.ContentState?
+        private var lastState: State?
         private var queue: Task<Void, Never>?
 
         /// Ends activities left by an earlier run; following restarts its own.
-        init() {
-            enqueue { await Self.endAll(except: nil) }
+        init(activities: Activities = .system) {
+            self.activities = activities
+            endOthers()
         }
 
         func start(routeName: String) {
-            guard ActivityAuthorizationInfo().areActivitiesEnabled, activityID == nil else { return }
-            let state = VoyageActivityAttributes.ContentState(waypoint: "", distance: "–", bearing: "–")
+            guard activities.areEnabled(), activityID == nil else { return }
+            let state = State(waypoint: "", distance: "–", bearing: "–")
             do {
-                let activity = try Activity.request(
-                    attributes: VoyageActivityAttributes(routeName: routeName),
-                    content: ActivityContent(state: state, staleDate: nil))
-                activityID = activity.id
+                activityID = try activities.request(routeName, state)
                 lastState = state
                 lastUpdate = Date()
-                let id = activity.id
-                enqueue { await Self.endAll(except: id) }
+                endOthers()
             } catch {
                 print("VoyageActivityController: could not start: \(error)")
             }
         }
 
-        func update(_ state: VoyageActivityAttributes.ContentState) {
+        func update(_ state: State) {
             guard let id = activityID else { return }
             let now = Date()
             guard Self.shouldSend(state, after: lastState, lastUpdate: lastUpdate, now: now) else { return }
             lastUpdate = now
             lastState = state
             let staleDate = Self.staleDate(for: state)
-            enqueue {
-                for activity in Activity<VoyageActivityAttributes>.activities where activity.id == id {
-                    await activity.update(.init(state: state, staleDate: staleDate))
-                }
-            }
+            let update = activities.update
+            enqueue { await update(id, state, staleDate) }
         }
 
-        func end(_ state: VoyageActivityAttributes.ContentState) {
+        func end(_ state: State) {
             guard let id = activityID else { return }
             activityID = nil
             lastState = nil
-            enqueue {
-                for activity in Activity<VoyageActivityAttributes>.activities where activity.id == id {
-                    await activity.end(.init(state: state, staleDate: nil), dismissalPolicy: .immediate)
+            let end = activities.end
+            enqueue { await end(id, state) }
+        }
+
+        /// Waits for the queued operations (tests).
+        func settle() async {
+            await queue?.value
+        }
+
+        /// Ends every activity but the current one, read when the cleanup runs, not when it
+        /// was queued: a cleanup queued at launch or for an earlier route never ends an
+        /// activity started after it (review of #384).
+        private func endOthers() {
+            let activities = activities
+            enqueue { [weak self] in
+                let keep = await self?.activityID
+                for id in await activities.ids() where id != keep {
+                    await activities.end(id, nil)
                 }
             }
         }
 
         /// A new waypoint, alarm or finish at once; otherwise a changed state every 5 s.
-        nonisolated static func shouldSend(
-            _ state: VoyageActivityAttributes.ContentState, after last: VoyageActivityAttributes.ContentState?,
-            lastUpdate: Date, now: Date
-        ) -> Bool {
+        nonisolated static func shouldSend(_ state: State, after last: State?, lastUpdate: Date, now: Date) -> Bool {
             guard let last else { return true }
             guard state != last else { return false }
             if state.waypoint != last.waypoint || state.alarm != last.alarm || state.isFinished != last.isFinished {
@@ -76,7 +117,7 @@
             return now.timeIntervalSince(lastUpdate) >= minimumUpdateInterval
         }
 
-        nonisolated static func staleDate(for state: VoyageActivityAttributes.ContentState) -> Date? {
+        nonisolated static func staleDate(for state: State) -> Date? {
             guard !state.isFinished else { return nil }
             return state.fixAt?.addingTimeInterval(staleAfter)
         }
@@ -86,12 +127,6 @@
             queue = Task.detached {
                 await previous?.value
                 await operation()
-            }
-        }
-
-        private nonisolated static func endAll(except keep: String?) async {
-            for activity in Activity<VoyageActivityAttributes>.activities where activity.id != keep {
-                await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
     }

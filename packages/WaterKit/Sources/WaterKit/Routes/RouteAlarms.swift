@@ -13,6 +13,10 @@ public struct RouteAlarms: Sendable {
         public var backOnCourseFraction = 0.8
         /// Off course only after this long beyond the limit, s: one noisy fix never alarms.
         public var offCourseAfter = 5.0
+        /// Fixes further apart than this, s, start that wait again: two fixes either side of
+        /// a gap (the readings stale between them) are not 5 s off course. As
+        /// `RouteFollower.Config.staleAfter`.
+        public var maxFixGap = 5.0
         /// No fix for this long is lost GPS, s: longer than `RouteFollower`'s stale time, so
         /// the readings show as old before the alarm.
         public var gpsLostAfter = 10.0
@@ -120,6 +124,7 @@ public struct RouteAlarms: Sendable {
             lastGPSAlarm = nil
             if config.gpsLost { alarms.append(.gpsRestored) }
         }
+        if let previous = lastFixAt, t - previous > config.maxFixGap { beyondSince = nil }
         lastFixAt = max(lastFixAt ?? t, t)
         if !arrivals.isEmpty {
             // A new leg: its cross-track error starts again.
@@ -145,6 +150,9 @@ public struct RouteAlarms: Sendable {
 
     /// Between fixes (about once a second): lost GPS, and the repeats of lasting alarms.
     public mutating func tick(at t: Double) -> [Alarm] {
+        // A clock that went back restarts the repeat's wait from now, whether or not GPS is
+        // still lost by the new clock.
+        if let last = lastGPSAlarm, t < last { lastGPSAlarm = t }
         let since = t - (lastFixAt ?? startedAt)
         guard since >= config.gpsLostAfter else { return [] }
         isGPSLost = true
