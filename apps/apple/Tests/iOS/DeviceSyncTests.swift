@@ -297,6 +297,27 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(copies.count, 2, "both kept, as nothing could tell them apart")
     }
 
+    /// Review of #374, re-check 2, finding 1: a `meta.json` from before raw format 2 with a
+    /// field `JSONSerialization` can't read (a number out of range) still counts as one
+    /// that holds uptime readings: it can't be converted, so it isn't sent at all.
+    func testARecordingFromBeforeFormat2ThatCannotBeConvertedIsNotSent() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(session)
+        let metaURL = folder.appendingPathComponent(RawFormat.metaFileName)
+        let meta = try String(contentsOf: metaURL, encoding: .utf8)
+        let odd = try XCTUnwrap(meta.range(of: "{")).upperBound
+        try (meta[..<odd] + "\"unused\": 1e999, " + meta[odd...]).write(to: metaURL, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try RawSessionReader.readMeta(folder: folder).sessionId, session, "still a recording")
+
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        XCTAssertNil(b.storage.historyFolder(for: session), "never sent with its uptime readings")
+        let id = SyncRecordID(.sessionRecording, session)
+        XCTAssertThrowsError(try a.storage.lock.withLock { try a.storage.body(for: id) })
+    }
+
     /// Review of #374, re-check 3: a damaged recording from before raw format 2 whose clocks
     /// overflow when converted is a different recording, not one to retry forever.
     func testARecordingWhoseConversionOverflowsIsADifferentRecording() async throws {

@@ -90,8 +90,8 @@ struct SessionSyncStorage: Sendable {
 
     /// The length of a recording's body (its container) from the sizes of its files, without
     /// reading them; nil when it is not in History. A recording from before raw format 2 is
-    /// measured as its converted copy, which stays for `body(for:)` to seal (or until
-    /// `discardSentCopy(for:)`), so it is converted once.
+    /// measured as its converted copy, which stays for `body(for:)` to seal under the same
+    /// lock hold (or for `discardSentCopy(for:)`), so it is converted once.
     func recordingBodyLength(for session: UUID) throws -> Int? {
         guard let folder = historyFolder(for: session) else { return nil }
         return try RecordingContainer.packedLength(folder: sentCopy(of: folder) ?? folder)
@@ -143,8 +143,9 @@ struct SessionSyncStorage: Sendable {
     /// to the current format, as sharing sends it (`RawFormatConversion`, docs/formats.md "Raw
     /// recording v1"): a copy in `staging`, with the derived track. The folder itself is never
     /// changed (a recording is immutable). Nil for any other recording, which goes as it is.
+    /// The conversion's own reading of `meta.json` decides, and a `meta.json` it can't read
+    /// throws, so nothing is sent rather than a recording that might hold uptime readings.
     func sentCopy(of folder: URL) throws -> URL? {
-        guard Self.isBeforeFormat2(folder: folder) else { return nil }
         let fm = FileManager.default
         let revision = RawSessionReader.revision(of: folder)
         if let copy = sentCopies.copies.withLock({ $0[folder.path] }), copy.revision == revision,
@@ -206,11 +207,6 @@ struct SessionSyncStorage: Sendable {
     /// device-uptime `clock` anchor.
     static func isBeforeFormat2(_ files: [RecordingContainer.File]) -> Bool {
         files.first { $0.name == RawFormat.metaFileName }.map { isBeforeFormat2(meta: $0.data) } ?? false
-    }
-
-    static func isBeforeFormat2(folder: URL) -> Bool {
-        let meta = try? Data(contentsOf: folder.appendingPathComponent(RawFormat.metaFileName))
-        return meta.map(isBeforeFormat2(meta:)) ?? false
     }
 
     private static func isBeforeFormat2(meta: Data) -> Bool {

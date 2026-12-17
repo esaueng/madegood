@@ -656,6 +656,29 @@ final class NearbySyncTests: XCTestCase {
         XCTAssertNil(packs, "never packed")
     }
 
+    /// Review of #374, re-check 2: a recording from before raw format 2 is measured as its
+    /// converted copy, under the same lock as sealing; one too large for a frame is answered
+    /// as absent without packing (reading) the copy, which is removed.
+    func testATooLargeRecordingFromBeforeFormat2IsNotReadIntoMemory() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let large = UUID()
+        let folder = try a.addRecordingFromBeforeFormat2(large)
+        let big = folder.appendingPathComponent("gps.ndjson")
+        let handle = try FileHandle(forWritingTo: big)
+        try handle.truncate(atOffset: UInt64(NearbyWire.maximumEnvelopeLength) + 1)
+        try handle.close()
+        let isCopy = { (name: String) in name.hasPrefix("sent-") }
+        RecordingContainer.packed.withLock { $0 = $0.filter { !isCopy($0.key) } }
+
+        let result = try await syncNearby(a, b)
+        XCTAssertEqual(result.b.absent, 1)
+        XCTAssertNil(b.storage.historyFolder(for: large))
+        let packs = RecordingContainer.packed.withLock { $0.keys.filter(isCopy) }
+        XCTAssertEqual(packs, [], "the converted copy is never packed")
+        let staged = (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? []
+        XCTAssertEqual(staged, [], "and removed")
+    }
+
     /// Names this side sends count toward its own library, not the cap on what the other
     /// side may name: two libraries each within the cap sync, though together they're over.
     func testOwnRecordsDoNotCountTowardThePeerCap() async throws {

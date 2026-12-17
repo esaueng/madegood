@@ -585,11 +585,18 @@ actor SessionSync: SyncTransportDelegate {
         case nothing
         /// It couldn't be read now: it stays pending and goes on a later pass.
         case unreadable
+        /// A recording whose sealed length, from its files' sizes, is over the limit asked
+        /// for: not read.
+        case tooLarge
     }
 
     /// Seals the newest version this device holds of `id`, reading its body and the ledger's
     /// stamp together under the storage lock. Both transports send only what this returns.
-    private func seal(_ id: SyncRecordID, with key: SyncKey) -> (Sealing, SyncStamp?) {
+    /// With `maximumEnvelopeLength`, a recording is measured from its files' sizes first,
+    /// under the same lock, and one too large isn't read into memory at all.
+    private func seal(
+        _ id: SyncRecordID, with key: SyncKey, maximumEnvelopeLength: Int? = nil
+    ) -> (Sealing, SyncStamp?) {
         storage.lock.withLock {
             let ledger = store.state.ledger
             guard let entry = ledger.entry(for: id) else { return (.nothing, nil) }
@@ -600,6 +607,13 @@ actor SessionSync: SyncTransportDelegate {
             if entry.isTombstone {
                 body = .tombstone
             } else {
+                if let maximumEnvelopeLength, id.kind == .sessionRecording, let session = id.entity,
+                    let length = try? storage.recordingBodyLength(for: session),
+                    Envelope.sealedLength(id: id, stamp: entry.stamp, bodyLength: length) > maximumEnvelopeLength
+                {
+                    storage.discardSentCopy(for: session)
+                    return (.tooLarge, entry.stamp)
+                }
                 do {
                     guard let data = try storage.body(for: id) else { return (.nothing, nil) }
                     body = .data(data)
@@ -626,7 +640,7 @@ actor SessionSync: SyncTransportDelegate {
             store.update { _ = $0.pending.remove(id) }
             publish()
             return nil
-        case .unreadable:
+        case .unreadable, .tooLarge:
             scheduleRetry(after: nextRetryDelay())
             return nil
         }
@@ -1106,18 +1120,14 @@ actor SessionSync: SyncTransportDelegate {
     /// left out of later inventories).
     func sealForPeer(named name: String, key: SyncKey) -> SealedRecord? {
         guard nearbyIsCurrent(key), let id = peerNames[name] else { return nil }
-        // A recording's sealed length follows from its files' sizes: one too large isn't
-        // read into memory at all. (The check after sealing stays, for files that grew.)
-        if id.kind == .sessionRecording, let session = id.entity,
-            let entry = store.state.ledger.entry(for: id), !entry.isTombstone,
-            let length = storage.lock.withLock({ try? storage.recordingBodyLength(for: session) }),
-            Envelope.sealedLength(id: id, stamp: entry.stamp, bodyLength: length) > NearbyWire.maximumEnvelopeLength
-        {
-            storage.lock.withLock { storage.discardSentCopy(for: session) }
-            tooLargeForNearby[id] = entry.stamp
+        // A recording's sealed length follows from its files' sizes (or its converted copy's,
+        // #371), measured under the same lock as sealing: one too large isn't read into
+        // memory at all. (The check after sealing stays, for files that grew.)
+        let (sealing, stamp) = seal(id, with: key, maximumEnvelopeLength: NearbyWire.maximumEnvelopeLength)
+        if case .tooLarge = sealing, let stamp {
+            tooLargeForNearby[id] = stamp
             return nil
         }
-        let (sealing, stamp) = seal(id, with: key)
         guard case .sealed(let sealed) = sealing else { return nil }
         guard sealed.envelope.count <= NearbyWire.maximumEnvelopeLength else {
             tooLargeForNearby[id] = stamp
