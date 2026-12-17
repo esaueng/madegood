@@ -255,7 +255,9 @@ final class DeviceSyncTests: XCTestCase {
         let first = try XCTUnwrap(try a.storage.lock.withLock { try a.storage.body(for: id) })
         let second = try a.storage.lock.withLock { try a.storage.body(for: id) }
         XCTAssertEqual(first, second, "the same body every time")
-        XCTAssertEqual(try a.storage.recordingBodyLength(for: session), first.count)
+        XCTAssertNil(
+            try a.storage.recordingBodyLength(for: session),
+            "no length from the stored files: only the converted body has it, and it isn't converted twice")
         let leftOver = (try? FileManager.default.contentsOfDirectory(atPath: a.storage.staging.path)) ?? []
         XCTAssertEqual(leftOver, [], "the converted copy is removed")
     }
@@ -287,6 +289,37 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertEqual(try RecordingContainer.files(in: restored), asRecorded, "A's copy, as recorded")
         let skipped = await a.status.skipped
         XCTAssertEqual(skipped, 0)
+    }
+
+    /// Review of #374, finding 1: when the phone holding the recording as recorded can't
+    /// convert it for the comparison (a full disk, say), the undo from the other phone is
+    /// applied once storage recovers, not skipped as a different recording.
+    func testAnUndoThatCannotBeComparedYetIsAppliedOnceStorageRecovers() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecordingFromBeforeFormat2(session)
+        await a.sync.scanNow()
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        _ = try await a.delete(session)
+        await a.syncNow()
+        await b.syncNow()
+        clock.advance(10)
+        try await b.recover(session)
+        await b.syncNow()
+
+        try FileManager.default.createDirectory(at: a.storage.staging, withIntermediateDirectories: true)
+        try await a.withReadOnly(a.storage.staging) {
+            await a.syncNow()
+        }
+        XCTAssertNil(a.storage.historyFolder(for: session), "not applied while A can't convert")
+        let skipped = await a.status.skipped
+        XCTAssertEqual(skipped, 0, "and not skipped as a different recording")
+
+        await a.syncNow()
+        XCTAssertNotNil(a.storage.historyFolder(for: session), "applied once storage recovers")
+        XCTAssertNil(a.storage.deletedEntry(for: session))
     }
 
     /// Two phones can hold the same recording in different forms: as recorded (both restored

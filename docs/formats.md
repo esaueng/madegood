@@ -726,6 +726,9 @@ Voyages, legs and settings don't sync yet.
   not the record's, and trailing bytes. A recording made before raw format 2 travels
   converted to version 3, as sharing sends it ([Raw recording v1](#raw-recording-v1)), so
   no device-uptime reading leaves the device; the folder it came from stays as recorded.
+  A device on a build from before this conversion (#374) compares raw bytes only, so it
+  takes the converted copy for a different recording (an undo from an updated device
+  doesn't restore it there): update every device that syncs.
   A recording is immutable: two containers hold the same recording when their raw files
   are byte for byte the same, or are once a version 1 recording on either side is
   converted (the track is derived and each device writes its own from the raw files and
