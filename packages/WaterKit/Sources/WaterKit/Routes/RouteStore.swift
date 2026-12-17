@@ -2,8 +2,7 @@ import Foundation
 
 /// Device-local route library (docs/formats.md, "Route library (iPhone)"): every route and
 /// waypoint in one `routes.json`, replaced atomically on every change. Waypoints are shared
-/// between routes; one no route uses is removed with the last route that used it. Not for
-/// navigation.
+/// between routes; an edit that leaves one unused removes it. Not for navigation.
 public struct RouteStore {
     public enum StoreError: LocalizedError, Equatable {
         case unsupportedVersion
@@ -84,12 +83,12 @@ public struct RouteStore {
         try change(id, at: date) { route, _ in route.name = name }
     }
 
-    /// Deletes the route, and every waypoint no other route uses.
+    /// Deletes the route, and every waypoint of it no other route uses.
     public mutating func deleteRoute(_ id: UUID) throws {
         guard route(id) != nil else { throw StoreError.unknownRoute }
         var next = library
         next.routes.removeAll { $0.id == id }
-        Self.removeUnused(from: &next)
+        Self.removeOrphaned(from: &next, before: library)
         try save(next)
     }
 
@@ -168,6 +167,20 @@ public struct RouteStore {
         }
     }
 
+    // MARK: Device sync
+
+    /// Replaces every route and waypoint (device sync writes what it received this way),
+    /// checked as a version 1 file is when read; nothing changes if the check or the save
+    /// fails. Unlike an edit, it removes no waypoint: one no route uses may be waiting for
+    /// its route, or for its own deletion.
+    public mutating func replace(routes: [Route], waypoints: [Waypoint]) throws {
+        var next = library
+        next.routes = routes
+        next.waypoints = waypoints
+        guard Self.isValid(next) else { throw StoreError.unreadable }
+        try save(next)
+    }
+
     // MARK: GPX
 
     /// Adds the routes in a GPX file, each with new waypoints (new IDs, so the same file can be
@@ -228,8 +241,9 @@ public struct RouteStore {
         return route
     }
 
-    /// Applies `edit` to route `id` and the library, sets its modified date, removes unused
-    /// waypoints and saves; nothing changes if `edit` throws or the save fails.
+    /// Applies `edit` to route `id` and the library, sets its modified date, removes the
+    /// waypoints the edit left unused and saves; nothing changes if `edit` throws or the save
+    /// fails.
     private mutating func change(
         _ id: UUID, at date: Date, _ edit: (inout Route, inout Library) throws -> Void
     ) throws {
@@ -239,7 +253,7 @@ public struct RouteStore {
         try edit(&route, &next)
         route.modified = date
         next.routes[index] = route
-        Self.removeUnused(from: &next)
+        Self.removeOrphaned(from: &next, before: library)
         try save(next)
     }
 
@@ -270,9 +284,12 @@ public struct RouteStore {
         return "WP\(free)"
     }
 
-    private static func removeUnused(from library: inout Library) {
+    /// Removes the waypoints a route used in `before` that no route uses in `library`. A
+    /// waypoint no route used before stays: device sync can bring one ahead of its route.
+    private static func removeOrphaned(from library: inout Library, before: Library) {
         let used = Set(library.routes.flatMap(\.waypointIDs))
-        library.waypoints.removeAll { !used.contains($0.id) }
+        let usedBefore = Set(before.routes.flatMap(\.waypointIDs))
+        library.waypoints.removeAll { usedBefore.contains($0.id) && !used.contains($0.id) }
     }
 
     /// Longitude in [−180, 180): a map can report one past the antimeridian.
@@ -297,15 +314,19 @@ public struct RouteStore {
         struct Version: Decodable { var version: Int }
         guard let version = try? decoder.decode(Version.self, from: data) else { throw StoreError.unreadable }
         guard Library.supportedVersions.contains(version.version) else { throw StoreError.unsupportedVersion }
-        guard let library = try? decoder.decode(Library.self, from: data) else { throw StoreError.unreadable }
-        // Waypoints are valid and IDs unique; every route's waypoints exist.
-        let ids = Set(library.waypoints.map(\.id))
-        guard library.waypoints.allSatisfy(\.isValid), ids.count == library.waypoints.count,
-            Set(library.routes.map(\.id)).count == library.routes.count,
-            library.routes.allSatisfy({ $0.waypointIDs.count <= maximumWaypoints }),
-            library.routes.allSatisfy({ $0.waypointIDs.allSatisfy(ids.contains) })
-        else { throw StoreError.unreadable }
+        guard let library = try? decoder.decode(Library.self, from: data), isValid(library) else {
+            throw StoreError.unreadable
+        }
         return library
+    }
+
+    /// Waypoints are valid and IDs unique; every route's waypoints exist.
+    static func isValid(_ library: Library) -> Bool {
+        let ids = Set(library.waypoints.map(\.id))
+        return library.waypoints.allSatisfy(\.isValid) && ids.count == library.waypoints.count
+            && Set(library.routes.map(\.id)).count == library.routes.count
+            && library.routes.allSatisfy({ $0.waypointIDs.count <= maximumWaypoints })
+            && library.routes.allSatisfy({ $0.waypointIDs.allSatisfy(ids.contains) })
     }
 
     static func encode(_ library: Library) throws -> Data {

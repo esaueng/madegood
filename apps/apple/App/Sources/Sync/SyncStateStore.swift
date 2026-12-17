@@ -230,6 +230,20 @@ final class SyncStateStore: @unchecked Sendable {
         return true
     }
 
+    /// Records one change made on this device to the records `changes` returns from the
+    /// ledger (record → whether it is now a tombstone), with one stamp, if sync was ever set
+    /// up here, and marks them to be sent. Returns whether it recorded any.
+    @discardableResult
+    func recordLocalChanges(now: Date = .now, _ changes: (SyncLedger) -> [SyncRecordID: Bool]) -> Bool {
+        guard exists else { return false }
+        return update { state in
+            let changes = changes(state.ledger)
+            guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
+            state.pending.formUnion(changes.keys)
+            return true
+        }
+    }
+
     /// Records that a session came back from Recently Deleted on this device, if sync was ever
     /// set up here: its recording as a new version, and its trim and details to be pulled
     /// from the zone (`toPull`), so the newest version anywhere wins. Call under the storage

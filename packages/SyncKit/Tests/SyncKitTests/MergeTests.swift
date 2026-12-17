@@ -47,6 +47,49 @@ import Testing
         }
     }
 
+    @Test func routeAndWaypointIDsHaveOneSpelling() {
+        let route = SyncRecordID(.route, session)
+        let waypoint = SyncRecordID(.waypoint, session)
+        #expect(route.rawValue == "route/6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10")
+        #expect(waypoint.rawValue == "waypoint/6f1c1d52-3c2b-4d7e-9a51-0b8e3f6c2a10")
+        #expect(SyncRecordID(rawValue: route.rawValue) == route)
+        #expect(SyncRecordID(rawValue: waypoint.rawValue) == waypoint)
+        #expect(SyncRecordID(rawValue: "route") == nil)
+        #expect(SyncRecordID(rawValue: "waypoint") == nil)
+        #expect(!SyncRecordID.Kind.route.isImmutable && !SyncRecordID.Kind.waypoint.isImmutable)
+    }
+
+    @Test func oneEditStampsAllItsRecordsAlikeAfterEachOfThem() throws {
+        let route = SyncRecordID(.route, session)
+        let kept = SyncRecordID(.waypoint, UUID())
+        let removed = SyncRecordID(.waypoint, UUID())
+        var phone = SyncLedger(device: "phone")
+        var pad = SyncLedger(device: "pad")
+        #expect(phone.recordLocalChanges([:], now: 10) == nil)
+        // The waypoint was edited on the pad later than anything the phone stamped.
+        let padEdit = pad.recordLocalChange(to: kept, now: 50)
+        #expect(phone.decide(incoming: padEdit, for: kept, now: T) == .apply)
+        phone.commit(padEdit, isTombstone: false, for: kept, now: T)
+        phone.recordLocalChange(to: route, now: 10)
+
+        let edit = phone.recordLocalChanges([route: false, kept: false, removed: true], now: 20)
+        let stamp = try #require(edit)
+        #expect(stamp > padEdit)
+        #expect(phone.entry(for: route) == .init(stamp: stamp, isTombstone: false))
+        #expect(phone.entry(for: kept) == .init(stamp: stamp, isTombstone: false))
+        #expect(phone.entry(for: removed) == .init(stamp: stamp, isTombstone: true))
+        // A newer version waiting to be written orders the edit after it too, and the edit
+        // takes its place.
+        let waiting = SyncStamp(revision: stamp.revision + 1_000, device: "pad")
+        #expect(phone.decide(incoming: waiting, for: removed, now: T) == .apply)
+        let second = phone.recordLocalChanges([route: false, removed: false], now: 20)
+        let next = try #require(second)
+        #expect(next > waiting)
+        #expect(phone.pending[removed] == nil)
+        // Later single changes still order after the shared stamp.
+        #expect(phone.recordLocalChange(to: kept, now: 0) > next)
+    }
+
     @Test func newerWinsOlderIsKeptEqualIsCurrent() {
         #expect(SyncLedger.decision(local: nil, incoming: .init(revision: 1, device: "a")) == .apply)
         let local = SyncStamp(revision: 10, device: "a")

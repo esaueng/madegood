@@ -82,6 +82,9 @@ final class SyncModel {
             await nearbyService?.observe { snapshot in
                 Task { @MainActor in SyncModel.shared.receiveNearby(snapshot) }
             }
+            await engine.observeLocalChanges {
+                Task { await nearbyService?.localChange() }
+            }
             await engine.start()
         }
     }

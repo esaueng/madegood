@@ -20,6 +20,11 @@ public struct SyncRecordID: Hashable, Comparable, Sendable, Codable, CustomStrin
         case legJournal = "leg.journal"
         /// The synced settings. One per person, so it has no entity ID.
         case settings = "settings"
+        /// A route: its name, dates and waypoint order (docs/formats.md, "Route and
+        /// waypoint records").
+        case route = "route"
+        /// A waypoint: its name, position and arrival radius.
+        case waypoint = "waypoint"
 
         /// Kinds with one record per person rather than one per entity.
         public var isSingleton: Bool { self == .settings }
@@ -30,7 +35,7 @@ public struct SyncRecordID: Hashable, Comparable, Sendable, Codable, CustomStrin
     }
 
     public let kind: Kind
-    /// The session, voyage or leg this record belongs to; nil for singletons.
+    /// The session, voyage, leg, route or waypoint this record belongs to; nil for singletons.
     public let entity: UUID?
 
     public init(_ kind: Kind, _ entity: UUID) {

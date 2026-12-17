@@ -396,8 +396,8 @@ Rules:
 
 Routes leave and enter the app as GPX 1.1 (`GPXRouteWriter`, `GPXRouteReader` in WaterKit,
 `Routes/GPXRoutes.swift`). Not for navigation. On the iPhone, routes and waypoints are
-otherwise stored as in "Route library (iPhone)"; sync is a later task
-(docs/voyage-navigation.md).
+otherwise stored as in "Route library (iPhone)" and synced as in "Route and waypoint
+records".
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -556,7 +556,8 @@ entries are read is in
 
 ## Route library (iPhone)
 
-Routes and waypoints exist only in Debug builds, with Voyages. WaterKit's `RouteStore`
+Routes and waypoints are planned only in Debug builds, with Voyages (a Release build keeps
+the ones device sync brings, without showing them). WaterKit's `RouteStore`
 (`Routes/RouteStore.swift`) keeps them in one `routes.json` in an app-owned `Routes`
 directory in Application Support, beside `Voyages` and, like it, excluded from backup. The
 file is replaced atomically on every change. Not for navigation.
@@ -575,8 +576,9 @@ file is replaced atomically on every change. Not for navigation.
   Positions are WGS 84 degrees (the app writes longitudes in [−180, 180));
   `arrivalRadius` is in metres and positive.
 - Routes are newest first; `waypointIDs` is a route's order, and a waypoint may be in
-  several routes. A waypoint no route uses is removed with the change that left it
-  unused, so the file holds no orphans.
+  several routes. An edit that leaves a waypoint unused removes it. With device sync, a
+  waypoint can be in the file before its route arrives, and stays until its route or its
+  own deletion does ([Route and waypoint records](#route-and-waypoint-records)).
 - A route has at most 1 000 waypoints. Names are one line of plain text, cleaned as GPX
   import cleans them; an empty route name becomes "Route" and a number, and a new
   waypoint is named "WP" and the next number above every "WP" name in the library
@@ -720,7 +722,7 @@ big-endian halves, each mod 10¹², as 12 digits).
 
 **Record IDs** are `<kind>/<uuid>` with a lowercase UUID, or a bare kind for singletons:
 `session.recording`, `session.trim`, `session.details`, `voyage`, `voyage.log`,
-`leg.journal`, `settings`. The **opaque name** a transport stores a record under is
+`leg.journal`, `settings`, `route`, `waypoint`. The **opaque name** a transport stores a record under is
 HMAC-SHA256 under the `name` key of `madegood.sync.v1.name` followed by the record ID, as
 64 lowercase hex characters.
 
@@ -791,7 +793,8 @@ so it must not name the key (an earlier draft put the key ID in it; nothing ship
 ### Session records
 
 What an envelope seals for each session record kind (`apps/apple/App/Sources/Sync/`).
-Voyages, legs and settings don't sync yet.
+Voyages, legs and settings don't sync yet; routes do ([Route and waypoint
+records](#route-and-waypoint-records)).
 
 - **`session.recording`** is a **recording container v1**: one deterministic byte string
   of a recording folder's files, so every device that holds a recording holds the same
@@ -830,6 +833,55 @@ Voyages, legs and settings don't sync yet.
   or an empty body for none.
 
 A body of an unknown version is skipped, not applied, and not recorded as applied.
+
+### Route and waypoint records
+
+The [route library](#route-library-iphone) syncs as one record per route and one per
+waypoint (`RouteRepository.swift` in `apps/apple/App/Sources/Sync/`), through both
+transports like session records. Not for navigation.
+
+- **`waypoint`** is
+  `{"arrivalRadius":100,"latitude":10,"longitude":-30,"name":"WP1","version":1}`.
+- **`route`** is
+  `{"created":1000,"modified":2000,"name":"Harbor run","version":1,"waypointIDs":["…"],"waypoints":[{"arrivalRadius":100,"id":"…","latitude":10,"longitude":-30,"name":"WP1"}]}`:
+  the route's order in `waypointIDs` (lowercase UUIDs, a waypoint may repeat) and, once
+  each, the waypoints it uses, so a route can be written before their own records arrive.
+  `created` and `modified` are Unix seconds.
+
+Keys are sorted. Values are as in the library file: WGS 84 degrees, the arrival radius in
+metres. A reader skips (does not apply or record) a body of another version, a position
+off the map, a route over 1 000 waypoints, a route whose `waypoints` are not exactly the
+ones its order names, or a duplicate; it cleans names and clamps radii as a GPX import
+does. A build from before these kinds can't open them: it skips and counts them, so update
+every device that syncs.
+
+**One edit, one stamp.** An edit on a device stamps every route and waypoint it changed,
+added or removed with one stamp (a removed one as a tombstone): moving a waypoint stamps the
+waypoint and its route, and deleting a route stamps its tombstone and its waypoints'. So
+when two edits change the same records, the newer one wins all of them.
+
+**Merging.** Each record is last writer wins, as for sessions, with these rules where a
+route and its waypoints meet:
+
+- A route replaces the device's copy. A waypoint it uses that isn't on the device is added
+  from the route's body. Its own record, when it comes, replaces that copy.
+- A waypoint no route uses yet is kept: its route may still be on the way. An edit removes
+  only the waypoints it left unused itself.
+- A deleted waypoint that a route on the device still uses: if that route's version is
+  newer than the deletion, the device keeps the waypoint and stamps it again, as a change
+  of its own, so it comes back everywhere (the newer edit of the route included it). If the
+  route's version is older, the edit that deleted the waypoint also stamped a newer version
+  of the route without it: the waypoint is kept, deleted in the ledger, until that version
+  arrives, then removed.
+- A route newer than the deletion of a waypoint it uses brings the waypoint back the same
+  way: the device adds it from the route's body and stamps it. An edit on the device to a
+  route still using such a waypoint stamps the waypoint again too.
+- A deleted route goes; its waypoints go with their own tombstones.
+
+Known limit: when a waypoint is removed on one device, its route is renamed on another
+still using it, and the route is then deleted, a device that got the rename before the
+waypoint's deletion keeps the waypoint and stamps it again. That copy outlives the route,
+unused, on every device. Devices still agree; the waypoint just isn't shown anywhere.
 
 ### CloudKit layout
 

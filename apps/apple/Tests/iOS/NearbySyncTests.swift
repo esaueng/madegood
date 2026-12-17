@@ -86,6 +86,27 @@ final class NearbySyncTests: XCTestCase {
         XCTAssertNotNil(a.store.state.nearbyLastSynced)
     }
 
+    func testRoutesAndWaypointsSyncNearby() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let now = clock.now
+        let route = try await a.editRoutes { store in
+            let route = try store.createRoute(named: "Passage", at: now)
+            try store.addWaypoint(to: route.id, latitude: 10, longitude: -30, date: now)
+            try store.addWaypoint(to: route.id, latitude: 10, longitude: -29.99, date: now)
+            return try XCTUnwrap(store.route(route.id))
+        }
+        try await syncNearby(a, b)
+        XCTAssertEqual(try b.routeLibrary.routes, try a.routeLibrary.routes)
+        XCTAssertEqual(Set(try b.routeLibrary.waypoints), Set(try a.routeLibrary.waypoints))
+
+        clock.advance(10)
+        try await b.editRoutes { try $0.deleteRoute(route.id) }
+        try await syncNearby(b, a)
+        XCTAssertTrue(try a.routeLibrary.routes.isEmpty)
+        XCTAssertTrue(try a.routeLibrary.waypoints.isEmpty)
+        XCTAssertEqual(a.store.state.ledger.entries, b.store.state.ledger.entries)
+    }
+
     /// The inventories decide what travels: a record the other side holds at the same
     /// version is never sent, and an edit sends only the edited record.
     func testOnlyRecordsThePeerLacksAreSent() async throws {

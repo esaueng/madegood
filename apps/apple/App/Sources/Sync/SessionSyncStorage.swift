@@ -3,10 +3,10 @@ import SyncKit
 import Synchronization
 import WaterKit
 
-/// Where device sync reads and writes a session's records: the same stores the app uses
-/// (History's recording folders, Recently Deleted, trims and details), under the same lock
-/// (`RecordingTransfer.storageLock` in the app). Tests give each simulated device its own
-/// directories and lock.
+/// Where device sync reads and writes records: the same stores the app uses (History's
+/// recording folders, Recently Deleted, trims and details) under the same lock
+/// (`RecordingTransfer.storageLock` in the app), and the route library under its own
+/// (`routes.lock`). Tests give each simulated device its own directories and locks.
 struct SessionSyncStorage: Sendable {
     var recordingsRoot: URL
     var recentlyDeleted: RecentlyDeleted
@@ -16,6 +16,8 @@ struct SessionSyncStorage: Sendable {
     /// volume and outside the recordings folder, so History never lists a partial one.
     var staging: URL
     var lock: NSLock
+    /// Routes and waypoints, read and written under `routes.lock`.
+    var routes: RouteRepository
     /// Converted copies of recordings from before raw format 2 (`sentCopy(of:)`).
     var sentCopies = SentCopies()
 
@@ -32,13 +34,20 @@ struct SessionSyncStorage: Sendable {
         let copies = Mutex<[String: Copy]>([:])
     }
 
-    /// The app's library: the stores `SessionLibrary` uses, outside any demo library.
-    static var app: SessionSyncStorage {
+    /// The app's library: the stores `SessionLibrary` and `RouteLibrary` use, outside any
+    /// demo library.
+    @MainActor static var app: SessionSyncStorage {
         SessionSyncStorage(
             recordingsRoot: RecordingStore.recordingsRoot, recentlyDeleted: .shared,
             trims: SessionLibrary.trimStore, details: SessionLibrary.detailsStore,
             staging: SyncStateStore.appDirectory.appendingPathComponent("Incoming", isDirectory: true),
-            lock: RecordingTransfer.storageLock)
+            lock: RecordingTransfer.storageLock, routes: .app)
+    }
+
+    /// The lock a record is read and written under: the route library's for routes and
+    /// waypoints, the session stores' for everything else.
+    func lock(for id: SyncRecordID) -> NSLock {
+        id.isRouteLibrary ? routes.lock : lock
     }
 
     /// A session as the local library holds it, for stamping what sync hasn't seen yet.
@@ -54,11 +63,17 @@ struct SessionSyncStorage: Sendable {
 
     /// What applying an incoming record did.
     enum Outcome: Equatable, Sendable {
-        /// Written (or already so): commit it to the ledger.
-        case applied(Change)
+        /// Written (or already so): commit it to the ledger, then record `restamp` (record →
+        /// whether it is now a tombstone) as one change made here: waypoints a newer route
+        /// brought back from a deletion.
+        case applied(Change, restamp: [SyncRecordID: Bool] = [:])
         /// Not written, and not to be committed: a recording that differs from the one here,
         /// or a body this version can't read.
         case skipped
+        /// Not written: this device keeps what it holds and records it as a change made here,
+        /// ordered after the incoming version (a deleted waypoint that a newer route here
+        /// still uses).
+        case superseded
 
         enum Change: Equatable, Sendable {
             case none
@@ -107,8 +122,9 @@ struct SessionSyncStorage: Sendable {
 
     /// The content of a record as this device holds it, or nil when it has none to send (a
     /// recording that is not in History). Throws when it is there but can't be read now (so
-    /// it is sent later, not dropped). Call under `lock`.
+    /// it is sent later, not dropped). Call under `lock(for: id)`.
     func body(for id: SyncRecordID) throws -> Data? {
+        if id.isRouteLibrary { return try routes.body(for: id) }
         guard let session = id.entity else { return nil }
         switch id.kind {
         case .sessionRecording:
@@ -261,10 +277,12 @@ struct SessionSyncStorage: Sendable {
 
     // MARK: Applying
 
-    /// Writes an incoming version through the app's stores. Call under `lock`, between
-    /// `SyncLedger.decide` (which said `.apply`) and `commit`. A trim or details for a
-    /// session deleted here for good isn't written (a pull fetches it if the session returns).
-    func apply(_ record: SyncRecord) throws -> Outcome {
+    /// Writes an incoming version through the app's stores. Call under `lock(for:)`, between
+    /// `SyncLedger.decide` (which said `.apply`) and `commit`; `ledger` is the ledger then.
+    /// A trim or details for a session deleted here for good isn't written (a pull fetches it
+    /// if the session returns).
+    func apply(_ record: SyncRecord, ledger: SyncLedger) throws -> Outcome {
+        if record.id.isRouteLibrary { return try routes.apply(record, ledger: ledger) }
         guard let session = record.id.entity else { return .skipped }
         switch (record.id.kind, record.body) {
         case (.sessionRecording, .data(let body)):
@@ -362,6 +380,11 @@ struct SessionSyncStorage: Sendable {
     func removeStaging() {
         try? FileManager.default.removeItem(at: staging)
     }
+}
+
+extension SyncRecordID {
+    /// A route or waypoint (the route library), not a session's record.
+    var isRouteLibrary: Bool { kind == .route || kind == .waypoint }
 }
 
 /// The bodies of `session.trim` and `session.details` records (docs/formats.md, "Session
