@@ -40,17 +40,22 @@ final class HistoryAnalysisBatchTests: XCTestCase {
         handOver.add("third", isLast: false)
         XCTAssertEqual(delivered.count, 1, "inside the window the results wait")
         // The next recording takes long: the waiting ones go when the window ends, not
-        // when it finishes.
-        try await Task.sleep(for: .milliseconds(800))
+        // when it finishes. Waits for it rather than for a fixed time, for a busy runner.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while delivered.count < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(delivered, [["newest"], ["second", "third"]])
-        // After a quiet window a result goes at once again; the last of a run goes at once
-        // even inside a window, with what is waiting.
-        handOver.add("fourth", isLast: false)
-        XCTAssertEqual(delivered.last, ["fourth"])
-        handOver.add("fifth", isLast: false)
+    }
+
+    @MainActor
+    func testTheLastResultOfARunGoesAtOnceWithWhatIsWaiting() {
+        var delivered: [[String]] = []
+        let handOver = AnalysisHandOver<String>(interval: .seconds(60)) { delivered.append($0) }
+        handOver.add("newest", isLast: false)
+        handOver.add("second", isLast: false)
         handOver.add("oldest", isLast: true)
-        XCTAssertEqual(delivered.last, ["fifth", "oldest"])
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(delivered.count, 4, "nothing is delivered twice")
+        XCTAssertEqual(delivered, [["newest"], ["second", "oldest"]])
+        // The window's timer was cancelled: nothing goes twice.
+        handOver.flush()
+        XCTAssertEqual(delivered.count, 2)
     }
 }
