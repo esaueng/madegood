@@ -480,27 +480,35 @@ actor SessionSync: SyncTransportDelegate {
 
     /// Records local edits whose write happened but whose record didn't (the app stopped
     /// between them, #386): the session records written down as about to change
-    /// (`SyncLocalState.intents`), as they are now, and the route library's changes since it
-    /// was written down (`RouteRepository.recoverInterruptedEdit`). A record whose edit never
-    /// wrote is recorded as it is, which changes nothing but its stamp. Returns whether it
-    /// recorded any.
+    /// (`SyncLocalState.intents`) that did change, at the time of the edit, and the route
+    /// library's changes since it was written down (`RouteRepository.recoverInterruptedEdit`).
+    /// An edit cut short before its write changed nothing and is only forgotten. Then
+    /// collects waypoints an incoming version cut short in the same way removed
+    /// (`RouteRepository.collectLostWaypoints`). Returns whether it recorded any.
     @discardableResult
     func recoverInterruptedEdits() -> Bool {
-        let routes = storage.routes.lock.withLock { storage.routes.recoverInterruptedEdit() }
+        let routes = storage.routes.lock.withLock {
+            let recovered = storage.routes.recoverInterruptedEdit()
+            let collected = storage.routes.collectLostWaypoints(now: now())
+            return recovered || collected
+        }
         guard store.exists, !store.state.intents.isEmpty else { return routes }
         let isRecording = self.isRecording
-        let now = now()
         let sessions = storage.lock.withLock {
             let local = storage.localSessions(isRecording: isRecording)
             return store.update { state in
                 let byID = Dictionary(local.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
                 var recorded = false
-                for id in state.intents.sorted() {
-                    state.intents.remove(id)
-                    guard let session = id.entity.flatMap({ byID[$0] }) else { continue }
+                for (id, intent) in state.intents.sorted(by: { $0.key < $1.key }) {
+                    let at = intent.at.timeIntervalSince1970
+                    guard let session = id.entity.flatMap({ byID[$0] }) else {
+                        state.intents[id] = nil
+                        continue
+                    }
                     let entry = state.ledger.entry(for: id)
                     switch id.kind {
                     case .sessionRecording:
+                        state.intents[id] = nil
                         if let deletedAt = session.deletedAt {
                             // Deleted here: a tombstone at the deletion time, as `delete` records.
                             guard entry.map({ !$0.isTombstone }) ?? false else { continue }
@@ -509,14 +517,21 @@ actor SessionSync: SyncTransportDelegate {
                         } else {
                             // Back from Recently Deleted here, as `recordRecovery` records.
                             guard entry?.isTombstone == true else { continue }
-                            state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
+                            state.ledger.recordLocalChange(to: id, now: at)
                             state.startPull(session.sessionId)
                         }
                     case .sessionTrim, .sessionDetails:
-                        // A trim or details saved in History: their new version, as it is.
-                        guard session.deletedAt == nil, entry != nil else { continue }
-                        state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
+                        // Kept while the body can't be read now, to compare once it can.
+                        guard let body = try? storage.body(for: id) else { continue }
+                        state.intents[id] = nil
+                        // A trim or details saved in History: their new version, as it is, if
+                        // the save happened.
+                        guard session.deletedAt == nil, entry != nil, let before = intent.bodyBefore,
+                            SyncEditIntent.digest(body) != before
+                        else { continue }
+                        state.ledger.recordLocalChange(to: id, now: at)
                     default:
+                        state.intents[id] = nil
                         continue
                     }
                     state.pending.insert(id)

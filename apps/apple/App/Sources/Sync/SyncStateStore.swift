@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SyncKit
 
@@ -70,10 +71,10 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// Session records a local edit is about to change (#386): written before the edit's
     /// own write, and cleared in the same update that records the change, so a crash
     /// between the write and the record leaves them here for `SessionSync` to record.
-    var intents: Set<SyncRecordID> = []
-    /// The route library as it was before a local edit being written (#386), with the same
-    /// purpose as `intents`: the next edit or scan records what changed since.
-    var routeEditBefore: RouteLibrarySnapshot?
+    var intents: [SyncRecordID: SyncEditIntent] = [:]
+    /// A local route edit being written (#386), with the same purpose as `intents`: the
+    /// next edit or scan records what changed since the library written down here.
+    var routeEdit: RouteEditIntent?
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -125,8 +126,8 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         nearbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .nearbyEnabled) ?? false
         nearbyKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .nearbyKey)
         nearbyLastSynced = try container.decodeIfPresent(Date.self, forKey: .nearbyLastSynced)
-        intents = try container.decodeIfPresent(Set<SyncRecordID>.self, forKey: .intents) ?? []
-        routeEditBefore = try container.decodeIfPresent(RouteLibrarySnapshot.self, forKey: .routeEditBefore)
+        intents = try container.decodeIfPresent([SyncRecordID: SyncEditIntent].self, forKey: .intents) ?? [:]
+        routeEdit = try container.decodeIfPresent(RouteEditIntent.self, forKey: .routeEdit)
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -167,6 +168,28 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         pullGenerations = [:]
         ledger.discardUncommitted()
     }
+}
+
+/// A local edit of a session record, written down before its write (#386).
+struct SyncEditIntent: Codable, Sendable, Equatable {
+    /// When the edit was made: its change is recorded at this time.
+    var at: Date
+    /// For a trim or details, a digest of its body before the edit (`digest(_:)`): the
+    /// change is recorded only if the body differs now, as an edit cut short before its
+    /// write changed nothing. Nil for a recording, whose place (History or Recently
+    /// Deleted) says whether it changed.
+    var bodyBefore: String?
+
+    static func digest(_ body: Data) -> String {
+        SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// A local route edit, written down before its write (#386): the library before it, and
+/// when it was made.
+struct RouteEditIntent: Codable, Sendable, Equatable {
+    var before: RouteLibrarySnapshot
+    var at: Date
 }
 
 /// Reads and writes `SyncLocalState` (and CloudKit's sync engine state beside it) in
@@ -227,6 +250,25 @@ final class SyncStateStore: @unchecked Sendable {
         lock.withLock { writeLocked() }
     }
 
+    /// Changes the state and saves it, or, when it can't be saved, leaves it as it was and
+    /// throws `JournalUnsaved`.
+    private func journal(_ body: (inout SyncLocalState) -> Void) throws {
+        try lock.withLock {
+            let previous = loadLocked()
+            let wasDirty = dirty
+            var state = previous
+            body(&state)
+            guard state != previous else { return }
+            cached = state
+            dirty = true
+            guard writeLocked() else {
+                cached = previous
+                dirty = wasDirty
+                throw JournalUnsaved()
+            }
+        }
+    }
+
     /// Records a change made on this device to `id`, if sync was ever set up here, and marks
     /// it to be sent. Returns whether it was recorded.
     @discardableResult
@@ -235,44 +277,51 @@ final class SyncStateStore: @unchecked Sendable {
         update { state in
             state.ledger.recordLocalChange(to: id, isTombstone: isTombstone, now: now.timeIntervalSince1970)
             state.pending.insert(id)
-            state.intents.remove(id)
+            state.intents[id] = nil
         }
         return true
     }
 
+    /// The state couldn't be saved, so an edit that must be written down first isn't made.
+    struct JournalUnsaved: Error {}
+
     /// Writes down, before a local edit's write, that it is about to change `id`, if sync
-    /// was ever set up here (`intents`). Returns whether it did.
+    /// was ever set up here (`intents`): when (`at`), and for a trim or details the body it
+    /// has before the edit. Returns whether it did. Throws, leaving nothing written down,
+    /// when the state can't be saved: the edit isn't to be made then.
     @discardableResult
-    func intend(_ id: SyncRecordID) -> Bool {
+    func intend(_ id: SyncRecordID, at date: Date, bodyBefore: Data?) throws -> Bool {
         guard exists else { return false }
-        update { _ = $0.intents.insert(id) }
+        try journal { $0.intents[id] = SyncEditIntent(at: date, bodyBefore: bodyBefore.map(SyncEditIntent.digest)) }
         return true
     }
 
     /// The edit noted with `intend` failed before writing anything.
     func abandon(_ id: SyncRecordID) {
         guard exists else { return }
-        update { _ = $0.intents.remove(id) }
+        update { $0.intents[id] = nil }
     }
 
-    /// Writes down the route library before a local edit's write, if sync was ever set up
-    /// here (`routeEditBefore`).
-    func beginRouteEdit(_ before: RouteLibrarySnapshot) {
+    /// Writes down the route library before a local edit's write at `at`, if sync was ever
+    /// set up here (`routeEdit`). Throws, as `intend` does, when the state can't be saved.
+    func beginRouteEdit(_ before: RouteLibrarySnapshot, at date: Date) throws {
         guard exists else { return }
-        update { $0.routeEditBefore = before }
+        try journal { $0.routeEdit = RouteEditIntent(before: before, at: date) }
     }
 
     /// Records a local route edit: the records `changes` returns from the ledger and the
-    /// library written down before it (if any), with one stamp, and clears that in the
-    /// same update. Returns whether it recorded any.
+    /// library written down before it (if any), with one stamp at `now` (or, with nil, at
+    /// the time written down), and clears that in the same update. Returns whether it
+    /// recorded any.
     @discardableResult
     func recordRouteEdit(
-        now: Date = .now, _ changes: (_ ledger: SyncLedger, _ before: RouteLibrarySnapshot?) -> [SyncRecordID: Bool]
+        now: Date? = .now, _ changes: (_ ledger: SyncLedger, _ before: RouteLibrarySnapshot?) -> [SyncRecordID: Bool]
     ) -> Bool {
         guard exists else { return false }
         return update { state in
-            let changes = changes(state.ledger, state.routeEditBefore)
-            state.routeEditBefore = nil
+            let changes = changes(state.ledger, state.routeEdit?.before)
+            let now = now ?? state.routeEdit?.at ?? .now
+            state.routeEdit = nil
             guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
             state.pending.formUnion(changes.keys)
             return true
@@ -290,7 +339,7 @@ final class SyncStateStore: @unchecked Sendable {
             let recording = SyncRecordID(.sessionRecording, session)
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
-            state.intents.remove(recording)
+            state.intents[recording] = nil
             state.startPull(session)
         }
         return true

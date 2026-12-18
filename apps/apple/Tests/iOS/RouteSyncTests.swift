@@ -538,11 +538,11 @@ final class RouteSyncTests: XCTestCase {
             try store.addWaypoint(to: route.id, latitude: 10, longitude: -30, date: day)
             return try XCTUnwrap(store.route(route.id))
         }
-        XCTAssertNil(sync.state.routeEditBefore, "cleared with the record")
+        XCTAssertNil(sync.state.routeEdit, "cleared with the record")
         let created = try XCTUnwrap(sync.state.ledger.entry(for: .init(.route, route.id))).stamp
 
         // The write of a rename happens; the record doesn't.
-        sync.beginRouteEdit(RouteLibrarySnapshot(try repository.current()))
+        try sync.beginRouteEdit(RouteLibrarySnapshot(try repository.current()), at: day.addingTimeInterval(10))
         var written = try RouteStore(root: repository.root)
         try written.renameRoute(route.id, to: "Renamed", at: day.addingTimeInterval(10))
         let relaunched = RouteRepository(root: repository.root, sync: sync)
@@ -551,7 +551,7 @@ final class RouteSyncTests: XCTestCase {
         // The next edit (of another route) records it first.
         try relaunched.edit(at: day.addingTimeInterval(20)) { _ = try $0.createRoute(named: "Other", at: day) }
         let state = sync.state
-        XCTAssertNil(state.routeEditBefore)
+        XCTAssertNil(state.routeEdit)
         let renamed = try XCTUnwrap(state.ledger.entry(for: .init(.route, route.id))).stamp
         XCTAssertGreaterThan(renamed, created)
         XCTAssertTrue(state.pending.contains(.init(.route, route.id)))
@@ -560,8 +560,65 @@ final class RouteSyncTests: XCTestCase {
 
         // An edit that throws writes nothing and leaves nothing written down.
         XCTAssertThrowsError(try relaunched.edit(at: day) { try $0.renameRoute(UUID(), to: "None", at: day) })
-        XCTAssertNil(sync.state.routeEditBefore)
+        XCTAssertNil(sync.state.routeEdit)
         XCTAssertFalse(relaunched.recoverInterruptedEdit())
+    }
+
+    /// #386: an incoming route deletion written to the library before the app stopped, and
+    /// not to the ledger, removed a waypoint it should have collected. Sent again, the
+    /// deletion finds nothing to remove; the waypoint is collected at the next start.
+    func testAWaypointAnIncomingDeletionRemovedBeforeACrashIsCollectedAfterIt() throws {
+        let sync = syncState()
+        let repository = repository(sync: sync)
+        var ledger = sync.state.ledger
+        let (w1, w2, kept) = (point("One", -30), point("Two", -29.99), point("Kept", -29.98))
+        let route = Route(name: "Passage", waypointIDs: [w1.id, w2.id], created: day)
+        let other = Route(name: "Other", waypointIDs: [kept.id], created: day)
+        try merge(routeRecord(route, [w1, w2], at: 10), into: repository, ledger: &ledger)
+        try merge(routeRecord(other, [kept], at: 10), into: repository, ledger: &ledger)
+        for waypoint in [w1, kept] { try merge(waypointRecord(waypoint, at: 25), into: repository, ledger: &ledger) }
+        sync.update { $0.ledger = ledger }
+
+        // The deletion is written; the app stops before the ledger is.
+        let deleted = deletion(.init(.route, route.id), at: 30)
+        XCTAssertEqual(ledger.decide(incoming: deleted.stamp, for: deleted.id, now: 0), .apply)
+        _ = try repository.lock.withLock { try repository.apply(deleted, ledger: ledger) }
+        let relaunched = RouteRepository(root: repository.root, sync: sync)
+        XCTAssertEqual(
+            try relaunched.lock.withLock { try relaunched.apply(deleted, ledger: sync.state.ledger) }, .applied(.none),
+            "nothing left to remove")
+
+        XCTAssertTrue(relaunched.lock.withLock { relaunched.collectLostWaypoints() })
+        let id = SyncRecordID(.waypoint, w1.id)
+        let state = sync.state
+        XCTAssertEqual(state.ledger.entry(for: id), .init(stamp: SyncStamp.collecting(stamp(25)), isTombstone: true))
+        XCTAssertEqual(state.pending, [id])
+        XCTAssertEqual(state.ledger.entry(for: .init(.waypoint, kept.id))?.isTombstone, false, "still in the library")
+        XCTAssertNil(state.ledger.entry(for: .init(.waypoint, w2.id)), "never had its own record")
+        XCTAssertFalse(relaunched.lock.withLock { relaunched.collectLostWaypoints() }, "once")
+    }
+
+    /// #386: an edit is only made once the library before it is written down; when the sync
+    /// state can't be saved, neither a route edit nor a session note goes ahead.
+    func testAnEditThatCannotBeWrittenDownIsNotMade() throws {
+        let sync = syncState()
+        let repository = repository(sync: sync)
+        try repository.edit(at: day) { _ = try $0.createRoute(named: "Passage", at: day) }
+        let saved = try Data(contentsOf: sync.directory.appendingPathComponent("state.json"))
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: sync.directory.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: sync.directory.path) }
+
+        XCTAssertThrowsError(try repository.edit(at: day) { _ = try $0.createRoute(named: "Other", at: day) }) {
+            XCTAssertTrue($0 is SyncStateStore.JournalUnsaved)
+        }
+        XCTAssertEqual(try repository.current().routes.map(\.name), ["Passage"], "not made")
+        XCTAssertEqual(try RouteStore(root: repository.root).routes.map(\.name), ["Passage"])
+        XCTAssertNil(sync.state.routeEdit)
+        let details = SyncRecordID(.sessionDetails, UUID())
+        XCTAssertThrowsError(try sync.intend(details, at: day, bodyBefore: Data()))
+        XCTAssertTrue(sync.state.intents.isEmpty)
+        XCTAssertEqual(try Data(contentsOf: sync.directory.appendingPathComponent("state.json")), saved)
     }
 
     func testScanningStampsRoutesTheLedgerDoesNotKnowWithTheirWaypoints() throws {

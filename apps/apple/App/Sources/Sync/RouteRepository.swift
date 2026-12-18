@@ -70,13 +70,18 @@ final class RouteRepository: @unchecked Sendable {
     ///
     /// The library as it was is written down in the sync state before the edit writes, and
     /// cleared when its changes are recorded (#386): an edit cut short between the two (a
-    /// crash) is recorded by the next edit or scan (`recoverInterruptedEdit`).
+    /// crash) is recorded by the next edit or scan (`recoverInterruptedEdit`). When it can't
+    /// be written down, the edit isn't made (`SyncStateStore.JournalUnsaved`).
     func edit<T>(at date: Date = .now, _ body: (inout RouteStore) throws -> T) throws -> T {
         let (result, didRecord): (Result<T, any Error>, Bool) = try lock.withLock {
             let before = try storeLocked()
             let recovered = recoverInterruptedEdit()
             let snapshot = RouteLibrarySnapshot(before)
-            sync?.beginRouteEdit(snapshot)
+            do {
+                try sync?.beginRouteEdit(snapshot, at: date)
+            } catch {
+                return (.failure(error), recovered)
+            }
             var store = before
             let result = Result { try body(&store) }
             opened = store
@@ -91,16 +96,44 @@ final class RouteRepository: @unchecked Sendable {
     }
 
     /// Records an edit whose write happened but whose record didn't (the app stopped
-    /// between them): what changed since the library written down before it. Returns
-    /// whether it recorded any. Call under `lock`.
+    /// between them): what changed since the library written down before it, at the time
+    /// it was made. Returns whether it recorded any. Call under `lock`.
     @discardableResult
     func recoverInterruptedEdit() -> Bool {
-        guard let sync, sync.exists, sync.state.routeEditBefore != nil, let store = try? storeLocked() else {
+        guard let sync, sync.exists, sync.state.routeEdit != nil, let store = try? storeLocked() else {
             return false
         }
         let current = RouteLibrarySnapshot(store)
-        return sync.recordRouteEdit { ledger, before in
+        return sync.recordRouteEdit(now: nil) { ledger, before in
             before.map { Self.changes(from: $0, to: current, ledger: ledger) } ?? [:]
+        }
+    }
+
+    /// Collects waypoints the ledger holds live that the library doesn't hold (#386): an
+    /// incoming version removed them, and the app stopped after writing the library but
+    /// before the ledger. Sent again, that version finds nothing left to remove, so each is
+    /// collected here as `apply` would have (`SyncStamp.collecting`); one deleted instead
+    /// gets the same result, a deletion. Nothing else leaves a waypoint out of the library
+    /// with a live version in the ledger: an incoming one is committed after its write, and
+    /// an edit here records its deletions (or `recoverInterruptedEdit` does, so call that
+    /// first). Returns whether it collected any. Call under `lock`.
+    @discardableResult
+    func collectLostWaypoints(now: Date = .now) -> Bool {
+        guard let sync, sync.exists, sync.state.routeEdit == nil, let store = try? storeLocked() else {
+            return false
+        }
+        let here = Set(store.waypoints.map(\.id))
+        return sync.update { state in
+            var collected = false
+            for (id, entry) in state.ledger.entries where id.kind == .waypoint && !entry.isTombstone {
+                guard let waypoint = id.entity, !here.contains(waypoint) else { continue }
+                let stamp = SyncStamp.collecting(entry.stamp)
+                state.ledger.commit(stamp, isTombstone: true, for: id, now: now.timeIntervalSince1970)
+                guard state.ledger.entry(for: id)?.stamp == stamp else { continue }
+                state.pending.insert(id)
+                collected = true
+            }
+            return collected
         }
     }
 
@@ -284,7 +317,7 @@ final class RouteRepository: @unchecked Sendable {
 }
 
 /// The route library's content, as written down before a local edit (#386,
-/// `SyncLocalState.routeEditBefore`).
+/// `RouteEditIntent.before`).
 struct RouteLibrarySnapshot: Codable, Sendable, Equatable {
     var routes: [Route]
     var waypoints: [Waypoint]

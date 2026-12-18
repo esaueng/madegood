@@ -410,16 +410,24 @@ final class SessionLibrary {
     }
 
     /// Runs a write that changes `id`, having written down in device sync's state that it is
-    /// about to (if sync was ever set up here), so a crash between the write and
-    /// `recordSyncChange` (or `recordSyncRecovery`), which clear it, still records the change
-    /// at the next scan (`SessionSync`, #386). A write that throws changed nothing. Call
-    /// under `RecordingTransfer.storageLock`.
+    /// about to (if sync was ever set up here), with a trim's or details' body before it, so
+    /// a crash between the write and `recordSyncChange` (or `recordSyncRecovery`), which
+    /// clear it, still records the change at the next scan, and only if the write happened
+    /// (`SessionSync`, #386). A write that throws changed nothing. Throws without writing
+    /// when the note can't be saved, or a trim's or details' body can't be read. Call under
+    /// `RecordingTransfer.storageLock`.
     nonisolated static func journalingSyncChange<T>(_ id: SyncRecordID?, _ write: () throws -> T) throws -> T {
-        let journaled =
-            id.map { id in
-                !isDemoLibrary && SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments)
-                    && SyncStateStore.app.intend(id)
-            } ?? false
+        var journaled = false
+        if let id, !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments) {
+            let before: Data? = try id.entity.flatMap { session in
+                switch id.kind {
+                case .sessionTrim: try SessionRecordBodies.encode(trimStore.load(sessionId: session))
+                case .sessionDetails: try SessionRecordBodies.encode(detailsStore.load(sessionId: session))
+                default: nil
+                }
+            }
+            journaled = try SyncStateStore.app.intend(id, at: .now, bodyBefore: before)
+        }
         do {
             return try write()
         } catch {

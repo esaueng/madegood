@@ -1494,16 +1494,16 @@ final class DeviceSyncTests: XCTestCase {
         clock.advance(10)
         let details = SyncRecordID(.sessionDetails, named)
         let recording = SyncRecordID(.sessionRecording, deleted)
-        XCTAssertTrue(a.store.intend(details))
+        try a.intend(details)
         try a.storage.lock.withLock {
             try a.storage.details.save(SessionDetails(name: "After", notes: ""), sessionId: named)
         }
-        XCTAssertTrue(a.store.intend(recording))
+        try a.intend(recording)
         try a.storage.lock.withLock {
             let folder = try XCTUnwrap(a.storage.historyFolder(for: deleted))
             _ = try a.storage.recentlyDeleted.moveIn(folder, now: clock.now)
         }
-        a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary))
+        try a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary), at: clock.now)
         var written = try RouteStore(root: a.storage.routes.root)
         try written.renameRoute(route.id, to: "Renamed", at: clock.now)
         let before = a.store.state.ledger
@@ -1513,7 +1513,7 @@ final class DeviceSyncTests: XCTestCase {
         await relaunched.sync.start()
         let state = relaunched.store.state
         XCTAssertTrue(state.intents.isEmpty)
-        XCTAssertNil(state.routeEditBefore)
+        XCTAssertNil(state.routeEdit)
         XCTAssertEqual(state.ledger.entry(for: recording)?.isTombstone, true)
         XCTAssertGreaterThan(
             try XCTUnwrap(state.ledger.entry(for: details)).stamp, try XCTUnwrap(before.entry(for: details)).stamp)
@@ -1534,17 +1534,46 @@ final class DeviceSyncTests: XCTestCase {
         await syncAll([a, b])
         let recording = SyncRecordID(.sessionRecording, session)
         XCTAssertEqual(a.store.state.ledger.entry(for: recording)?.isTombstone, false)
-        XCTAssertTrue(a.store.intend(recording))
-        a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary))
+        try a.intend(recording)
+        try a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary), at: clock.now)
         let before = a.store.state.ledger
 
         let relaunched = phone("A", keys: a.keys)
         await relaunched.sync.start()
         XCTAssertTrue(relaunched.store.state.intents.isEmpty)
-        XCTAssertNil(relaunched.store.state.routeEditBefore)
+        XCTAssertNil(relaunched.store.state.routeEdit)
         XCTAssertEqual(relaunched.store.state.ledger.entries, before.entries)
         await syncAll([relaunched, b])
         XCTAssertNotNil(try b.storage.lock.withLock { b.storage.historyFolder(for: session) })
+    }
+
+    /// #386: a note for a name change that never wrote doesn't give the old name a new
+    /// stamp at the relaunch, which would win over a newer name from another phone.
+    func testANoteForADetailsEditThatNeverWroteKeepsANewerEditFromElsewhere() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "named")
+        await a.sync.scanNow()
+        try await a.editDetails(session, name: "Same", notes: "")
+        await syncAll([a, b])
+        XCTAssertEqual(try b.details(session), SessionDetails(name: "Same", notes: ""))
+
+        // B renames it; A, not synced since, starts its own rename and stops before saving.
+        clock.advance(10)
+        try await b.editDetails(session, name: "From B", notes: "")
+        await syncAll([b])
+        let details = SyncRecordID(.sessionDetails, session)
+        try a.intend(details)
+        let before = try XCTUnwrap(a.store.state.ledger.entry(for: details))
+
+        clock.advance(100)
+        let relaunched = phone("A", keys: a.keys)
+        await relaunched.sync.start()
+        XCTAssertTrue(relaunched.store.state.intents.isEmpty)
+        await syncAll([relaunched, b])
+        XCTAssertEqual(try relaunched.details(session), SessionDetails(name: "From B", notes: ""))
+        XCTAssertEqual(try b.details(session), SessionDetails(name: "From B", notes: ""))
+        XCTAssertGreaterThan(try XCTUnwrap(relaunched.store.state.ledger.entry(for: details)).stamp, before.stamp)
     }
 
     func testConflictingEditsOfARouteEndWithTheNewerOneEverywhere() async throws {
@@ -2017,6 +2046,13 @@ final class Phone: @unchecked Sendable {
         let result = try storage.routes.edit(at: clock.now, body)
         await sync.localChangesRecorded()
         return result
+    }
+
+    /// Writes down an edit about to change `id`, as `SessionLibrary.journalingSyncChange`
+    /// does before its write.
+    func intend(_ id: SyncRecordID) throws {
+        let body: Data? = try id.kind == .sessionRecording ? nil : storage.lock.withLock { try storage.body(for: id) }
+        XCTAssertTrue(try store.intend(id, at: clock.now, bodyBefore: body))
     }
 
     func editDetails(_ session: UUID, name: String, notes: String) async throws {
