@@ -12,6 +12,7 @@ struct MadeGoodApp: App {
         ExportFiles.removeAll()
         #if DEBUG && MADEGOOD_VOYAGES
             VoyageRecorder.forgetTestLibraryIfRequested()
+            DemoInstrumentLink.prepareIfRequested()
         #endif
         if DemoOffWater.storage != nil {
             do {
@@ -43,6 +44,10 @@ struct MadeGoodApp: App {
         // in the background for it.
         SyncModel.shared.start()
         DemoHistory.seedIfRequested()
+        #if MADEGOOD_VOYAGES
+            // The boat's instruments, if Voyages > Instruments is on.
+            InstrumentFeed.shared.resume()
+        #endif
     }
 
     var body: some Scene {
@@ -65,6 +70,10 @@ struct MadeGoodApp: App {
                                 SessionSpotlight.shared.requestPass()
                                 // Catch up with other devices; a key may have arrived.
                                 SyncModel.shared.refresh()
+                                #if MADEGOOD_VOYAGES
+                                    // Retry a failed instrument connection now.
+                                    InstrumentFeed.shared.resume()
+                                #endif
                                 // Joins of watch recordings that ran out of background time.
                                 Task.detached(priority: .utility) {
                                     RecordingTransfer.shared.finishInterruptedJoins()

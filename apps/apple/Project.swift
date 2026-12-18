@@ -45,6 +45,15 @@ let iPhoneEntitlements: Entitlements = .dictionary(
     ]) { _, new in new }.merging(iCloudEntitlements) { _, new in new }
 )
 
+/// Release's Local Network purpose string: nearby sync only.
+let localNetworkUsage =
+    "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted."
+
+/// Boat instruments (#128) are part of Voyages, so only Debug builds connect to them and
+/// say so in the Local Network purpose string.
+let instrumentsLocalNetworkUsage =
+    "MadeGood connects to your boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can sync, and everything synced is encrypted."
+
 /// Voice log entries (#292) are part of Voyages, which is Debug-only (#138), so their
 /// purpose strings are added to Debug builds of the iPhone app only: Xcode merges these
 /// generated keys into the Info.plist. Release keeps no microphone or speech strings.
@@ -116,8 +125,8 @@ let project = Project(
                 "MadeGoodCloudKitContainer": "iCloud.$(BUNDLE_ID_PREFIX)",
                 // Sync with nearby devices (docs/device-sync.md): Bonjour on the local
                 // network, and the camera only to scan a pairing code.
-                "NSLocalNetworkUsageDescription":
-                    "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted.",
+                // Debug builds also connect to boat instruments (#128), part of Voyages.
+                "NSLocalNetworkUsageDescription": "$(MADEGOOD_LOCAL_NETWORK_USAGE)",
                 "NSBonjourServices": ["_madegood-sync._tcp", "_madegood-pair._tcp"],
                 "NSCameraUsageDescription":
                     "MadeGood uses the camera only to scan the pairing code your other iPhone shows, to sync with it. Nothing is recorded.",
@@ -137,9 +146,18 @@ let project = Project(
             settings: .settings(configurations: [
                 .debug(
                     name: .debug,
-                    settings: voiceLogUsageSettings.merging(["MADEGOOD_APS_ENVIRONMENT": "development"]) { _, new in new }
+                    settings: voiceLogUsageSettings.merging([
+                        "MADEGOOD_APS_ENVIRONMENT": "development",
+                        "MADEGOOD_LOCAL_NETWORK_USAGE": .string(instrumentsLocalNetworkUsage),
+                    ]) { _, new in new }
                 ),
-                .release(name: .release, settings: ["MADEGOOD_APS_ENVIRONMENT": "production"]),
+                .release(
+                    name: .release,
+                    settings: [
+                        "MADEGOOD_APS_ENVIRONMENT": "production",
+                        "MADEGOOD_LOCAL_NETWORK_USAGE": .string(localNetworkUsage),
+                    ]
+                ),
             ]),
         ),
         .target(

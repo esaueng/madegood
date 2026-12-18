@@ -5,9 +5,43 @@ gateway speaking **NMEA 0183** over TCP or UDP (most convert NMEA 2000), or a **
 server (JSON over a WebSocket). See [PLAN.md §5b](PLAN.md#boat-instruments-nmea) and the
 roadmap's Phase 6.
 
-This document covers the parser in WaterKit (#129), the first task. It is pure Swift
-and tested on Linux. The clients, the connection screen and the Local Network permission
-follow in #128, and true wind, the depth log, engine hours and polars in #130.
+This document covers the parser in WaterKit (#129), which is pure Swift and tested on
+Linux, and the iPhone's connection to the instruments (#128). True wind, the depth log,
+engine hours and polars follow in #130.
+
+## On the iPhone
+
+Voyages > Instruments sets where the instruments are and shows what arrives, so a sailor
+can check the connection before relying on it. Like Voyages, it is in Debug builds only
+(`MADEGOOD_VOYAGES`) until Voyages ships. The code is in
+`apps/apple/App/Sources/Instruments/`.
+
+| Type | Connects to | Default port |
+|---|---|---|
+| NMEA 0183 (TCP) | the gateway's TCP server, at the address entered | 10110 (IANA's NMEA port; some gateways use 2000) |
+| NMEA 0183 (UDP) | nothing: listens on this iPhone for datagrams sent to it | 10110 |
+| Signal K | `ws://<address>:<port>/signalk/v1/stream?subscribe=self` | 3000 |
+
+- **Links** use Network framework on the local network only: Wi-Fi, or a wired adapter on
+  the boat's network, never cellular or peer-to-peer Wi-Fi. TCP and the WebSocket time
+  out after 10 s and use keepalives. UDP keeps up to 16 senders' flows; past that the
+  oldest goes, as UDP never says a sender (a restarted gateway) went away.
+- **UDP broadcast** isn't received yet: iOS delivers broadcast and multicast only to apps
+  with Apple's multicast networking entitlement, which has to be requested. A gateway set
+  to send to this iPhone's address works.
+- **Signal K** servers that require a login aren't supported yet; read-only access, the
+  usual default, works. MadeGood reads only this boat's deltas.
+- **Readings** keep the latest of each kind (depth per reference, engine speed per
+  engine). A reading older than 10 s shows as old, with its age.
+- **Reconnecting:** after a failure the feed waits 1, 2, 4… up to 30 s before trying
+  again. Returning to the app tries again at once, and data arriving resets the wait.
+- **Local Network permission:** the first connection asks for it. If it is off, the
+  status says where to turn it on. Debug builds' purpose string mentions instruments;
+  Release keeps the nearby-sync one (docs/app-store.md).
+- **Settings** stay on this iPhone (`instruments.source`, `instruments.enabled`); they
+  aren't synced settings.
+- **Demo:** `-demoInstruments` replaces the connection with synthetic NMEA at the fake
+  origin, for UI tests and screenshots (`PhoneInstrumentsUITests`).
 
 ## Readings
 

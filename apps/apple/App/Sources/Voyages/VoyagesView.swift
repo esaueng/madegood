@@ -74,6 +74,16 @@ struct VoyagesView: View {
                             Label("Charts", systemImage: "map")
                         }
                         .accessibilityIdentifier("voyages.charts")
+                        NavigationLink {
+                            InstrumentSettingsView(feed: .shared)
+                        } label: {
+                            LabeledContent {
+                                Text(InstrumentFeed.shared.isEnabled ? "On" : "Off")
+                            } label: {
+                                Label("Instruments", systemImage: "gauge.with.dots.needle.33percent")
+                            }
+                        }
+                        .accessibilityIdentifier("voyages.instruments")
                     }
                 #endif
                 if !recorder.isAvailable {
