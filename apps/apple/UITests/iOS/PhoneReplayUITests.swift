@@ -179,6 +179,8 @@ final class PhoneReplayUITests: XCTestCase {
         scrollTo(maximum, in: app, column: 0.08)
         XCTAssertTrue(maximum.label.contains("190 bpm"))
 
+        // The session hides the tab bar: back to the list first.
+        app.navigationBars.buttons.firstMatch.tap()
         app.tabBars.buttons["Settings"].tap()
         let zones = app.buttons["Heart Rate Zones"]
         scrollTo(zones, in: app)
@@ -188,6 +190,9 @@ final class PhoneReplayUITests: XCTestCase {
         stepper.buttons["settings.heartRateZones.maximum-Increment"].tap()
 
         history.tap()
+        XCTAssertTrue(sailing.waitForExistence(timeout: 15))
+        sailing.tap()
+        scrollTo(maximum, in: app, column: 0.08)
         let updated = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "label CONTAINS %@", "191 bpm"), object: maximum)
         XCTAssertEqual(XCTWaiter().wait(for: [updated], timeout: 15), .completed)

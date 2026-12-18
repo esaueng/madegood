@@ -351,7 +351,7 @@ struct SessionDetailView: View {
             Text(
                 """
                 Personal bests from Doppler speed, not certified. Alpha 500: the fastest 250–500 m out \
-                and back through one turn.
+                and back through one turn, ending within 50 m of its start.
                 """)
         }
         .id("session.speedBests")
