@@ -12,8 +12,9 @@ route is safe.
 
 ## What the app has today
 
-- Every map is a SwiftUI `Map` on Apple's standard style: session replay, the live views,
-  the anchor alarm, man overboard and the watch. None draws a tile layer.
+- The voyage chart (`VoyageChartView`, #380) draws NOAA tiles over Apple's map. Every
+  other map is a SwiftUI `Map` on Apple's standard style: session replay, the live views,
+  the anchor alarm, man overboard and the watch.
 - Voyages record legs with typed and spoken log entries (#53, #217, #310).
 - WaterKit has route models, GPX routes, `RouteFollower` and magnetic declination (#376).
   The iPhone stores routes (formats.md, "Route library (iPhone)") and plans them on the
@@ -21,11 +22,12 @@ route is safe.
   (#377). It follows a route with the active leg's positions: the dashboard, alarms, the
   Live Activity, true or magnetic bearings, north-up or course-up and a night palette
   (#378; metrics.md, "Following a route"). Routes and waypoints sync between the
-  person's iPhones over iCloud and nearby (#379; formats.md, "Route and waypoint
-  records"). There is no chart yet.
-- WaterKit has the spherical geometry a route needs: distance and initial bearing
-  (`Stats/Geo.swift`), and cross-track and along-track distance from a great circle
-  (`Stats/StartLine.swift`). It writes GPX (`Export/GPXWriter.swift`) but doesn't read it.
+  person's iPhones over iCloud and nearby (#379, #386; formats.md, "Route and waypoint
+  records"). NOAA chart regions download for offline use and draw over the map, or alone
+  with Charts Only (#380). The watch shows the next waypoint and the route alarms from
+  the phone (#381).
+- All six tasks below are merged; #124 tracked them. What is left is checking them on
+  devices ("Still to verify") and current ENCs on the device (#387).
 
 ## Charts
 
@@ -160,7 +162,7 @@ person's own encrypted sync.
 
 ## Tasks
 
-Each is one pull request, in order. #124 tracks them.
+Each was one pull request, in order, tracked in #124; all six are merged.
 
 1. WaterKit: `Waypoint`, `Route`, GPX route reader and writer, `RouteFollower`,
    declination. Tests only, no UI.
@@ -184,3 +186,5 @@ Each is one pull request, in order. #124 tracks them.
   again; a background `URLSession` would let it finish.
 - The watch glance between a real iPhone and watch: how quickly it arrives, and the alarm
   haptics on the wrist.
+- Route and waypoint sync between two real iPhones, over iCloud and nearby. The recovery
+  after a crash (#386) is tested only with the state a crash leaves.
