@@ -153,22 +153,26 @@ scripts/anonymize-track --check "$stage"
 
 - **Only what the parser reads stays.** In NMEA, the `$` sentences of the types above,
   each written back with a checksum; AIS (`!`), proprietary (`$P…`), text, waypoint,
-  route and satellite sentences go. In Signal K, only this boat's deltas, with only the paths above; the
+  route and satellite sentences go. A sentence keeps only its standard fields, and each
+  must be a plain number or one letter where the standard has one: extra fields and text
+  are cleared. In Signal K, only this boat's deltas, with only the paths above; the
   hello keeps no server name, and other vessels go.
 - **Positions** move to the fake origin (10°N 30°W) as a track's do, keeping distances
   and bearings from the first position. GGA's altitude, geoid separation and DGPS
   station are cleared.
 - **Times** shift by whole seconds so the first absolute time (a tag block's `c:`, RMC,
   ZDA or a Signal K timestamp) is 2000-01-01 12:00:00 UTC. A log with only times of day
-  starts at noon. ZDA's zone becomes 00.
+  starts at noon. ZDA's zone becomes 00, Signal K times are written in UTC, and a date
+  without a valid time goes.
 - **Magnetic values** are written as if the variation were 0, so magnetic equals true:
   HDG, HDM, the magnetic parts of VHW, VTG, MWD and MDA, RMC's variation, and Signal K's
   magnetic heading, course and variation. The variation comes from the log (HDG, RMC or
   Signal K) or, without one, from the World Magnetic Model at the first position and
   time. Where neither gives it, magnetic values are dropped.
 - **Names:** tag blocks keep only `c:`; XDR transducers become `ENV_WATER_T`,
-  `ENV_OUTAIR_T`, `ENV_ATMOS_P` and `ENGINE#0`…; Signal K sources become `source0`… and
-  engines `0`, `1`….
+  `ENV_OUTAIR_T`, `ENV_ATMOS_P` and `ENGINE#0`…; engines are numbered 0, 1… in order of
+  appearance, in RPM, XDR and Signal K alike; Signal K sources become `source0`…, and
+  each value keeps only its reading.
 
 The command checks its output, and `--check` (which CI runs over `fixtures/`) checks a
 log on its own with `InstrumentLogCheck`: every line must be one the anonymizer could

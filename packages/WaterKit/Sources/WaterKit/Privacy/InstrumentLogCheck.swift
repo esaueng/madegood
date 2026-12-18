@@ -47,7 +47,14 @@ public enum InstrumentLogCheck {
             }
             if !sentence.hasChecksum { problems.append(at + "no checksum") }
             if sentence.tags.keys.contains(where: { $0 != "c" }) { problems.append(at + "tag block fields besides c:") }
-            if let time = sentence.tagTime, !isAnonymizedTime(time) { problems.append(at + "tag block time not anonymized") }
+            if let stamp = sentence.tags["c"],
+                !NMEARewriter.isLayoutNumber(stamp) || sentence.tagTime.map(isAnonymizedTime) != true
+            {
+                problems.append(at + "tag block time not anonymized")
+            }
+            if let problem = NMEARewriter.layoutProblem(sentence.type, sentence.fields) {
+                problems.append(at + problem + " (\(sentence.type))")
+            }
             for reading in NMEADecoder.readings(from: sentence) {
                 switch reading {
                 case .position(let lat, let lon) where !isNearOrigin(latitude: lat, longitude: lon):
@@ -64,13 +71,24 @@ public enum InstrumentLogCheck {
             case "GGA" where (8...13).contains(where: { !f[$0].isEmpty }):
                 problems.append(at + "GGA altitude, geoid or DGPS fields")
             case "GLL", "GGA", "RMC":
-                // A position the decoder skipped (no fix) is still a position.
+                // A position or date the decoder skipped (no fix) is still there.
                 let index = sentence.type == "GGA" ? 1 : sentence.type == "GLL" ? 0 : 2
                 if case .position(let lat, let lon)? = f.position(index), !isNearOrigin(latitude: lat, longitude: lon) {
                     problems.append(at + "position not near the fake origin")
                 }
+                if sentence.type == "RMC", !f[8].isEmpty {
+                    if let seconds = f.timeOfDay(0), let day = f.date(8) {
+                        if !isAnonymizedTime(day + seconds) { problems.append(at + "time not anonymized") }
+                    } else {
+                        problems.append(at + "RMC date without a valid time")
+                    }
+                }
             case "ZDA" where f[4] != "00" || f[5] != "00":
                 problems.append(at + "ZDA time zone")
+            case "ZDA" where (1...3).contains(where: { !f[$0].isEmpty }) && zdaTime(f) == nil:
+                problems.append(at + "ZDA date without a valid time")
+            case "RPM" where !NMEARewriter.isGenericIndex(Substring(f[1])):
+                problems.append(at + "engine number not generic")
             case "HDG" where !f[3].isEmpty && f.number(3) != 0:
                 problems.append(at + "magnetic variation not 0")
             case "XDR":
@@ -86,7 +104,21 @@ public enum InstrumentLogCheck {
         return problems
     }
 
+    static func zdaTime(_ f: Fields) -> Double? {
+        guard let seconds = f.timeOfDay(0), let day = Fields.digits(f[1]), let month = Fields.digits(f[2]),
+            let year = Fields.digits(f[3]), let start = CivilDate.seconds(year: year, month: month, day: day)
+        else { return nil }
+        return start + seconds
+    }
+
     // MARK: Signal K
+
+    /// A timestamp as the anonymizer writes it (UTC, milliseconds) and anonymized: an
+    /// offset would tell the time zone.
+    static func isAnonymizedStamp(_ value: JSONValue?) -> Bool {
+        guard case .string(let stamp)? = value, let time = SignalKTime.seconds(stamp) else { return false }
+        return isAnonymizedTime(time) && SignalKRewriter.stamp(time) == stamp
+    }
 
     static let helloKeys: Set<String> = ["name", "version", "self", "roles", "timestamp"]
 
@@ -113,8 +145,16 @@ public enum InstrumentLogCheck {
         if Set(hello.keys).subtracting(helloKeys).isEmpty == false { problems.append("unexpected hello fields") }
         if hello["name"] != .string("signalk-server") { problems.append("hello name not generic") }
         if hello["self"] != .string(InstrumentLogAnonymizer.selfContext) { problems.append("hello self not the fake boat") }
-        if case .string(let stamp)? = hello["timestamp"] {
-            if SignalKTime.seconds(stamp).map(isAnonymizedTime) != true { problems.append("hello time not anonymized") }
+        if hello["timestamp"] != nil, !isAnonymizedStamp(hello["timestamp"]) {
+            problems.append("hello time not anonymized")
+        }
+        if let roles = hello["roles"], roles != .array([.string("master"), .string("main")]) {
+            problems.append("hello roles not generic")
+        }
+        if let version = hello["version"] {
+            guard case .string(let text) = version, !text.isEmpty, text.count <= 16,
+                text.allSatisfy({ $0.isASCIIDigit || $0 == "." })
+            else { return problems + ["hello version not a version number"] }
         }
         return problems
     }
@@ -133,12 +173,12 @@ public enum InstrumentLogCheck {
                 problems.append("unexpected update fields")
             }
             guard case .string(let source)? = update["$source"], source.hasPrefix("source"),
-                Fields.digits(source.dropFirst("source".count)) != nil
+                NMEARewriter.isGenericIndex(source.dropFirst("source".count))
             else {
                 problems.append("source not generic")
                 continue
             }
-            if case .string(let stamp)? = update["timestamp"], SignalKTime.seconds(stamp).map(isAnonymizedTime) != true {
+            if update["timestamp"] != nil, !isAnonymizedStamp(update["timestamp"]) {
                 problems.append("update time not anonymized")
             }
             guard case .array(let values)? = update["values"] else {
@@ -156,9 +196,22 @@ public enum InstrumentLogCheck {
         let readings = SignalKDecoder.readings(path: path, value: value["value"])
         guard !readings.isEmpty else { return ["a path or value the parser doesn't read (\(path))"] }
         if path.hasPrefix("propulsion."),
-            Fields.digits(path.dropFirst("propulsion.".count).dropLast(".revolutions".count)) == nil
+            !NMEARewriter.isGenericIndex(path.dropFirst("propulsion.".count).dropLast(".revolutions".count))
         {
             return ["engine name not generic"]
+        }
+        // Only the shapes the anonymizer writes: anything else could carry more than the reading.
+        switch (path, value["value"]) {
+        case ("navigation.position", .object(let position)?) where Set(position.keys) == ["latitude", "longitude"]:
+            break
+        case ("navigation.datetime", let stamp) where isAnonymizedStamp(stamp):
+            break
+        case ("navigation.position", _), ("navigation.datetime", _):
+            return ["a \(path) value not as the anonymizer writes it"]
+        case (_, .number?):
+            break
+        default:
+            return ["a value not a number (\(path))"]
         }
         var problems: [String] = []
         for reading in readings {

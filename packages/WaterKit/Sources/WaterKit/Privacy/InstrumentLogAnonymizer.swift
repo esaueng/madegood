@@ -65,7 +65,7 @@ public struct InstrumentLogAnonymizer: Sendable {
                 default: break
                 }
             }
-            if firstTime == nil, let time = sentence.tagTime { firstTime = time }
+            if firstTime == nil, let time = sentence.tagTime, Self.isPlausible(time) { firstTime = time }
             if firstTimeOfDay == nil, let index = Self.timeOfDayField[sentence.type],
                 let seconds = Fields(sentence.fields).timeOfDay(index)
             {
@@ -84,6 +84,12 @@ public struct InstrumentLogAnonymizer: Sendable {
             if let line = rewriter.rewrite(sentence, variation: variation) { output.append(line) }
         }
         return output
+    }
+
+    /// A time since 1970 a log could hold: from 1970 to the year 9999, so shifting and
+    /// formatting it can't overflow.
+    static func isPlausible(_ time: Double) -> Bool {
+        time >= 0 && time < 253_402_300_800
     }
 
     /// The field holding a time of day, by sentence type.
@@ -161,6 +167,13 @@ public struct InstrumentLogAnonymizer: Sendable {
 struct NMEARewriter {
     let reference: (lat: Double, lon: Double)?
     let shift: Double
+    /// Engine numbers (RPM) and IDs (XDR names) as written, to generic ones: 0, 1...
+    private var engines: [String: String] = [:]
+
+    init(reference: (lat: Double, lon: Double)?, shift: Double) {
+        self.reference = reference
+        self.shift = shift
+    }
 
     /// One sentence anonymized, or nil to drop it.
     mutating func rewrite(_ sentence: NMEASentence, variation: Double?) -> String? {
@@ -232,20 +245,82 @@ struct NMEARewriter {
         case "VTG": _ = magnetic(2)
         case "MWD": _ = magnetic(2)
         case "MDA": _ = magnetic(14)
+        case "RPM":
+            set(1, engine(field(1).isEmpty ? "0" : field(1)))
         case "XDR":
-            guard let groups = Self.xdrGroups(fields) else { return nil }
+            guard let groups = xdrGroups(fields) else { return nil }
             fields = groups
         default:
             break
         }
+        fields = Self.canonical(sentence.type, fields)
         var tags: [String: String] = [:]
-        if let time = sentence.tags["c"].flatMap(Double.init), time.isFinite, time >= 0 {
+        if let time = sentence.tags["c"].flatMap(Double.init), time.isFinite {
             let milliseconds = time > 100_000_000_000
             let shifted = time + shift * (milliseconds ? 1000 : 1)
-            tags["c"] = Self.format(shifted, like: sentence.tags["c"] ?? "")
+            if Self.isLayoutNumber(sentence.tags["c"] ?? ""),
+                InstrumentLogAnonymizer.isPlausible(milliseconds ? time / 1000 : time),
+                InstrumentLogAnonymizer.isPlausible(milliseconds ? shifted / 1000 : shifted)
+            {
+                tags["c"] = Self.format(shifted, like: sentence.tags["c"] ?? "")
+            }
         }
         let rewritten = NMEASentence(talker: sentence.talker, type: sentence.type, fields: fields, tags: tags)
         return rewritten.line
+    }
+
+    /// A generic engine ID for one as written, by first appearance.
+    private mutating func engine(_ id: String) -> String {
+        if let known = engines[id] { return known }
+        let generic = String(engines.count)
+        engines[id] = generic
+        return generic
+    }
+
+    /// The fields a published sentence may have, by type: `n` a number, `a` one letter.
+    /// Anything longer is cut and a field of the wrong kind cleared, so only values and
+    /// their unit and status letters, in their standard places, can stay. XDR repeats `ana`
+    /// plus a generic name.
+    static let layouts: [String: String] = [
+        "MWV": "nanaa", "VWR": "nananana", "VWT": "nananana", "MWD": "nananana",
+        "MDA": "nananana" + "nnna" + "nananana", "DPT": "nnn", "DBT": "nanana", "DBS": "nanana",
+        "DBK": "nanana", "VHW": "nananana", "HDG": "nnana", "HDM": "na", "HDT": "na", "THS": "na",
+        "RMC": "nananannnnaaa", "GLL": "nananaa", "GGA": "nnanannnnanann", "VTG": "nanananaa",
+        "ZDA": "nnnnnn", "MTW": "na", "RPM": "annna",
+    ]
+
+    /// `fields` cut and cleared to the layout for `type`.
+    static func canonical(_ type: String, _ fields: [String]) -> [String] {
+        if type == "XDR" {
+            return fields.enumerated().map { index, field in
+                switch index % 4 {
+                case 1: isLayoutNumber(field) ? field : ""
+                case 3: isGenericXDRName(field) ? field : ""
+                default: isLayoutLetter(field) ? field : ""
+                }
+            }
+        }
+        let layout = Array(layouts[type] ?? "")
+        return zip(fields, layout).map { field, kind in
+            (kind == "n" ? isLayoutNumber(field) : isLayoutLetter(field)) ? field : ""
+        }
+    }
+
+    /// Why `fields` don't fit the layout for `type`, or nil if they do.
+    static func layoutProblem(_ type: String, _ fields: [String]) -> String? {
+        if type != "XDR", fields.count > (layouts[type]?.count ?? 0) { return "fields the parser doesn't read" }
+        return canonical(type, fields) == fields ? nil : "a field that isn't a number or a letter"
+    }
+
+    /// A plain decimal number: a sign, digits and one point; no exponent, at most 16 long.
+    static func isLayoutNumber(_ text: String) -> Bool {
+        let body = text.first == "-" || text.first == "+" ? text.dropFirst() : Substring(text)
+        return text.count <= 16 && body.contains(where: \.isASCIIDigit)
+            && body.allSatisfy { $0.isASCIIDigit || $0 == "." } && body.filter { $0 == "." }.count <= 1
+    }
+
+    static func isLayoutLetter(_ text: String) -> Bool {
+        text.isEmpty || (text.count == 1 && text.allSatisfy { $0.isASCII && $0.isLetter })
     }
 
     private static func time(_ reading: InstrumentReading) -> Double? {
@@ -256,8 +331,14 @@ struct NMEARewriter {
     /// RMC's date and time of day from the shifted absolute time, or the time of day alone.
     private func shiftDateTime(_ fields: inout [String], time: Int, date: Int) {
         let f = Fields(fields)
-        guard let seconds = f.timeOfDay(time) else { return }
+        guard let seconds = f.timeOfDay(time) else {
+            // A date without a time can't be shifted with the rest.
+            if time < fields.count { fields[time] = "" }
+            if date < fields.count { fields[date] = "" }
+            return
+        }
         guard let day = f.date(date), date < fields.count else {
+            if date < fields.count { fields[date] = "" }
             shiftTimeOfDay(&fields, time)
             return
         }
@@ -267,7 +348,11 @@ struct NMEARewriter {
     }
 
     private func shiftTimeOfDay(_ fields: inout [String], _ index: Int) {
-        guard let seconds = Fields(fields).timeOfDay(index), index < fields.count else { return }
+        guard index < fields.count else { return }
+        guard let seconds = Fields(fields).timeOfDay(index) else {
+            fields[index] = ""
+            return
+        }
         var shifted = (seconds + shift).truncatingRemainder(dividingBy: 86_400)
         if shifted < 0 { shifted += 86_400 }
         fields[index] = Self.timeText(shifted, like: fields[index])
@@ -281,9 +366,9 @@ struct NMEARewriter {
         return (two(day) + two(month) + two(year % 100), time - days * 86_400)
     }
 
-    /// `hhmmss` with as many decimals as `like` had.
+    /// `hhmmss` with as many decimals as `like` had, up to 6.
     static func timeText(_ seconds: Double, like original: String) -> String {
-        let decimals = original.firstIndex(of: ".").map { original.distance(from: $0, to: original.endIndex) - 1 } ?? 0
+        let decimals = Self.decimals(original)
         let scale = pow(10, Double(decimals))
         let total = (seconds * scale).rounded() / scale
         let whole = Int(total.rounded(.down))
@@ -310,13 +395,19 @@ struct NMEARewriter {
         return degreeText + (minutes < 10 ? "0" : "") + minuteText
     }
 
-    /// `value` with as many decimals as `like` had.
+    /// `value` with as many decimals as `like` had, up to 6.
     static func format(_ value: Double, like original: String) -> String {
-        let decimals = original.firstIndex(of: ".").map { original.distance(from: $0, to: original.endIndex) - 1 } ?? 0
-        return fixed(value, decimals: decimals)
+        fixed(value, decimals: decimals(original))
     }
 
+    /// The decimals in a number as written, up to 6: more would overflow when formatting.
+    static func decimals(_ text: String) -> Int {
+        min(6, text.firstIndex(of: ".").map { text.distance(from: $0, to: text.endIndex) - 1 } ?? 0)
+    }
+
+    /// `value` with `decimals` decimals (0...6); empty if it's beyond 1e15 or not finite.
     static func fixed(_ value: Double, decimals: Int) -> String {
+        guard value.isFinite, abs(value) < 1e15 else { return "" }
         let scale = pow(10, Double(decimals))
         let scaled = (abs(value) * scale).rounded()
         let whole = (scaled / scale).rounded(.down)
@@ -329,7 +420,7 @@ struct NMEARewriter {
     }
 
     /// An XDR sentence's groups the parser reads, under generic names; nil if none.
-    static func xdrGroups(_ fields: [String]) -> [String]? {
+    private mutating func xdrGroups(_ fields: [String]) -> [String]? {
         var groups: [String] = []
         var index = 0
         while index + 3 < fields.count {
@@ -343,7 +434,7 @@ struct NMEARewriter {
             case .waterTemperature: name = "ENV_WATER_T"
             case .airTemperature: name = "ENV_OUTAIR_T"
             case .airPressure: name = "ENV_ATMOS_P"
-            case .engineRevolutions(let engine, _): name = "ENGINE#" + engine
+            case .engineRevolutions(let id, _): name = "ENGINE#" + engine(id)
             default: continue
             }
             groups += [group[0], group[1], group[2], name]
@@ -354,7 +445,12 @@ struct NMEARewriter {
     /// The XDR names a published log may use.
     static func isGenericXDRName(_ name: String) -> Bool {
         ["ENV_WATER_T", "ENV_OUTAIR_T", "ENV_ATMOS_P"].contains(name)
-            || (name.hasPrefix("ENGINE#") && Fields.digits(name.dropFirst("ENGINE#".count)) != nil)
+            || (name.hasPrefix("ENGINE#") && isGenericIndex(name.dropFirst("ENGINE#".count)))
+    }
+
+    /// A generic engine or source number: 0 to 99, as the anonymizer counts them.
+    static func isGenericIndex(_ text: Substring) -> Bool {
+        (1...2).contains(text.count) && text.allSatisfy(\.isASCIIDigit) && (text == "0" || text.first != "0")
     }
 }
 
@@ -461,11 +557,13 @@ struct SignalKRewriter {
         default:
             if path.hasPrefix("propulsion.") {
                 let id = String(path.dropFirst("propulsion.".count).dropLast(".revolutions".count))
+                guard case .number(let hertz) = value else { return nil }
                 let generic = engines[id] ?? String(engines.count)
                 engines[id] = generic
-                return ("propulsion.\(generic).revolutions", value)
+                return ("propulsion.\(generic).revolutions", .number(hertz))
             }
-            return (path, value)
+            guard case .number(let number) = value else { return nil }
+            return (path, .number(number))
         }
     }
 
@@ -487,4 +585,8 @@ struct SignalKRewriter {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(decoding: (try? encoder.encode(value)) ?? Data(), as: UTF8.self)
     }
+}
+
+extension Character {
+    var isASCIIDigit: Bool { ("0"..."9").contains(self) }
 }
