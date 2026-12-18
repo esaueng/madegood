@@ -1,0 +1,139 @@
+# Boat instruments
+
+Phase 6 connects the iPhone to a boat's instruments over the local network: a Wi-Fi
+gateway speaking **NMEA 0183** over TCP or UDP (most convert NMEA 2000), or a **Signal K**
+server (JSON over a WebSocket). See [PLAN.md §5b](PLAN.md#boat-instruments-nmea) and the
+roadmap's Phase 6.
+
+This document covers the parser in WaterKit (#129), the first task. It is pure Swift
+and tested on Linux. The clients, the connection screen and the Local Network permission
+follow in #128, and true wind, the depth log, engine hours and polars in #130.
+
+## Readings
+
+Both protocols decode to the same `InstrumentReading`s
+(`packages/WaterKit/Sources/WaterKit/Instruments/`). Each comes as an `InstrumentSample`
+with its source (an NMEA talker ID such as `II` or `GP`, or a Signal K source such as
+`can0.115`) and the source's own time for it, when it gave one.
+
+Units are SI, as everywhere in WaterKit:
+
+| Reading | Unit | Notes |
+|---|---|---|
+| Apparent wind angle, true wind angle | degrees, (−180, 180] | off the bow, positive to starboard; true wind is referenced to the water |
+| Apparent wind speed, true wind speed | m/s | |
+| Wind direction, wind speed over ground | degrees true, m/s | where the wind blows from |
+| Depth | m | below the transducer, the surface or the keel; below the keel can be negative |
+| Speed through the water, speed over ground | m/s | |
+| Heading, course over ground | degrees, [0, 360) | true or magnetic, as the source says |
+| Magnetic variation | degrees | east positive |
+| Position | degrees (WGS 84) | |
+| Time | seconds since 1970, UTC | from RMC, ZDA or Signal K `navigation.datetime` |
+| Water and air temperature | °C | as `WaterWeather`; Signal K's kelvin are converted |
+| Air pressure | Pa | |
+| Engine speed | revolutions per second | by engine ID; shown as rpm |
+
+The parser derives nothing. A magnetic heading is not turned into a true one, and apparent
+wind is not turned into true wind. That is #130's work, where it can choose between
+sources.
+
+## NMEA 0183
+
+A line is checked before it is read:
+
+- It starts with `$`, or `!` for AIS, which is framed but never read.
+- It holds printable ASCII only.
+- After any tag block, it is at most 256 characters. NMEA allows 82, but some gateways
+  write longer XDR sentences.
+- A checksum, if present, matches. A sentence without one is accepted: NMEA 0183 makes it
+  optional for most sentences.
+
+An NMEA 4.10 tag block (`\c:946728000,s:gw0*2A\`) needs a valid checksum. Its `c:` time
+is read in seconds, or as milliseconds when the value is too large for seconds, as some
+loggers write it.
+
+`NMEALineReader` splits a byte stream into lines at CR, LF or both. TCP delivers sentences
+in arbitrary chunks, and one UDP datagram can hold several. A line over 1024 bytes is
+dropped up to its end.
+
+A sentence reads as nothing when its instrument marks it invalid: status `V`, GPS fix
+quality 0, or mode `N`. Any other sentence type, and any proprietary `$P…` sentence, also
+reads as nothing. An empty or non-numeric field is left out, and the rest of the sentence
+still counts.
+
+| Sentence | Reads |
+|---|---|
+| MWV | apparent (`R`) or true (`T`) wind angle and speed; speed in knots, m/s, km/h or statute mph |
+| VWR, VWT | apparent and true wind, 0–180° to port (`L`) or starboard (`R`) |
+| MWD | true wind direction (the magnetic one needs variation: skipped) and speed |
+| MDA | air pressure (bar, else inches of mercury), air and water temperature, true wind direction and speed |
+| DPT | depth below the transducer; with an offset, also below the surface (positive) or the keel (negative) |
+| DBT, DBS, DBK | depth below the transducer, surface or keel, from metres, else feet, else fathoms |
+| VHW | true and magnetic heading, speed through the water |
+| HDG | magnetic heading (sensor heading plus deviation), magnetic variation |
+| HDM, HDT, THS | magnetic or true heading |
+| RMC | position, speed and course over ground, date and time, magnetic variation |
+| GLL, GGA | position (GGA's altitude is not read) |
+| VTG | true and magnetic course over ground, speed over ground |
+| ZDA | date and time |
+| MTW | water temperature (°C) |
+| RPM | engine speed (`E` only; a shaft, `S`, is skipped) |
+| XDR | temperature (`C`), barometric pressure (`P`, in bar or Pa) and tachometer (`T`, rpm), by transducer name: below |
+
+RMC's two-digit years run from 1980 to 2079.
+
+XDR transducer names differ by gateway, so they are matched by substrings, ignoring case:
+
+- **Water temperature:** `WATER`, `ENV_WATER_T`, `SEA`.
+- **Air temperature:** `AIR`, `ENV_OUTAIR_T`, `OUTSIDE`.
+- **Pressure:** only a barometer counts: `BARO`, `ENV_ATMOS_P`, `ATMOS`.
+- **Engine:** a tachometer named with `ENG` or `RPM`. The digits at the end of the name
+  are the engine ID (`ENGINE#0` is engine `0`); a name without digits is engine `0`.
+
+Other names, such as oil pressure or coolant, are not read.
+
+## Signal K
+
+`SignalKDecoder` reads a server's WebSocket stream, one JSON message at a time.
+
+The hello names the boat (`self`). Deltas are read only for this boat: those with no
+context, with `vessels.self`, or with the hello's `self`. Every other vessel, such as an
+AIS target, is skipped, and so is everything before the hello that names a context.
+
+A value that is null (the server doesn't know it), or of the wrong JSON type, is skipped.
+
+The paths read:
+
+| Path | Reading |
+|---|---|
+| `environment.wind.angleApparent`, `speedApparent` | apparent wind |
+| `environment.wind.angleTrueWater`, `speedTrue` | true wind (water) |
+| `environment.wind.directionTrue`, `speedOverGround` | wind direction and speed over ground |
+| `environment.depth.belowTransducer`, `belowSurface`, `belowKeel` | depth |
+| `navigation.speedThroughWater`, `speedOverGround` | speeds |
+| `navigation.headingTrue`, `headingMagnetic`, `magneticVariation` | heading, variation |
+| `navigation.courseOverGroundTrue`, `courseOverGroundMagnetic` | course |
+| `navigation.position`, `navigation.datetime` | position, time |
+| `environment.water.temperature`, `environment.outside.temperature` | °C, from kelvin |
+| `environment.outside.pressure` | air pressure |
+| `propulsion.<id>.revolutions` | engine speed, engine `<id>` |
+
+## Test logs
+
+The tests in `InstrumentParsingTests` decode three logs in
+`packages/WaterKit/Tests/WaterKitTests/Resources/`:
+
+- `nmea-instrument-bus.nmea`: an instrument bus through a multiplexer, with CR LF line
+  ends.
+- `nmea-gateway.nmea`: a Wi-Fi gateway log with tag blocks, plus AIS, proprietary,
+  invalid and unsupported sentences.
+- `signalk-stream.ndjson`: a Signal K server's hello and deltas, including another vessel.
+
+All three are **synthetic**. They are written in the style of each kind of source, at the
+fixtures' fake origin (10°N 30°W) on 2000-01-01, and each test feeds them in several chunk
+sizes.
+
+Logs recorded on real boats are still to come, as the exit criterion asks for two gateway
+brands or a Signal K server. They need an anonymizer for NMEA and Signal K logs first:
+positions, times, magnetic variation, AIS and source names all reveal where and whose a
+boat is. That is the next part of #129.
