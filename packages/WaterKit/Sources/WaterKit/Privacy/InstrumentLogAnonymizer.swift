@@ -517,6 +517,10 @@ struct SignalKRewriter {
         var kept: [JSONValue] = []
         for case .object(let update) in updates {
             guard case .array(let values)? = update["values"] else { continue }
+            // Past the hundredth source there are no generic names left: its values go,
+            // before they can take engine numbers.
+            let name = Self.sourceName(update)
+            guard sources[name] != nil || sources.count < 100 else { continue }
             var keptValues: [JSONValue] = []
             for case .object(let value) in values {
                 guard case .string(let path)? = value["path"], let rewritten = rewrite(path: path, value: value["value"])
@@ -524,8 +528,7 @@ struct SignalKRewriter {
                 keptValues.append(.object(["path": .string(rewritten.path), "value": rewritten.value]))
             }
             guard !keptValues.isEmpty else { continue }
-            // Past the hundredth source there are no generic names left: its values go.
-            guard let source = source(update) else { continue }
+            guard let source = NMEARewriter.generic(name, in: &sources).map({ "source" + $0 }) else { continue }
             var object: [String: JSONValue] = ["values": .array(keptValues), "$source": .string(source)]
             if case .string(let stamp)? = update["timestamp"], let time = SignalKTime.seconds(stamp) {
                 object["timestamp"] = .string(Self.stamp(time + shift))
@@ -536,14 +539,15 @@ struct SignalKRewriter {
         return Self.line(.object(["context": .string(InstrumentLogAnonymizer.selfContext), "updates": .array(kept)]))
     }
 
-    private mutating func source(_ update: [String: JSONValue]) -> String? {
+    /// The source an update names, as written.
+    static func sourceName(_ update: [String: JSONValue]) -> String {
         var name = "signalk"
         if case .string(let given)? = update["$source"] {
             name = given
         } else if case .object(let source)? = update["source"], case .string(let label)? = source["label"] {
             name = label + "|" + (source["talker"].map { "\($0)" } ?? "") + "|" + (source["src"].map { "\($0)" } ?? "")
         }
-        return NMEARewriter.generic(name, in: &sources).map { "source" + $0 }
+        return name
     }
 
     /// A Signal K server version as published: up to three numbers of up to three digits,

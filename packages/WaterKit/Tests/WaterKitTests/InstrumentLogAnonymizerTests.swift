@@ -46,7 +46,9 @@ import Testing
         #expect(InstrumentLogCheck.problems(in: output.joined(separator: "\n"), format: .nmea) == [])
         let decoded = decode(output)
         #expect(
-            decoded.map(\.type) == ["RMC", "GGA", "GLL", "HDG", "HDM", "VHW", "VTG", "MDA", "XDR", "ZDA", "RMC", "MWV"],
+            decoded.map(\.type) == [
+                "RMC", "GGA", "GLL", "HDG", "HDM", "VHW", "VTG", "MDA", "XDR", "ZDA", "RMC", "MWV",
+            ],
             "AIS, proprietary, text, waypoint, satellites and an XDR with nothing read go")
         #expect(output.allSatisfy { !$0.contains("boatwifi") && !$0.contains("BOAT") && !$0.contains("MyBoat") })
 
@@ -82,7 +84,10 @@ import Testing
         #expect(decoded[6].readings.contains(.courseOverGroundMagnetic(90)))
         #expect(decoded[7].sentence.fields[14] == "270.0")
 
-        #expect(decoded[8].sentence.fields == ["C", "14.2", "C", "ENV_WATER_T", "P", "1.012", "B", "ENV_ATMOS_P", "T", "1500", "R", "ENGINE#0"])
+        #expect(
+            decoded[8].sentence.fields == [
+                "C", "14.2", "C", "ENV_WATER_T", "P", "1.012", "B", "ENV_ATMOS_P", "T", "1500", "R", "ENGINE#0",
+            ])
     }
 
     // MARK: Review findings (#404)
@@ -96,9 +101,11 @@ import Testing
         ])
         #expect(output.allSatisfy { !$0.contains("MY-VESSEL") && !$0.contains("EXTRA") && !$0.contains("123456789") })
         let decoded = decode(output)
-        #expect(decoded.map(\.sentence.fields) == [
-            ["10", "f", "3.0", "M", "1.6", "F"], ["045.0", "R", "12.5", "N", "A"], ["24.6", ""], ["3.0", "0.5", ""],
-        ])
+        #expect(
+            decoded.map(\.sentence.fields) == [
+                ["10", "f", "3.0", "M", "1.6", "F"], ["045.0", "R", "12.5", "N", "A"], ["24.6", ""],
+                ["3.0", "0.5", ""],
+            ])
         #expect(decoded[0].readings == [.depth(3, below: .transducer)], "what the parser reads stays")
         #expect(InstrumentLogCheck.problems(in: output.joined(separator: "\n"), format: .nmea) == [])
     }
@@ -134,9 +141,11 @@ import Testing
             line("IIRPM,E,7,1500,,A"),
         ])
         #expect(output.allSatisfy { !$0.contains("123456789") })
-        #expect(decode(output).flatMap(\.readings) == [
-            .engineRevolutions(engine: "0", 20), .engineRevolutions(engine: "0", 20), .engineRevolutions(engine: "1", 25),
-        ], "the same engine keeps its number across sentences")
+        #expect(
+            decode(output).flatMap(\.readings) == [
+                .engineRevolutions(engine: "0", 20), .engineRevolutions(engine: "0", 20),
+                .engineRevolutions(engine: "1", 25),
+            ], "the same engine keeps its number across sentences")
         #expect(InstrumentLogCheck.problems(in: output.joined(separator: "\n"), format: .nmea) == [])
     }
 
@@ -156,7 +165,8 @@ import Testing
             line("GPRMC,120000.00,A,5000.0000,N,00500.0000,W,6.0,090.0,010626,,,A"), line("HCHDM,100.0,M"),
         ])
         let model = try #require(
-            MagneticDeclination.declination(latitude: 50, longitude: -5, date: Date(timeIntervalSince1970: 1_780_315_200)))
+            MagneticDeclination.declination(
+                latitude: 50, longitude: -5, date: Date(timeIntervalSince1970: 1_780_315_200)))
         let heading = try #require(decode(output).last?.readings.first)
         #expect(InstrumentParsingTests.close(heading, .headingMagnetic(100 + model.degrees), tolerance: 0.05))
         #expect(InstrumentLogCheck.problems(in: output.joined(separator: "\n"), format: .nmea) == [])
@@ -203,7 +213,9 @@ import Testing
         #expect(InstrumentLogCheck.problems(in: text, format: .signalK) == [])
         // (Digits alone would also match inside numbers.)
         #expect(!text.contains("My Boat") && !text.contains("mmsi"))
-        #expect(!text.contains("MyBoatGateway") && !text.contains("can0") && !text.contains("voltage") && !text.contains("meta"))
+        #expect(
+            !text.contains("MyBoatGateway") && !text.contains("can0") && !text.contains("voltage")
+                && !text.contains("meta"))
         #expect(output.count == 4, "hello and this boat's three deltas; the AIS target goes")
 
         var decoder = SignalKDecoder()
@@ -228,7 +240,8 @@ import Testing
         #expect(second.first?.source == "source1")
         #expect(second.first?.time == 946_728_002)
         #expect(second.contains { $0.reading == .time(946_728_002) })
-        #expect(second.contains { InstrumentParsingTests.close($0.reading, .courseOverGroundMagnetic(8), tolerance: 1e-6) })
+        #expect(
+            second.contains { InstrumentParsingTests.close($0.reading, .courseOverGroundMagnetic(8), tolerance: 1e-6) })
         #expect(third.first?.source == "source0", "the same source keeps its generic name")
         #expect(third.first?.time == nil)
     }
@@ -244,6 +257,18 @@ import Testing
         #expect(signalK[0].contains(#""version":"2.0.0""#) && !signalK[0].contains("2026"))
         #expect(InstrumentLogCheck.problems(in: signalK.joined(separator: "\n"), format: .signalK) == [])
 
+        // A dropped source's values take no engine numbers from a kept one's.
+        let heading = #"{"path":"navigation.headingTrue","value":1}"#
+        let engines = (0...99).map { #"{"path":"propulsion.e\#($0).revolutions","value":20}"# }.joined(separator: ",")
+        let crowded = InstrumentLogAnonymizer().anonymizeSignalK(
+            [hello]
+                + (0...99).map { #"{"context":"\#(me)","updates":[{"$source":"s\#($0)","values":[\#(heading)]}]}"# } + [
+                    #"{"context":"\#(me)","updates":[{"$source":"s100","values":[\#(engines)]}]}"#,
+                    #"{"context":"\#(me)","updates":[{"$source":"s0","values":[{"path":"propulsion.real.revolutions","value":20}]}]}"#,
+                ])
+        #expect(crowded.count == 102, "the hello, a hundred sources' headings and the kept engine")
+        #expect(crowded.last?.contains(#""path":"propulsion.0.revolutions""#) == true)
+
         let nmea = InstrumentLogAnonymizer().anonymizeNMEA(
             (0...100).map { line("IIRPM,E,\($0),1200,,A") } + [line("IIXDR,T,1200,R,ENGINE#101")])
         #expect(nmea.count == 100)
@@ -258,29 +283,55 @@ import Testing
         }
         let fine = line("GPRMC,120000.00,A,1000.0000,N,03000.0000,W,6.0,090.0,010100,0.0,E,A", tag: "c:946728000")
         #expect(problems([fine]) == [])
-        #expect(problems([line("GPRMC,120000.00,A,5000.0000,N,00500.0000,W,6.0,090.0,010100,,,A")]) == ["line 1: position not near the fake origin"])
-        #expect(problems([line("GPRMC,120000.00,V,5000.0000,N,00500.0000,W,,,010100,,,N")]) == ["line 1: position not near the fake origin"])
-        #expect(problems([line("GPRMC,120000.00,A,1000.0000,N,03000.0000,W,6.0,090.0,010626,,,A")]) == ["line 1: time not anonymized"])
-        #expect(problems([line("IIMWV,045.0,R,12.5,N,A", tag: "c:1780315200")]) == ["line 1: tag block time not anonymized"])
-        #expect(problems([line("IIMWV,045.0,R,12.5,N,A", tag: "c:946728000,s:boat")]) == ["line 1: tag block fields besides c:"])
-        #expect(problems([line("GPRMC,120000.00,A,1000.0000,N,03000.0000,W,6.0,090.0,010100,2.0,W,A")]) == ["line 1: magnetic variation not 0"])
+        #expect(
+            problems([line("GPRMC,120000.00,A,5000.0000,N,00500.0000,W,6.0,090.0,010100,,,A")]) == [
+                "line 1: position not near the fake origin"
+            ])
+        #expect(
+            problems([line("GPRMC,120000.00,V,5000.0000,N,00500.0000,W,,,010100,,,N")]) == [
+                "line 1: position not near the fake origin"
+            ])
+        #expect(
+            problems([line("GPRMC,120000.00,A,1000.0000,N,03000.0000,W,6.0,090.0,010626,,,A")]) == [
+                "line 1: time not anonymized"
+            ])
+        #expect(
+            problems([line("IIMWV,045.0,R,12.5,N,A", tag: "c:1780315200")]) == ["line 1: tag block time not anonymized"]
+        )
+        #expect(
+            problems([line("IIMWV,045.0,R,12.5,N,A", tag: "c:946728000,s:boat")]) == [
+                "line 1: tag block fields besides c:"
+            ])
+        #expect(
+            problems([line("GPRMC,120000.00,A,1000.0000,N,03000.0000,W,6.0,090.0,010100,2.0,W,A")]) == [
+                "line 1: magnetic variation not 0"
+            ])
         #expect(problems([line("HCHDG,092.0,1.0,E,2.0,W")]) == ["line 1: magnetic variation not 0"])
-        #expect(problems([line("GPGGA,120001.00,1000.0000,N,03000.0000,W,1,08,0.9,12.3,M,,,,")]) == ["line 1: GGA altitude, geoid or DGPS fields"])
+        #expect(
+            problems([line("GPGGA,120001.00,1000.0000,N,03000.0000,W,1,08,0.9,12.3,M,,,,")]) == [
+                "line 1: GGA altitude, geoid or DGPS fields"
+            ])
         #expect(
             problems([line("YXXDR,C,14.2,C,SEAWATER")])
                 == ["line 1: a field that isn't a number or a letter (XDR)", "line 1: XDR name not generic"])
         #expect(problems([line("YXXDR,T,1200,R,ENGINE#123456789")]).contains("line 1: XDR name not generic"))
         #expect(problems([line("IIRPM,E,123456789,1200,,A")]) == ["line 1: engine number not generic"])
-        #expect(problems([line("IIDBT,10,f,3.0,M,1.6,F,MY-VESSEL")]) == ["line 1: fields the parser doesn't read (DBT)"])
+        #expect(
+            problems([line("IIDBT,10,f,3.0,M,1.6,F,MY-VESSEL")]) == ["line 1: fields the parser doesn't read (DBT)"])
         #expect(problems([line("IIMTW,24.6,MY-VESSEL")]) == ["line 1: a field that isn't a number or a letter (MTW)"])
         #expect(
-            problems([line("GPRMC,,A,1000.0000,N,03000.0000,W,3,90,181226,,,A")]) == ["line 1: RMC date without a valid time"])
+            problems([line("GPRMC,,A,1000.0000,N,03000.0000,W,3,90,181226,,,A")]) == [
+                "line 1: RMC date without a valid time"
+            ])
         #expect(
             problems([line("GPRMC,120000,V,1000.0000,N,03000.0000,W,,,181226,,,N")]) == ["line 1: time not anonymized"])
         #expect(problems([line("GPZDA,,01,06,2026,00,00")]) == ["line 1: ZDA date without a valid time"])
         #expect(problems([line("IIMWV,045.0,R,12.5,N,A", tag: "c:1e30")]) == ["line 1: tag block time not anonymized"])
         #expect(problems([line("GPZDA,120005.00,01,01,2000,02,00")]) == ["line 1: ZDA time zone"])
-        #expect(problems([line("AIVDM,1,1,,A,13aEOK?P00PD2wVMdLDRhgvL289?,0", start: "!")]) == ["line 1: a sentence the parser doesn't read (AIVDM)"])
+        #expect(
+            problems([line("AIVDM,1,1,,A,13aEOK?P00PD2wVMdLDRhgvL289?,0", start: "!")]) == [
+                "line 1: a sentence the parser doesn't read (AIVDM)"
+            ])
         #expect(problems([line("GPTXT,01,01,02,BOAT")]) == ["line 1: a sentence the parser doesn't read (GPTXT)"])
         #expect(problems(["$IIMTW,24.6,C"]) == ["line 1: no checksum"])
         #expect(problems(["garbage"]) == ["line 1: not a valid NMEA sentence"])
@@ -293,22 +344,41 @@ import Testing
             InstrumentLogCheck.problems(in: lines.joined(separator: "\n"), format: .signalK)
         }
         let me = InstrumentLogAnonymizer.selfContext
-        let fine = #"{"context":"\#(me)","updates":[{"$source":"source0","timestamp":"2000-01-01T12:00:00.000Z","values":[{"path":"navigation.position","value":{"latitude":10,"longitude":-30}}]}]}"#
+        let fine =
+            #"{"context":"\#(me)","updates":[{"$source":"source0","timestamp":"2000-01-01T12:00:00.000Z","values":[{"path":"navigation.position","value":{"latitude":10,"longitude":-30}}]}]}"#
         #expect(problems([fine]) == [])
-        #expect(problems([fine.replacingOccurrences(of: "\"latitude\":10", with: "\"latitude\":50")]) == ["line 1: position not near the fake origin"])
-        #expect(problems([fine.replacingOccurrences(of: "2000-01-01", with: "2026-06-01")]) == ["line 1: update time not anonymized"])
-        #expect(problems([fine.replacingOccurrences(of: me, with: "vessels.urn:mrn:imo:mmsi:123456789")]) == ["line 1: context not the fake boat"])
-        #expect(problems([fine.replacingOccurrences(of: "source0", with: "can0.115")]) == ["line 1: source not generic"])
-        #expect(problems([fine.replacingOccurrences(of: "source0", with: "source123456789")]) == ["line 1: source not generic"])
         #expect(
-            problems([fine.replacingOccurrences(of: "\"longitude\":-30", with: "\"longitude\":-30,\"vesselName\":\"MY-VESSEL\"")])
+            problems([fine.replacingOccurrences(of: "\"latitude\":10", with: "\"latitude\":50")]) == [
+                "line 1: position not near the fake origin"
+            ])
+        #expect(
+            problems([fine.replacingOccurrences(of: "2000-01-01", with: "2026-06-01")]) == [
+                "line 1: update time not anonymized"
+            ])
+        #expect(
+            problems([fine.replacingOccurrences(of: me, with: "vessels.urn:mrn:imo:mmsi:123456789")]) == [
+                "line 1: context not the fake boat"
+            ])
+        #expect(
+            problems([fine.replacingOccurrences(of: "source0", with: "can0.115")]) == ["line 1: source not generic"])
+        #expect(
+            problems([fine.replacingOccurrences(of: "source0", with: "source123456789")]) == [
+                "line 1: source not generic"
+            ])
+        #expect(
+            problems([
+                fine.replacingOccurrences(
+                    of: "\"longitude\":-30", with: "\"longitude\":-30,\"vesselName\":\"MY-VESSEL\"")
+            ])
                 == ["line 1: a navigation.position value not as the anonymizer writes it"])
         #expect(
             problems([fine.replacingOccurrences(of: "12:00:00.000Z", with: "14:00:00.000+02:00")])
                 == ["line 1: update time not anonymized"])
         #expect(
-            problems([#"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"navigation.headingTrue","value":[1,"MY-VESSEL"]}]}]}"#])
-                .first?.hasPrefix("line 1: a path or value") == true)
+            problems([
+                #"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"navigation.headingTrue","value":[1,"MY-VESSEL"]}]}]}"#
+            ])
+            .first?.hasPrefix("line 1: a path or value") == true)
         #expect(
             problems([#"{"name":"signalk-server","version":"MY-VESSEL","self":"\#(me)","roles":["master","main"]}"#])
                 == ["line 1: hello version not a version number"])
@@ -316,12 +386,17 @@ import Testing
             problems([fine.replacingOccurrences(of: "navigation.position", with: "electrical.batteries.house.voltage")])
                 == ["line 1: a path or value the parser doesn't read (electrical.batteries.house.voltage)"])
         #expect(
-            problems([#"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"propulsion.port.revolutions","value":25}]}]}"#])
+            problems([
+                #"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"propulsion.port.revolutions","value":25}]}]}"#
+            ])
                 == ["line 1: engine name not generic"])
         #expect(
-            problems([#"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"navigation.magneticVariation","value":0.1}]}]}"#])
+            problems([
+                #"{"context":"\#(me)","updates":[{"$source":"source0","values":[{"path":"navigation.magneticVariation","value":0.1}]}]}"#
+            ])
                 == ["line 1: magnetic variation not 0"])
-        #expect(problems([#"{"name":"My Boat","version":"2.0.0","self":"\#(me)"}"#]) == ["line 1: hello name not generic"])
+        #expect(
+            problems([#"{"name":"My Boat","version":"2.0.0","self":"\#(me)"}"#]) == ["line 1: hello name not generic"])
         #expect(problems([#"{"context":"\#(me)","updates":[],"meta":{}}"#]) == ["line 1: unexpected delta fields"])
         #expect(problems(["[1]"]) == ["line 1: not a JSON object"])
     }
