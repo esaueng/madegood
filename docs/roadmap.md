@@ -258,8 +258,8 @@ is shared as a file.
 - ⬜ NMEA 0183 (TCP/UDP) and Signal K clients, connection UI, Local Network permission
   (#128).
 - 🟡 WaterKit NMEA parser with recorded fixture logs (#129): NMEA 0183 and Signal K
-  parsing into SI readings, tested on synthetic logs (docs/instruments.md). Left: an
-  anonymizer for instrument logs, then logs recorded on real boats.
+  parsing into SI readings, tested on synthetic logs, and an anonymizer and check for
+  instrument logs (docs/instruments.md). Left: logs recorded on real boats.
 - ⬜ True wind, depth log, engine hours, measured polars (#130).
 - ⬜ Instrument wind in sailing metrics (#131).
 - ⬜ **Exit criterion:** two gateway brands or a Signal K server; true wind within ±5°

@@ -10,16 +10,21 @@ import WaterKit
 let usage = """
     Usage:
       waterkit-anonymize <input> <output> [--labels <labels.json>]
-          Anonymize a raw recording folder (output: a new folder, streams gzipped)
-          or a track file (output: track.json.gz). With --labels (recording folders
-          only), check reviewed labels against the recording and write them into the
-          output as labels.json; drafts are rejected.
+          Anonymize a raw recording folder (output: a new folder, streams gzipped),
+          a track file (output: track.json.gz), or an instrument log: NMEA 0183
+          (*.nmea) or a Signal K stream (*.signalk.ndjson), written in the same
+          format. With --labels (recording folders only), check reviewed labels
+          against the recording and write them into the output as labels.json;
+          drafts are rejected.
       waterkit-anonymize --check <path>...
           Check recordings are anonymized. A path may be a recording folder, a track
-          file, or a folder searched recursively (e.g. fixtures/). Exits 1 on problems.
+          file, an instrument log, or a folder searched recursively (e.g. fixtures/).
+          Exits 1 on problems.
 
     Positions move to a fake origin (distances and bearings kept), times move to
     2000-01-01, the session ID is replaced, and altitude and free-text data are dropped.
+    Instrument logs keep only what the parser reads, with generic names and magnetic
+    values as if the variation were 0 (docs/instruments.md).
 
     """
 
@@ -49,7 +54,8 @@ func recordings(under root: URL) -> [URL] {
     let children = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
     return children.sorted { $0.path < $1.path }.flatMap { child -> [URL] in
         if isDirectory(child) { return recordings(under: child) }
-        return isTrackFile(child) ? [child] : []
+        let name = child.lastPathComponent
+        return isTrackFile(child) || InstrumentLogAnonymizer.format(ofFileNamed: name) != nil ? [child] : []
     }
 }
 
@@ -60,10 +66,15 @@ func check(_ paths: [String]) -> Never {
         for url in recordings(under: URL(fileURLWithPath: path)) {
             checked += 1
             do {
-                let problems =
-                    isDirectory(url)
-                    ? FixtureCheck.problems(inFolder: url)
-                    : FixtureCheck.problems(inTrackFile: try Data(contentsOf: url))
+                let problems: [String]
+                if isDirectory(url) {
+                    problems = FixtureCheck.problems(inFolder: url)
+                } else if let format = InstrumentLogAnonymizer.format(ofFileNamed: url.lastPathComponent) {
+                    let text = String(decoding: try Data(contentsOf: url), as: UTF8.self)
+                    problems = InstrumentLogCheck.problems(in: text, format: format)
+                } else {
+                    problems = FixtureCheck.problems(inTrackFile: try Data(contentsOf: url))
+                }
                 if problems.isEmpty {
                     print("ok    \(url.path)")
                 } else {
@@ -110,6 +121,25 @@ let input = URL(fileURLWithPath: positional[0])
 var output = URL(fileURLWithPath: positional[1])
 guard FileManager.default.fileExists(atPath: input.path) else { fail("No such file or folder: \(input.path)", 1) }
 guard !FileManager.default.fileExists(atPath: output.path) else { fail("Output already exists: \(output.path)", 1) }
+
+if let format = InstrumentLogAnonymizer.format(ofFileNamed: input.lastPathComponent) {
+    guard labelsPath == nil else { fail("--labels needs a raw recording folder (stroke labels need motion)", 2) }
+    guard InstrumentLogAnonymizer.format(ofFileNamed: output.lastPathComponent) == format else {
+        fail("The output needs the input's extension (.nmea or .signalk.ndjson)", 2)
+    }
+    do {
+        let text = String(decoding: try Data(contentsOf: input), as: UTF8.self)
+        let anonymized = InstrumentLogAnonymizer().anonymize(text, format: format)
+        let problems = InstrumentLogCheck.problems(in: anonymized, format: format)
+        guard problems.isEmpty else { fail("Anonymized output failed its check: \(problems)", 1) }
+        try Data(anonymized.utf8).write(to: output)
+        let count = anonymized.split(separator: "\n").count
+        print("Wrote \(output.path) (\(count) of \(text.split(whereSeparator: \.isNewline).count) lines kept)")
+        exit(0)
+    } catch {
+        fail("Could not anonymize \(input.path): \(error)", 1)
+    }
+}
 
 do {
     let anonymizer = Anonymizer()

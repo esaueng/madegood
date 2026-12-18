@@ -316,7 +316,7 @@ import Testing
     }
 
     @Test func aSignalKStream() throws {
-        let lines = String(decoding: try Fixtures.data("signalk-stream.ndjson"), as: UTF8.self).split(separator: "\n")
+        let lines = String(decoding: try Fixtures.data("stream.signalk.ndjson"), as: UTF8.self).split(separator: "\n")
         var decoder = SignalKDecoder()
         let messages = lines.map { decoder.decode(Data($0.utf8)) }
         #expect(messages.first == .hello)

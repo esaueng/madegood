@@ -127,13 +127,50 @@ The tests in `InstrumentParsingTests` decode three logs in
   ends.
 - `nmea-gateway.nmea`: a Wi-Fi gateway log with tag blocks, plus AIS, proprietary,
   invalid and unsupported sentences.
-- `signalk-stream.ndjson`: a Signal K server's hello and deltas, including another vessel.
+- `stream.signalk.ndjson`: a Signal K server's hello and deltas, including another vessel.
 
 All three are **synthetic**. They are written in the style of each kind of source, at the
 fixtures' fake origin (10°N 30°W) on 2000-01-01, and each test feeds them in several chunk
 sizes.
 
 Logs recorded on real boats are still to come, as the exit criterion asks for two gateway
-brands or a Signal K server. They need an anonymizer for NMEA and Signal K logs first:
-positions, times, magnetic variation, AIS and source names all reveal where and whose a
-boat is. That is the next part of #129.
+brands or a Signal K server. They are published anonymized, as below.
+
+## Anonymizing a log
+
+Positions, times, magnetic variation, AIS, the server's name and source names all reveal
+where, when and whose a boat is. `scripts/anonymize-track` takes an instrument log as it
+takes a recording, and keeps the format, which the file name gives: `*.nmea` for NMEA
+0183, `*.signalk.ndjson` for a Signal K stream (one JSON message per line).
+
+```sh
+scripts/anonymize-track capture.nmea "$stage/log.nmea"
+scripts/anonymize-track capture.signalk.ndjson "$stage/log.signalk.ndjson"
+scripts/anonymize-track --check "$stage"
+```
+
+`InstrumentLogAnonymizer` in WaterKit does the work:
+
+- **Only what the parser reads stays.** In NMEA, the `$` sentences of the types above,
+  each written back with a checksum; AIS (`!`), proprietary (`$P…`), text, waypoint,
+  route and satellite sentences go. In Signal K, only this boat's deltas, with only the paths above; the
+  hello keeps no server name, and other vessels go.
+- **Positions** move to the fake origin (10°N 30°W) as a track's do, keeping distances
+  and bearings from the first position. GGA's altitude, geoid separation and DGPS
+  station are cleared.
+- **Times** shift by whole seconds so the first absolute time (a tag block's `c:`, RMC,
+  ZDA or a Signal K timestamp) is 2000-01-01 12:00:00 UTC. A log with only times of day
+  starts at noon. ZDA's zone becomes 00.
+- **Magnetic values** are written as if the variation were 0, so magnetic equals true:
+  HDG, HDM, the magnetic parts of VHW, VTG, MWD and MDA, RMC's variation, and Signal K's
+  magnetic heading, course and variation. The variation comes from the log (HDG, RMC or
+  Signal K) or, without one, from the World Magnetic Model at the first position and
+  time. Where neither gives it, magnetic values are dropped.
+- **Names:** tag blocks keep only `c:`; XDR transducers become `ENV_WATER_T`,
+  `ENV_OUTAIR_T`, `ENV_ATMOS_P` and `ENGINE#0`…; Signal K sources become `source0`… and
+  engines `0`, `1`….
+
+The command checks its output, and `--check` (which CI runs over `fixtures/`) checks a
+log on its own with `InstrumentLogCheck`: every line must be one the anonymizer could
+have written. Review the log by eye too, then publish it as fixtures/README.md
+describes.
