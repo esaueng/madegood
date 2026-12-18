@@ -81,12 +81,20 @@ public enum VoyageRecordBodies {
         try encoder.encode(VoyageBody(version: 1, name: name))
     }
 
-    /// The leg's header line, then one line per fix. Throws for a leg still recording.
+    /// The leg's header line, then one line per fix, in time order within the leg: a fix
+    /// before the leg's start, after its end or before the one before it is left out, as
+    /// `decodeLeg` refuses a body with one. Throws for a leg still recording.
     public static func encodeLeg(_ leg: VoyageLeg, track: [VoyageTrackPoint], voyage: VoyageRef) throws -> Data {
-        guard leg.endedAt != nil else { throw Failure.invalid }
+        guard let end = leg.endedAt else { throw Failure.invalid }
         var data = try encoder.encode(LegHeader(version: 1, voyage: voyage, leg: leg))
         data.append(0x0A)
-        for point in track { data.append(try RawFormat.line(point)) }
+        var last = leg.startedAt
+        for point in track {
+            let time = point.position.timestamp
+            guard time.isFinite, time >= last, time <= end else { continue }
+            data.append(try RawFormat.line(point))
+            last = time
+        }
         return data
     }
 
@@ -105,8 +113,9 @@ public enum VoyageRecordBodies {
     }
 
     /// The leg record of leg `id`. Throws for another version, another leg's ID, a leg
-    /// that hasn't ended (or ends before it starts, or at a time that isn't finite), or a
-    /// fix line that can't be read.
+    /// that hasn't ended (or ends before it starts, or at a time that isn't finite), a fix
+    /// line that can't be read, or fixes out of time order or outside the leg (a journal
+    /// read for sending never has them).
     public static func decodeLeg(_ data: Data, id: UUID) throws -> Leg {
         guard let newline = data.firstIndex(of: 0x0A) else { throw Failure.invalid }
         let header = try JSONDecoder().decode(LegHeader.self, from: data[data.startIndex..<newline])
@@ -121,7 +130,12 @@ public enum VoyageRecordBodies {
         let track = try rest.split(separator: 0x0A).map { line in
             try decoder.decode(VoyageTrackPoint.self, from: Data(line))
         }
-        guard track.allSatisfy({ $0.position.timestamp.isFinite }) else { throw Failure.invalid }
+        var last = leg.startedAt
+        for point in track {
+            let time = point.position.timestamp
+            guard time.isFinite, time >= last, time <= end else { throw Failure.invalid }
+            last = time
+        }
         return Leg(voyage: header.voyage, leg: leg, track: track)
     }
 

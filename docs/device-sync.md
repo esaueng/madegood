@@ -73,7 +73,8 @@ iPhone app links `packages/SyncKit`.
   entry added, changed or deleted with `edit`, which compares the voyages before and after
   and stamps every record that changed with one stamp. A leg still recording is never sent.
   The recorder reads the library again when sync applies changes
-  (`SyncModel.didApplyChanges`). The scan stamps what the ledger doesn't know. Voyage sync
+  (`SyncModel.didApplyChanges`). The scan stamps what the ledger doesn't know, except a
+  voyage added here for another device's leg or entry (`voyagesFromSync`). Voyage sync
   runs only in builds with Voyages, and never for a UI test's own library.
 - **Edits cut short (#386).** A local edit writes its content, then records it in the
   ledger. So that a crash between the two can't leave an edit that is never sent, each edit
@@ -85,7 +86,7 @@ iPhone app links `packages/SyncKit`.
   saved, the edit isn't made. The update that records the change clears the note, and an
   edit that throws before writing clears it too. A note left behind is recorded before the
   next fetch or nearby exchange, and at every scan (`SessionSync.recoverInterruptedEdits`),
-  and for routes also before the next edit, at the time of the edit:
+  and for routes and voyages also before the next edit, at the time of the edit:
   - A session record gets a new version as it is now, only if the edit happened: a
     tombstone at the deletion time for a recording in Recently Deleted that the ledger
     holds live, a new data version and a pull for one back in History that it holds

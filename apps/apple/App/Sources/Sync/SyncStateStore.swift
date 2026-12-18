@@ -80,6 +80,9 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// are committed, so a crash between the two leaves them here for `SessionSync` to
     /// commit. Sent again, the version finds nothing left to collect.
     var collecting: [SyncRecordID: SyncStamp] = [:]
+    /// Voyages added here for a leg or log entry from another device whose own voyage record
+    /// hasn't arrived (#123): the library scan doesn't stamp them as this device's.
+    var voyagesFromSync: Set<UUID> = []
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -135,6 +138,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         intents = (try? container.decodeIfPresent([SyncRecordID: SyncEditIntent].self, forKey: .intents)) ?? [:]
         routeEdit = try? container.decodeIfPresent(RouteEditIntent.self, forKey: .routeEdit)
         collecting = (try? container.decodeIfPresent([SyncRecordID: SyncStamp].self, forKey: .collecting)) ?? [:]
+        voyagesFromSync = (try? container.decodeIfPresent(Set<UUID>.self, forKey: .voyagesFromSync)) ?? []
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger

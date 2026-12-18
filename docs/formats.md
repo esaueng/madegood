@@ -974,13 +974,15 @@ are as in the library file.
 - **`leg.journal`** (`leg.journal/<leg id>`) is a header line,
   `{"leg":{"endedAt":200,"id":"…","startedAt":100},"version":1,"voyage":{"id":"…","name":"Passage"}}`
   (the leg as the index holds it, with its `endingGap` if any), a newline, then the leg's
-  saved fixes, oldest first, one journal line each, as in its `.ndjson` journal. Only a
+  saved fixes, oldest first and within the leg (none before its start or after its end),
+  one journal line each, as in its `.ndjson` journal. Only a
   finished leg is a record: a leg still recording stays on the device recording it, and is
   sent once it ends.
 
 A reader skips (does not apply or record) a body of another version, a blank voyage name,
 a body whose leg or entry ID is not the record's, a leg without an end or ending before it
-starts, a time that isn't finite, or a fix line it can't read.
+starts, a time that isn't finite, a fix line it can't read, or fixes out of time order or
+outside the leg. A writer leaves such a fix out, so every body it sends can be read.
 
 **Merging.** Each record is last writer wins, as for sessions:
 
@@ -999,9 +1001,11 @@ stamp: a voyage made, a leg ended, an entry added, changed or deleted (a tombsto
 fix, a leg starting or resuming, and auto-leg state are not edits that sync. As for
 sessions, an edit first writes down the records it is about to change (an entry it edits,
 adds or deletes, the leg it ends) with a digest of each body before it, so one cut short
-before its record is recorded at the next start; the scan stamps whatever the ledger
-doesn't know (a library from before sync was set up): log entries, finished legs, and each
-voyage none of whose legs or entries came from another device.
+before its record is recorded at the next start, or before the next voyage edit, whichever
+comes first. The scan stamps whatever the ledger doesn't know (a library from before sync
+was set up): log entries, finished legs, and voyages, except a voyage added on this device
+for a leg or entry from another device, whose own record is on its way (kept in the sync
+state as `voyagesFromSync` until it arrives).
 
 A build from before these records, or one without Voyages (Release today), skips and
 counts them without recording them as applied, so a build with Voyages still applies them

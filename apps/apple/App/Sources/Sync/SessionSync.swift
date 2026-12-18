@@ -641,7 +641,12 @@ actor SessionSync: SyncTransportDelegate {
                 voyages.lock.withLock {
                     guard let library = voyages.storeForScan() else { return false }
                     return store.update { state in
-                        let changes = VoyageRepository.unstamped(in: library, ledger: state.ledger)
+                        // Voyages whose own record has arrived are no longer waited for.
+                        state.voyagesFromSync = state.voyagesFromSync.filter { id in
+                            state.ledger.entry(for: SyncRecordID(.voyage, id)) == nil
+                        }
+                        let changes = VoyageRepository.unstamped(
+                            in: library, ledger: state.ledger, fromSync: state.voyagesFromSync)
                         guard state.ledger.recordLocalChanges(changes, now: now) != nil else { return false }
                         state.pending.formUnion(changes.keys)
                         return true

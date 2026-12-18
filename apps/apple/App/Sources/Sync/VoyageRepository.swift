@@ -90,6 +90,9 @@ final class VoyageRepository: @unchecked Sendable {
     {
         let (result, didRecord): (Result<T, any Error>, Bool) = try lock.withLock {
             var store = try storeLocked()
+            // An edit cut short before is recorded first: this one may write down the same
+            // records again, which would lose what the note said.
+            let recovered = recoverLocked(in: store)
             if let sync {
                 for id in intending {
                     try sync.intend(id, at: date, bodyBefore: try Self.body(for: id, in: store))
@@ -100,7 +103,7 @@ final class VoyageRepository: @unchecked Sendable {
             opened = store
             let changes = Self.changes(from: before, to: store.voyages)
             let didRecord = sync?.recordLocalChanges(changes, clearing: intending, now: date) ?? false
-            return (result, didRecord)
+            return (result, recovered || didRecord)
         }
         if didRecord { recorded() }
         return try result.get()
@@ -139,14 +142,20 @@ final class VoyageRepository: @unchecked Sendable {
     /// them): each voyage record written down as about to change (`intents`) whose body
     /// differs now from the one written down, at the time of the edit, as a deletion when
     /// it is gone. An edit cut short before its write changed nothing and is only
-    /// forgotten. Returns whether it recorded any.
+    /// forgotten. Runs before every sync and every edit here. Returns whether it recorded
+    /// any.
     @discardableResult
     func recoverInterruptedEdits() -> Bool {
         lock.withLock {
-            guard let sync, sync.exists, sync.state.intents.keys.contains(where: \.isVoyageLibrary),
-                let store = try? storeLocked()
-            else { return false }
-            return sync.update { state in
+            guard let store = try? storeLocked() else { return false }
+            return recoverLocked(in: store)
+        }
+    }
+
+    /// `recoverInterruptedEdits`, under `lock`.
+    private func recoverLocked(in store: VoyageStore) -> Bool {
+        guard let sync, sync.exists, sync.state.intents.keys.contains(where: \.isVoyageLibrary) else { return false }
+        return sync.update { state in
                 var recorded = false
                 for (id, intent) in state.intents.sorted(by: { $0.key < $1.key }) where id.isVoyageLibrary {
                     // Kept while the body can't be read now, to compare once it can.
@@ -167,27 +176,23 @@ final class VoyageRepository: @unchecked Sendable {
                 }
                 return recorded
             }
-        }
     }
 
     // MARK: Device sync
 
     /// What the library holds that the ledger doesn't know (made before sync was set up
     /// here, or added by an edit cut short before its record), to stamp as this device's:
-    /// log entries, finished legs, and voyages. A voyage is left alone when a leg or entry
-    /// in it is known: it came with that record from another device, whose own voyage
-    /// record is on its way.
-    static func unstamped(in store: VoyageStore, ledger: SyncLedger) -> [SyncRecordID: Bool] {
+    /// log entries, finished legs, and voyages. A voyage added here for a leg or entry from
+    /// another device (`fromSync`, `SyncLocalState.voyagesFromSync`) is left alone: its own
+    /// record is on its way from the device that named it.
+    static func unstamped(in store: VoyageStore, ledger: SyncLedger, fromSync: Set<UUID>) -> [SyncRecordID: Bool] {
         var changes: [SyncRecordID: Bool] = [:]
         for voyage in store.voyages {
             let legs = voyage.legs.filter { $0.endedAt != nil }.map { SyncRecordID(.legJournal, $0.id) }
             let entries = voyage.log.map { SyncRecordID(.voyageLog, $0.id) }
-            var cameFromSync = false
-            for id in legs + entries {
-                if ledger.entry(for: id) == nil { changes[id] = false } else { cameFromSync = true }
-            }
+            for id in legs + entries where ledger.entry(for: id) == nil { changes[id] = false }
             let id = SyncRecordID(.voyage, voyage.id)
-            if ledger.entry(for: id) == nil, !cameFromSync { changes[id] = false }
+            if ledger.entry(for: id) == nil, !fromSync.contains(voyage.id) { changes[id] = false }
         }
         return changes
     }
@@ -248,16 +253,19 @@ final class VoyageRepository: @unchecked Sendable {
         switch (record.id.kind, record.body) {
         case (.voyage, .data(let data)):
             guard let name = try? VoyageRecordBodies.decodeVoyage(data) else { return .skipped }
+            sync?.update(persist: false) { _ = $0.voyagesFromSync.remove(entity) }
             let isNew = !store.voyages.contains { $0.id == entity }
             try store.putVoyage(id: entity, name: name)
             return .applied(isNew ? .added : .edited)
         case (.legJournal, .data(let data)):
             guard let body = try? VoyageRecordBodies.decodeLeg(data, id: entity) else { return .skipped }
+            noteVoyageFromSync(body.voyage.id, in: store)
             let added = try store.insertFinishedLeg(
                 body.leg, track: body.track, voyageID: body.voyage.id, voyageName: body.voyage.name)
             return .applied(added ? .added : .none)
         case (.voyageLog, .data(let data)):
             guard let body = try? VoyageRecordBodies.decodeLogEntry(data, id: entity) else { return .skipped }
+            noteVoyageFromSync(body.voyage.id, in: store)
             try store.putLogEntry(body.entry, voyageID: body.voyage.id, voyageName: body.voyage.name)
             return .applied(.edited)
         case (.voyageLog, .tombstone):
@@ -265,6 +273,15 @@ final class VoyageRepository: @unchecked Sendable {
         default:
             return .skipped
         }
+    }
+
+    /// Notes, before the write that adds it, a voyage a leg or entry from another device
+    /// adds here, so the scan doesn't take it for this device's own. Saved with the rest of
+    /// the merge: if the app stops first, the scan stamps it with the name the record
+    /// carried, which is the same.
+    private func noteVoyageFromSync(_ id: UUID, in store: VoyageStore) {
+        guard !store.voyages.contains(where: { $0.id == id }) else { return }
+        sync?.update(persist: false) { _ = $0.voyagesFromSync.insert(id) }
     }
 }
 

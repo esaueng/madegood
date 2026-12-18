@@ -234,6 +234,83 @@ final class VoyageDeviceSyncTests: XCTestCase {
         XCTAssertEqual(try b.voyageLibrary.voyages.first?.log.first { $0.id == edited.id }?.text, "Two reefs")
     }
 
+    /// Review of #396, finding 3: a deletion written before the app stopped, but not
+    /// recorded, is recorded before another edit of the same entry (here the delete tried
+    /// again, which fails: the entry is gone) can write down its own note over it.
+    func testAnEditOfTheSameRecordBeforeRecoveryKeepsTheEditCutShort() async throws {
+        let (a, b) = await twoSyncedPhones()
+        let voyage = try await a.editVoyages { try $0.createVoyage(named: "Passage") }
+        let entry = try await addEntry("Anchored", to: voyage.id, on: a)
+        await syncAll([a, b])
+
+        clock.advance(10)
+        let id = SyncRecordID(.voyageLog, entry.id)
+        let repository = try XCTUnwrap(a.storage.voyages)
+        let body = try repository.lock.withLock { try repository.body(for: id) }
+        XCTAssertTrue(try a.store.intend(id, at: clock.now, bodyBefore: body))
+        var written = try VoyageStore(root: repository.root)
+        try written.deleteLogEntry(entry.id, in: voyage.id)
+
+        let relaunched = phone("A", keys: a.keys)
+        clock.advance(10)
+        do {
+            try await relaunched.editVoyages(intending: [id]) { try $0.deleteLogEntry(entry.id, in: voyage.id) }
+            XCTFail("the entry is gone")
+        } catch {}
+        XCTAssertEqual(relaunched.store.state.ledger.entry(for: id)?.isTombstone, true)
+        XCTAssertTrue(relaunched.store.state.intents.isEmpty)
+        await relaunched.sync.start()
+        await syncAll([relaunched, b])
+        try assertSameVoyages(relaunched, b)
+        XCTAssertEqual(try b.voyageLibrary.voyages.first?.log, [])
+    }
+
+    /// Review of #396, finding 4: a voyage made here before sync was set up is sent even
+    /// when one of its legs was stamped first (ended after setup, before the first scan).
+    func testAVoyageMadeHereIsSentWhenALegInItWasStampedFirst() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let voyage = try await a.editVoyages { try $0.createVoyage(named: "Passage") }
+        let leg = try recordLeg(on: a, in: voyage.id, fixes: 2)
+        // Sync is set up (the ledger records edits) before the first scan.
+        a.store.update { $0.acknowledgedWarning = true }
+        XCTAssertTrue(a.store.exists)
+        clock.advance(10)
+        try await endLeg(on: a)
+        XCTAssertNotNil(a.store.state.ledger.entry(for: .init(.legJournal, leg.id)))
+        XCTAssertNil(a.store.state.ledger.entry(for: .init(.voyage, voyage.id)))
+
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        await syncAll([a, b])
+        XCTAssertNotNil(a.store.state.ledger.entry(for: .init(.voyage, voyage.id)))
+        try assertSameVoyages(a, b)
+    }
+
+    /// A voyage added for a leg or entry from another device isn't stamped here by the
+    /// scan; once its own record arrives it is no longer waited for.
+    func testAVoyageAddedForARecordFromElsewhereIsNotStampedHere() throws {
+        let sync = SyncStateStore(directory: root.appendingPathComponent("Sync-\(UUID().uuidString)"))
+        sync.update { $0.acknowledgedWarning = true }
+        let repository = repository(sync: sync)
+        let voyage = VoyageRecordBodies.VoyageRef(id: UUID(), name: "Passage")
+        let entry = VoyageLogEntry(time: 1_750_000_100, text: "Cast off")
+        _ = try apply(
+            incoming(.init(.voyageLog, entry.id), try VoyageRecordBodies.encodeLogEntry(entry, voyage: voyage)),
+            to: repository)
+        XCTAssertEqual(sync.state.voyagesFromSync, [voyage.id])
+        let library = try repository.current()
+        let ledger = SyncLedger(device: "here")
+        XCTAssertNil(
+            VoyageRepository.unstamped(in: library, ledger: ledger, fromSync: sync.state.voyagesFromSync)[
+                .init(.voyage, voyage.id)])
+        XCTAssertNotNil(VoyageRepository.unstamped(in: library, ledger: ledger, fromSync: [])[.init(.voyage, voyage.id)])
+
+        _ = try apply(incoming(.init(.voyage, voyage.id), try VoyageRecordBodies.encodeVoyage(name: "Passage")), to: repository)
+        XCTAssertEqual(sync.state.voyagesFromSync, [])
+    }
+
     func testVoyagesLoggedBeforeSyncWasSetUpAreSent() async throws {
         let keychain = MemorySyncKeyStore()
         let a = phone("A", keys: keychain)

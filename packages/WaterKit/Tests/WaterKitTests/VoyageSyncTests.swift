@@ -144,6 +144,34 @@ import Testing
         }
     }
 
+    /// Review of #396: a leg's fixes are in time order within the leg, as a journal read for
+    /// sending holds them; one outside it would be dropped when relayed, so the relayed body
+    /// would differ from the one received.
+    @Test func legFixesOutOfOrderOrOutsideTheLegAreRefused() throws {
+        let voyage = VoyageRecordBodies.VoyageRef(id: UUID(), name: "Passage")
+        let leg = finished(start: 1_000, end: 1_100)
+        // A body with `extra` written after the fixes `kept`, as another device might send it.
+        func body(_ kept: [VoyageTrackPoint], then extra: VoyageTrackPoint) throws -> Data {
+            try VoyageRecordBodies.encodeLeg(leg, track: kept, voyage: voyage) + RawFormat.line(extra)
+        }
+        let cases = [
+            try body(track(1_000, 2), then: track(1_101, 1)[0]),
+            try body(track(1_050, 1), then: track(1_020, 1)[0]),
+            try body([], then: track(999, 1)[0]),
+        ]
+        for data in cases {
+            #expect(throws: VoyageRecordBodies.Failure.invalid) { try VoyageRecordBodies.decodeLeg(data, id: leg.id) }
+        }
+        let edges = track(1_000, 1) + track(1_050, 1) + track(1_050, 1) + track(1_100, 1)
+        let valid = try VoyageRecordBodies.encodeLeg(leg, track: edges, voyage: voyage)
+        #expect(try VoyageRecordBodies.decodeLeg(valid, id: leg.id).track == edges)
+
+        // Writing leaves such fixes out, so every body this device sends can be read.
+        let mixed = track(999, 1) + track(1_000, 1) + track(1_050, 1) + track(1_020, 1) + track(1_101, 1)
+        let sent = try VoyageRecordBodies.encodeLeg(leg, track: mixed, voyage: voyage)
+        #expect(try VoyageRecordBodies.decodeLeg(sent, id: leg.id).track == track(1_000, 1) + track(1_050, 1))
+    }
+
     // MARK: Helpers
 
     private func finished(start: Double, end: Double) -> VoyageLeg {
