@@ -107,15 +107,16 @@ def recorded() -> tuple[tuple[int, int, int], str] | None:
 
 
 def successful_runs(repository: str) -> list[dict]:
-    """Recent successful TestFlight runs, newest first: their commit and whether the upload
-    job itself succeeded (a run from a branch skips it and still succeeds)."""
+    """Recent finished TestFlight runs, newest first: their commit and whether the upload
+    job itself succeeded. Not the run's own result: a run from a branch skips the upload
+    and still succeeds, and one whose recording failed still uploaded."""
     fixed = os.environ.get("NEXT_VERSION_RUNS")
     if fixed:
         return json.loads(fixed)
     if not repository:
         return []
     runs = gh(
-        "api", f"repos/{repository}/actions/workflows/testflight.yml/runs?status=success&per_page=30",
+        "api", "--paginate", f"repos/{repository}/actions/workflows/testflight.yml/runs?status=completed&per_page=100",
         "--jq", ".workflow_runs[] | [.id, .head_sha] | @tsv",
     )
     result = []
@@ -125,7 +126,11 @@ def successful_runs(repository: str) -> list[dict]:
             "api", f"repos/{repository}/actions/runs/{run_id}/jobs",
             "--jq", '.jobs[] | select(.name == "Archive and upload") | .conclusion',
         )
-        result.append({"sha": sha, "uploaded": "success" in jobs.split()})
+        if "success" in jobs.split():
+            # The newest upload is all the bootstrap needs.
+            result.append({"sha": sha, "uploaded": True})
+            if is_ancestor(sha):
+                break
     return result
 
 

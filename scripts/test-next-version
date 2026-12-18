@@ -92,6 +92,28 @@ class NextVersionTests(unittest.TestCase):
         out = self.run_script(NEXT_VERSION_RUNS=json.dumps(runs))
         self.assertEqual((out["version"], out["base"]), ("1.1.0", uploaded[:12]))
 
+    def test_bootstrap_reads_finished_runs_by_their_upload_job(self):
+        """From GitHub (a stand-in gh): every finished run counts, even one whose recording
+        failed, and only by whether its upload job succeeded."""
+        uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
+        skipped = self.pr(2, "apps/apple/App/Sources/B.swift", ["release: minor"])
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(f"""#!/bin/sh
+case "$*" in
+  *"/actions/workflows/testflight.yml/runs?status=completed&per_page=100"*)
+    printf '3\\t{skipped}\\n2\\t{uploaded}\\n1\\t{"1" * 40}\\n' ;;
+  *"/actions/runs/3/jobs"*) echo skipped ;;
+  *"/actions/runs/2/jobs"*) echo success ;;
+  *"/issues/"*) ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+""")
+        (bin_dir / "gh").chmod(0o755)
+        out = self.run_script(
+            GITHUB_REPOSITORY="owner/name", NEXT_VERSION_RUNS="", PATH=f"{bin_dir}:{os.environ['PATH']}")
+        self.assertEqual((out["version"], out["base"]), ("1.1.0", uploaded[:12]))
+
     def test_first_upload_takes_the_bump_floor(self):
         out = self.run_script(BUMP="minor")
         self.assertEqual((out["version"], out["bump"]), ("1.1.0", "minor"))
