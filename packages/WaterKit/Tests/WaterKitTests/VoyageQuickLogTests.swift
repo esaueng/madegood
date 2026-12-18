@@ -46,6 +46,49 @@ import Testing
         #expect(!noLeg.isEmpty)
     }
 
+    /// Review of #400: a reef tapped on the watch that reaches the iPhone after a later one
+    /// tapped there counts the later ones again.
+    @Test func aLateReefCountsTheLaterOnesAgain() throws {
+        let typed = VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 0))
+        let phoneReef = VoyageQuickLog.entry(.reef, at: 30, recent: [], log: [typed], barometer: nil)
+        let phoneShake = VoyageQuickLog.entry(.shakeOutReef, at: 40, recent: [], log: [typed, phoneReef], barometer: nil)
+        let note = VoyageLogEntry(time: 35, text: "Squall")
+        let log = [typed, phoneReef, note, phoneShake]
+        #expect(phoneReef.fields.reefs == 1)
+        #expect(phoneShake.fields.reefs == 0)
+
+        let watchReef = VoyageQuickLog.entry(.reef, at: 20, recent: [], log: log, barometer: nil)
+        #expect(watchReef.fields.reefs == 1)
+        let changed = VoyageQuickLog.reefCounts(after: watchReef, addedTo: log)
+        #expect(changed.map(\.id) == [phoneReef.id, phoneShake.id])
+        #expect(changed.map(\.fields.reefs) == [2, 1])
+        #expect(changed.first?.kind == .reef && changed.first?.time == 30, "only the count changes")
+
+        // An entry at the end changes nothing; nor does one that isn't a reef.
+        let last = VoyageQuickLog.entry(.reef, at: 50, recent: [], log: log, barometer: nil)
+        #expect(VoyageQuickLog.reefCounts(after: last, addedTo: log).isEmpty)
+        let engine = VoyageQuickLog.entry(.engineOn, at: 20, recent: [], log: log, barometer: nil)
+        #expect(VoyageQuickLog.reefCounts(after: engine, addedTo: log).isEmpty)
+    }
+
+    /// A later count given by hand, typed or edited, stands, and so does everything after it.
+    @Test func aLateReefLeavesCountsGivenByHand() {
+        let phoneReef = VoyageQuickLog.entry(.reef, at: 30, recent: [], log: [], barometer: nil)
+        var edited = VoyageQuickLog.entry(.reef, at: 40, recent: [], log: [phoneReef], barometer: nil)
+        edited.fields.reefs = 3
+        let after = VoyageQuickLog.entry(.reef, at: 50, recent: [], log: [phoneReef, edited], barometer: nil)
+        let log = [phoneReef, edited, after]
+        #expect(after.fields.reefs == 4)
+        let watchReef = VoyageQuickLog.entry(.reef, at: 20, recent: [], log: log, barometer: nil)
+        let changed = VoyageQuickLog.reefCounts(after: watchReef, addedTo: log)
+        #expect(changed.map(\.id) == [phoneReef.id])
+        #expect(changed.first?.fields.reefs == 2)
+
+        let typed = VoyageLogEntry(time: 35, fields: VoyageLogFields(reefs: 1))
+        let typedLog = [phoneReef, typed, VoyageQuickLog.entry(.reef, at: 50, recent: [], log: [phoneReef, typed], barometer: nil)]
+        #expect(VoyageQuickLog.reefCounts(after: watchReef, addedTo: typedLog).map(\.id) == [phoneReef.id])
+    }
+
     @Test func reefsCountFromTheLastEntryThatGaveThem() {
         let log = [
             VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 1)),

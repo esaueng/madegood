@@ -1993,7 +1993,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
                 guard let entry = VoyageQuickEntry.read(userInfo) else { return }
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { _ = VoyageRecorder.shared.addEntry(fromWatch: entry) }
+                    MainActor.assumeIsolated { VoyageRecorder.shared.addEntry(fromWatch: entry, queued: true) }
                 }
             }
 

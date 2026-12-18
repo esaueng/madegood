@@ -84,6 +84,38 @@
             XCTAssertEqual(entry.fields.barometer, 101_300)
         }
 
+        /// Review of #400: an entry saved before isn't logged again when it arrives a second
+        /// time, even once deleted; a queued one that couldn't be saved is kept to try again.
+        func testTheInboxRemembersSavedEntriesAndKeepsQueuedOnesToRetry() throws {
+            let suite = "VoyageQuickEntryTests.\(UUID().uuidString)"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            var inbox = WatchEntryInbox.load(from: defaults)
+            XCTAssertEqual(inbox, WatchEntryInbox())
+
+            let first = request(voyage: UUID(), at: 1_000_000)
+            let second = request(.engineOn, voyage: UUID(), at: 1_000_010)
+            inbox.hold(first)
+            inbox.hold(first)
+            inbox.hold(second)
+            XCTAssertEqual(inbox.pending, [first, second], "oldest first, once each")
+            inbox.saved(first.id)
+            XCTAssertTrue(inbox.hasSaved(first.id))
+            XCTAssertEqual(inbox.pending, [second])
+            inbox.hold(first)
+            XCTAssertEqual(inbox.pending, [second], "saved before: not held again")
+            inbox.drop(second.id)
+            XCTAssertEqual(inbox.pending, [])
+
+            inbox.hold(second)
+            inbox.save(to: defaults)
+            XCTAssertEqual(WatchEntryInbox.load(from: defaults), inbox, "kept across launches")
+
+            for _ in 0..<WatchEntryInbox.savedKept { inbox.saved(UUID()) }
+            XCTAssertFalse(inbox.hasSaved(first.id), "the oldest forgotten past the limit")
+            XCTAssertEqual(inbox.saved.count, WatchEntryInbox.savedKept)
+        }
+
         func testAnEntrySentTwiceIsLoggedOnceAndOneForAnotherVoyageIsRefused() throws {
             var store = try VoyageStore(root: root)
             let voyage = try store.createVoyage(named: "Passage")

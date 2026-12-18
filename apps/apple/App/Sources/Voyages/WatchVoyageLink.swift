@@ -99,6 +99,50 @@
         }
     }
 
+    /// The iPhone's record of one-tap entries from the watch (#126), kept in user defaults:
+    /// the IDs of those it saved, so one that arrives again (a message whose reply was lost,
+    /// then queued) is not logged twice, even after the entry was deleted; and the queued
+    /// ones it couldn't save yet, which the watch no longer holds, to try again.
+    struct WatchEntryInbox: Codable, Equatable {
+        /// Saved IDs remembered: far more than the watch could send twice.
+        static let savedKept = 1000
+        static let pendingKept = 200
+        static let defaultsKey = "voyageWatchEntries"
+
+        private(set) var saved: [UUID] = []
+        private(set) var pending: [VoyageQuickEntry] = []
+
+        func hasSaved(_ id: UUID) -> Bool { saved.contains(id) }
+
+        mutating func saved(_ id: UUID) {
+            pending.removeAll { $0.id == id }
+            guard !hasSaved(id) else { return }
+            saved.append(id)
+            if saved.count > Self.savedKept { saved.removeFirst(saved.count - Self.savedKept) }
+        }
+
+        /// Keeps a queued entry that couldn't be saved yet.
+        mutating func hold(_ entry: VoyageQuickEntry) {
+            guard !hasSaved(entry.id), !pending.contains(where: { $0.id == entry.id }) else { return }
+            pending.append(entry)
+            if pending.count > Self.pendingKept { pending.removeFirst(pending.count - Self.pendingKept) }
+        }
+
+        /// Forgets an entry that will never be saved.
+        mutating func drop(_ id: UUID) {
+            pending.removeAll { $0.id == id }
+        }
+
+        static func load(from defaults: UserDefaults) -> WatchEntryInbox {
+            defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? .init()
+        }
+
+        func save(to defaults: UserDefaults) {
+            guard let data = try? JSONEncoder().encode(self) else { return }
+            defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+
     extension VoyageQuickEntry {
         /// Why the iPhone doesn't save an entry from the watch.
         enum Refusal: Error, Equatable {

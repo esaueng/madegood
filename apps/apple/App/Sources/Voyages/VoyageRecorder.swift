@@ -90,6 +90,9 @@ final class VoyageRecorder {
             }
             lastError = nil
             publishGlance()
+            #if MADEGOOD_VOYAGES
+                retryWatchEntries()
+            #endif
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
         }
@@ -244,12 +247,39 @@ final class VoyageRecorder {
 
     #if MADEGOOD_VOYAGES
         /// Saves a one-tap entry made on the watch (#126): nil when saved, or saved before
-        /// (the watch may send one twice), otherwise why not, for the watch to show. A tap
-        /// that reaches the phone more than two minutes late, queued while out of reach, has
-        /// no position, course or speed: the phone keeps only its last two minutes of fixes.
-        func addEntry(fromWatch request: VoyageQuickEntry) -> String? {
+        /// (the watch may send one twice, and one deleted since stays deleted), otherwise why
+        /// not, for the watch to show. One the watch `queued` that can't be saved now (the
+        /// library unreadable, say) is kept and tried again (`watchInbox`), as the watch has
+        /// let it go. A tap that reaches the phone more than two minutes late has no
+        /// position, course or speed: the phone keeps only its last two minutes of fixes.
+        @discardableResult
+        func addEntry(fromWatch request: VoyageQuickEntry, queued: Bool = false) -> String? {
+            retryWatchEntries()
+            guard !watchInbox.hasSaved(request.id) else { return nil }
+            let outcome = saveFromWatch(request)
+            switch outcome {
+            case .saved: watchInbox.saved(request.id)
+            case .refused: watchInbox.drop(request.id)
+            case .failed: if queued { watchInbox.hold(request) }
+            }
+            watchInbox.save(to: .standard)
+            switch outcome {
+            case .saved: return nil
+            case .refused(let why), .failed(let why): return why
+            }
+        }
+
+        private enum WatchSave {
+            case saved
+            /// Never saved: another voyage, or a clock ahead.
+            case refused(String)
+            /// Not saved now; it may be later.
+            case failed(String)
+        }
+
+        private func saveFromWatch(_ request: VoyageQuickEntry) -> WatchSave {
             openLibrary()
-            guard store != nil else { return lastError ?? "Voyages aren’t available on iPhone." }
+            guard store != nil else { return .failed(lastError ?? "Voyages aren’t available on iPhone.") }
             let voyage = voyages.first { $0.id == request.voyageID }
             var fixes: [VoyagePosition] = []
             if let voyage, activeVoyage?.id == voyage.id {
@@ -257,18 +287,41 @@ final class VoyageRecorder {
                 // Before the first fix since a relaunch: the leg's last saved one, if recent.
                 if fixes.isEmpty, let fix = lastFix, request.time - fix.timestamp < 600 { fixes = [fix] }
             }
+            let entry: VoyageLogEntry
             do {
                 guard
-                    let entry = try request.logEntry(
-                        in: voyage, fixes: fixes, barometer: barometer.latest, now: Self.now)
-                else { return nil }
-                return addLogEntry(entry, to: request.voyageID) ? nil : lastError ?? "Couldn’t save the entry."
+                    let made = try request.logEntry(in: voyage, fixes: fixes, barometer: barometer.latest, now: Self.now)
+                else { return .saved }
+                entry = made
             } catch {
                 switch error {
-                case .unknownVoyage: return "That voyage isn’t on iPhone."
-                case .clockAhead: return "The watch’s clock is ahead of iPhone’s."
+                case .unknownVoyage: return .refused("That voyage isn’t on iPhone.")
+                case .clockAhead: return .refused("The watch’s clock is ahead of iPhone’s.")
                 }
             }
+            // A tap that arrives late counts the reefs of one-tap entries made after it again.
+            let recounted = voyage.map { VoyageQuickLog.reefCounts(after: entry, addedTo: $0.log) } ?? []
+            let records = ([entry] + recounted).map { SyncRecordID(.voyageLog, $0.id) }
+            let saved = perform {
+                try edit(intending: records) { store in
+                    try store.addLogEntry(entry, to: request.voyageID)
+                    for later in recounted { try store.updateLogEntry(later, in: request.voyageID) }
+                }
+            }
+            return saved != nil ? .saved : .failed(lastError ?? "Couldn’t save the entry.")
+        }
+
+        /// Entries from the watch: those saved, and queued ones still to save.
+        @ObservationIgnored private var watchInbox = WatchEntryInbox.load(from: .standard)
+        @ObservationIgnored private var retryingWatchEntries = false
+
+        /// Tries again the queued entries from the watch that couldn't be saved, oldest
+        /// first: when the library opens, and before the next entry from the watch.
+        private func retryWatchEntries() {
+            guard !retryingWatchEntries, !watchInbox.pending.isEmpty else { return }
+            retryingWatchEntries = true
+            defer { retryingWatchEntries = false }
+            for entry in watchInbox.pending { addEntry(fromWatch: entry, queued: true) }
         }
     #endif
 
