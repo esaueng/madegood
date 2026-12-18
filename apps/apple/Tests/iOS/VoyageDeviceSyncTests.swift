@@ -311,6 +311,32 @@ final class VoyageDeviceSyncTests: XCTestCase {
         XCTAssertEqual(sync.state.voyagesFromSync, [])
     }
 
+    /// Re-check of #396: the note for a voyage added for another device's record is saved
+    /// before the write, so the app stopping before the merge saves its state (a crash)
+    /// still doesn't make the scan take the voyage for this device's own.
+    func testTheNoteForAVoyageFromElsewhereOutlastsACrash() throws {
+        let directory = root.appendingPathComponent("Sync-\(UUID().uuidString)")
+        let sync = SyncStateStore(directory: directory)
+        sync.update { $0.acknowledgedWarning = true }
+        let repository = repository(sync: sync)
+        let voyage = VoyageRecordBodies.VoyageRef(id: UUID(), name: "Passage")
+        var elsewhere = try VoyageStore(root: root.appendingPathComponent("Elsewhere-\(UUID().uuidString)"))
+        let made = try elsewhere.createVoyage(named: "Passage")
+        try elsewhere.startLeg(in: made.id, at: 1_750_000_000)
+        let leg = try elsewhere.endLeg(at: 1_750_000_100)
+        _ = try apply(
+            incoming(.init(.legJournal, leg.id), try VoyageRecordBodies.encodeLeg(leg, track: [], voyage: voyage)),
+            to: repository)
+
+        let relaunched = SyncStateStore(directory: directory)
+        XCTAssertEqual(relaunched.state.voyagesFromSync, [voyage.id])
+        let library = try VoyageStore(root: repository.root)
+        XCTAssertNil(
+            VoyageRepository.unstamped(
+                in: library, ledger: relaunched.state.ledger, fromSync: relaunched.state.voyagesFromSync)[
+                    .init(.voyage, voyage.id)])
+    }
+
     func testVoyagesLoggedBeforeSyncWasSetUpAreSent() async throws {
         let keychain = MemorySyncKeyStore()
         let a = phone("A", keys: keychain)
