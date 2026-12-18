@@ -565,8 +565,9 @@ final class RouteSyncTests: XCTestCase {
     }
 
     /// #386: an incoming route deletion written to the library before the app stopped, and
-    /// not to the ledger, removed a waypoint it should have collected. Sent again, the
-    /// deletion finds nothing to remove; the waypoint is collected at the next start.
+    /// not to the ledger, removed a waypoint it collected. Sent again, the deletion finds
+    /// nothing to remove; the collection written down before the library is committed at the
+    /// next start. A waypoint is never collected for being missing alone.
     func testAWaypointAnIncomingDeletionRemovedBeforeACrashIsCollectedAfterIt() throws {
         let sync = syncState()
         let repository = repository(sync: sync)
@@ -582,20 +583,53 @@ final class RouteSyncTests: XCTestCase {
         // The deletion is written; the app stops before the ledger is.
         let deleted = deletion(.init(.route, route.id), at: 30)
         XCTAssertEqual(ledger.decide(incoming: deleted.stamp, for: deleted.id, now: 0), .apply)
-        _ = try repository.lock.withLock { try repository.apply(deleted, ledger: ledger) }
+        let id = SyncRecordID(.waypoint, w1.id)
+        let collected = SyncStamp.collecting(stamp(25))
+        XCTAssertEqual(
+            try repository.lock.withLock { try repository.apply(deleted, ledger: ledger) },
+            .applied(.deleted, collected: [id: collected]))
+        XCTAssertEqual(sync.state.collecting, [id: collected], "written down before the library")
         let relaunched = RouteRepository(root: repository.root, sync: sync)
         XCTAssertEqual(
             try relaunched.lock.withLock { try relaunched.apply(deleted, ledger: sync.state.ledger) }, .applied(.none),
             "nothing left to remove")
 
-        XCTAssertTrue(relaunched.lock.withLock { relaunched.collectLostWaypoints() })
-        let id = SyncRecordID(.waypoint, w1.id)
+        XCTAssertTrue(relaunched.lock.withLock { relaunched.recoverCollections() })
         let state = sync.state
-        XCTAssertEqual(state.ledger.entry(for: id), .init(stamp: SyncStamp.collecting(stamp(25)), isTombstone: true))
+        XCTAssertEqual(state.ledger.entry(for: id), .init(stamp: collected, isTombstone: true))
         XCTAssertEqual(state.pending, [id])
+        XCTAssertTrue(state.collecting.isEmpty)
         XCTAssertEqual(state.ledger.entry(for: .init(.waypoint, kept.id))?.isTombstone, false, "still in the library")
         XCTAssertNil(state.ledger.entry(for: .init(.waypoint, w2.id)), "never had its own record")
-        XCTAssertFalse(relaunched.lock.withLock { relaunched.collectLostWaypoints() }, "once")
+        XCTAssertFalse(relaunched.lock.withLock { relaunched.recoverCollections() }, "once")
+
+        // A library that is missing altogether collects nothing: the kept waypoint is still
+        // live in the ledger, and nothing was written down for it.
+        try FileManager.default.removeItem(at: repository.root.appendingPathComponent("routes.json"))
+        let emptied = RouteRepository(root: repository.root, sync: sync)
+        XCTAssertTrue(try emptied.current().waypoints.isEmpty)
+        XCTAssertFalse(emptied.lock.withLock { emptied.recoverCollections() })
+        XCTAssertEqual(sync.state.ledger.entry(for: .init(.waypoint, kept.id))?.isTombstone, false)
+    }
+
+    /// #386: a collection written down for a version that never wrote the library (the app
+    /// stopped first) is only forgotten.
+    func testACollectionWrittenDownForAVersionThatNeverWroteIsForgotten() throws {
+        let sync = syncState()
+        let repository = repository(sync: sync)
+        var ledger = sync.state.ledger
+        let w1 = point("One", -30)
+        let route = Route(name: "Passage", waypointIDs: [w1.id], created: day)
+        try merge(routeRecord(route, [w1], at: 10), into: repository, ledger: &ledger)
+        try merge(waypointRecord(w1, at: 25), into: repository, ledger: &ledger)
+        sync.update { $0.ledger = ledger }
+        let id = SyncRecordID(.waypoint, w1.id)
+        try sync.beginCollecting([id: SyncStamp.collecting(stamp(25))])
+
+        XCTAssertFalse(repository.lock.withLock { repository.recoverCollections() })
+        XCTAssertTrue(sync.state.collecting.isEmpty)
+        XCTAssertEqual(sync.state.ledger.entry(for: id), .init(stamp: stamp(25), isTombstone: false))
+        XCTAssertEqual(try repository.current().waypoints, [w1])
     }
 
     /// #386: an edit is only made once the library before it is written down; when the sync
@@ -619,6 +653,27 @@ final class RouteSyncTests: XCTestCase {
         XCTAssertThrowsError(try sync.intend(details, at: day, bodyBefore: Data()))
         XCTAssertTrue(sync.state.intents.isEmpty)
         XCTAssertEqual(try Data(contentsOf: sync.directory.appendingPathComponent("state.json")), saved)
+    }
+
+    /// #386: notes this version can't read (a field of another shape) are dropped; the
+    /// state, with its device ID and ledger, is kept.
+    func testUnreadableNotesDoNotSetTheSyncStateAside() throws {
+        let sync = syncState()
+        let device = sync.state.ledger.device
+        let url = sync.directory.appendingPathComponent("state.json")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        json["intents"] = ["session.details"]
+        json["routeEdit"] = ["before": 1]
+        json["collecting"] = 2
+        try JSONSerialization.data(withJSONObject: json).write(to: url)
+
+        let reopened = SyncStateStore(directory: sync.directory)
+        XCTAssertEqual(reopened.state.ledger.device, device)
+        XCTAssertTrue(reopened.state.intents.isEmpty)
+        XCTAssertNil(reopened.state.routeEdit)
+        XCTAssertTrue(reopened.state.collecting.isEmpty)
+        let aside = try FileManager.default.contentsOfDirectory(atPath: sync.directory.path)
+        XCTAssertFalse(aside.contains { $0.hasPrefix("state-unreadable") })
     }
 
     func testScanningStampsRoutesTheLedgerDoesNotKnowWithTheirWaypoints() throws {

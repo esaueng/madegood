@@ -483,13 +483,13 @@ actor SessionSync: SyncTransportDelegate {
     /// (`SyncLocalState.intents`) that did change, at the time of the edit, and the route
     /// library's changes since it was written down (`RouteRepository.recoverInterruptedEdit`).
     /// An edit cut short before its write changed nothing and is only forgotten. Then
-    /// collects waypoints an incoming version cut short in the same way removed
-    /// (`RouteRepository.collectLostWaypoints`). Returns whether it recorded any.
+    /// commits the collected deletions of an incoming version cut short in the same way
+    /// (`RouteRepository.recoverCollections`). Returns whether it recorded any.
     @discardableResult
     func recoverInterruptedEdits() -> Bool {
         let routes = storage.routes.lock.withLock {
             let recovered = storage.routes.recoverInterruptedEdit()
-            let collected = storage.routes.collectLostWaypoints(now: now())
+            let collected = storage.routes.recoverCollections(now: now())
             return recovered || collected
         }
         guard store.exists, !store.state.intents.isEmpty else { return routes }
@@ -992,6 +992,7 @@ actor SessionSync: SyncTransportDelegate {
                     // Deletions derived from what was removed (`SyncStamp.collecting`): as if
                     // received, and sent like this device's own.
                     for (id, stamp) in collected {
+                        state.collecting[id] = nil
                         state.ledger.commit(stamp, isTombstone: true, for: id, now: time)
                         if state.ledger.entry(for: id)?.stamp == stamp { state.pending.insert(id) }
                     }

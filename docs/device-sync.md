@@ -85,9 +85,11 @@ iPhone app links `packages/SyncKit`.
   A note for an edit that never wrote changes nothing, so it can't give an old version a
   newer stamp than another device's edit. An incoming version can be cut short the same
   way: written to `routes.json`, not to the ledger. Sent again, a route deletion then finds
-  nothing to remove and no waypoint to collect. So the same pass collects every waypoint
-  the ledger holds live that the library doesn't hold
-  (`RouteRepository.collectLostWaypoints`), as the version would have.
+  nothing to remove and no waypoint to collect. So a version that collects waypoints
+  first writes its collected deletions down (`collecting`), and the same pass commits and
+  sends those whose waypoint is gone (`RouteRepository.recoverCollections`). A waypoint is
+  never collected for being missing alone. Notes this version can't read are dropped,
+  never the state.
 - **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
   coordinator reads the body and the ledger's stamp together under the lock and seals
   them. A save confirms the version only if the ledger still holds that stamp. A record

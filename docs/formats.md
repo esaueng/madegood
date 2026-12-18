@@ -886,9 +886,9 @@ route and its waypoints meet:
   This happens when a device kept a waypoint for a route that has since been changed or
   deleted elsewhere: one device removes the waypoint, another renames the route still
   using it, and the route is then deleted. Collecting follows only from what the device
-  holds. A waypoint no route uses yet is still kept for its route on the way. A waypoint
-  the device's ledger holds live but its library doesn't (an incoming version removed it,
-  and the app stopped before recording that) is collected the same way at the next start.
+  holds. A waypoint no route uses yet is still kept for its route on the way. A device
+  writes its collected deletions down before it writes its library, so one cut short by a
+  crash before its ledger records them is still sent at the next start.
 - A collected deletion never outlasts a route that uses the waypoint. A route on the
   device that uses it keeps it, stamped again as a change of the device's own; a route
   that arrives later brings it back the same way, whatever its stamp.

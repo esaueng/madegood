@@ -109,31 +109,29 @@ final class RouteRepository: @unchecked Sendable {
         }
     }
 
-    /// Collects waypoints the ledger holds live that the library doesn't hold (#386): an
-    /// incoming version removed them, and the app stopped after writing the library but
-    /// before the ledger. Sent again, that version finds nothing left to remove, so each is
-    /// collected here as `apply` would have (`SyncStamp.collecting`); one deleted instead
-    /// gets the same result, a deletion. Nothing else leaves a waypoint out of the library
-    /// with a live version in the ledger: an incoming one is committed after its write, and
-    /// an edit here records its deletions (or `recoverInterruptedEdit` does, so call that
-    /// first). Returns whether it collected any. Call under `lock`.
+    /// Commits collected deletions an incoming version wrote down before writing the
+    /// library (`SyncLocalState.collecting`), when the app stopped before the ledger
+    /// committed them (#386): sent again, that version finds nothing left to collect. Each
+    /// whose waypoint is gone is committed and sent as `apply`'s caller would have; one
+    /// still here was never written, and is only forgotten. Returns whether it committed
+    /// any. Call under `lock`.
     @discardableResult
-    func collectLostWaypoints(now: Date = .now) -> Bool {
-        guard let sync, sync.exists, sync.state.routeEdit == nil, let store = try? storeLocked() else {
+    func recoverCollections(now: Date = .now) -> Bool {
+        guard let sync, sync.exists, !sync.state.collecting.isEmpty, let store = try? storeLocked() else {
             return false
         }
         let here = Set(store.waypoints.map(\.id))
         return sync.update { state in
-            var collected = false
-            for (id, entry) in state.ledger.entries where id.kind == .waypoint && !entry.isTombstone {
+            var committed = false
+            for (id, stamp) in state.collecting {
+                state.collecting[id] = nil
                 guard let waypoint = id.entity, !here.contains(waypoint) else { continue }
-                let stamp = SyncStamp.collecting(entry.stamp)
                 state.ledger.commit(stamp, isTombstone: true, for: id, now: now.timeIntervalSince1970)
                 guard state.ledger.entry(for: id)?.stamp == stamp else { continue }
                 state.pending.insert(id)
-                collected = true
+                committed = true
             }
-            return collected
+            return committed
         }
     }
 
@@ -304,11 +302,14 @@ final class RouteRepository: @unchecked Sendable {
             collected[id] = SyncStamp.collecting(entry.stamp)
             return true
         }
+        // Written down first, so a crash before the ledger commits them still collects them.
+        try sync?.beginCollecting(collected)
         do {
             try store.replace(routes: routes, waypoints: waypoints)
         } catch RouteStore.StoreError.unreadable {
             // A version that can't be part of a valid library here (a waypoint over the
             // limit, say): not written.
+            sync?.abandonCollecting(collected.keys)
             return .skipped
         }
         opened = store

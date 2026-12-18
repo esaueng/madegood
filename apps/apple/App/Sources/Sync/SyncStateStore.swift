@@ -75,6 +75,11 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// A local route edit being written (#386), with the same purpose as `intents`: the
     /// next edit or scan records what changed since the library written down here.
     var routeEdit: RouteEditIntent?
+    /// Collected deletions an incoming route version is about to make (#386,
+    /// `SyncStamp.collecting`): written before it writes the library, and cleared when they
+    /// are committed, so a crash between the two leaves them here for `SessionSync` to
+    /// commit. Sent again, the version finds nothing left to collect.
+    var collecting: [SyncRecordID: SyncStamp] = [:]
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -126,8 +131,10 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         nearbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .nearbyEnabled) ?? false
         nearbyKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .nearbyKey)
         nearbyLastSynced = try container.decodeIfPresent(Date.self, forKey: .nearbyLastSynced)
-        intents = try container.decodeIfPresent([SyncRecordID: SyncEditIntent].self, forKey: .intents) ?? [:]
-        routeEdit = try container.decodeIfPresent(RouteEditIntent.self, forKey: .routeEdit)
+        // Notes for edits cut short: one this version can't read is dropped, never the state.
+        intents = (try? container.decodeIfPresent([SyncRecordID: SyncEditIntent].self, forKey: .intents)) ?? [:]
+        routeEdit = try? container.decodeIfPresent(RouteEditIntent.self, forKey: .routeEdit)
+        collecting = (try? container.decodeIfPresent([SyncRecordID: SyncStamp].self, forKey: .collecting)) ?? [:]
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -307,6 +314,22 @@ final class SyncStateStore: @unchecked Sendable {
     func beginRouteEdit(_ before: RouteLibrarySnapshot, at date: Date) throws {
         guard exists else { return }
         try journal { $0.routeEdit = RouteEditIntent(before: before, at: date) }
+    }
+
+    /// Writes down collected deletions an incoming version is about to make, before it
+    /// writes the library (`collecting`), if sync was ever set up here. Throws, as `intend`
+    /// does, when the state can't be saved: the version isn't to be written then.
+    func beginCollecting(_ collected: [SyncRecordID: SyncStamp]) throws {
+        guard exists, !collected.isEmpty else { return }
+        try journal { state in state.collecting.merge(collected) { max($0, $1) } }
+    }
+
+    /// The version noted with `beginCollecting` wasn't written.
+    func abandonCollecting(_ ids: some Sequence<SyncRecordID>) {
+        guard exists else { return }
+        update { state in
+            for id in ids { state.collecting[id] = nil }
+        }
     }
 
     /// Records a local route edit: the records `changes` returns from the ledger and the
