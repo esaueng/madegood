@@ -901,7 +901,17 @@ final class ManOverboard {
         } else if let data = try? JSONEncoder().encode(marks) {
             defaults.set(data, forKey: Key.marks)
         }
+        #if MADEGOOD_VOYAGES
+            marksDidChange?()
+        #endif
     }
+
+    #if MADEGOOD_VOYAGES
+        /// Called after the marks or the cleared ones change, on the main actor (#126): the
+        /// watch sends them to the iPhone (`WatchManOverboardLink`), and the iPhone logs them
+        /// in the voyage it records (`VoyageRecorder`). One owner per app.
+        @ObservationIgnored var marksDidChange: (@MainActor () -> Void)?
+    #endif
 
     private func setAwaiting(_ date: Date?) {
         awaitingFixSince = date
@@ -916,6 +926,9 @@ final class ManOverboard {
     private func remember(_ record: Cleared) {
         cleared = Array((cleared.filter { $0 != record } + [record]).suffix(Self.memoryLimit))
         if let data = try? JSONEncoder().encode(cleared) { defaults.set(data, forKey: Key.cleared) }
+        #if MADEGOOD_VOYAGES
+            marksDidChange?()
+        #endif
     }
 
     private func rememberAdopted(_ record: Adopted) {

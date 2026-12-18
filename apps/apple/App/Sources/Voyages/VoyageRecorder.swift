@@ -77,6 +77,10 @@ final class VoyageRecorder {
             self.repository = repository
             #if MADEGOOD_VOYAGES
                 makeLegDistanceReader(repository)
+                ManOverboard.shared.marksDidChange = { [weak self] in
+                    // After the press or the watch's mark has done its work: logging writes.
+                    Task { @MainActor in self?.logManOverboardMarks() }
+                }
             #endif
             store = library
             observer = NotificationCenter.default.addObserver(
@@ -321,6 +325,31 @@ final class VoyageRecorder {
                 }
             }
             return .failed("The voyage changed while saving. Try again.")
+        }
+
+        /// Logs the man-overboard marks made or taken while a leg records or the voyage waits
+        /// for its next one (`VoyageManOverboardLog`), and moves a logged one's position with
+        /// its pin.
+        func logManOverboardMarks(_ manOverboard: ManOverboard = .shared) {
+            guard let voyage = activeVoyage ?? watchingVoyage else { return }
+            let changes = VoyageManOverboardLog.changes(
+                for: manOverboard.marks, in: voyage, logged: Set(manOverboardLogged))
+            for entry in changes.add where addLogEntry(entry, to: voyage.id) {
+                manOverboardLogged = Array((manOverboardLogged + [entry.id]).suffix(Self.manOverboardLoggedKept))
+            }
+            for entry in changes.update { _ = updateLogEntry(entry, in: voyage.id) }
+        }
+
+        static let manOverboardLoggedKey = "voyageManOverboardLogged"
+        static let manOverboardLoggedKept = 200
+
+        /// The marks logged before, so one whose entry was deleted isn't logged again.
+        private var manOverboardLogged: [UUID] {
+            get {
+                (UserDefaults.standard.stringArray(forKey: Self.manOverboardLoggedKey) ?? [])
+                    .compactMap(UUID.init(uuidString:))
+            }
+            set { UserDefaults.standard.set(newValue.map(\.uuidString), forKey: Self.manOverboardLoggedKey) }
         }
 
         /// Entries from the watch: those saved, and queued ones still to save.

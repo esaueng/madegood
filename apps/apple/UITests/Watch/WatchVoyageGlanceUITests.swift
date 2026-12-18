@@ -19,7 +19,8 @@ final class WatchVoyageGlanceUITests: XCTestCase {
         let phase = app.staticTexts["voyage.phase"]
         XCTAssertTrue(phase.waitForExistence(timeout: 10))
         XCTAssertEqual(phase.label, "Leg recording · Under way")
-        XCTAssertTrue(element("voyage.legTime", in: app).label.contains("2h 15m"), element("voyage.legTime", in: app).label)
+        XCTAssertTrue(
+            element("voyage.legTime", in: app).label.contains("2h 15m"), element("voyage.legTime", in: app).label)
         XCTAssertTrue(element("voyage.distance", in: app).exists)
         XCTAssertTrue(element("voyage.speed", in: app).exists)
         XCTAssertTrue(element("voyage.course", in: app).label.contains("225°T"))
@@ -28,7 +29,8 @@ final class WatchVoyageGlanceUITests: XCTestCase {
         attachScreenshot("1 under way")
 
         // A new entry on the phone.
-        let reefed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Reefed"), object: entry)
+        let reefed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Reefed"), object: entry)
         XCTAssertEqual(XCTWaiter().wait(for: [reefed], timeout: 15), .completed, entry.label)
         attachScreenshot("2 new entry")
 
@@ -38,6 +40,29 @@ final class WatchVoyageGlanceUITests: XCTestCase {
         XCTAssertFalse(element("voyage.speed", in: app).exists)
         XCTAssertTrue(entry.exists)
         attachScreenshot("3 moored")
+    }
+
+    /// Man overboard from the voyage page (no session on the watch): the press marks (or
+    /// waits for a fix) and the watch shows the way back; clearing returns to the start.
+    func testManOverboardFromTheVoyagePage() {
+        let app = launchDemoApp(extraArguments: ["-demoVoyageGlance", "-demoVoyageLog"])
+        let card = element("voyage.card", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.tap()
+        let mob = app.buttons["voyage.mob"]
+        XCTAssertTrue(mob.waitForExistence(timeout: 10))
+        XCTAssertTrue(mob.isHittable, "first on the page, no scrolling")
+        attachScreenshot("1 voyage page with MOB")
+        mob.tap()
+
+        let clear = app.buttons["mob.clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        attachScreenshot("2 man overboard")
+        clear.tap()
+        let confirm = app.buttons["mob.clearConfirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        confirm.tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "back to the start screen")
     }
 
     /// A one-tap entry from the watch: the list offers the engine as the log last gave it,

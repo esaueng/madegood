@@ -1962,12 +1962,22 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     #if MADEGOOD_VOYAGES
         #if os(iOS)
             /// The watch asks for the route the phone is following, or the voyage it records
-            /// (its app became active), or sends a one-tap log entry (#126).
+            /// (its app became active), or sends a one-tap log entry or its man-overboard
+            /// marks (#126).
             nonisolated func session(
                 _ session: WCSession, didReceiveMessage message: [String: Any],
                 replyHandler: @escaping ([String: Any]) -> Void
             ) {
                 let reply = SendableReply(send: replyHandler)
+                if let marks = WatchManOverboardMarks.read(message) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            WatchManOverboardReceiver.receive(marks)
+                            reply.send([WatchManOverboardMarks.appliedKey: true])
+                        }
+                    }
+                    return
+                }
                 if let entry = VoyageQuickEntry.read(message) {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
@@ -1988,9 +1998,16 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 }
             }
 
-            /// A one-tap log entry the watch queued while the iPhone was out of reach, or whose
-            /// message failed (#126). Saved once, whichever way it came first.
+            /// A one-tap log entry, or man-overboard marks, the watch queued while the iPhone
+            /// was out of reach, or whose message failed (#126). Taken once, whichever way it
+            /// came first.
             nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+                if let marks = WatchManOverboardMarks.read(userInfo) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { WatchManOverboardReceiver.receive(marks) }
+                    }
+                    return
+                }
                 guard let entry = VoyageQuickEntry.read(userInfo) else { return }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { VoyageRecorder.shared.addEntry(fromWatch: entry, queued: true) }
@@ -2167,6 +2184,10 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             #if MADEGOOD_VOYAGES
                 // A launch that became active before the session did asked too early (#381).
                 Self.requestGlances()
+                // Marks changed before the session was active go out now (#126).
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { WatchManOverboardLink.shared.start() }
+                }
             #endif
         #else
             finishInterruptedJoins()
