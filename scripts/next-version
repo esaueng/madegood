@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Choose the version (CFBundleShortVersionString) of the next TestFlight build.
+
+Every upload records its version with an immutable tag, `testflight/<version>`, on the
+commit it was built from. The next build starts from the newest such tag behind HEAD and
+bumps it by the largest change merged since (docs/releasing.md "Versions"):
+
+- A pull request labeled `release: major`, `release: minor`, `release: patch` or
+  `release: none` asks for that bump.
+- An unlabeled one is a patch if it changes what ships in the app (app, watch, widget or
+  package sources, the project or its build settings), and nothing otherwise.
+- `BUMP` (patch, minor or major) raises the result to at least that bump, for a build
+  that must get a new version, such as the first after an App Store release.
+- With nothing to bump, the build reuses the recorded version with a new build number.
+
+Two overrides win when they are higher: MARKETING_VERSION in MadeGood.xcconfig, and a
+`v<version>` tag that started the run (RELEASE_TAG), which must not go backwards.
+
+Before the first tag exists, the base is the xcconfig version at the commit of the last
+successful TestFlight run (BOOTSTRAP_SHA, found with `gh` when unset).
+
+Prints `version=`, `bump=`, `base=` and `record=` lines for $GITHUB_OUTPUT; `record` is
+true when no tag yet holds this version. Commit subjects and labels are never printed.
+
+Environment:
+  GITHUB_REPOSITORY   owner/name, for pull request labels and the bootstrap run (gh)
+  RELEASE_TAG         the v* tag that started the run, if any
+  BUMP                auto (default), patch, minor or major
+  BOOTSTRAP_SHA       the last uploaded commit, when there is no testflight/* tag
+  NEXT_VERSION_LABELS JSON {"<pr number>": ["label", ...]} used instead of gh (tests)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+XCCONFIG = "apps/apple/Config/MadeGood.xcconfig"
+TAG_PREFIX = "testflight/"
+BUMPS = ["none", "patch", "minor", "major"]
+# What ships in the app. Tests, UI tests, docs, the site and CI don't.
+SHIPS = re.compile(
+    r"^(apps/apple/(App|Shared|Watch|Widgets|WatchWidgets|Config|Tuist)/"
+    r"|apps/apple/(Project|Tuist)\.swift$"
+    r"|packages/(WaterKit|SyncKit)/(Sources/|Package\.(swift|resolved)$))"
+)
+PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
+VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+
+
+def parse(version: str) -> tuple[int, int, int]:
+    match = VERSION.match(version.strip())
+    if not match:
+        raise SystemExit(f"Not a three-part version: {version!r}")
+    return tuple(int(part) for part in match.groups())  # type: ignore[return-value]
+
+
+def show(version: tuple[int, int, int]) -> str:
+    return ".".join(str(part) for part in version)
+
+
+def bumped(version: tuple[int, int, int], bump: str) -> tuple[int, int, int]:
+    major, minor, patch = version
+    if bump == "major":
+        return (major + 1, 0, 0)
+    if bump == "minor":
+        return (major, minor + 1, 0)
+    if bump == "patch":
+        return (major, minor, patch + 1)
+    return version
+
+
+def xcconfig_version(commit: str = "HEAD") -> tuple[int, int, int]:
+    text = git("show", f"{commit}:{XCCONFIG}")
+    match = re.search(r"(?m)^MARKETING_VERSION *= *(\S+)\s*$", text)
+    if not match:
+        raise SystemExit("No MARKETING_VERSION in MadeGood.xcconfig")
+    return parse(match.group(1))
+
+
+def gh(*args: str) -> str:
+    return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+def recorded() -> tuple[tuple[int, int, int], str] | None:
+    """The highest recorded version behind HEAD and the commit it was built from."""
+    best = None
+    for tag in git("tag", "--list", f"{TAG_PREFIX}*", "--merged", "HEAD").split():
+        match = VERSION.match(tag[len(TAG_PREFIX):])
+        if not match:
+            continue
+        version = parse(match.group(0))
+        if best is None or version > best[0]:
+            best = (version, git("rev-list", "-n", "1", tag).strip())
+    return best
+
+
+def bootstrap_sha(repository: str) -> str | None:
+    sha = os.environ.get("BOOTSTRAP_SHA", "").strip()
+    if sha:
+        return sha
+    if not repository:
+        return None
+    out = gh(
+        "api", f"repos/{repository}/actions/workflows/testflight.yml/runs?status=success&per_page=1",
+        "--jq", ".workflow_runs[0].head_sha // empty",
+    ).strip()
+    return out or None
+
+
+def labels_for(number: str, repository: str, fixed: dict[str, list[str]] | None) -> list[str]:
+    if fixed is not None:
+        return fixed.get(number, [])
+    out = gh("api", f"repos/{repository}/issues/{number}/labels", "--jq", ".[].name")
+    return out.splitlines()
+
+
+def change(commit: str, subject: str, repository: str, fixed: dict[str, list[str]] | None) -> str:
+    """The bump one commit on main asks for."""
+    match = PR_NUMBER.search(subject)
+    if match:
+        asked = [
+            label.split(":", 1)[1].strip()
+            for label in labels_for(match.group(1), repository, fixed)
+            if label.lower().startswith("release:")
+        ]
+        asked = [bump for bump in asked if bump in BUMPS]
+        if asked:
+            return max(asked, key=BUMPS.index)
+    files = git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", commit).splitlines()
+    return "patch" if any(SHIPS.match(path) for path in files) else "none"
+
+
+def main() -> None:
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    labels = os.environ.get("NEXT_VERSION_LABELS")
+    fixed = json.loads(labels) if labels else None
+    floor = os.environ.get("BUMP", "auto").strip() or "auto"
+    if floor not in ("auto", "patch", "minor", "major"):
+        raise SystemExit(f"BUMP must be auto, patch, minor or major, not {floor!r}")
+
+    base = recorded()
+    if base is None:
+        sha = bootstrap_sha(repository)
+        if sha:
+            base = (xcconfig_version(sha), sha)
+    if base is None:
+        version, bump, since = xcconfig_version(), "none", "xcconfig"
+    else:
+        base_version, base_commit = base
+        bump = "none"
+        log = git("log", "--first-parent", "--format=%H%x09%s", f"{base_commit}..HEAD")
+        for line in log.splitlines():
+            commit, _, subject = line.partition("\t")
+            asked = change(commit, subject, repository, fixed)
+            if BUMPS.index(asked) > BUMPS.index(bump):
+                bump = asked
+        if floor != "auto" and BUMPS.index(floor) > BUMPS.index(bump):
+            bump = floor
+        version = max(bumped(base_version, bump), xcconfig_version())
+        since = base_commit[:12]
+
+    tag = os.environ.get("RELEASE_TAG", "").strip()
+    if tag:
+        wanted = parse(tag.removeprefix("v"))
+        if base is not None and wanted < base[0]:
+            raise SystemExit(f"{tag} is older than the recorded {show(base[0])}")
+        version, bump = wanted, "tag"
+    exists = bool(git("tag", "--list", f"{TAG_PREFIX}{show(version)}").strip())
+    print(f"version={show(version)}")
+    print(f"bump={bump}")
+    print(f"base={since}")
+    print(f"record={'false' if exists else 'true'}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.stderr.write(f"{error.cmd[0]} failed ({error.returncode})\n")
+        sys.exit(1)

@@ -39,6 +39,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: scripts/test-ci-changes
+      - run: scripts/test-next-version
       - id: filter
         env:
           EVENT: ${{ github.event_name }}

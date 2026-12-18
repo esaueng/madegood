@@ -143,6 +143,20 @@ class DeploymentCredentialTests(unittest.TestCase):
         ):
             self.assertNotIn(legacy, text)
 
+    def test_testflight_writes_only_its_version_tag_without_secrets(self):
+        text = (WORKFLOWS / "testflight.yml").read_text()
+        upload, record = text.split("\n  record:\n", 1)
+
+        # The upload job holds the release secrets and may only read the repository.
+        self.assertNotRegex(upload, r"(?m):\s*write\s*$")
+        self.assertRegex(text, r"(?m)^permissions:\n  contents: read\n")
+        # The tagging job is the only writer: no secrets, environment, checkout or actions.
+        self.assertIn("    permissions:\n      contents: write\n", record)
+        for forbidden in ("secrets.", "environment:", "uses:"):
+            self.assertNotIn(forbidden, record)
+        self.assertIn("refs/tags/testflight/$VERSION", record)
+        self.assertIn("needs: upload", record)
+
     def test_setup_docs_keep_credentials_out_of_repository_secrets(self):
         cloudflare = (DOCS / "site.md").read_text()
         release = (DOCS / "releasing.md").read_text()

@@ -8,14 +8,11 @@ Development identity stored as a protected environment secret (step 7 below).
 
 ## Shipping a build
 
-- **Any time:** Actions → TestFlight → Run workflow (needs write access).
-- For a **new App Store version**, change `MARKETING_VERSION` in
-  `apps/apple/Config/MadeGood.xcconfig` to the version in App Store Connect, merge, then run
-  the workflow or push a matching tag (`git tag v1.0.0 && git push origin v1.0.0` for the
-  first release).
-
-- The **version** (`CFBundleShortVersionString`) is the full value from the xcconfig,
-  `1.0.0` for the first release. TestFlight builds for that release share this version.
+- **Any time:** Actions → TestFlight → Run workflow (needs write access). The version is
+  chosen for you; the run's **bump** input can raise it (see [Versions](#versions)).
+- To pin a version yourself, push a matching tag from main's tip
+  (`git tag v1.2.0 && git push origin v1.2.0`; only the owner can create `v*` tags), or
+  raise `MARKETING_VERSION` in `apps/apple/Config/MadeGood.xcconfig` and merge.
 - The **build number** (`CFBundleVersion`) comes from the UTC time of the build
   (`20261117.91530` for 09:15:30). Each upload gets a new build number, including re-runs
   on the same commit.
@@ -28,6 +25,42 @@ steps.
 
 The apps talk to no MadeGood server, so a build needs no API address or other
 deployment setting (#336).
+
+## Versions
+
+The **version** (`CFBundleShortVersionString`, `1.2.0`) is chosen on every run by
+[`scripts/next-version`](../scripts/next-version), from what merged since the last upload:
+
+- Each upload is recorded as a `testflight/<version>` tag on the commit it was built from,
+  by a separate job once the upload succeeds. Tags can't be moved or deleted, so the
+  newest one behind main is the last version uploaded.
+- Each pull request merged since then asks for a bump with a label: `release: major`,
+  `release: minor`, `release: patch` or `release: none`. Label a pull request when you
+  open it:
+
+  | Label | When |
+  |---|---|
+  | `release: major` | A new edition of the app; chosen by the owner, never by default |
+  | `release: minor` | A new feature or a visible redesign of a screen |
+  | `release: patch` | A fix, a performance gain, a small visible change |
+  | `release: none` | Nothing a tester would notice |
+
+- An unlabeled pull request counts as a patch when it changes what ships (the app, watch
+  and widget sources, `Config/`, `Project.swift`, or the package sources and manifests),
+  and as nothing when it only changes tests, docs, the site or CI.
+- The largest bump wins: two patches and a minor from 1.2.3 make 1.3.0, and a major
+  makes 2.0.0.
+- With nothing to bump, the run reuses the last version with a new build number.
+- The **bump** input (patch, minor or major) raises the result to at least that bump.
+  Use it for the first build after an App Store release when nothing that ships has
+  changed: App Store Connect closes a released version to new builds.
+- A higher `MARKETING_VERSION` in the xcconfig wins, and so does a `v*` tag that started
+  the run. A tag older than the recorded version fails the run.
+- Before the first `testflight/*` tag, the base is the xcconfig version at the commit of
+  the last successful TestFlight run.
+
+The xcconfig's `MARKETING_VERSION` is otherwise only the version of local builds; it
+doesn't follow the uploads.
 
 ## Voyages for 1.0
 
