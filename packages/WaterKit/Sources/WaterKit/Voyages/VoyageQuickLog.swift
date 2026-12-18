@@ -85,12 +85,7 @@ public enum VoyageQuickLog {
     /// Whether the engine runs, as the log last gave it: the latest entry at or before
     /// `time` with an engine state, or an Engine On or Off event. False when none did.
     public static func engineRunning(_ log: [VoyageLogEntry], at time: TimeInterval) -> Bool {
-        for entry in log.reversed() where entry.time <= time {
-            if let running = entry.fields.engineOn { return running }
-            if entry.kind == .engineOn { return true }
-            if entry.kind == .engineOff { return false }
-        }
-        return false
+        log.last { $0.time <= time && $0.engineState != nil }?.engineState ?? false
     }
 
     /// The event an edited entry keeps: an Engine On or Off entry follows the engine state

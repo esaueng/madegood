@@ -7,8 +7,8 @@ builds until Phase 5 ships. The stored format is in
 [formats.md](formats.md#voyage-library-iphone).
 
 Typed and spoken entries were the first slice of #122; one-tap and hourly entries with the
-iPhone barometer are the second. Voyage stats and PDF and CSV export are still to come
-there, and syncing the log is #123.
+iPhone barometer are the second, and voyage stats the third. PDF and CSV export are still
+to come there, and syncing the log is #123.
 
 ## One-tap and hourly entries
 
@@ -49,6 +49,25 @@ Known limits:
   Apple Weather needs a connection a boat usually lacks.
 - Only the iPhone makes these entries; the watch's quick log entry is Phase 5 task 5
   (#126).
+
+## Voyage stats
+
+**Voyage Stats** on a voyage with legs (`VoyageStats`, in WaterKit) shows, in the sailing
+units:
+
+| Stat | How it is counted |
+|---|---|
+| Distance | Along each leg's saved positions. A stretch across a capture gap, or between two fixes both below 0.4 m/s (stopped, so GPS jitter), adds nothing. |
+| Time under way | Each leg from its start to its end; an active leg up to now. |
+| Under engine | The legs' time while the log says the engine is on: from an entry that gives it on (Engine On, or a typed or spoken engine reading) to the next that gives it off. The engine counts as off until an entry says it is on. |
+| Under sail | The rest of the time under way. |
+| Average speed | The time-weighted mean of the saved GPS (Doppler) speeds, over intervals of at most 90 s within a leg, not across a capture gap. |
+| Max speed | The best mean GPS speed over any minute within a leg, not across a capture gap: a windowed best, never one fix. Saved fixes are 5 to 8 s apart under way, so a shorter window would rest on one or two of them. |
+| Nights at sea | Local midnights passed during a leg. |
+| Day's runs | Distance per noon-to-noon day in local time, for each day a leg was under way in. A stretch across noon is split by time. |
+
+Speeds are never derived from positions. The stats read every leg's saved positions when
+the screen opens.
 
 ## Typed entries
 

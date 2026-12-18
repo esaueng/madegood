@@ -110,6 +110,19 @@ final class PhoneVoyageUITests: XCTestCase {
         stop.tap()
         XCTAssertTrue(watch.waitForExistence(timeout: 10))
         XCTAssertFalse(status.exists)
+
+        // #122: the voyage's stats count the saved leg.
+        let statsLink = app.buttons["voyage.stats"]
+        scrollTo(statsLink, in: app)
+        statsLink.tap()
+        let distance = element("voyage.stats.distance", in: app)
+        XCTAssertTrue(distance.waitForExistence(timeout: 10))
+        XCTAssertFalse(distance.label.contains(" 0.0 "), distance.label)
+        XCTAssertTrue(element("voyage.stats.max", in: app).exists)
+        XCTAssertTrue(element("voyage.stats.dayRun", in: app).exists)
+        attachDiagnostics("voyage stats", app: app)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
         // Saved legs are below the log.
         let savedLeg = app.buttons["voyage.savedLeg"]
         scrollTo(savedLeg, in: app)
