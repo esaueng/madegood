@@ -89,6 +89,42 @@ import Testing
         #expect(VoyageQuickLog.reefCounts(after: watchReef, addedTo: typedLog).map(\.id) == [phoneReef.id])
     }
 
+    /// Re-check of #400: the late entry and the recounts are one write, in place, so two
+    /// entries made at the same time keep their order and the last one's count stands.
+    @Test func aLateReefIsSavedWithItsRecountsInOneWriteInPlace() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var store = try VoyageStore(root: root)
+        let voyage = try store.createVoyage(named: "Passage")
+        try store.addLogEntry(VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 1)), to: voyage.id)
+        for _ in 0..<2 {
+            let log = try #require(store.voyages.first).log
+            try store.addLogEntry(
+                VoyageQuickLog.entry(.shakeOutReef, at: 30, recent: [], log: log, barometer: nil), to: voyage.id)
+        }
+        let log = try #require(store.voyages.first).log
+        #expect(log.map(\.fields.reefs) == [1, 0, 0])
+
+        let late = VoyageQuickLog.entry(.reef, at: 20, recent: [], log: log, barometer: nil)
+        let recounted = VoyageQuickLog.reefCounts(after: late, addedTo: log)
+        #expect(recounted.map(\.id) == [log[1].id])
+        try store.addLogEntry(late, to: voyage.id, recounted: recounted)
+        let after = try #require(store.voyages.first).log
+        #expect(after.map(\.id) == [log[0].id, late.id, log[1].id, log[2].id], "same-time entries keep their order")
+        #expect(after.map(\.fields.reefs) == [1, 2, 1, 0])
+        #expect(VoyageQuickLog.entry(.reef, at: 40, recent: [], log: after, barometer: nil).fields.reefs == 1)
+        #expect(try VoyageStore(root: root).voyages.first?.log == after, "written")
+
+        // A recount for an entry the log doesn't hold saves nothing.
+        var stray = log[1]
+        stray = VoyageLogEntry(id: UUID(), time: stray.time, fields: stray.fields, kind: stray.kind)
+        let another = VoyageQuickLog.entry(.reef, at: 15, recent: [], log: after, barometer: nil)
+        #expect(throws: VoyageStore.StoreError.self) {
+            try store.addLogEntry(another, to: voyage.id, recounted: [stray])
+        }
+        #expect(try #require(store.voyages.first).log == after)
+    }
+
     @Test func reefsCountFromTheLastEntryThatGaveThem() {
         let log = [
             VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 1)),

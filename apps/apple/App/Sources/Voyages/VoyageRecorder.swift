@@ -103,6 +103,9 @@ final class VoyageRecorder {
         guard let current = try? repository?.current() else { return }
         store = current
         publishGlance()
+        #if MADEGOOD_VOYAGES
+            retryWatchEntries(afterChange: true)
+        #endif
     }
 
     #if MADEGOOD_VOYAGES
@@ -303,10 +306,8 @@ final class VoyageRecorder {
             let recounted = voyage.map { VoyageQuickLog.reefCounts(after: entry, addedTo: $0.log) } ?? []
             let records = ([entry] + recounted).map { SyncRecordID(.voyageLog, $0.id) }
             let saved = perform {
-                try edit(intending: records) { store in
-                    try store.addLogEntry(entry, to: request.voyageID)
-                    for later in recounted { try store.updateLogEntry(later, in: request.voyageID) }
-                }
+                // One write: the entry is never saved without its recounts.
+                try edit(intending: records) { try $0.addLogEntry(entry, to: request.voyageID, recounted: recounted) }
             }
             return saved != nil ? .saved : .failed(lastError ?? "Couldn’t save the entry.")
         }
@@ -314,11 +315,19 @@ final class VoyageRecorder {
         /// Entries from the watch: those saved, and queued ones still to save.
         @ObservationIgnored private var watchInbox = WatchEntryInbox.load(from: .standard)
         @ObservationIgnored private var retryingWatchEntries = false
+        @ObservationIgnored private var watchEntriesRetriedAt: TimeInterval?
+        /// After the library changes, queued entries are tried again at most this often, s.
+        static let watchRetryEvery: TimeInterval = 60
 
         /// Tries again the queued entries from the watch that couldn't be saved, oldest
-        /// first: when the library opens, and before the next entry from the watch.
-        private func retryWatchEntries() {
+        /// first: when the library opens, before the next entry from the watch, and after the
+        /// library changes (`afterChange`, at most every `watchRetryEvery`), as writes that
+        /// work again may never reopen it.
+        private func retryWatchEntries(afterChange: Bool = false) {
             guard !retryingWatchEntries, !watchInbox.pending.isEmpty else { return }
+            let now = Self.now
+            if afterChange, let last = watchEntriesRetriedAt, (0..<Self.watchRetryEvery).contains(now - last) { return }
+            watchEntriesRetriedAt = now
             retryingWatchEntries = true
             defer { retryingWatchEntries = false }
             for entry in watchInbox.pending { addEntry(fromWatch: entry, queued: true) }
