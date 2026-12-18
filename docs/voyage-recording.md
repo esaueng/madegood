@@ -183,6 +183,33 @@ in the edit (a count sync just changed counts) and saved in one write, in place.
 more than 5 minutes ahead of its own clock. A UI test logs entries with `-demoVoyageLog`,
 which saves them as the iPhone would.
 
+**MOB** comes first on the page. A tap marks man overboard on the watch as its session
+controls do (docs/metrics.md, "Man overboard"), and the watch shows the way back. With no
+session on the watch, the workout mirror can't carry the mark to the iPhone, so the watch
+sends its marks, and the ones it cleared, whenever they change (`WatchManOverboardMarks`,
+`WatchManOverboardLink`):
+
+- as a message while the iPhone is in reach;
+- queued (`transferUserInfo`) otherwise, or when the message fails;
+- once more when the watch's connection becomes active, so a change made before that
+  goes out.
+
+The iPhone follows them as it follows a mirrored session's marks
+(`ManOverboard.applyMirrored`, `WatchManOverboardReceiver`): a new mark becomes its own,
+with the man-overboard haptic, and stays until cleared on the iPhone or the watch. The
+watch keeps one link ID and numbers its snapshots, and the iPhone drops one older than a
+snapshot it already applied, so a queued snapshot arriving late never brings back a
+cleared mark.
+
+Every man-overboard mark made or taken on the iPhone while a leg records, or the voyage
+waits for its next leg, goes in that voyage's log (`VoyageManOverboardLog`): "Man
+overboard", "(Apple Watch)" for one from the watch, and "approximate position" for an
+approximate pin, at the time of the press and the pinned position, under the mark's ID.
+A mark pressed before the voyage's first leg isn't logged. When the pin moves toward the
+press, the entry's position moves with it. A logged entry the user deleted stays deleted.
+A mark that reaches the iPhone after the voyage stopped recording and watching isn't
+logged.
+
 ## Battery
 
 PLAN.md §8 sets the Phase 5 exit criterion: an overnight passage recorded at 25 % or

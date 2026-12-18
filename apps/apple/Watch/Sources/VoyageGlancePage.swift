@@ -244,6 +244,7 @@
     struct VoyageGlanceView: View {
         let model: VoyageGlanceModel
         var log: VoyageQuickLogModel = .shared
+        @Environment(\.dismiss) private var dismiss
 
         private var display: LiveDisplay { UserSettings.display(for: .sailing) }
 
@@ -262,6 +263,22 @@
 
         private func content(_ glance: VoyageGlance, now: Date) -> some View {
             VStack(alignment: .leading, spacing: 6) {
+                // First, for an emergency: marks the position, shows the way back and tells
+                // the iPhone, which logs it in the voyage (`WatchManOverboardLink`).
+                Button {
+                    SessionController.shared.markManOverboard()
+                    // The start screen gives way to the way back (`WatchContentView`), but not
+                    // under this pushed page.
+                    dismiss()
+                } label: {
+                    Label("MOB", systemImage: "figure.wave")
+                        .font(.headline.weight(.heavy))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .tint(Theme.manOverboard)
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel("Man overboard")
+                .accessibilityIdentifier("voyage.mob")
                 Text(glance.voyageName.isEmpty ? "Voyage" : glance.voyageName)
                     .font(.headline)
                     .lineLimit(2)

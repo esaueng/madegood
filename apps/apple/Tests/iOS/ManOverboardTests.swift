@@ -609,11 +609,11 @@ final class ManOverboardTests: XCTestCase {
     private func update(
         _ incoming: [ManOverboard.Mark]?, clearedByWatch: [UUID]? = nil, sequence: UInt64 = 5,
         held: [ManOverboard.Mark] = [], adopted: [ManOverboard.Adopted] = [], cleared: [ManOverboard.Cleared] = [],
-        sessionID: UUID? = nil
+        sessionID: UUID? = nil, watchCleared: Set<UUID> = []
     ) -> ManOverboard.MirrorUpdate {
         ManOverboard.mirrorUpdate(
             incoming: incoming, clearedByWatch: clearedByWatch, sessionID: sessionID ?? session, sequence: sequence,
-            held: held, adopted: adopted, cleared: cleared)
+            held: held, adopted: adopted, cleared: cleared, watchCleared: watchCleared)
     }
 
     func testANewWatchMarkIsAdopted() {
@@ -652,11 +652,45 @@ final class ManOverboardTests: XCTestCase {
         XCTAssertEqual(
             update([], clearedByWatch: clearedA, sequence: 4, held: [phone, watch], adopted: adopted).clear,
             [watch.identity])
-        // Another recording, or an older watch app (no fields), clears nothing.
-        XCTAssertTrue(
-            update([], clearedByWatch: clearedA, sequence: 4, held: [watch], adopted: adopted, sessionID: UUID())
-                .isEmpty)
+        // An older watch app (no fields) clears nothing.
         XCTAssertTrue(update(nil, sequence: 4, held: [watch], adopted: adopted).isEmpty)
+        // Nor does another recording clear a legacy ID (derived from values) taken from this one.
+        let legacy = mark(at: (0, 100), id: nil)
+        let legacyAdopted = [ManOverboard.Adopted(markID: legacy.identity, sessionID: session, sequence: 3)]
+        XCTAssertTrue(
+            update(
+                [], clearedByWatch: [legacy.identity], sequence: 4, held: [legacy], adopted: legacyAdopted,
+                sessionID: UUID()
+            )
+            .isEmpty)
+    }
+
+    /// #126 review: a mark taken from a mirrored session, then cleared on the watch after
+    /// the session ended, is cleared here by the watch's own link (another session ID,
+    /// another sequence), and the other way round. A real ID names one press.
+    func testAWatchClearOfARealIDHoldsWhicheverWayItComes() {
+        let manOverboard = makeManOverboard()
+        let watch = mark(at: (0, 100))
+        let link = UUID()
+        XCTAssertTrue(manOverboard.applyMirrored([watch], sessionID: session, sequence: 40))
+        XCTAssertFalse(manOverboard.applyMirrored([watch], sessionID: link, sequence: 1), "taken once")
+        manOverboard.applyMirrored([], clearedByWatch: [watch.identity], sessionID: link, sequence: 2)
+        XCTAssertTrue(manOverboard.marks.isEmpty)
+        XCTAssertFalse(manOverboard.applyMirrored([watch], sessionID: session, sequence: 41), "stays cleared")
+
+        let viaLink = mark(at: (90, 100))
+        XCTAssertTrue(manOverboard.applyMirrored([viaLink], sessionID: link, sequence: 3))
+        manOverboard.applyMirrored([], clearedByWatch: [viaLink.identity], sessionID: UUID(), sequence: 1)
+        XCTAssertTrue(manOverboard.marks.isEmpty)
+    }
+
+    /// #126 re-check: an ID the watch said it cleared, in a snapshot of any session, is
+    /// never taken later (a legacy ID, derived from values, only within its recording).
+    func testAMarkTheWatchClearedIsNotTakenFromAnotherSnapshot() {
+        let watch = mark(at: (0, 100))
+        XCTAssertTrue(update([watch], watchCleared: [watch.identity]).isEmpty)
+        let legacy = mark(at: (0, 100), id: nil)
+        XCTAssertEqual(update([legacy], watchCleared: [legacy.identity]).adopt, [legacy])
     }
 
     /// Final review finding 5: a mark missing from a snapshot (a watch at its limit, or
