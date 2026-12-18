@@ -19,7 +19,13 @@ public enum NMEADecoder {
         readings(from: sentence).map { InstrumentSample($0, source: sentence.talker, time: sentence.tagTime) }
     }
 
+    /// The readings in `sentence`; never a value that isn't finite (a huge field after a
+    /// unit conversion).
     public static func readings(from sentence: NMEASentence) -> [InstrumentReading] {
+        decode(sentence).filter(\.isFinite)
+    }
+
+    private static func decode(_ sentence: NMEASentence) -> [InstrumentReading] {
         guard sentence.start == "$", sentence.talker != "P" else { return [] }
         let f = Fields(sentence.fields)
         switch sentence.type {
@@ -204,7 +210,8 @@ public enum NMEADecoder {
 
     /// `$--ZDA,hhmmss.ss,dd,mm,yyyy,zoneHours,zoneMinutes`: UTC.
     private static func zda(_ f: Fields) -> [InstrumentReading] {
-        guard let seconds = f.timeOfDay(0), let day = Int(f[1]), let month = Int(f[2]), let year = Int(f[3]),
+        guard let seconds = f.timeOfDay(0), let day = Fields.digits(f[1]), let month = Fields.digits(f[2]),
+            let year = Fields.digits(f[3]),
             let start = CivilDate.seconds(year: year, month: month, day: day)
         else { return [] }
         return [.time(start + seconds)]
@@ -337,18 +344,27 @@ struct Fields {
     static func angle(_ text: String, degreeDigits: Int, limit: Double) -> Double? {
         let dot = text.firstIndex(of: ".") ?? text.endIndex
         guard text.distance(from: text.startIndex, to: dot) == degreeDigits + 2,
-            let degrees = Double(text.prefix(degreeDigits)),
+            let degrees = digits(text.prefix(degreeDigits)),
+            digits(text[text.index(text.startIndex, offsetBy: degreeDigits)..<dot]) != nil,
             let minutes = Double(text.dropFirst(degreeDigits)), minutes >= 0, minutes < 60
         else { return nil }
-        let value = degrees + minutes / 60
+        let value = Double(degrees) + minutes / 60
         return value <= limit ? value : nil
+    }
+
+    /// A field of ASCII digits only (no sign, no space), at most 9 of them.
+    static func digits<S: StringProtocol>(_ text: S) -> Int? {
+        guard !text.isEmpty, text.count <= 9, text.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+        return Int(text)
     }
 
     /// `hhmmss[.ss]` in seconds since midnight.
     func timeOfDay(_ index: Int) -> Double? {
         let text = self[index]
-        guard text.count >= 6, let hours = Int(text.prefix(2)), let minutes = Int(text.dropFirst(2).prefix(2)),
-            let seconds = Double(text.dropFirst(4)), hours < 24, minutes < 60, seconds >= 0, seconds < 61
+        guard text.count >= 6, let hours = Self.digits(text.prefix(2)),
+            let minutes = Self.digits(text.dropFirst(2).prefix(2)),
+            Self.digits(text.dropFirst(4).prefix(2)) != nil, let seconds = Double(text.dropFirst(4)), hours < 24,
+            minutes < 60, seconds < 61
         else { return nil }
         return Double(hours * 3600 + minutes * 60) + seconds
     }
@@ -357,8 +373,9 @@ struct Fields {
     /// 1980...2079.
     func date(_ index: Int) -> Double? {
         let text = self[index]
-        guard text.count == 6, let day = Int(text.prefix(2)), let month = Int(text.dropFirst(2).prefix(2)),
-            let year = Int(text.suffix(2))
+        guard text.count == 6, let day = Self.digits(text.prefix(2)),
+            let month = Self.digits(text.dropFirst(2).prefix(2)),
+            let year = Self.digits(text.suffix(2))
         else { return nil }
         return CivilDate.seconds(year: year < 80 ? 2000 + year : 1900 + year, month: month, day: day)
     }
@@ -368,7 +385,8 @@ struct Fields {
 enum CivilDate {
     /// The start of a UTC day, seconds since 1970, or nil for a date that doesn't exist.
     static func seconds(year: Int, month: Int, day: Int) -> Double? {
-        guard (1...12).contains(month), day >= 1, day <= daysIn(month: month, year: year) else { return nil }
+        guard (1...9999).contains(year), (1...12).contains(month), day >= 1, day <= daysIn(month: month, year: year)
+        else { return nil }
         // Howard Hinnant's days_from_civil.
         let y = month <= 2 ? year - 1 : year
         let era = (y >= 0 ? y : y - 399) / 400

@@ -68,6 +68,22 @@ public struct InstrumentSample: Equatable, Sendable {
     }
 }
 
+extension InstrumentReading {
+    /// Whether every number in it is finite: decoders drop the rest.
+    var isFinite: Bool {
+        switch self {
+        case .apparentWindAngle(let v), .apparentWindSpeed(let v), .trueWindAngle(let v), .trueWindSpeed(let v),
+            .windDirection(let v), .windSpeedOverGround(let v), .depth(let v, _), .speedThroughWater(let v),
+            .headingTrue(let v), .headingMagnetic(let v), .magneticVariation(let v), .speedOverGround(let v),
+            .courseOverGroundTrue(let v), .courseOverGroundMagnetic(let v), .time(let v), .waterTemperature(let v),
+            .airTemperature(let v), .airPressure(let v), .engineRevolutions(_, let v):
+            return v.isFinite
+        case .position(let latitude, let longitude):
+            return latitude.isFinite && longitude.isFinite
+        }
+    }
+}
+
 enum InstrumentUnits {
     static let knot = 1852.0 / 3600.0
     static let kilometrePerHour = 1 / 3.6

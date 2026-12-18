@@ -42,10 +42,11 @@ public struct SignalKDecoder: Sendable {
         return .other
     }
 
-    /// A delta is the boat's with no context, `vessels.self`, or the hello's `self`.
+    /// A delta is the boat's with no context field, `vessels.self`, or the hello's `self`.
     private func isSelf(_ context: JSONValue?) -> Bool {
         switch context {
-        case nil, .null?: return true
+        case nil: return true
+        // An explicit null is no context at all, not this boat.
         case .string(let context)?: return context == "vessels.self" || context == selfContext
         default: return false
         }
@@ -72,8 +73,13 @@ public struct SignalKDecoder: Sendable {
         return "signalk"
     }
 
-    /// The readings for one path, or none for a path not read or a value of the wrong kind.
+    /// The readings for one path, or none for a path not read, a value of the wrong kind,
+    /// or one that isn't finite once converted.
     static func readings(path: String, value: JSONValue?) -> [InstrumentReading] {
+        read(path: path, value: value).filter(\.isFinite)
+    }
+
+    private static func read(path: String, value: JSONValue?) -> [InstrumentReading] {
         if path == "navigation.position" {
             guard case .object(let position)? = value, let lat = number(position["latitude"]),
                 let lon = number(position["longitude"]), abs(lat) <= 90, abs(lon) <= 180

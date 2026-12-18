@@ -221,6 +221,26 @@ import Testing
         #expect(close(readings("WIMDA,30.00,I,,B,,C,,C,,,,C,,T,,M,,N,,M"), [.airPressure(101_591.67)], tolerance: 0.01))
     }
 
+    /// Review of #403: malformed or extreme fields give nothing, never a crash or a value
+    /// that isn't finite.
+    @Test func malformedAndExtremeFieldsGiveNothing() {
+        #expect(readings("GPZDA,120000,01,01,-9223372036854775808,00,00").isEmpty, "would overflow")
+        #expect(readings("GPZDA,120000,01,01,99999999999999999999,00,00").isEmpty)
+        #expect(readings("GPZDA,120000,01,01,10000,00,00").isEmpty)
+        #expect(readings("GPZDA,-10000,01,01,2000,00,00").isEmpty, "a signed hour")
+        #expect(readings("GPZDA,12-100,01,01,2000,00,00").isEmpty)
+        #expect(readings("GPZDA,1200-1,01,01,2000,00,00").isEmpty)
+        #expect(readings("GPZDA,120000,+1,01,2000,00,00").isEmpty)
+        #expect(readings("GPRMC,000000,A,,,,,,,-10180,,").isEmpty)
+        #expect(readings("GPGLL,-100.0000,N,03000.0000,W,120000,A,A").isEmpty, "a signed latitude")
+        #expect(readings("GPGLL,10-1.0000,N,03000.0000,W,120000,A,A").isEmpty)
+        #expect(readings("YXXDR,P,1e308,B,Barometer").isEmpty, "infinite once in pascals")
+        #expect(readings("IIVHW,,T,,M,1e308,N,,K").contains { if case .speedThroughWater = $0 { true } else { false } })
+        #expect(SignalKDecoder.readings(path: "navigation.headingTrue", value: .number(1e308)).isEmpty)
+        #expect(SignalKDecoder.readings(path: "environment.wind.angleApparent", value: .number(-1e308)).isEmpty)
+        #expect(!SignalKDecoder.readings(path: "navigation.headingTrue", value: .number(7)).isEmpty)
+    }
+
     // MARK: Logs
 
     private struct LogResult {
@@ -337,6 +357,8 @@ import Testing
         #expect(decoder.decode(Data(delta.utf8)) == .delta([]), "no hello yet: not known to be this boat")
         #expect(decoder.decode(Data(#"{"version":"1.0","self":"urn:mrn:imo:mmsi:000000001"}"#.utf8)) == .hello)
         #expect(decoder.decode(Data(delta.utf8)) == .delta([InstrumentSample(.headingTrue(0), source: "signalk")]))
+        let nullContext = #"{"context":null,"updates":[{"values":[{"path":"navigation.speedOverGround","value":5}]}]}"#
+        #expect(decoder.decode(Data(nullContext.utf8)) == .delta([]), "an explicit null context is not this boat")
         #expect(decoder.decode(Data("not json".utf8)) == .other)
         #expect(decoder.decode(Data("[1,2]".utf8)) == .other)
         #expect(decoder.decode(Data(#"{"requestId":"1","state":"COMPLETED"}"#.utf8)) == .other)
