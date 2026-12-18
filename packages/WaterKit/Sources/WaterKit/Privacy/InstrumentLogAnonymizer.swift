@@ -246,7 +246,8 @@ struct NMEARewriter {
         case "MWD": _ = magnetic(2)
         case "MDA": _ = magnetic(14)
         case "RPM":
-            set(1, engine(field(1).isEmpty ? "0" : field(1)))
+            guard let id = engine(field(1).isEmpty ? "0" : field(1)) else { return nil }
+            set(1, id)
         case "XDR":
             guard let groups = xdrGroups(fields) else { return nil }
             fields = groups
@@ -269,12 +270,19 @@ struct NMEARewriter {
         return rewritten.line
     }
 
-    /// A generic engine ID for one as written, by first appearance.
-    private mutating func engine(_ id: String) -> String {
-        if let known = engines[id] { return known }
-        let generic = String(engines.count)
-        engines[id] = generic
-        return generic
+    /// A generic engine ID for one as written, by first appearance; nil past the hundredth
+    /// engine, which has no generic name (`isGenericIndex`).
+    private mutating func engine(_ id: String) -> String? {
+        Self.generic(id, in: &engines)
+    }
+
+    /// The generic number for `id` in `known`, adding it if new: 0 to 99, nil past that.
+    static func generic(_ id: String, in known: inout [String: String]) -> String? {
+        if let number = known[id] { return number }
+        guard known.count < 100 else { return nil }
+        let number = String(known.count)
+        known[id] = number
+        return number
     }
 
     /// The fields a published sentence may have, by type: `n` a number, `a` one letter.
@@ -434,7 +442,9 @@ struct NMEARewriter {
             case .waterTemperature: name = "ENV_WATER_T"
             case .airTemperature: name = "ENV_OUTAIR_T"
             case .airPressure: name = "ENV_ATMOS_P"
-            case .engineRevolutions(let id, _): name = "ENGINE#" + engine(id)
+            case .engineRevolutions(let id, _):
+                guard let generic = engine(id) else { continue }
+                name = "ENGINE#" + generic
             default: continue
             }
             groups += [group[0], group[1], group[2], name]
@@ -490,10 +500,11 @@ struct SignalKRewriter {
             "name": .string("signalk-server"), "self": .string(InstrumentLogAnonymizer.selfContext),
             "roles": .array([.string("master"), .string("main")]),
         ]
-        object["version"] = hello["version"].flatMap { value -> JSONValue? in
-            guard case .string(let version) = value, version.allSatisfy({ $0.isNumber || $0 == "." }) else { return nil }
-            return value
-        } ?? .string("2.0.0")
+        if case .string(let version)? = hello["version"], Self.isGenericVersion(version) {
+            object["version"] = .string(version)
+        } else {
+            object["version"] = .string("2.0.0")
+        }
         if case .string(let stamp)? = hello["timestamp"], let time = SignalKTime.seconds(stamp) {
             object["timestamp"] = .string(Self.stamp(time + shift))
         }
@@ -513,7 +524,9 @@ struct SignalKRewriter {
                 keptValues.append(.object(["path": .string(rewritten.path), "value": rewritten.value]))
             }
             guard !keptValues.isEmpty else { continue }
-            var object: [String: JSONValue] = ["values": .array(keptValues), "$source": .string(source(update))]
+            // Past the hundredth source there are no generic names left: its values go.
+            guard let source = source(update) else { continue }
+            var object: [String: JSONValue] = ["values": .array(keptValues), "$source": .string(source)]
             if case .string(let stamp)? = update["timestamp"], let time = SignalKTime.seconds(stamp) {
                 object["timestamp"] = .string(Self.stamp(time + shift))
             }
@@ -523,17 +536,22 @@ struct SignalKRewriter {
         return Self.line(.object(["context": .string(InstrumentLogAnonymizer.selfContext), "updates": .array(kept)]))
     }
 
-    private mutating func source(_ update: [String: JSONValue]) -> String {
+    private mutating func source(_ update: [String: JSONValue]) -> String? {
         var name = "signalk"
         if case .string(let given)? = update["$source"] {
             name = given
         } else if case .object(let source)? = update["source"], case .string(let label)? = source["label"] {
             name = label + "|" + (source["talker"].map { "\($0)" } ?? "") + "|" + (source["src"].map { "\($0)" } ?? "")
         }
-        if let known = sources[name] { return known }
-        let generic = "source\(sources.count)"
-        sources[name] = generic
-        return generic
+        return NMEARewriter.generic(name, in: &sources).map { "source" + $0 }
+    }
+
+    /// A Signal K server version as published: up to three numbers of up to three digits,
+    /// so a build number or date can't ride along.
+    static func isGenericVersion(_ version: String) -> Bool {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        return (1...3).contains(parts.count)
+            && parts.allSatisfy { (1...3).contains($0.count) && $0.allSatisfy(\.isASCIIDigit) }
     }
 
     private mutating func rewrite(path: String, value: JSONValue?) -> (path: String, value: JSONValue)? {
@@ -558,8 +576,7 @@ struct SignalKRewriter {
             if path.hasPrefix("propulsion.") {
                 let id = String(path.dropFirst("propulsion.".count).dropLast(".revolutions".count))
                 guard case .number(let hertz) = value else { return nil }
-                let generic = engines[id] ?? String(engines.count)
-                engines[id] = generic
+                guard let generic = NMEARewriter.generic(id, in: &engines) else { return nil }
                 return ("propulsion.\(generic).revolutions", .number(hertz))
             }
             guard case .number(let number) = value else { return nil }

@@ -233,6 +233,23 @@ import Testing
         #expect(third.first?.time == nil)
     }
 
+    @Test func pastAHundredSourcesOrEnginesTheRestGo() {
+        let me = InstrumentLogAnonymizer.selfContext
+        let deltas = (0...100).map { index in
+            #"{"context":"\#(me)","updates":[{"$source":"bus.\#(index)","values":[{"path":"navigation.headingTrue","value":1},{"path":"propulsion.e\#(index).revolutions","value":20}]}]}"#
+        }
+        let hello = #"{"name":"x","version":"2.0.0.20261218123456","self":"\#(me)"}"#
+        let signalK = InstrumentLogAnonymizer().anonymizeSignalK([hello] + deltas)
+        #expect(signalK.count == 101, "the hello and the first hundred sources")
+        #expect(signalK[0].contains(#""version":"2.0.0""#) && !signalK[0].contains("2026"))
+        #expect(InstrumentLogCheck.problems(in: signalK.joined(separator: "\n"), format: .signalK) == [])
+
+        let nmea = InstrumentLogAnonymizer().anonymizeNMEA(
+            (0...100).map { line("IIRPM,E,\($0),1200,,A") } + [line("IIXDR,T,1200,R,ENGINE#101")])
+        #expect(nmea.count == 100)
+        #expect(InstrumentLogCheck.problems(in: nmea.joined(separator: "\n"), format: .nmea) == [])
+    }
+
     // MARK: The check
 
     @Test func theCheckCatchesWhatGivesALogAway() {

@@ -172,7 +172,9 @@ scripts/anonymize-track --check "$stage"
 - **Names:** tag blocks keep only `c:`; XDR transducers become `ENV_WATER_T`,
   `ENV_OUTAIR_T`, `ENV_ATMOS_P` and `ENGINE#0`…; engines are numbered 0, 1… in order of
   appearance, in RPM, XDR and Signal K alike; Signal K sources become `source0`…, and
-  each value keeps only its reading.
+  each value keeps only its reading. Numbering stops at 99: values from a hundred-first
+  engine or source go. A server version keeps up to three short numbers, else it
+  becomes 2.0.0.
 
 The command checks its output, and `--check` (which CI runs over `fixtures/`) checks a
 log on its own with `InstrumentLogCheck`: every line must be one the anonymizer could

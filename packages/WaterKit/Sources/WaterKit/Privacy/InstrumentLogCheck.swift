@@ -152,9 +152,7 @@ public enum InstrumentLogCheck {
             problems.append("hello roles not generic")
         }
         if let version = hello["version"] {
-            guard case .string(let text) = version, !text.isEmpty, text.count <= 16,
-                text.allSatisfy({ $0.isASCIIDigit || $0 == "." })
-            else { return problems + ["hello version not a version number"] }
+            guard case .string(let text) = version, SignalKRewriter.isGenericVersion(text) else { return problems + ["hello version not a version number"] }
         }
         return problems
     }
