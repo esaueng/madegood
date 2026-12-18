@@ -5,8 +5,8 @@
 
     /// Sends the voyage the iPhone is recording to the watch (#126): the `VoyageGlance` as a
     /// WatchConnectivity message while the watch app is reachable (open on the wrist), at
-    /// most every `VoyageGlance.interval` unless the voyage, phase, status, latest entry or a
-    /// problem changed. Nothing is queued for later: the watch asks for the latest when its
+    /// most every `VoyageGlance.interval` unless the voyage, phase, status, latest entry, a
+    /// problem or the leg's distance changed. Nothing is queued for later: the watch asks for the latest when its
     /// app becomes active (`reply`), as for the route glance (`WatchRouteLink`). Only the
     /// person's own paired watch receives it.
     @MainActor
@@ -72,8 +72,13 @@
         /// Whether the watch app is in reach now: only then is the glance worth its cost.
         var canReach: Bool { isReachable() }
 
+        /// Called when the watch asks, before the answer: the recorder publishes again, which
+        /// starts reading the leg's distance if it is due now that the watch is in reach.
+        var onRequest: (@MainActor () -> Void)?
+
         /// The answer to the watch's request: the glance now, or that there is none.
         func reply() -> [String: Any] {
+            onRequest?()
             if latest != nil { sentEnded = false }
             return message(for: latest)
         }
@@ -83,11 +88,13 @@
             return VoyageGlance.message(for: glance, order: .init(link: link, launched: launched, serial: serial))
         }
 
-        /// A change the watch shows at once: another voyage, phase, status, entry or problem.
+        /// A change the watch shows at once: another voyage, phase, status, entry or problem,
+        /// or a leg distance read again (at most once a minute, `LegDistanceReader`, and after
+        /// it no fix may come to carry it).
         private static func changed(from old: VoyageGlance, to new: VoyageGlance) -> Bool {
             old.voyageID != new.voyageID || old.phase != new.phase || old.status != new.status
                 || old.legStartedAt != new.legStartedAt || old.lastEntry != new.lastEntry
-                || old.problem != new.problem
+                || old.problem != new.problem || old.legDistance != new.legDistance
         }
     }
 
@@ -160,7 +167,10 @@
     final class LegDistanceReader {
         static let refreshEvery: TimeInterval = 60
 
-        private var known: (leg: UUID, at: TimeInterval, metres: Double)?
+        private var known: (leg: UUID, metres: Double)?
+        /// The last read started, failed or not: a journal that can't be read is tried again
+        /// a minute later, not on every fix.
+        private var tried: (leg: UUID, at: TimeInterval)?
         private var reading = false
         private let read: @Sendable (VoyageLeg) async -> Double?
         /// Called on the main actor once a read has finished with a distance.
@@ -172,23 +182,24 @@
         }
 
         /// The distance known for `leg` at `now` (Unix s), starting a read when `wanted` and
-        /// the known one is from another leg or older than `refreshEvery`.
+        /// the last read of this leg started `refreshEvery` or more ago (or none did).
         func distance(for leg: VoyageLeg, now: TimeInterval, wanted: Bool) -> Double? {
-            let current = known?.leg == leg.id ? known : nil
-            let due = current.map { !(0..<Self.refreshEvery).contains(now - $0.at) } ?? true
+            let last = tried?.leg == leg.id ? tried : nil
+            let due = last.map { !(0..<Self.refreshEvery).contains(now - $0.at) } ?? true
             if wanted, due, !reading {
                 reading = true
+                tried = (leg.id, now)
                 let read = self.read
                 Task { [weak self] in
                     let metres = await read(leg)
                     guard let self else { return }
                     self.reading = false
                     guard let metres else { return }
-                    self.known = (leg.id, now, metres)
+                    self.known = (leg.id, metres)
                     self.onRead?()
                 }
             }
-            return current?.metres
+            return known?.leg == leg.id ? known?.metres : nil
         }
     }
 #endif

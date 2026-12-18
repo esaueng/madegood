@@ -147,12 +147,13 @@ over ground (Doppler speed; dimmed once the fix is over a minute old), the lates
 entry, and why recording stopped, if it did.
 
 The iPhone sends it over WatchConnectivity (`VoyageGlance`, `WatchVoyageLink`) only while
-the watch app is reachable: at once when the voyage, phase, status, leg, latest entry or a
-problem changes, and otherwise at most every 5 s. Nothing is queued. The watch asks for it
-when its app becomes active and every minute while it shows one, and hides it after
-5 minutes without word from the phone. The messages are ordered like the route glance's
-(docs/metrics.md, "Following a route"). The leg's distance is read again from its fixes
-at most once a minute. A UI test drives the page with glances the demo sends
+the watch app is reachable: at once when the voyage, phase, status, leg, latest entry,
+a problem or the leg's distance changes, and otherwise at most every 5 s. Nothing is
+queued. The watch asks for it when its app becomes active and every minute while it shows
+one, and hides it after 5 minutes without word from the phone. The messages are ordered
+like the route glance's (docs/metrics.md, "Following a route"). The leg's distance is read
+from its fixes off the main thread, only while the watch is in reach (or asks), and at
+most once a minute, whether the last read worked or not. A UI test drives the page with glances the demo sends
 (`-demoVoyageGlance`).
 
 ## Battery

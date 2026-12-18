@@ -117,13 +117,23 @@
             let link = WatchVoyageLink(isReachable: { true }, transmit: { sent.append(VoyageGlance.read($0)) }, clock: { now })
             link.send(glance())
             XCTAssertEqual(sent.count, 1)
-            // The same glance isn't sent again; a new distance waits for the interval.
+            // The same glance isn't sent again; a new speed waits for the interval.
             link.send(glance())
             now += 1
-            var further = glance()
+            var faster = glance()
+            faster.speed = 4
+            link.send(faster)
+            XCTAssertEqual(sent.count, 1)
+            // Review of #399: a distance read again goes at once (no fix may follow to carry it).
+            now += 1
+            var further = faster
             further.legDistance = 1100
             link.send(further)
-            XCTAssertEqual(sent.count, 1)
+            XCTAssertEqual(sent.last, .glance(further))
+            now += 1
+            further.speed = 5
+            link.send(further)
+            XCTAssertEqual(sent.count, 2)
             now += VoyageGlance.interval
             link.send(further)
             XCTAssertEqual(sent.last, .glance(further))
@@ -133,15 +143,15 @@
             XCTAssertEqual(sent.last, .glance(glance(entry: "Reefed")))
             now += 0.5
             link.send(glance(status: "Stopped", entry: "Reefed"))
-            XCTAssertEqual(sent.count, 4)
+            XCTAssertEqual(sent.count, 5)
             now += 0.5
             link.send(glance(status: "Stopped", entry: "Reefed", problem: "Location is off."))
-            XCTAssertEqual(sent.count, 5)
+            XCTAssertEqual(sent.count, 6)
             // Nothing recorded or watched: the end, once.
             link.send(nil)
             link.send(nil)
             XCTAssertEqual(sent.last, .ended)
-            XCTAssertEqual(sent.count, 6)
+            XCTAssertEqual(sent.count, 7)
         }
 
         /// Review of #399: a stopped recording says so, not "Leg recording".
@@ -212,10 +222,35 @@
             try await waitUntil { updates == 3 }
         }
 
-        private func waitUntil(_ condition: () -> Bool) async throws {
-            for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertTrue(condition())
+        /// Re-check of #399: a journal that can't be read is tried again a minute later, not on
+        /// every fix.
+        func testALegDistanceThatCantBeReadIsTriedAgainAMinuteLater() async throws {
+            var store = try VoyageStore(root: root)
+            let leg = try store.startLeg(in: store.createVoyage(named: "Passage").id, at: 1_000_000)
+            let reads = Reads()
+            let reader = LegDistanceReader { _ in
+                _ = await reads.next()
+                return nil
+            }
+            XCTAssertNil(reader.distance(for: leg, now: 1_000_000, wanted: true))
+            try await waitUntil { await reads.count == 1 }
+            for second in 1...59 {
+                XCTAssertNil(reader.distance(for: leg, now: 1_000_000 + Double(second), wanted: true))
+                await Task.yield()
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            let afterFailure = await reads.count
+            XCTAssertEqual(afterFailure, 1, "not again within the minute")
+            XCTAssertNil(reader.distance(for: leg, now: 1_000_060, wanted: true))
+            try await waitUntil { await reads.count == 2 }
         }
+
+        private func waitUntil(_ condition: () async -> Bool) async throws {
+            for _ in 0..<200 where !(await condition()) { try await Task.sleep(for: .milliseconds(10)) }
+            let met = await condition()
+            XCTAssertTrue(met)
+        }
+
 
         func testNothingGoesOutOfReachAndTheReplyHasTheLatest() throws {
             var sent: [VoyageGlance.Received?] = []
@@ -228,6 +263,21 @@
             link.send(nil)
             XCTAssertEqual(sent, [.ended], "the watch had it from the reply")
             XCTAssertEqual(VoyageGlance.read(link.reply()), .ended)
+        }
+
+        /// Re-check of #399: the watch's request has the recorder publish first, so a stopped
+        /// leg with no fixes coming still gets its distance read and the answer is current.
+        func testTheWatchsRequestRefreshesTheGlanceFirst() {
+            let link = WatchVoyageLink(isReachable: { true }, transmit: { _ in })
+            var requests = 0
+            let stopped = glance(problem: "Location is off.")
+            link.onRequest = { [unowned link] in
+                requests += 1
+                link.send(stopped)
+            }
+            link.send(glance())
+            XCTAssertEqual(VoyageGlance.read(link.reply()), .glance(stopped))
+            XCTAssertEqual(requests, 1)
         }
     }
 

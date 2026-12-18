@@ -116,6 +116,7 @@ final class VoyageRecorder {
             }
             reader.onRead = { [weak self] in self?.publishGlance() }
             legDistance = reader
+            WatchVoyageLink.shared.onRequest = { [weak self] in self?.publishGlance() }
         }
 
         /// Sends the watch what it shows of this voyage (#126, `WatchVoyageLink`).
