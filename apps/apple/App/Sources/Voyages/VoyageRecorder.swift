@@ -5,17 +5,33 @@ import UIKit
 import WaterKit
 
 /// Owned by the phone's tab shell so capture continues across navigation.
+///
+/// A voyage's legs can start and end by themselves (#216, `VoyageAutoLegs`): a leg started
+/// by hand, or watching for a departure, turns it on; ending a leg by hand or Stop
+/// Watching turns it off. Location runs at full GPS while a leg records or a departure is
+/// checked, and at low power while moored between legs (docs/voyage-recording.md).
 @MainActor @Observable
 final class VoyageRecorder {
     static let shared = VoyageRecorder()
 
     private var store: VoyageStore?
     private var updateTask: Task<Void, Never>?
+    private var lowPower: LowPowerLocation?
     private var serviceSession: CLServiceSession?
     private var backgroundSession: CLBackgroundActivitySession?
+    private var auto: VoyageAutoLegs?
+    /// Core Location reported the phone stationary since the last fix.
+    private var stationaryBefore = false
+    #if DEBUG && MADEGOOD_VOYAGES
+        private var demoTask: Task<Void, Never>?
+    #endif
 
     private(set) var lastError: String?
     private(set) var locationStatus = "Waiting for a precise location"
+    /// `locationStatus` while watching for a departure with nothing to report.
+    static let watchingStatus = "Watching for departure"
+    /// The location the phone asks for now, while capturing.
+    private(set) var demand: VoyageLocationDemand?
 
     var voyages: [Voyage] { store?.voyages ?? [] }
     var activeVoyage: Voyage? { store?.activeVoyage }
@@ -23,8 +39,27 @@ final class VoyageRecorder {
     var fixCount: Int { store?.activeFixCount ?? 0 }
     var lastFix: VoyagePosition? { store?.activeLastFix }
     var latestGap: VoyageGap? { store?.activeLatestGap }
-    var isCapturing: Bool { updateTask != nil }
+    var isCapturing: Bool { demand != nil }
     var isAvailable: Bool { store != nil }
+
+    /// The voyage whose legs start and end by themselves, if any.
+    var autoVoyageID: UUID? { auto?.state.voyageID }
+    /// The voyage waiting, moored, for its next leg to start by itself.
+    var watchingVoyage: Voyage? {
+        guard activeLeg == nil, let id = autoVoyageID else { return nil }
+        return voyages.first { $0.id == id }
+    }
+
+    /// Where the boat stands, for a voyage whose legs start and end by themselves.
+    var autoStatus: String? {
+        switch auto?.phase {
+        case .moored: "Moored"
+        case .departing: "Leaving the mooring"
+        case .underway: "Under way"
+        case .arriving: "Stopped"
+        case nil: nil
+        }
+    }
 
     func openLibrary() {
         guard store == nil else { return }
@@ -38,6 +73,10 @@ final class VoyageRecorder {
             attributes.isExcludedFromBackup = true
             try root.setResourceValues(attributes)
             store = library
+            // Only the active leg's voyage can start and end its legs by itself.
+            auto = library.autoLegs.flatMap { state in
+                library.activeVoyage.map { $0.id == state.voyageID } ?? true ? VoyageAutoLegs(state) : nil
+            }
             lastError = nil
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
@@ -48,8 +87,27 @@ final class VoyageRecorder {
         perform { try store?.createVoyage(named: name) }
     }
 
+    /// Starts a leg by hand. The voyage's legs then end and start by themselves: moored
+    /// until the boat leaves (so loading at the dock is not an arrival), from the mooring
+    /// it was watched at, if any.
     func startLeg(in voyageID: UUID) {
-        if perform({ try store?.startLeg(in: voyageID, at: Self.now) }) != nil { startUpdates() }
+        guard perform({ try store?.startLeg(in: voyageID, at: Self.now) }) != nil else { return }
+        let mooring = auto?.state.voyageID == voyageID ? auto?.state.mooring : nil
+        setAuto(VoyageAutoLegs.State(voyageID: voyageID, mooring: mooring))
+        startUpdates()
+    }
+
+    /// Waits, moored, for the boat to leave, then starts a leg by itself.
+    func watchForDeparture(in voyageID: UUID) {
+        guard activeLeg == nil else { return }
+        guard setAuto(VoyageAutoLegs.State(voyageID: voyageID)) else { return }
+        startUpdates()
+    }
+
+    /// Stops waiting for a departure.
+    func stopWatching() {
+        guard activeLeg == nil, setAuto(nil) else { return }
+        stopUpdates()
     }
 
     func resumeLeg() {
@@ -57,12 +115,24 @@ final class VoyageRecorder {
         if perform({ try store?.resumeLeg(at: Self.now) }) != nil { startUpdates() }
     }
 
+    /// Location stopped while watching for a departure: starts it again.
+    func resumeWatching() {
+        guard !isCapturing, watchingVoyage != nil else { return }
+        startUpdates()
+    }
+
     func resumeAfterLaunch() {
         openLibrary()
-        guard !isCapturing, activeLeg != nil,
-            [.authorizedAlways, .authorizedWhenInUse].contains(CLLocationManager().authorizationStatus)
-        else { return }
-        if perform({ try store?.resumeLeg(at: Self.now, acceptQueuedPositions: true) }) != nil {
+        guard !isCapturing, activeLeg != nil || auto != nil else { return }
+        #if DEBUG && MADEGOOD_VOYAGES
+            let authorized = VoyageAutoDemo.isRequested || Self.isAuthorized
+        #else
+            let authorized = Self.isAuthorized
+        #endif
+        guard authorized else { return }
+        if activeLeg == nil {
+            startUpdates()
+        } else if perform({ try store?.resumeLeg(at: Self.now, acceptQueuedPositions: true) }) != nil {
             startUpdates()
             #if MADEGOOD_VOYAGES
                 RouteLibrary.shared.open()
@@ -71,14 +141,28 @@ final class VoyageRecorder {
         }
     }
 
+    private static var isAuthorized: Bool {
+        [.authorizedAlways, .authorizedWhenInUse].contains(CLLocationManager().authorizationStatus)
+    }
+
+    /// Ends the leg by hand: its voyage's legs no longer start and end by themselves.
     func endLeg() {
         if perform({ try store?.endLeg(at: Self.now) }) != nil {
+            setAuto(nil)
             stopUpdates()
             #if MADEGOOD_VOYAGES
                 // Following a route uses the leg's positions: it ends with the leg.
                 RouteNavigator.shared.stop()
             #endif
         }
+    }
+
+    /// Saves and applies `state`. False (with `lastError`) when it couldn't be saved.
+    @discardableResult
+    private func setAuto(_ state: VoyageAutoLegs.State?) -> Bool {
+        guard perform({ try store?.setAutoLegs(state) }) != nil else { return false }
+        auto = state.map { VoyageAutoLegs($0) }
+        return true
     }
 
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
@@ -197,10 +281,47 @@ final class VoyageRecorder {
         }
     }
 
+    /// Starts the location sessions, then the location the current phase asks for.
     private func startUpdates() {
-        locationStatus = "Waiting for a precise location"
+        stopUpdates()
+        locationStatus = activeLeg == nil ? Self.watchingStatus : "Waiting for a precise location"
+        stationaryBefore = false
+        #if DEBUG && MADEGOOD_VOYAGES
+            if VoyageAutoDemo.isRequested {
+                demand = .navigation
+                startDemo()
+                return
+            }
+        #endif
         serviceSession = CLServiceSession(authorization: .whenInUse)
         backgroundSession = CLBackgroundActivitySession()
+        applyDemand()
+    }
+
+    /// Switches location to what the current phase asks for: full GPS while a leg records
+    /// or a departure is checked, low power while moored between legs.
+    private func applyDemand() {
+        let next = auto?.demand(legActive: activeLeg != nil) ?? .navigation
+        #if DEBUG && MADEGOOD_VOYAGES
+            // The demo's fixes come whatever the demand.
+            if demoTask != nil {
+                demand = next
+                return
+            }
+        #endif
+        guard next != demand else { return }
+        updateTask?.cancel()
+        updateTask = nil
+        lowPower?.stop()
+        lowPower = nil
+        demand = next
+        switch next {
+        case .navigation: startNavigationUpdates()
+        case .lowPower: startLowPowerUpdates()
+        }
+    }
+
+    private func startNavigationUpdates() {
         updateTask = Task { [weak self] in
             do {
                 for try await update in CLLocationUpdate.liveUpdates(.otherNavigation) {
@@ -208,27 +329,38 @@ final class VoyageRecorder {
                     if !self.receive(update) { return }
                 }
                 if !Task.isCancelled {
-                    self?.interrupt("Location updates stopped. Resume the leg to continue.")
+                    self?.interrupt("Location updates stopped.")
                 }
             } catch {
                 if !Task.isCancelled {
-                    self?.interrupt("Location updates failed. Resume the leg to continue.")
+                    self?.interrupt("Location updates failed.")
                 }
             }
         }
     }
 
+    private func startLowPowerUpdates() {
+        let policy = VoyageSamplingPolicy.standard
+        lowPower = LowPowerLocation(
+            accuracy: policy.lowPowerAccuracy, distanceFilter: policy.lowPowerDistanceFilter,
+            onLocation: { [weak self] location in
+                guard let self, self.lowPower != nil else { return }
+                _ = self.handle(Self.position(from: location), stationary: false)
+            },
+            onProblem: { [weak self] message in self?.interrupt(message) })
+    }
+
     private func receive(_ update: CLLocationUpdate) -> Bool {
         if update.authorizationDeniedGlobally {
-            interrupt("Location Services is off. Turn it on in Settings, then resume the leg.")
+            interrupt("Location Services is off. Turn it on in Settings.")
             return false
         }
         if update.authorizationRestricted {
-            interrupt("Location access is restricted on this iPhone. Check the device restrictions before resuming.")
+            interrupt("Location access is restricted on this iPhone. Check the device restrictions.")
             return false
         }
         if update.authorizationDenied {
-            interrupt("Location access is denied for MadeGood. Allow it in Settings, then resume the leg.")
+            interrupt("Location access is denied for MadeGood. Allow it in Settings.")
             return false
         }
         if update.locationUnavailable || update.accuracyLimited || update.insufficientlyInUse {
@@ -242,46 +374,175 @@ final class VoyageRecorder {
             }
             return true
         }
-        let position = update.location.flatMap { location -> VoyagePosition? in
-            guard let line = LocationSource.line(for: location) else { return nil }
-            return VoyagePosition(
-                timestamp: line.ts, latitude: line.lat, longitude: line.lon,
-                horizontalAccuracy: location.horizontalAccuracy, speed: line.spd, course: line.crs)
-        }
-        do {
-            if try store?.record(position, isStationary: update.stationary, receivedAt: Self.now) == true {
-                locationStatus = "Recording positions"
-                #if MADEGOOD_VOYAGES
-                    if let position { RouteNavigator.shared.ingest(position) }
-                #endif
-            }
-        } catch VoyageStore.StoreError.clockBehind {
-            interrupt(VoyageStore.StoreError.clockBehind.localizedDescription)
-            return false
-        } catch {
-            interrupt("Couldn’t save a position. \(error.localizedDescription)")
+        guard handle(update.location.flatMap(Self.position(from:)), stationary: update.stationary) else {
             return false
         }
         if update.stationary {
-            store?.setStationaryPause(true)
-            if fixCount > 0 { locationStatus = "Stationary" }
+            stationaryBefore = true
+            if activeLeg != nil {
+                store?.setStationaryPause(true)
+                if fixCount > 0 { locationStatus = "Stationary" }
+            }
         }
         return true
     }
 
+    /// Records a fix in the active leg, then feeds it to the departure and arrival
+    /// detector and does what it says. False when capture stopped.
+    private func handle(_ position: VoyagePosition?, stationary: Bool) -> Bool {
+        if activeLeg != nil {
+            do {
+                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true {
+                    locationStatus = "Recording positions"
+                    #if MADEGOOD_VOYAGES
+                        if let position { RouteNavigator.shared.ingest(position) }
+                    #endif
+                }
+            } catch {
+                interrupt(Self.message(for: error))
+                return false
+            }
+        }
+        guard let position, var detector = auto else { return true }
+        let (action, changed) = detector.ingest(
+            position, stationaryBefore: stationaryBefore, legActive: activeLeg != nil)
+        stationaryBefore = false
+        auto = detector
+        switch action {
+        case .startLeg(let at, let positions):
+            // Left the mooring: a leg from the fix that woke the detector, with the fixes
+            // since then.
+            guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { break }
+            do {
+                for fix in positions { try store?.record(fix, receivedAt: Self.now) }
+                locationStatus = "Recording positions"
+            } catch {
+                interrupt(Self.message(for: error))
+                return false
+            }
+        case .endLeg(let at):
+            // Arrived: the leg ends where the boat stopped, and the next departure is
+            // watched for from there.
+            if perform({ try store?.endLeg(arrivedAt: at) }) != nil {
+                locationStatus = Self.watchingStatus
+                #if MADEGOOD_VOYAGES
+                    RouteNavigator.shared.stop()
+                #endif
+            }
+        case nil:
+            break
+        }
+        if changed || action != nil { perform { try store?.setAutoLegs(detector.state) } }
+        applyDemand()
+        return true
+    }
+
+    private static func message(for error: any Error) -> String {
+        if case VoyageStore.StoreError.clockBehind = error {
+            return VoyageStore.StoreError.clockBehind.localizedDescription
+        }
+        return "Couldn’t save a position. \(error.localizedDescription)"
+    }
+
+    static func position(from location: CLLocation) -> VoyagePosition? {
+        guard let line = LocationSource.line(for: location) else { return nil }
+        return VoyagePosition(
+            timestamp: line.ts, latitude: line.lat, longitude: line.lon,
+            horizontalAccuracy: location.horizontalAccuracy, speed: line.spd, course: line.crs)
+    }
+
+    /// Location stopped: the leg keeps a capture gap, and watching waits for Resume.
     private func interrupt(_ message: String) {
         store?.interruptCapture()
         stopUpdates()
-        lastError = message
+        let resume = activeLeg == nil ? "Resume watching to continue." : "Resume the leg to continue."
+        lastError = "\(message) \(resume)"
     }
 
     private func stopUpdates() {
         updateTask?.cancel()
         updateTask = nil
+        lowPower?.stop()
+        lowPower = nil
+        #if DEBUG && MADEGOOD_VOYAGES
+            demoTask?.cancel()
+            demoTask = nil
+        #endif
+        demand = nil
         backgroundSession?.invalidate()
         backgroundSession = nil
         serviceSession?.invalidate()
         serviceSession = nil
+    }
+
+    #if DEBUG && MADEGOOD_VOYAGES
+        /// UI tests (`-demoVoyageAuto`): a scripted departure and arrival instead of Core
+        /// Location (`VoyageAutoDemo`).
+        private func startDemo() {
+            let fixes = VoyageAutoDemo.fixes(endingBefore: Self.now)
+            demoTask = Task { [weak self] in
+                for fix in fixes {
+                    try? await Task.sleep(for: VoyageAutoDemo.interval)
+                    guard !Task.isCancelled, let self else { return }
+                    if !self.handle(fix, stationary: false) { return }
+                }
+            }
+        }
+    #endif
+}
+
+/// Low-power location while moored between legs (#216): coarse accuracy and a distance
+/// filter, so the GPS can sleep while the boat lies still. Background updates continue
+/// under the recorder's background activity session.
+@MainActor
+final class LowPowerLocation: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private let onLocation: (CLLocation) -> Void
+    private let onProblem: (String) -> Void
+
+    init(
+        accuracy: Double, distanceFilter: Double, onLocation: @escaping (CLLocation) -> Void,
+        onProblem: @escaping (String) -> Void
+    ) {
+        self.onLocation = onLocation
+        self.onProblem = onProblem
+        super.init()
+        manager.desiredAccuracy = accuracy
+        manager.distanceFilter = distanceFilter
+        manager.activityType = .otherNavigation
+        manager.pausesLocationUpdatesAutomatically = false
+        manager.allowsBackgroundLocationUpdates = true
+        manager.showsBackgroundLocationIndicator = true
+        manager.delegate = self
+        manager.startUpdatingLocation()
+    }
+
+    func stop() {
+        manager.stopUpdatingLocation()
+        manager.delegate = nil
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        MainActor.assumeIsolated {
+            for location in locations { onLocation(location) }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {
+        let denied = (error as? CLError)?.code == .denied
+        MainActor.assumeIsolated {
+            // Other errors (no fix yet) pass: the next fix may come.
+            if denied { onProblem("Location access is denied for MadeGood. Allow it in Settings.") }
+        }
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        MainActor.assumeIsolated {
+            if status == .denied || status == .restricted {
+                onProblem("Location access is denied for MadeGood. Allow it in Settings.")
+            }
+        }
     }
 }
 

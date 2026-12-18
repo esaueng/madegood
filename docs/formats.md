@@ -550,6 +550,20 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
   is then the midpoint of that force's WMO range, an approximate converted value; force 12
   uses its lower bound, 32.7 m/s.
 
+A voyage whose legs start and end by themselves (#216, docs/voyage-recording.md) is kept
+in `auto-legs.json`, beside the index, replaced atomically and removed when the feature
+is turned off:
+
+```json
+{"departed":false,"mooring":{"latitude":10,"longitude":-30},"version":1,"voyageID":"…"}
+```
+
+- **Version 1.** `voyageID` names a voyage in the index; `departed` is whether the boat
+  has left (an arrival is watched for); `mooring` (degrees, optional) is where it lies
+  while moored. A file of another version, one that can't be read, or one naming a
+  voyage the index doesn't have is ignored: legs then start and end by hand, and nothing
+  recorded is lost.
+
 The library stays on the device. Log entries are not part of track v1. How spoken
 entries are read is in
 [voyage-log.md](voyage-log.md).
