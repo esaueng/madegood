@@ -39,4 +39,45 @@ final class WatchVoyageGlanceUITests: XCTestCase {
         XCTAssertTrue(entry.exists)
         attachScreenshot("3 moored")
     }
+
+    /// A one-tap entry from the watch: the list offers the engine as the log last gave it,
+    /// and the entry shows as the voyage's latest (`-demoVoyageLog` saves it as the phone
+    /// would and keeps the leg under way).
+    func testQuickLogEntryFromTheWatch() {
+        let app = launchDemoApp(extraArguments: ["-demoVoyageGlance", "-demoVoyageLog"])
+        let card = element("voyage.card", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.tap()
+
+        let log = element("voyage.log", in: app)
+        XCTAssertTrue(log.waitForExistence(timeout: 10))
+        scrollTo(log, in: app)
+        log.tap()
+        let engine = element("voyage.log.engineOn", in: app)
+        XCTAssertTrue(engine.waitForExistence(timeout: 10), "the engine is off: Engine On is offered")
+        XCTAssertFalse(element("voyage.log.engineOff", in: app).exists)
+        XCTAssertFalse(element("voyage.log.hourly", in: app).exists)
+        attachScreenshot("1 log list")
+        let reef = element("voyage.log.reef", in: app)
+        scrollTo(reef, in: app)
+        reef.tap()
+
+        let status = element("voyage.log.status", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        waitForLabel(status, "Logged: Reefed", timeout: 10)
+        let entry = element("voyage.lastEntry", in: app)
+        XCTAssertTrue(entry.label.contains("Reefed"), entry.label)
+        attachScreenshot("2 logged")
+
+        // Engine On logged: the list now offers Engine Off.
+        scrollTo(log, in: app)
+        log.tap()
+        let engineOn = element("voyage.log.engineOn", in: app)
+        XCTAssertTrue(engineOn.waitForExistence(timeout: 10))
+        engineOn.tap()
+        waitForLabel(status, "Logged: Engine on", timeout: 10)
+        scrollTo(log, in: app)
+        log.tap()
+        XCTAssertTrue(element("voyage.log.engineOff", in: app).waitForExistence(timeout: 10))
+    }
 }

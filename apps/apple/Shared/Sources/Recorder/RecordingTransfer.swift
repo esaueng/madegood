@@ -1962,21 +1962,38 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
     #if MADEGOOD_VOYAGES
         #if os(iOS)
             /// The watch asks for the route the phone is following, or the voyage it records
-            /// (its app became active).
+            /// (its app became active), or sends a one-tap log entry (#126).
             nonisolated func session(
                 _ session: WCSession, didReceiveMessage message: [String: Any],
                 replyHandler: @escaping ([String: Any]) -> Void
             ) {
+                let reply = SendableReply(send: replyHandler)
+                if let entry = VoyageQuickEntry.read(message) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            reply.send(VoyageQuickEntry.reply(error: VoyageRecorder.shared.addEntry(fromWatch: entry)))
+                        }
+                    }
+                    return
+                }
                 let route = message[RouteGlance.requestKey] != nil
                 guard route || message[VoyageGlance.requestKey] != nil else {
                     replyHandler([:])
                     return
                 }
-                let reply = SendableReply(send: replyHandler)
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         reply.send(route ? WatchRouteLink.shared.reply() : WatchVoyageLink.shared.reply())
                     }
+                }
+            }
+
+            /// A one-tap log entry the watch queued while the iPhone was out of reach, or whose
+            /// message failed (#126). Saved once, whichever way it came first.
+            nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+                guard let entry = VoyageQuickEntry.read(userInfo) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { VoyageRecorder.shared.addEntry(fromWatch: entry, queued: true) }
                 }
             }
 

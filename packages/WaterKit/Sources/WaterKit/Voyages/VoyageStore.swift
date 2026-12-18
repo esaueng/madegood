@@ -316,12 +316,21 @@ public struct VoyageStore {
         return finished
     }
 
-    /// Adds a log entry to a voyage, keeping the log in time order.
-    public mutating func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) throws {
+    /// Adds a log entry to a voyage, keeping the log in time order. `recounted` are later
+    /// entries whose reefs change with it (`VoyageQuickLog.reefCounts`): their counts are
+    /// set in place, in the same write, so the log never holds the entry without them and
+    /// entries made at the same time keep their order.
+    public mutating func addLogEntry(
+        _ entry: VoyageLogEntry, to voyageID: UUID, recounted: [VoyageLogEntry] = []
+    ) throws {
         guard !entry.isEmpty else { throw StoreError.emptyLogEntry }
         guard let voyageIndex = voyages.firstIndex(where: { $0.id == voyageID }) else { throw StoreError.unknownVoyage }
         var next = index
         var log = next.voyages[voyageIndex].log
+        for later in recounted {
+            guard let laterIndex = log.firstIndex(where: { $0.id == later.id }) else { throw StoreError.unknownLogEntry }
+            log[laterIndex].fields.reefs = later.fields.reefs
+        }
         log.insert(entry, at: log.lastIndex { $0.time <= entry.time }.map { $0 + 1 } ?? 0)
         next.voyages[voyageIndex].log = log
         try save(next)

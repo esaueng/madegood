@@ -47,8 +47,10 @@ Known limits:
   barometer before Voyages ship in Release (#138).
 - Wind from instruments or Apple Weather isn't added yet: instruments are Phase 6, and
   Apple Weather needs a connection a boat usually lacks.
-- Only the iPhone makes these entries; the watch's quick log entry is Phase 5 task 5
-  (#126).
+- The watch makes one-tap entries too (#126, docs/voyage-recording.md, "On the watch"),
+  saved by the iPhone as above. An entry the watch queued while the iPhone was out of reach
+  and that arrives over two minutes late has no position, course or speed: the iPhone keeps
+  only its last two minutes of fixes for them.
 
 ## Voyage stats
 

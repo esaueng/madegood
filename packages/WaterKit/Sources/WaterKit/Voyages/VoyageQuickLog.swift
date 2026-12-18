@@ -53,11 +53,46 @@ public enum VoyageQuickLog {
         switch kind {
         case .engineOn: fields.engineOn = true
         case .engineOff: fields.engineOn = false
-        case .reef: fields.reefs = (reefs ?? 0) + 1
-        case .shakeOutReef: fields.reefs = max((reefs ?? 1) - 1, 0)
+        case .reef, .shakeOutReef: fields.reefs = step(kind, from: reefs)
         case .sailChange, .waypointPassed, .watchChange, .hourly: break
         }
         return VoyageLogEntry(time: time, position: latest, fields: fields, kind: kind)
+    }
+
+    /// The later one-tap reef entries whose reef counts change when `entry` is added to
+    /// `log` (oldest first) at its time, before entries made after it: a reef tapped on the
+    /// watch can reach the iPhone after a later one tapped there (#126). Each later Reef or
+    /// Shake Out entry whose count was made from the one before it (`entry`'s rule) is
+    /// counted again from the new one; an entry whose count differs (edited by hand), and
+    /// any other entry that gives the reefs, sets the count as it stands. The entries
+    /// returned are those to update, with their new counts.
+    public static func reefCounts(after entry: VoyageLogEntry, addedTo log: [VoyageLogEntry]) -> [VoyageLogEntry] {
+        let start = log.lastIndex { $0.time <= entry.time }.map { $0 + 1 } ?? 0
+        var before = log[..<start].last { $0.fields.reefs != nil }?.fields.reefs
+        var after = entry.fields.reefs ?? before
+        var changed: [VoyageLogEntry] = []
+        for later in log[start...] where before != after {
+            guard let reefs = later.fields.reefs else { continue }
+            if let kind = later.kind, kind == .reef || kind == .shakeOutReef, reefs == step(kind, from: before) {
+                let counted = step(kind, from: after)
+                if counted != reefs {
+                    var updated = later
+                    updated.fields.reefs = counted
+                    changed.append(updated)
+                }
+                before = reefs
+                after = counted
+            } else {
+                before = reefs
+                after = reefs
+            }
+        }
+        return changed
+    }
+
+    /// A Reef or Shake Out entry's count after `reefs` (none given counts as a full main).
+    private static func step(_ kind: VoyageLogKind, from reefs: Int?) -> Int {
+        kind == .reef ? (reefs ?? 0) + 1 : max((reefs ?? 1) - 1, 0)
     }
 
     /// The mean Doppler speed of `fixes` (those that have one), and their mean course

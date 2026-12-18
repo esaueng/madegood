@@ -153,8 +153,35 @@ queued. The watch asks for it when its app becomes active and every minute while
 one, and hides it after 5 minutes without word from the phone. The messages are ordered
 like the route glance's (docs/metrics.md, "Following a route"). The leg's distance is read
 from its fixes off the main thread, only while the watch is in reach (or asks), and at
-most once a minute, whether the last read worked or not. A UI test drives the page with glances the demo sends
-(`-demoVoyageGlance`).
+most once a minute, whether the last read worked or not. A UI test drives the page with
+glances the demo sends (`-demoVoyageGlance`).
+
+**Log Entry** on the page lists the one-tap events (docs/voyage-log.md): Engine On, or
+Engine Off while the log says it runs, Reef, Shake Out, Sail Change, Waypoint and Watch
+Change. A tap logs the event at the time of the tap, in the voyage the page shows
+(`VoyageQuickEntry`):
+
+- While the iPhone is in reach, the watch sends it as a message, and the iPhone's reply
+  says whether it was saved ("Logged: Reefed") or why not.
+- Otherwise, or when the message fails, the watch queues it (`transferUserInfo`) and says
+  so. WatchConnectivity delivers it when the iPhone is back in reach, even if the watch
+  app has closed.
+- Both ways carry the watch's entry ID, which becomes the log entry's ID. The iPhone
+  remembers the IDs it saved (the last 1000), so an entry that arrives both ways is
+  logged once, and stays deleted if it was deleted in between.
+- A queued entry the iPhone can't save when it arrives (the library unreadable, say) is
+  kept on the iPhone, across launches, and tried again when the library opens, before the
+  next entry from the watch, and every minute while it waits (also while the library
+  can't be opened): the watch no longer holds it.
+
+The iPhone saves it like a tap on its own screen (`VoyageQuickLog.entry`): the position,
+course and speed from the leg's fixes at or before the tap, the barometer, and the reefs
+counted from the log. A Reef or Shake Out that arrives after one-tap reef entries made
+later counts their reefs again (`VoyageQuickLog.reefCounts`), unless a later count was
+given by hand; the entry and the new counts are worked out from the library as it stands
+in the edit (a count sync just changed counts) and saved in one write, in place. It refuses an entry for a voyage it doesn't have, or one tapped
+more than 5 minutes ahead of its own clock. A UI test logs entries with `-demoVoyageLog`,
+which saves them as the iPhone would.
 
 ## Battery
 

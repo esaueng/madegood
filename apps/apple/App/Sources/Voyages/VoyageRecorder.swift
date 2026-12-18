@@ -90,8 +90,15 @@ final class VoyageRecorder {
             }
             lastError = nil
             publishGlance()
+            #if MADEGOOD_VOYAGES
+                retryWatchEntries()
+            #endif
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
+            #if MADEGOOD_VOYAGES
+                // Entries from the watch kept from an earlier launch wait for it to open.
+                scheduleWatchRetry()
+            #endif
         }
     }
 
@@ -100,6 +107,9 @@ final class VoyageRecorder {
         guard let current = try? repository?.current() else { return }
         store = current
         publishGlance()
+        #if MADEGOOD_VOYAGES
+            retryWatchEntries(afterChange: true)
+        #endif
     }
 
     #if MADEGOOD_VOYAGES
@@ -241,6 +251,114 @@ final class VoyageRecorder {
         let entry = VoyageQuickLog.entry(kind, at: now, recent: fixes, log: voyage.log, barometer: barometer.latest)
         return addLogEntry(entry, to: voyageID) ? entry : nil
     }
+
+    #if MADEGOOD_VOYAGES
+        /// Saves a one-tap entry made on the watch (#126): nil when saved, or saved before
+        /// (the watch may send one twice, and one deleted since stays deleted), otherwise why
+        /// not, for the watch to show. One the watch `queued` that can't be saved now (the
+        /// library unreadable, say) is kept and tried again (`watchInbox`), as the watch has
+        /// let it go. A tap that reaches the phone more than two minutes late has no
+        /// position, course or speed: the phone keeps only its last two minutes of fixes.
+        @discardableResult
+        func addEntry(fromWatch request: VoyageQuickEntry, queued: Bool = false) -> String? {
+            retryWatchEntries()
+            guard !watchInbox.hasSaved(request.id) else { return nil }
+            let outcome = saveFromWatch(request)
+            switch outcome {
+            case .saved: watchInbox.saved(request.id)
+            case .refused: watchInbox.drop(request.id)
+            case .failed: if queued { watchInbox.hold(request) }
+            }
+            watchInbox.save(to: .standard)
+            scheduleWatchRetry()
+            switch outcome {
+            case .saved: return nil
+            case .refused(let why), .failed(let why): return why
+            }
+        }
+
+        private enum WatchSave {
+            case saved
+            /// Never saved: another voyage, or a clock ahead.
+            case refused(String)
+            /// Not saved now; it may be later.
+            case failed(String)
+        }
+
+        private func saveFromWatch(_ request: VoyageQuickEntry) -> WatchSave {
+            openLibrary()
+            guard store != nil else { return .failed(lastError ?? "Voyages aren’t available on iPhone.") }
+            // The library may change between choosing the records to write and the write
+            // (sync): then it is tried once more, after the reload the edit makes.
+            for attempt in 1...2 {
+                var fixes: [VoyagePosition] = []
+                if activeVoyage?.id == request.voyageID {
+                    fixes = recent
+                    // Before the first fix since a relaunch: the leg's last saved one, if recent.
+                    if fixes.isEmpty, let fix = lastFix, request.time - fix.timestamp < 600 { fixes = [fix] }
+                }
+                let reading = barometer.latest
+                let now = Self.now
+                let voyage = voyages.first { $0.id == request.voyageID }
+                let records = request.records(in: voyage, fixes: fixes, barometer: reading, now: now)
+                do {
+                    _ = try edit(intending: records.map { SyncRecordID(.voyageLog, $0) }) {
+                        try request.save(in: &$0, fixes: fixes, barometer: reading, now: now, records: records)
+                    }
+                    lastError = nil
+                    return .saved
+                } catch VoyageQuickEntry.Refusal.unknownVoyage {
+                    return .refused("That voyage isn’t on iPhone.")
+                } catch VoyageQuickEntry.Refusal.clockAhead {
+                    return .refused("The watch’s clock is ahead of iPhone’s.")
+                } catch VoyageQuickEntry.Refusal.changedMeanwhile where attempt == 1 {
+                    continue
+                } catch VoyageQuickEntry.Refusal.changedMeanwhile {
+                    break
+                } catch {
+                    lastError = error.localizedDescription
+                    return .failed(lastError ?? "Couldn’t save the entry.")
+                }
+            }
+            return .failed("The voyage changed while saving. Try again.")
+        }
+
+        /// Entries from the watch: those saved, and queued ones still to save.
+        @ObservationIgnored private var watchInbox = WatchEntryInbox.load(from: .standard)
+        @ObservationIgnored private var retryingWatchEntries = false
+        @ObservationIgnored private var watchEntriesRetriedAt: TimeInterval?
+        /// After the library changes, queued entries are tried again at most this often, s.
+        static let watchRetryEvery: TimeInterval = 60
+
+        /// Tries again the queued entries from the watch that couldn't be saved, oldest
+        /// first: when the library opens, before the next entry from the watch, and after the
+        /// library changes (`afterChange`, at most every `watchRetryEvery`), as writes that
+        /// work again may never reopen it.
+        private func retryWatchEntries(afterChange: Bool = false) {
+            guard !retryingWatchEntries, !watchInbox.pending.isEmpty else { return }
+            let now = Self.now
+            if afterChange, let last = watchEntriesRetriedAt, (0..<Self.watchRetryEvery).contains(now - last) { return }
+            watchEntriesRetriedAt = now
+            retryingWatchEntries = true
+            for entry in watchInbox.pending { addEntry(fromWatch: entry, queued: true) }
+            retryingWatchEntries = false
+            scheduleWatchRetry()
+        }
+
+        @ObservationIgnored private var watchRetryTask: Task<Void, Never>?
+
+        /// While queued entries wait, they are tried again every `watchRetryEvery`, whatever
+        /// else happens: storage that works again may bring no other change.
+        private func scheduleWatchRetry() {
+            guard !watchInbox.pending.isEmpty, watchRetryTask == nil else { return }
+            watchRetryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.watchRetryEvery))
+                guard let self else { return }
+                watchRetryTask = nil
+                retryWatchEntries()
+            }
+        }
+    #endif
 
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
     func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) -> Bool {

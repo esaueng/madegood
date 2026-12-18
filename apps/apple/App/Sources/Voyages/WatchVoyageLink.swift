@@ -88,13 +88,112 @@
             return VoyageGlance.message(for: glance, order: .init(link: link, launched: launched, serial: serial))
         }
 
-        /// A change the watch shows at once: another voyage, phase, status, entry or problem,
-        /// or a leg distance read again (at most once a minute, `LegDistanceReader`, and after
-        /// it no fix may come to carry it).
+        /// A change the watch shows at once: another voyage, phase, status, entry, engine state
+        /// or problem, or a leg distance read again (at most once a minute,
+        /// `LegDistanceReader`, and after it no fix may come to carry it).
         private static func changed(from old: VoyageGlance, to new: VoyageGlance) -> Bool {
             old.voyageID != new.voyageID || old.phase != new.phase || old.status != new.status
                 || old.legStartedAt != new.legStartedAt || old.lastEntry != new.lastEntry
                 || old.problem != new.problem || old.legDistance != new.legDistance
+                || old.engineRunning != new.engineRunning
+        }
+    }
+
+    /// The iPhone's record of one-tap entries from the watch (#126), kept in user defaults:
+    /// the IDs of those it saved, so one that arrives again (a message whose reply was lost,
+    /// then queued) is not logged twice, even after the entry was deleted; and the queued
+    /// ones it couldn't save yet, which the watch no longer holds, to try again.
+    struct WatchEntryInbox: Codable, Equatable {
+        /// Saved IDs remembered: far more than the watch could send twice.
+        static let savedKept = 1000
+        static let pendingKept = 200
+        static let defaultsKey = "voyageWatchEntries"
+
+        private(set) var saved: [UUID] = []
+        private(set) var pending: [VoyageQuickEntry] = []
+
+        func hasSaved(_ id: UUID) -> Bool { saved.contains(id) }
+
+        mutating func saved(_ id: UUID) {
+            pending.removeAll { $0.id == id }
+            guard !hasSaved(id) else { return }
+            saved.append(id)
+            if saved.count > Self.savedKept { saved.removeFirst(saved.count - Self.savedKept) }
+        }
+
+        /// Keeps a queued entry that couldn't be saved yet.
+        mutating func hold(_ entry: VoyageQuickEntry) {
+            guard !hasSaved(entry.id), !pending.contains(where: { $0.id == entry.id }) else { return }
+            pending.append(entry)
+            if pending.count > Self.pendingKept { pending.removeFirst(pending.count - Self.pendingKept) }
+        }
+
+        /// Forgets an entry that will never be saved.
+        mutating func drop(_ id: UUID) {
+            pending.removeAll { $0.id == id }
+        }
+
+        static func load(from defaults: UserDefaults) -> WatchEntryInbox {
+            defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode(Self.self, from: $0) } ?? .init()
+        }
+
+        func save(to defaults: UserDefaults) {
+            guard let data = try? JSONEncoder().encode(self) else { return }
+            defaults.set(data, forKey: Self.defaultsKey)
+        }
+    }
+
+    extension VoyageQuickEntry {
+        /// Why the iPhone doesn't save an entry from the watch.
+        enum Refusal: Error, Equatable {
+            case unknownVoyage
+            case clockAhead
+            /// The library changed after the records to change were chosen: try again.
+            case changedMeanwhile
+        }
+
+        /// The log entry for this tap in `voyage`: the event at the time it was tapped, with
+        /// the position, course and speed of `fixes` (the active leg's recent ones, when
+        /// `voyage` is the one recording) and the barometer, as for a tap on the iPhone
+        /// (`VoyageQuickLog.entry`), under this entry's ID. Nil when `voyage` already holds it:
+        /// the watch may send one entry twice.
+        func logEntry(
+            in voyage: Voyage?, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?, now: TimeInterval
+        ) throws(Refusal) -> VoyageLogEntry? {
+            guard let voyage, voyage.id == voyageID else { throw .unknownVoyage }
+            guard !voyage.log.contains(where: { $0.id == id }) else { return nil }
+            guard time <= now + Self.maxAhead else { throw .clockAhead }
+            let made = VoyageQuickLog.entry(kind, at: time, recent: fixes, log: voyage.log, barometer: barometer)
+            return VoyageLogEntry(id: id, time: made.time, position: made.position, fields: made.fields, kind: made.kind)
+        }
+
+        /// The log entries saving this tap in `voyage` writes: its own, and the later ones
+        /// whose reefs it counts again. Empty when it can't or needn't be saved.
+        func records(
+            in voyage: Voyage?, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?, now: TimeInterval
+        ) -> Set<UUID> {
+            guard let voyage, let entry = try? logEntry(in: voyage, fixes: fixes, barometer: barometer, now: now)
+            else { return [] }
+            return Set([entry.id] + VoyageQuickLog.reefCounts(after: entry, addedTo: voyage.log).map(\.id))
+        }
+
+        /// Saves this tap in `store` as it stands now (in the repository's edit, under its
+        /// lock, so a version sync wrote a moment ago counts), with the later reefs it counts
+        /// again, in one write. False when the voyage already holds it. Throws a `Refusal`,
+        /// `changedMeanwhile` when it would write a log entry outside `records` (chosen
+        /// before the edit, for the sync ledger), or the store's error.
+        func save(
+            in store: inout VoyageStore, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?,
+            now: TimeInterval, records: Set<UUID>
+        ) throws -> Bool {
+            let voyage = store.voyages.first { $0.id == voyageID }
+            guard let entry = try logEntry(in: voyage, fixes: fixes, barometer: barometer, now: now), let voyage
+            else { return false }
+            // A tap that arrives late counts the reefs of one-tap entries made after it again.
+            let recounted = VoyageQuickLog.reefCounts(after: entry, addedTo: voyage.log)
+            guard Set([entry.id] + recounted.map(\.id)).isSubset(of: records) else { throw Refusal.changedMeanwhile }
+            try store.addLogEntry(entry, to: voyageID, recounted: recounted)
+            return true
         }
     }
 
@@ -124,7 +223,8 @@
                 legStartedAt: phase == .underway ? leg?.startedAt : nil,
                 legDistance: phase == .underway ? legDistance : nil,
                 speed: fix?.speed.map { min(max($0, 0), 100) }, course: fix?.course.flatMap(Self.course),
-                fixAt: fix?.timestamp, lastEntry: entry, problem: problem.map(Self.clipped))
+                fixAt: fix?.timestamp, lastEntry: entry, problem: problem.map(Self.clipped),
+                engineRunning: VoyageQuickLog.engineRunning(shown.log, at: .infinity))
             // A value a glance can't carry is left out rather than the glance.
             if !glance.isValid {
                 glance.legDistance = nil

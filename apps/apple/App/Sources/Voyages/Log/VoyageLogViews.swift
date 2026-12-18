@@ -137,10 +137,7 @@
 
         /// The engine button logs the opposite of the last state the log gave.
         private var kinds: [VoyageLogKind] {
-            let engineOn = VoyageQuickLog.engineRunning(voyage.log, at: .infinity)
-            return [
-                engineOn ? .engineOff : .engineOn, .reef, .shakeOutReef, .sailChange, .waypointPassed, .watchChange,
-            ]
+            VoyageQuickEntry.kinds(engineRunning: VoyageQuickLog.engineRunning(voyage.log, at: .infinity))
         }
 
         private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
@@ -152,7 +149,7 @@
                         Button {
                             log.quick(kind)
                         } label: {
-                            Label(VoyageLogText.buttonTitle(kind), systemImage: VoyageLogText.symbol(kind))
+                            Label(kind.buttonTitle, systemImage: kind.symbol)
                                 .font(.body.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: 56)
                         }
@@ -301,7 +298,7 @@
                     }
                 }
                 if let kind = entry.kind {
-                    Text("\(Image(systemName: VoyageLogText.symbol(kind))) \(kind.title)")
+                    Text("\(Image(systemName: kind.symbol)) \(kind.title)")
                         .font(.callout.weight(.semibold))
                 }
                 let readings = VoyageLogText.readings(shownFields, speedUnit: speedUnit)
@@ -328,32 +325,6 @@
     enum VoyageLogText {
         /// The speed unit the log shows: the sailing setting's (knots by default).
         @MainActor static var speedUnit: SpeedUnit { UserSettings.display(for: .sailing).speed }
-
-        /// A one-tap button's title.
-        static func buttonTitle(_ kind: VoyageLogKind) -> String {
-            switch kind {
-            case .engineOn: "Engine On"
-            case .engineOff: "Engine Off"
-            case .reef: "Reef"
-            case .shakeOutReef: "Shake Out"
-            case .sailChange: "Sail Change"
-            case .waypointPassed: "Waypoint"
-            case .watchChange: "Watch Change"
-            case .hourly: "Hourly"
-            }
-        }
-
-        static func symbol(_ kind: VoyageLogKind) -> String {
-            switch kind {
-            case .engineOn, .engineOff: "engine.combustion"
-            case .reef: "arrow.down.to.line"
-            case .shakeOutReef: "arrow.up.to.line"
-            case .sailChange: "sailboat"
-            case .waypointPassed: "mappin.and.ellipse"
-            case .watchChange: "person.2"
-            case .hourly: "clock"
-            }
-        }
 
         /// What a one-tap entry logged: its event, or its reefs for a reef.
         static func title(_ entry: VoyageLogEntry) -> String {

@@ -54,6 +54,8 @@ enum Haptics {
         case routeWarning
         /// Following a route (iPhone): a waypoint or the route's end reached.
         case routeArrival
+        /// A one-tap log entry from the watch was saved on the iPhone (#126).
+        case logged
 
         /// Man overboard, the anchor alarm and the turnaround alert (its alert and its
         /// "Heading back") are safety haptics; everything else is routine (`HapticGate`). A
@@ -64,7 +66,7 @@ enum Haptics {
                 .safety
             case .countdownStarted, .countdownMinute, .countdownSecond, .sync, .recordingStarted, .paused,
                 .resumed, .lap, .distanceAlert, .mark, .overTheLine, .runEnd, .runBest, .personalRecord, .failure,
-                .targetLow, .targetHigh, .targetBack, .layline, .routeWarning, .routeArrival:
+                .targetLow, .targetHigh, .targetBack, .layline, .routeWarning, .routeArrival, .logged:
                 .routine
             }
         }
@@ -96,7 +98,7 @@ enum Haptics {
                 case .turnBack: .retry
                 case .layline: .navigationGenericManeuver
                 case .routeWarning: .retry
-                case .routeArrival: .success
+                case .routeArrival, .logged: .success
                 }
             WKInterfaceDevice.current().play(type)
         #else
@@ -125,7 +127,7 @@ enum Haptics {
                 UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
             case .routeWarning:
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
-            case .routeArrival:
+            case .routeArrival, .logged:
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
             }
         #endif
