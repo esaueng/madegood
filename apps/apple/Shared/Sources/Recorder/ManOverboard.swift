@@ -237,8 +237,9 @@ final class ManOverboard {
         static let marks = "manOverboard.marks"
         static let cleared = "manOverboard.cleared"
         static let adopted = "manOverboard.adopted"
+        static let watchCleared = "manOverboard.watchCleared"
         static let awaitingSince = "manOverboard.awaitingFixSince"
-        static let all = [legacyMark, marks, cleared, adopted, awaitingSince]
+        static let all = [legacyMark, marks, cleared, adopted, watchCleared, awaitingSince]
     }
 
     private let defaults: UserDefaults
@@ -269,6 +270,9 @@ final class ManOverboard {
     private var ownUpdateOwners: Set<String> = []
     private var cleared: [Cleared]
     private var adopted: [Adopted]
+    /// IDs the watch said it cleared, in any snapshot, most recent last: a mark with one of
+    /// them as its real ID is never taken, whichever way it comes later (#126).
+    private var watchCleared: [UUID]
     /// Approximate pins on this device that a fix measured nearer the press may still
     /// replace, by mark ID: the press on the monotonic clock, and how far from it the
     /// pinned fix was, s (signed). In memory only; a relaunch keeps the pin as it is.
@@ -317,6 +321,8 @@ final class ManOverboard {
         }
         cleared = defaults.data(forKey: Key.cleared).flatMap { try? decoder.decode([Cleared].self, from: $0) } ?? []
         adopted = defaults.data(forKey: Key.adopted).flatMap { try? decoder.decode([Adopted].self, from: $0) } ?? []
+        watchCleared =
+            defaults.data(forKey: Key.watchCleared).flatMap { try? decoder.decode([UUID].self, from: $0) } ?? []
         // Stored as a Date, not seconds since 1970, so it reads back exactly.
         awaitingFixSince = defaults.object(forKey: Key.awaitingSince) as? Date
     }
@@ -657,10 +663,19 @@ final class ManOverboard {
     func applyMirrored(
         _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
     ) -> Bool {
+        applyMirroredMarks(incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence).adopted
+    }
+
+    /// `applyMirrored`, also returning the new marks refused at `markLimit` (#126: the
+    /// iPhone offers them again once a mark is cleared, `WatchManOverboardReceiver`).
+    func applyMirroredMarks(
+        _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
+    ) -> (adopted: Bool, refused: [Mark]) {
+        rememberWatchCleared(clearedByWatch ?? [])
         let update = Self.mirrorUpdate(
             incoming: incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence,
-            held: marks, adopted: adopted, cleared: cleared)
-        guard !update.isEmpty else { return false }
+            held: marks, adopted: adopted, cleared: cleared, watchCleared: Set(watchCleared))
+        guard !update.isEmpty else { return (false, []) }
         for id in update.clear { remove(id) }
         for mark in update.refresh {
             guard let index = marks.firstIndex(where: { $0.identity == mark.identity }) else { continue }
@@ -673,11 +688,15 @@ final class ManOverboard {
             rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
         }
         var adoptedAny = false
+        var refused: [Mark] = []
         for mark in update.adopt {
             var taken = mark
             taken.origin = .watch
             taken.recordingID = sessionID
-            guard add(taken) else { break }
+            guard refused.isEmpty, add(taken) else {
+                refused.append(mark)
+                continue
+            }
             adoptedAny = true
             rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
             if mark.identity != self.mark?.identity {
@@ -686,7 +705,7 @@ final class ManOverboard {
             }
         }
         if !isActive { stopOwnUpdates() }
-        return adoptedAny
+        return (adoptedAny, refused)
     }
 
     /// How the phone follows the watch's marks, by mark ID only, never by timestamp.
@@ -697,7 +716,7 @@ final class ManOverboard {
     /// an older watch app (no fields) or a watch at its mark limit cannot clear a mark.
     nonisolated static func mirrorUpdate(
         incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64, held: [Mark],
-        adopted: [Adopted], cleared: [Cleared]
+        adopted: [Adopted], cleared: [Cleared], watchCleared: Set<UUID> = []
     ) -> MirrorUpdate {
         var update = MirrorUpdate()
         let heldIDs = Set(held.map(\.identity))
@@ -734,6 +753,8 @@ final class ManOverboard {
             if heldIDs.contains(id) || takenBefore { continue }
             if cleared.contains(where: { $0.matches(mark, recording: sessionID) }) { continue }
             if clearedIDs.contains(id) { continue }
+            // Cleared on the watch, as an earlier snapshot of any session said.
+            if mark.id != nil, watchCleared.contains(id) { continue }
             update.adopt.append(mark)
         }
         return update
@@ -939,6 +960,15 @@ final class ManOverboard {
         #if MADEGOOD_VOYAGES
             marksDidChange?()
         #endif
+    }
+
+    private func rememberWatchCleared(_ ids: [UUID]) {
+        let known = Set(watchCleared)
+        let new = ids.filter { !known.contains($0) }
+        guard !new.isEmpty else { return }
+        // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
+        watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
+        if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
     }
 
     private func rememberAdopted(_ record: Adopted) {

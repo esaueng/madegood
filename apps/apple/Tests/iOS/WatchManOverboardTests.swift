@@ -115,6 +115,32 @@
             XCTAssertTrue(manOverboard.marks.contains { $0.id == kept.id })
         }
 
+        /// #126 re-check: a mark refused at the limit that the watch clears meanwhile, as
+        /// only its mirrored session says, is not taken once a slot frees.
+        func testARefusedMarkTheWatchClearedMeanwhileIsNotTaken() throws {
+            let manOverboard = ManOverboard(defaults: defaults)
+            let full = (0..<ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            XCTAssertTrue(manOverboard.applyMirrored(full, sessionID: UUID(), sequence: 1))
+            let link = UUID()
+            let pressed = mark(at: 1_000_000)
+            XCTAssertFalse(
+                WatchManOverboardReceiver.receive(
+                    .init(link: link, sequence: 1, marks: [pressed], cleared: []), manOverboard: manOverboard,
+                    defaults: defaults, playHaptic: { _ in }))
+            // The workout mirror says the watch cleared it; the link's own clear is still queued.
+            manOverboard.applyMirrored([], clearedByWatch: [try XCTUnwrap(pressed.id)], sessionID: UUID(), sequence: 7)
+
+            manOverboard.clear(confirmed: .mark(try XCTUnwrap(full.first?.id)))
+            var haptics: [Haptics.Event] = []
+            XCTAssertFalse(
+                WatchManOverboardReceiver.retry(
+                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+            XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
+            XCTAssertEqual(haptics, [])
+            // Nor by a mirrored snapshot from before the clear.
+            XCTAssertFalse(manOverboard.applyMirrored([pressed], sessionID: UUID(), sequence: 1))
+        }
+
         func testMarksDuringTheVoyageGoInItsLog() throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }

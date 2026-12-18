@@ -7,14 +7,22 @@
     /// (`ManOverboard.applyMirrored`): a new mark becomes the phone's too, with the
     /// man-overboard haptic, and stays until cleared. A snapshot older than one already
     /// taken from the same watch is dropped: a queued one can arrive after a newer
-    /// message, and must not bring back a mark the watch cleared in between. Each watch's
-    /// last snapshot is kept: a mark refused at `ManOverboard.markLimit` is taken from it
-    /// once a mark is cleared here (`retry`), since the watch sends again only on a change.
+    /// message, and must not bring back a mark the watch cleared in between. A new mark
+    /// refused at `ManOverboard.markLimit` is kept, and offered again once a mark is
+    /// cleared here (`retry`), since the watch sends again only on a change.
     @MainActor
     enum WatchManOverboardReceiver {
-        static let defaultsKey = "manOverboard.watchLinkSnapshots"
-        /// Watches (links) whose last snapshot is kept.
+        static let defaultsKey = "manOverboard.watchLinks"
+        /// Watches (links) whose last sequence is kept.
         static let linksKept = 8
+
+        /// One watch: its last snapshot's sequence, and the new marks in that snapshot
+        /// refused at the limit.
+        struct Link: Codable, Equatable {
+            var link: UUID
+            var sequence: UInt64
+            var refused: [ManOverboard.Mark]
+        }
 
         /// Applies `snapshot`. Returns whether it adopted a new mark.
         @discardableResult
@@ -23,49 +31,51 @@
             defaults: UserDefaults = .standard,
             playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
         ) -> Bool {
-            var kept = snapshots(in: defaults)
-            if let last = kept.first(where: { $0.link == snapshot.link }), snapshot.sequence <= last.sequence {
+            var links = links(in: defaults)
+            if let last = links.first(where: { $0.link == snapshot.link }), snapshot.sequence <= last.sequence {
                 return false
             }
-            kept.removeAll { $0.link == snapshot.link }
-            kept.append(snapshot)
-            if let data = try? JSONEncoder().encode(Array(kept.suffix(linksKept))) {
-                defaults.set(data, forKey: defaultsKey)
-            }
-            return apply(snapshot, manOverboard: manOverboard, playHaptic: playHaptic)
+            let result = manOverboard.applyMirroredMarks(
+                snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence)
+            links.removeAll { $0.link == snapshot.link }
+            links.append(Link(link: snapshot.link, sequence: snapshot.sequence, refused: result.refused))
+            save(links, in: defaults)
+            if result.adopted { playHaptic(.manOverboard) }
+            return result.adopted
         }
 
-        /// Applies each watch's last snapshot again, after the marks here changed: a mark
-        /// refused at the limit is taken now if a mark was cleared since. Nothing else
-        /// changes: a mark taken once, or cleared here, is not taken again, and a clear or
-        /// a moved pin needs a later snapshot. Returns whether it adopted a mark.
+        /// Offers again the marks refused at the limit, after the marks here changed: taken
+        /// now if a mark was cleared since. One the watch has cleared since, as any
+        /// snapshot said, is not taken (`ManOverboard.mirrorUpdate`). Returns whether it
+        /// adopted a mark.
         @discardableResult
         static func retry(
             manOverboard: ManOverboard = .shared, defaults: UserDefaults = .standard,
             playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
         ) -> Bool {
-            guard manOverboard.marks.count < ManOverboard.markLimit else { return false }
+            var links = links(in: defaults)
+            guard manOverboard.marks.count < ManOverboard.markLimit, links.contains(where: { !$0.refused.isEmpty })
+            else { return false }
             var adopted = false
-            for snapshot in snapshots(in: defaults) {
-                adopted = apply(snapshot, manOverboard: manOverboard, playHaptic: playHaptic) || adopted
+            for index in links.indices where !links[index].refused.isEmpty {
+                let result = manOverboard.applyMirroredMarks(
+                    links[index].refused, sessionID: links[index].link, sequence: links[index].sequence)
+                links[index].refused = result.refused
+                adopted = adopted || result.adopted
             }
-            return adopted
-        }
-
-        private static func snapshots(in defaults: UserDefaults) -> [WatchManOverboardMarks] {
-            defaults.data(forKey: defaultsKey).flatMap {
-                try? JSONDecoder().decode([WatchManOverboardMarks].self, from: $0)
-            }
-                ?? []
-        }
-
-        private static func apply(
-            _ snapshot: WatchManOverboardMarks, manOverboard: ManOverboard, playHaptic: (Haptics.Event) -> Void
-        ) -> Bool {
-            let adopted = manOverboard.applyMirrored(
-                snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence)
+            save(links, in: defaults)
             if adopted { playHaptic(.manOverboard) }
             return adopted
+        }
+
+        private static func links(in defaults: UserDefaults) -> [Link] {
+            defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode([Link].self, from: $0) } ?? []
+        }
+
+        private static func save(_ links: [Link], in defaults: UserDefaults) {
+            if let data = try? JSONEncoder().encode(Array(links.suffix(linksKept))) {
+                defaults.set(data, forKey: defaultsKey)
+            }
         }
     }
 
