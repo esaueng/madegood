@@ -148,6 +148,8 @@
         enum Refusal: Error, Equatable {
             case unknownVoyage
             case clockAhead
+            /// The library changed after the records to change were chosen: try again.
+            case changedMeanwhile
         }
 
         /// The log entry for this tap in `voyage`: the event at the time it was tapped, with
@@ -163,6 +165,35 @@
             guard time <= now + Self.maxAhead else { throw .clockAhead }
             let made = VoyageQuickLog.entry(kind, at: time, recent: fixes, log: voyage.log, barometer: barometer)
             return VoyageLogEntry(id: id, time: made.time, position: made.position, fields: made.fields, kind: made.kind)
+        }
+
+        /// The log entries saving this tap in `voyage` writes: its own, and the later ones
+        /// whose reefs it counts again. Empty when it can't or needn't be saved.
+        func records(
+            in voyage: Voyage?, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?, now: TimeInterval
+        ) -> Set<UUID> {
+            guard let voyage, let entry = try? logEntry(in: voyage, fixes: fixes, barometer: barometer, now: now)
+            else { return [] }
+            return Set([entry.id] + VoyageQuickLog.reefCounts(after: entry, addedTo: voyage.log).map(\.id))
+        }
+
+        /// Saves this tap in `store` as it stands now (in the repository's edit, under its
+        /// lock, so a version sync wrote a moment ago counts), with the later reefs it counts
+        /// again, in one write. False when the voyage already holds it. Throws a `Refusal`,
+        /// `changedMeanwhile` when it would write a log entry outside `records` (chosen
+        /// before the edit, for the sync ledger), or the store's error.
+        func save(
+            in store: inout VoyageStore, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?,
+            now: TimeInterval, records: Set<UUID>
+        ) throws -> Bool {
+            let voyage = store.voyages.first { $0.id == voyageID }
+            guard let entry = try logEntry(in: voyage, fixes: fixes, barometer: barometer, now: now), let voyage
+            else { return false }
+            // A tap that arrives late counts the reefs of one-tap entries made after it again.
+            let recounted = VoyageQuickLog.reefCounts(after: entry, addedTo: voyage.log)
+            guard Set([entry.id] + recounted.map(\.id)).isSubset(of: records) else { throw Refusal.changedMeanwhile }
+            try store.addLogEntry(entry, to: voyageID, recounted: recounted)
+            return true
         }
     }
 

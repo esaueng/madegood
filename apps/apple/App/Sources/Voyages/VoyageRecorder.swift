@@ -266,6 +266,7 @@ final class VoyageRecorder {
             case .failed: if queued { watchInbox.hold(request) }
             }
             watchInbox.save(to: .standard)
+            scheduleWatchRetry()
             switch outcome {
             case .saved: return nil
             case .refused(let why), .failed(let why): return why
@@ -283,33 +284,39 @@ final class VoyageRecorder {
         private func saveFromWatch(_ request: VoyageQuickEntry) -> WatchSave {
             openLibrary()
             guard store != nil else { return .failed(lastError ?? "Voyages aren’t available on iPhone.") }
-            let voyage = voyages.first { $0.id == request.voyageID }
-            var fixes: [VoyagePosition] = []
-            if let voyage, activeVoyage?.id == voyage.id {
-                fixes = recent
-                // Before the first fix since a relaunch: the leg's last saved one, if recent.
-                if fixes.isEmpty, let fix = lastFix, request.time - fix.timestamp < 600 { fixes = [fix] }
-            }
-            let entry: VoyageLogEntry
-            do {
-                guard
-                    let made = try request.logEntry(in: voyage, fixes: fixes, barometer: barometer.latest, now: Self.now)
-                else { return .saved }
-                entry = made
-            } catch {
-                switch error {
-                case .unknownVoyage: return .refused("That voyage isn’t on iPhone.")
-                case .clockAhead: return .refused("The watch’s clock is ahead of iPhone’s.")
+            // The library may change between choosing the records to write and the write
+            // (sync): then it is tried once more, after the reload the edit makes.
+            for attempt in 1...2 {
+                var fixes: [VoyagePosition] = []
+                if activeVoyage?.id == request.voyageID {
+                    fixes = recent
+                    // Before the first fix since a relaunch: the leg's last saved one, if recent.
+                    if fixes.isEmpty, let fix = lastFix, request.time - fix.timestamp < 600 { fixes = [fix] }
+                }
+                let reading = barometer.latest
+                let now = Self.now
+                let voyage = voyages.first { $0.id == request.voyageID }
+                let records = request.records(in: voyage, fixes: fixes, barometer: reading, now: now)
+                do {
+                    _ = try edit(intending: records.map { SyncRecordID(.voyageLog, $0) }) {
+                        try request.save(in: &$0, fixes: fixes, barometer: reading, now: now, records: records)
+                    }
+                    lastError = nil
+                    return .saved
+                } catch VoyageQuickEntry.Refusal.unknownVoyage {
+                    return .refused("That voyage isn’t on iPhone.")
+                } catch VoyageQuickEntry.Refusal.clockAhead {
+                    return .refused("The watch’s clock is ahead of iPhone’s.")
+                } catch VoyageQuickEntry.Refusal.changedMeanwhile where attempt == 1 {
+                    continue
+                } catch VoyageQuickEntry.Refusal.changedMeanwhile {
+                    break
+                } catch {
+                    lastError = error.localizedDescription
+                    return .failed(lastError ?? "Couldn’t save the entry.")
                 }
             }
-            // A tap that arrives late counts the reefs of one-tap entries made after it again.
-            let recounted = voyage.map { VoyageQuickLog.reefCounts(after: entry, addedTo: $0.log) } ?? []
-            let records = ([entry] + recounted).map { SyncRecordID(.voyageLog, $0.id) }
-            let saved = perform {
-                // One write: the entry is never saved without its recounts.
-                try edit(intending: records) { try $0.addLogEntry(entry, to: request.voyageID, recounted: recounted) }
-            }
-            return saved != nil ? .saved : .failed(lastError ?? "Couldn’t save the entry.")
+            return .failed("The voyage changed while saving. Try again.")
         }
 
         /// Entries from the watch: those saved, and queued ones still to save.
@@ -329,8 +336,23 @@ final class VoyageRecorder {
             if afterChange, let last = watchEntriesRetriedAt, (0..<Self.watchRetryEvery).contains(now - last) { return }
             watchEntriesRetriedAt = now
             retryingWatchEntries = true
-            defer { retryingWatchEntries = false }
             for entry in watchInbox.pending { addEntry(fromWatch: entry, queued: true) }
+            retryingWatchEntries = false
+            scheduleWatchRetry()
+        }
+
+        @ObservationIgnored private var watchRetryTask: Task<Void, Never>?
+
+        /// While queued entries wait, they are tried again every `watchRetryEvery`, whatever
+        /// else happens: storage that works again may bring no other change.
+        private func scheduleWatchRetry() {
+            guard !watchInbox.pending.isEmpty, watchRetryTask == nil else { return }
+            watchRetryTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.watchRetryEvery))
+                guard let self else { return }
+                watchRetryTask = nil
+                retryWatchEntries()
+            }
         }
     #endif
 

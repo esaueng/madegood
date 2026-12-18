@@ -116,6 +116,43 @@
             XCTAssertEqual(inbox.saved.count, WatchEntryInbox.savedKept)
         }
 
+        /// Re-check 2 of #400: the tap is saved from the library as it stands in the edit, so
+        /// a count sync gave a later entry a moment ago stands, and a recount that would touch
+        /// an entry not chosen beforehand is refused, to be tried again.
+        func testTheTapIsSavedFromTheLibraryAsItStandsInTheEdit() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            try store.addLogEntry(VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 0)), to: voyage.id)
+            let phoneReef = VoyageQuickLog.entry(.reef, at: 30, recent: [], log: try XCTUnwrap(store.voyages.first).log, barometer: nil)
+            try store.addLogEntry(phoneReef, to: voyage.id)
+            let cached = store.voyages.first
+            let tap = request(voyage: voyage.id, at: 20)
+            let records = tap.records(in: cached, fixes: [], barometer: nil, now: 100)
+            XCTAssertEqual(records, [tap.id, phoneReef.id])
+
+            // Sync: the later reef's count given by hand on another device.
+            var synced = phoneReef
+            synced.fields.reefs = 3
+            try store.updateLogEntry(synced, in: voyage.id)
+            XCTAssertTrue(try tap.save(in: &store, fixes: [], barometer: nil, now: 100, records: records))
+            let log = try XCTUnwrap(store.voyages.first).log
+            XCTAssertEqual(log.map(\.id), [log[0].id, tap.id, phoneReef.id])
+            XCTAssertEqual(log.map(\.fields.reefs), [0, 1, 3], "the synced count stands")
+            XCTAssertFalse(try tap.save(in: &store, fixes: [], barometer: nil, now: 100, records: records), "saved before")
+
+            // A later reef synced in after the records were chosen: refused, to try again.
+            let early = request(voyage: voyage.id, at: 15)
+            let chosen = early.records(in: store.voyages.first, fixes: [], barometer: nil, now: 100)
+            let syncedReef = VoyageQuickLog.entry(.reef, at: 17, recent: [], log: log, barometer: nil)
+            try store.addLogEntry(syncedReef, to: voyage.id)
+            XCTAssertThrowsError(try early.save(in: &store, fixes: [], barometer: nil, now: 100, records: chosen)) {
+                XCTAssertEqual($0 as? VoyageQuickEntry.Refusal, .changedMeanwhile)
+            }
+            XCTAssertFalse(try XCTUnwrap(store.voyages.first).log.contains { $0.id == early.id }, "nothing written")
+            let again = early.records(in: store.voyages.first, fixes: [], barometer: nil, now: 100)
+            XCTAssertTrue(try early.save(in: &store, fixes: [], barometer: nil, now: 100, records: again))
+        }
+
         func testAnEntrySentTwiceIsLoggedOnceAndOneForAnotherVoyageIsRefused() throws {
             var store = try VoyageStore(root: root)
             let voyage = try store.createVoyage(named: "Passage")
