@@ -68,10 +68,10 @@
 
         private func load() {
             do {
-                let legs = try voyage.legs.map { VoyageStats.Leg(leg: $0, track: try recorder.track(for: $0)) }
+                let legs = try VoyageExportFile.legs(of: voyage, recorder: recorder)
                 stats = VoyageStats(
                     legs: legs, log: voyage.log, now: Date.now.timeIntervalSince1970,
-                    utcOffset: { TimeInterval(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: $0))) })
+                    utcOffset: VoyageExportFile.localOffset)
             } catch {
                 loadError = "Couldn’t read the saved positions."
             }
