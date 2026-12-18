@@ -57,6 +57,8 @@ struct SessionReplayView: View {
     var allowsPlayback = true
     /// False when the screen draws the map itself (the session detail's full-screen map).
     var showsMap = true
+    /// False when the screen already labels its map as not for navigation.
+    var showsNavigationNote = true
     /// True when the elapsed, speed and distance readings wait for Play, a scrub or a selected
     /// moment: before then the replay sits at zero and the screen already shows the totals.
     var showsReadingsOnlyWhenActive = false
@@ -266,7 +268,9 @@ struct SessionReplayView: View {
                 }
             }
         } footer: {
-            Text("Routes and charts are not for navigation.")
+            if showsNavigationNote {
+                Text("Routes and charts are not for navigation.")
+            }
         }
         .task(id: isPlaying) {
             guard isPlaying else { return }

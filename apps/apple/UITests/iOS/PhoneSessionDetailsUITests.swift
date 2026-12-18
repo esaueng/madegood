@@ -58,19 +58,20 @@ final class PhoneSessionDetailsUITests: XCTestCase {
         XCTAssertFalse(element("session.notes", in: app).exists)
     }
 
-    /// The same session open from Recent and from History: a name saved in one detail shows
-    /// in the other, and once one deletes the session the other can't edit it.
+    /// The same session from Recent and from History: a name saved in one detail shows in
+    /// the other, and once it is deleted from History, Recent no longer lists it. The detail
+    /// fills the screen without the tab bar, so one closes before the other opens.
     @MainActor
-    func testTwoOpenDetailsOfOneSession() {
+    func testRecentAndHistoryShowOneSession() {
         let app = launchDemoHistory(extraArguments: ["-demoOmitMapKit"])
         XCTAssertTrue(app.buttons["sport.sailing"].waitForExistence(timeout: 15))
-        let recent = app.buttons.matching(identifier: "recent.session")
-            .containing(.staticText, identifier: "Sailing").firstMatch
+        let recent = recentSession("Sailing", in: app)
         scrollTo(recent, in: app)
         recent.tap()
         XCTAssertTrue(app.buttons["session.panel.handle"].waitForExistence(timeout: 20))
+        let historyTab = app.tabBars.buttons["History"]
+        XCTAssertFalse(historyTab.exists && historyTab.isHittable, "the tab bar covers the session panel")
 
-        openSailing(in: app, title: "Sailing")
         openSessionMenu("session.more", in: app)
         app.buttons["session.editDetails"].tap()
         let name = element("details.name", in: app)
@@ -78,13 +79,11 @@ final class PhoneSessionDetailsUITests: XCTestCase {
         name.typeText("Evening race")
         app.buttons["details.save"].tap()
         XCTAssertTrue(app.navigationBars["Evening race"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(recentSession("Evening race", in: app).waitForExistence(timeout: 5))
 
-        app.tabBars.buttons["Record"].tap()
-        XCTAssertTrue(
-            app.navigationBars["Evening race"].waitForExistence(timeout: 5), "Recent's detail kept the old title")
-
-        // Delete it from History, with its detail still open in Recent.
-        app.tabBars.buttons["History"].tap()
+        // Delete it from History's detail of the same session.
+        openSailing(in: app, title: "Evening race")
         openSessionMenu("session.more", in: app)
         app.buttons["session.delete"].tap()
         let confirm = app.buttons["session.confirmDelete"]
@@ -92,11 +91,13 @@ final class PhoneSessionDetailsUITests: XCTestCase {
         confirm.tap()
         XCTAssertTrue(app.buttons["history.statistics"].waitForExistence(timeout: 10))
 
-        // Recent's detail reloads on return and no longer offers edits for the deleted
-        // recording (the library refuses a save for it in any case).
         app.tabBars.buttons["Record"].tap()
-        XCTAssertTrue(app.staticTexts["Can't read this recording"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["session.more"].exists)
+        XCTAssertTrue(app.buttons["sport.sailing"].waitForExistence(timeout: 5))
+        XCTAssertTrue(recentSession("Evening race", in: app).waitForNonExistence(timeout: 10))
+    }
+
+    private func recentSession(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(identifier: "recent.session").containing(.staticText, identifier: title).firstMatch
     }
 
     /// Opens History's sailing session, found by the title its card shows.
