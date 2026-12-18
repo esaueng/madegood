@@ -7,8 +7,8 @@ builds until Phase 5 ships. The stored format is in
 [formats.md](formats.md#voyage-library-iphone).
 
 Typed and spoken entries were the first slice of #122; one-tap and hourly entries with the
-iPhone barometer are the second, and voyage stats the third. PDF and CSV export are still
-to come there, and syncing the log is #123.
+iPhone barometer are the second, voyage stats the third, and export the last. Syncing the
+log is #123.
 
 ## One-tap and hourly entries
 
@@ -68,6 +68,21 @@ units:
 
 Speeds are never derived from positions. The stats read every leg's saved positions when
 the screen opens.
+
+## Export
+
+**Export** on the voyage screen shares a file through the share sheet (AirDrop, Files,
+Mail). Its menu says first that exports contain precise locations and times. The file is
+written to the app's temporary exports folder and deleted when the share sheet closes.
+
+| Item | File | What it holds |
+|---|---|---|
+| Log as PDF | `<voyage> log.pdf` | The voyage's name and dates, the stats and day's runs above, then every entry oldest first: local time, what a one-tap entry logged, the position in degrees and decimal minutes, the readings, the note, a spoken entry's transcript and whether readings are unconfirmed. Sailing units, local time; US Letter where the locale uses US units, A4 elsewhere. |
+| Log as CSV | `<voyage> log.csv` | One row per entry, SI and UTC, for spreadsheets (formats.md, "Voyage export"). |
+| Track as GPX | `<voyage>.gpx` | A track per leg, split at capture gaps, and a waypoint for each entry with a position (formats.md, "Voyage export"). |
+
+PDF needs a leg or an entry, CSV an entry, GPX a leg. An active leg exports up to its
+latest saved position.
 
 ## Typed entries
 
@@ -265,7 +280,7 @@ force is stored as the midpoint of its range and marked as converted and approxi
 
 Audio is used only while listening and is never saved or sent. The transcript, the
 readings and the position are saved in the voyage library on the iPhone, which is excluded
-from backup. Nothing in the log leaves the iPhone.
+from backup. Nothing in the log leaves the iPhone unless the user exports it ("Export").
 
 The iPhone asks for the microphone the first time the user holds Hold to Speak. The
 microphone and speech-recognition purpose strings are in Debug builds only, like Voyages.

@@ -442,6 +442,46 @@ Coordinates as in "GPX export" (WGS 84, up to 7 decimals, `.` separator, no expo
 - Every imported waypoint gets a new ID and the default arrival radius (100 m). A file with
   no routes and no waypoints is refused.
 
+## Voyage export
+
+A voyage's log leaves the iPhone as CSV, and its track as GPX 1.1 (`VoyageExport` in
+WaterKit), through the share sheet (docs/voyage-log.md, "Export"). Both are output only:
+nothing reads them back. The log as PDF is drawn by the app and is not a format.
+
+**Log CSV.** RFC 4180, UTF-8 without a byte-order mark, CRLF line ends. A header row,
+then one row per entry, oldest first. A cell with a comma, a quote or a line break is
+quoted, with quotes doubled. An empty cell is a value the entry doesn't have. Numbers as
+in "GPX export" (`.` separator, no exponent, trailing zeros trimmed).
+
+| Column | Value |
+|---|---|
+| `time_utc` | ISO 8601, UTC, milliseconds |
+| `latitude`, `longitude` | The entry's position, degrees, up to 7 decimals |
+| `kind` | The one-tap or hourly kind's wire name (`engineOn`, `reef`, `hourly`, …) |
+| `note`, `transcript` | Free text |
+| `wind_speed_m_s`, `wind_beaufort` | m/s; the force when given as one (then the speed is its midpoint) |
+| `wind_direction_deg_true`, `course_deg_true` | Degrees true |
+| `barometer_pa` | Pascals |
+| `sails`, `reefs` | Text; a whole number |
+| `engine` | `on` or `off` |
+| `speed_m_s` | Boat speed, m/s |
+| `sea_state_douglas` | Douglas code, 1 (calm) to 9 |
+| `unconfirmed` | The fields read from speech and not confirmed, wire names separated by spaces |
+
+A free-text cell (`note`, `transcript`, `sails`) that starts with `=`, `+`, `-`, `@`, a tab
+or a carriage return gets a leading `'`, so a spreadsheet never runs it as a formula.
+
+**Voyage GPX.** Written as in "GPX export", with these differences:
+
+- `metadata/name` is the voyage's name; `metadata/time` its first leg's start (left out
+  with no legs and no entries).
+- A `<wpt>` for each log entry with a valid position, oldest first: the entry's position
+  and time, the one-tap kind or the note's first line (at most 60 characters, else "Log
+  entry") as `name`, and the note as `desc`.
+- A `<trk>` per leg, named "Leg 1", "Leg 2", …, with the leg's saved fixes in time order.
+  A capture gap starts a new `<trkseg>`. Doppler speed and course are in the
+  TrackPointExtension block. A leg with no valid fixes is a `<trk>` with no segments.
+
 ## Local trim metadata
 
 The trim store keeps one JSON file per session, named `<lowercase-session-id>.json`

@@ -198,7 +198,7 @@ import Testing
 
 /// A minimal namespace-aware GPX reader built on XMLParser (FoundationXML on Linux).
 /// Parsing fails on anything that is not well-formed XML.
-private final class GPXParse: NSObject, XMLParserDelegate {
+final class GPXParse: NSObject, XMLParserDelegate {
     struct Point { var lat: String; var lon: String }
 
     var rootName: String?

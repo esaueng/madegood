@@ -123,6 +123,27 @@ final class PhoneVoyageUITests: XCTestCase {
         attachDiagnostics("voyage stats", app: app)
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
+        // #122: the track exports as GPX through the share sheet, under the note on what a
+        // file holds. By label: items in a menu section don't keep their identifiers.
+        let export = app.buttons["voyage.export"]
+        XCTAssertTrue(export.waitForExistence(timeout: 10))
+        export.tap()
+        let gpx = app.buttons["Track as GPX"]
+        XCTAssertTrue(gpx.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Log as PDF"].exists)
+        XCTAssertTrue(app.buttons["Log as CSV"].exists)
+        let note = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Exports contain precise locations and times"))
+            .firstMatch
+        XCTAssertTrue(note.exists)
+        attachDiagnostics("voyage export menu", app: app)
+        gpx.tap()
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 20))
+        attachDiagnostics("voyage GPX share sheet", app: app)
+        let close = app.buttons["Close"]
+        if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.otherElements["ActivityListView"].waitForNonExistence(timeout: 10))
+
         // Saved legs are below the log.
         let savedLeg = app.buttons["voyage.savedLeg"]
         scrollTo(savedLeg, in: app)

@@ -195,6 +195,7 @@ private struct VoyageDetailView: View {
             }
             #if MADEGOOD_VOYAGES
                 .voyageLogEditor(log, voyage: voyage, recorder: recorder)
+                .voyageExport(voyage: voyage, recorder: recorder)
             #endif
             .navigationTitle(voyage.name)
             .navigationBarTitleDisplayMode(.inline)
