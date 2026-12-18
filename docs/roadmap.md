@@ -256,9 +256,9 @@ is shared as a file.
 ## Phase 6: Boat instruments
 
 - 🟡 NMEA 0183 (TCP/UDP) and Signal K clients, connection UI, Local Network permission
-  (#128): Voyages > Instruments connects and shows live readings (docs/instruments.md).
-  Left: finding gateways and Signal K servers on the network, and the readings on the
-  voyage dashboard.
+  (#128): Voyages > Instruments connects and shows live readings, and the route dashboard
+  and active voyage show wind, depth, boat speed, heading and water temperature
+  (docs/instruments.md). Left: finding gateways and Signal K servers on the network.
 - 🟡 WaterKit NMEA parser with recorded fixture logs (#129): NMEA 0183 and Signal K
   parsing into SI readings, tested on synthetic logs, and an anonymizer and check for
   instrument logs (docs/instruments.md). Left: logs recorded on real boats.

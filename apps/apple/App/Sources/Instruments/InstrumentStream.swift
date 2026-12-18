@@ -141,8 +141,15 @@
             entries.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
         }
 
+        /// How far `time` may run behind a reading's arrival: a screen's clock ticks once a
+        /// second, so it can lag what just arrived.
+        static let clockSlack: TimeInterval = 2
+
+        /// Within `freshFor` of arriving. Times come from `InstrumentClock`, which the iPhone's
+        /// clock settings don't move; a reading from further ahead than `clockSlack` is
+        /// treated as of unknown age all the same.
         func isFresh(_ entry: Entry, at time: Date) -> Bool {
-            time.timeIntervalSince(entry.received) <= Self.freshFor
+            (-Self.clockSlack...Self.freshFor).contains(time.timeIntervalSince(entry.received))
         }
     }
 #endif

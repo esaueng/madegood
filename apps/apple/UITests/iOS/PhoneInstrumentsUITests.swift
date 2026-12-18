@@ -1,8 +1,37 @@
 import XCTest
 
 /// Voyages > Instruments (#128) with synthetic instruments (`-demoInstruments`): no network.
-/// Enter a gateway's address, connect, and see the readings arrive.
+/// Enter a gateway's address, connect, and see the readings arrive; and the readings on the
+/// route dashboard.
 final class PhoneInstrumentsUITests: XCTestCase {
+    @MainActor func testTheRouteDashboardShowsTheInstruments() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-demoSession", "-resetSettings", "-resetManOverboard", "-demoFollow", "-demoInstruments", "-demoInstrumentsOn",
+        ]
+        app.launchEnvironment["MADEGOOD_TEST_VOYAGES"] = UUID().uuidString
+        launchFresh(app)
+
+        let tab = app.tabBars.buttons["Voyages"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 15))
+        tab.tap()
+        XCTAssertTrue(element("voyages.instruments", in: app).waitForExistence(timeout: 10))
+        XCTAssertTrue(element("voyages.instruments", in: app).label.contains("On"))
+        let following = element("voyages.following", in: app)
+        XCTAssertTrue(following.waitForExistence(timeout: 15))
+        following.tap()
+
+        let wind = element("instruments.glance.apparentWind", in: app)
+        XCTAssertTrue(wind.waitForExistence(timeout: 15))
+        XCTAssertTrue(wind.label.contains("stbd"), wind.label)
+        let depth = element("instruments.glance.depth", in: app)
+        XCTAssertTrue(depth.exists)
+        XCTAssertTrue(depth.label.contains(" m"), depth.label)
+        XCTAssertTrue(element("instruments.glance.speedThroughWater", in: app).exists)
+        attachDiagnostics("route dashboard with instruments", app: app)
+    }
+
     @MainActor func testConnectsAndShowsReadings() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

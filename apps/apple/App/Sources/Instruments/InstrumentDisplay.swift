@@ -43,11 +43,11 @@
                 .speedThroughWater(let speed), .speedOverGround(let speed):
                 number(speed / knot, digits: 1) + " kn"
             case .windDirection(let direction), .courseOverGroundTrue(let direction):
-                bearing(direction) + " T"
+                bearing(direction) + "T"
             case .headingTrue(let heading):
-                bearing(heading) + " T"
+                bearing(heading) + "T"
             case .headingMagnetic(let heading), .courseOverGroundMagnetic(let heading):
-                bearing(heading) + " M"
+                bearing(heading) + "M"
             case .magneticVariation(let variation):
                 number(abs(variation), digits: 1) + "° " + (variation < 0 ? "W" : "E")
             case .position(let latitude, let longitude):

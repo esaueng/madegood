@@ -4,7 +4,7 @@
 
     /// Synthetic instruments for UI tests and screenshots (`-demoInstruments`): NMEA 0183
     /// every second at the fixtures' fake origin, without a network. Settings for the demo
-    /// go to their own store, emptied at launch.
+    /// go to their own store, emptied at launch; `-demoInstrumentsOn` starts it connected.
     final class DemoInstrumentLink: InstrumentLink, @unchecked Sendable {
         nonisolated static var isRequested: Bool {
             ProcessInfo.processInfo.arguments.contains("-demoInstruments")
@@ -12,7 +12,12 @@
 
         static func prepareIfRequested() {
             guard isRequested else { return }
-            UserDefaults(suiteName: "demo-instruments")?.removePersistentDomain(forName: "demo-instruments")
+            guard let defaults = UserDefaults(suiteName: "demo-instruments") else { return }
+            defaults.removePersistentDomain(forName: "demo-instruments")
+            if ProcessInfo.processInfo.arguments.contains("-demoInstrumentsOn") {
+                InstrumentSource(kind: .nmeaTCP, host: "192.168.4.1", port: 10110).save(to: defaults)
+                defaults.set(true, forKey: InstrumentSource.Key.enabled)
+            }
         }
 
         private let queue = DispatchQueue(label: "app.madegood.instruments.demo")

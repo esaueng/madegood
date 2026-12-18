@@ -54,8 +54,9 @@
 
                 if feed.isEnabled {
                     Section("Status") {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Label(statusText(at: context.date), systemImage: statusSymbol(at: context.date))
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            let time = InstrumentClock.now()
+                            Label(statusText(at: time), systemImage: statusSymbol(at: time))
                                 .accessibilityIdentifier("instruments.status")
                         }
                         if feed.received > 0 || feed.unreadable > 0 {
@@ -70,8 +71,8 @@
                         Section {
                             // One row each: a timeline around them all would make one row.
                             ForEach(feed.readings.sorted, id: \.key) { key, entry in
-                                TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    reading(key, entry, at: context.date)
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    reading(key, entry, at: InstrumentClock.now())
                                 }
                             }
                         } header: {
