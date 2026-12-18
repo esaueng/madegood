@@ -589,13 +589,15 @@ final class RouteSyncTests: XCTestCase {
             try repository.lock.withLock { try repository.apply(deleted, ledger: ledger) },
             .applied(.deleted, collected: [id: collected]))
         XCTAssertEqual(sync.state.collecting, [id: collected], "written down before the library")
-        let relaunched = RouteRepository(root: repository.root, sync: sync)
+        // Relaunched: the state as saved, not as the app held it.
+        let reopened = SyncStateStore(directory: sync.directory)
+        let relaunched = RouteRepository(root: repository.root, sync: reopened)
         XCTAssertEqual(
-            try relaunched.lock.withLock { try relaunched.apply(deleted, ledger: sync.state.ledger) }, .applied(.none),
-            "nothing left to remove")
+            try relaunched.lock.withLock { try relaunched.apply(deleted, ledger: reopened.state.ledger) },
+            .applied(.none), "nothing left to remove")
 
         XCTAssertTrue(relaunched.lock.withLock { relaunched.recoverCollections() })
-        let state = sync.state
+        let state = reopened.state
         XCTAssertEqual(state.ledger.entry(for: id), .init(stamp: collected, isTombstone: true))
         XCTAssertEqual(state.pending, [id])
         XCTAssertTrue(state.collecting.isEmpty)
@@ -606,10 +608,10 @@ final class RouteSyncTests: XCTestCase {
         // A library that is missing altogether collects nothing: the kept waypoint is still
         // live in the ledger, and nothing was written down for it.
         try FileManager.default.removeItem(at: repository.root.appendingPathComponent("routes.json"))
-        let emptied = RouteRepository(root: repository.root, sync: sync)
+        let emptied = RouteRepository(root: repository.root, sync: reopened)
         XCTAssertTrue(try emptied.current().waypoints.isEmpty)
         XCTAssertFalse(emptied.lock.withLock { emptied.recoverCollections() })
-        XCTAssertEqual(sync.state.ledger.entry(for: .init(.waypoint, kept.id))?.isTombstone, false)
+        XCTAssertEqual(reopened.state.ledger.entry(for: .init(.waypoint, kept.id))?.isTombstone, false)
     }
 
     /// #386: a collection written down for a version that never wrote the library (the app
@@ -630,6 +632,17 @@ final class RouteSyncTests: XCTestCase {
         XCTAssertTrue(sync.state.collecting.isEmpty)
         XCTAssertEqual(sync.state.ledger.entry(for: id), .init(stamp: stamp(25), isTombstone: false))
         XCTAssertEqual(try repository.current().waypoints, [w1])
+
+        // Nor with no library file at all, though the waypoint is missing from the empty
+        // library it opens as.
+        try sync.beginCollecting([id: SyncStamp.collecting(stamp(25))])
+        try FileManager.default.removeItem(at: repository.root.appendingPathComponent(RouteStore.fileName))
+        let emptied = RouteRepository(root: repository.root, sync: SyncStateStore(directory: sync.directory))
+        XCTAssertTrue(try emptied.current().waypoints.isEmpty)
+        XCTAssertFalse(emptied.lock.withLock { emptied.recoverCollections() })
+        let state = SyncStateStore(directory: sync.directory).state
+        XCTAssertTrue(state.collecting.isEmpty)
+        XCTAssertEqual(state.ledger.entry(for: id), .init(stamp: stamp(25), isTombstone: false))
     }
 
     /// #386: an edit is only made once the library before it is written down; when the sync

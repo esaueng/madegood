@@ -113,19 +113,21 @@ final class RouteRepository: @unchecked Sendable {
     /// library (`SyncLocalState.collecting`), when the app stopped before the ledger
     /// committed them (#386): sent again, that version finds nothing left to collect. Each
     /// whose waypoint is gone is committed and sent as `apply`'s caller would have; one
-    /// still here was never written, and is only forgotten. Returns whether it committed
-    /// any. Call under `lock`.
+    /// still here was never written, and is only forgotten. With no library file at all
+    /// (it opens empty), nothing says the version was written: all are forgotten. Returns
+    /// whether it committed any. Call under `lock`.
     @discardableResult
     func recoverCollections(now: Date = .now) -> Bool {
         guard let sync, sync.exists, !sync.state.collecting.isEmpty, let store = try? storeLocked() else {
             return false
         }
+        let saved = FileManager.default.fileExists(atPath: root.appendingPathComponent(RouteStore.fileName).path)
         let here = Set(store.waypoints.map(\.id))
         return sync.update { state in
             var committed = false
             for (id, stamp) in state.collecting {
                 state.collecting[id] = nil
-                guard let waypoint = id.entity, !here.contains(waypoint) else { continue }
+                guard saved, let waypoint = id.entity, !here.contains(waypoint) else { continue }
                 state.ledger.commit(stamp, isTombstone: true, for: id, now: now.timeIntervalSince1970)
                 guard state.ledger.entry(for: id)?.stamp == stamp else { continue }
                 state.pending.insert(id)
