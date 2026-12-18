@@ -240,6 +240,14 @@ APIs.
 | `NSHealthShareUsageDescription` | Both | See [HealthKit](#healthkit). |
 | `NSHealthUpdateUsageDescription` | Both | See [HealthKit](#healthkit). |
 
+Debug builds of the iPhone app use another `NSLocalNetworkUsageDescription`, which also
+mentions boat instruments ([instruments.md](instruments.md)): "MadeGood connects to your
+boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other
+iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices.
+Only devices with your sync key can sync, and everything synced is encrypted."
+`Project.swift` sets it per configuration (`MADEGOOD_LOCAL_NETWORK_USAGE`). When Voyages
+ships, use it in Release too and update the table.
+
 Debug builds of the iPhone app also carry `NSMicrophoneUsageDescription` and
 `NSSpeechRecognitionUsageDescription` for spoken voyage log entries ([voyage-log.md](voyage-log.md)).
 `Project.swift` adds them to the Debug configuration only, and the voice code is compiled
