@@ -102,11 +102,12 @@ final class PhonePaddlingUITests: XCTestCase {
             XCTAssertTrue(count.exists)
             // About 66 SPM for 15 minutes and 72 SPM for 18: over 2,000 strokes.
             XCTAssertGreaterThan(Int(count.label) ?? 0, 2_000)
-            let average = app.staticTexts["stat.Avg stroke rate"].label
-            XCTAssertTrue(average.hasSuffix(" spm"), average)
-            let value = Int(average.split(separator: " ").first ?? "") ?? 0
-            XCTAssertTrue((66...72).contains(value), average)
-            XCTAssertTrue(app.staticTexts["stat.Per stroke"].label.hasSuffix(" m"))
+            // The tiles set a unit off with a thin space.
+            let average = app.staticTexts["stat.Avg stroke rate"].label.split(whereSeparator: \.isWhitespace)
+            XCTAssertEqual(average.last, "spm", average.joined(separator: " "))
+            let value = Int(average.first ?? "") ?? 0
+            XCTAssertTrue((66...72).contains(value), average.joined(separator: " "))
+            XCTAssertEqual(app.staticTexts["stat.Per stroke"].label.split(whereSeparator: \.isWhitespace).last, "m")
             // Kayak has no paddling side.
             XCTAssertFalse(app.staticTexts["stat.Side switches"].exists)
             attachScreenshot("\(appearance) detail strokes")
