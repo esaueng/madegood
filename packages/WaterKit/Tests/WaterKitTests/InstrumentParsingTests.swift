@@ -253,6 +253,7 @@ import Testing
     }
 
     @Test(arguments: [1, 7, 4096]) func anInstrumentBusLog(chunk: Int) throws {
+        #expect(try Fixtures.data("nmea-instrument-bus.nmea").contains(0x0D), "CR LF kept (.gitattributes)")
         let log = try decodeLog("nmea-instrument-bus.nmea", chunk: chunk)
         #expect(log.sentences == 62)
         #expect(log.refused == [.badChecksum])
