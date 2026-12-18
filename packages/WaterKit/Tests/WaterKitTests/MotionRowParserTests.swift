@@ -66,6 +66,12 @@ import Testing
             expectSameAsDecoder("[1809165600.5, \(number),0,0,0,0,-9.807,0,0,0,0,0,0,1]")
             expectSameAsDecoder(" \t[ 1 ,\(number) , 0,0,0,0,0,0,0,0,0,0,0, 1 ] \t")
         }
+        // An exponent too long to keep, whose dropped digit a long fraction would otherwise
+        // cancel: "0.<99 999 zeros>1e1000000" is about 1e900000, not 1.
+        let longFraction = "0." + String(repeating: "0", count: 99_999) + "1e1000000"
+        let longRow = "[" + longFraction + ",0,0,0,0,0,0,0,0,0,0,0,0,1]"
+        expectSameAsDecoder(longRow)
+        #expect(parsed(longRow) == nil)
         // Out of range or subnormal: left to JSONDecoder.
         for number in ["1e400", "-1e400", "1e-400", "4.9406564584124654e-324", "2.2250738585072009e-308"] {
             #expect(parsed("[" + Array(repeating: number, count: 14).joined(separator: ",") + "]") == nil, "\(number)")

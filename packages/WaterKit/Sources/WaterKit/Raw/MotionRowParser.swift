@@ -101,8 +101,13 @@ private struct RowReader {
             guard Self.isDigit(current) else { return nil }
             var exponent = 0
             while Self.isDigit(current) {
-                // Past a few hundred the fast path is out anyway; keep counting digits only.
-                if exponent < 100_000 { exponent = exponent * 10 + Int(bytes[index] - UInt8(ascii: "0")) }
+                // A longer exponent would overflow: the conversion below takes the text as it
+                // is, as the scale can no longer be trusted.
+                if exponent < 100_000 {
+                    exponent = exponent * 10 + Int(bytes[index] - UInt8(ascii: "0"))
+                } else {
+                    fits = false
+                }
                 index += 1
             }
             scale += negativeExponent ? -exponent : exponent
