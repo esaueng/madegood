@@ -162,12 +162,13 @@ public struct VoyageStats: Equatable, Sendable {
 
     /// The local time of `end`, an excluded end after `start`, in the offset of the time just
     /// before it: an offset that changes exactly at the end applies only after it. Offsets
-    /// change on whole seconds, so "just before" is a second before (approximately, for a
-    /// change within an end's last fractional second).
+    /// change on whole seconds, so only a whole-second end can be a change, and then the
+    /// offset a second before it is the one just before it.
     private static func local(
         _ end: Double, after start: Double, _ utcOffset: (TimeInterval) -> TimeInterval
     ) -> Double {
-        end + utcOffset(max(start, end - 1))
+        let before = end.rounded(.down) == end ? max(start, end - 1) : end
+        return end + utcOffset(before)
     }
 
     /// About the Unix time of the noon that starts noon-to-noon day `index`, for its label.

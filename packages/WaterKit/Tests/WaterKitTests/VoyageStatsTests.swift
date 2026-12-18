@@ -145,6 +145,13 @@ import Testing
         let atMidnight: (TimeInterval) -> TimeInterval = { $0 < midnight ? 0 : 3600 }
         let toMidnight = makeLeg(start: midnight - 2 * 3600, end: midnight, fixes: [])
         #expect(VoyageStats(legs: [toMidnight], log: [], now: 0, utcOffset: atMidnight).nightsAtSea == 0)
+        // Re-check of #394: a change within the leg's last second still applies to it.
+        let change = midnight - 1800
+        let atHalfPast: (TimeInterval) -> TimeInterval = { $0 < change ? 0 : 3600 }
+        let pastTheChange = makeLeg(start: midnight - 2 * 3600, end: change + 0.5, fixes: [])
+        #expect(VoyageStats(legs: [pastTheChange], log: [], now: 0, utcOffset: atHalfPast).nightsAtSea == 1)
+        let toTheChange = makeLeg(start: midnight - 2 * 3600, end: change, fixes: [])
+        #expect(VoyageStats(legs: [toTheChange], log: [], now: 0, utcOffset: atHalfPast).nightsAtSea == 0)
 
         let noon = day0 + 12 * 3600
         let atNoon: (TimeInterval) -> TimeInterval = { $0 < noon ? 0 : 3600 }
