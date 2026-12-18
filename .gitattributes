@@ -4,3 +4,5 @@
 *.png binary
 *.jpg binary
 fixtures/** -diff linguist-generated
+# NMEA test logs keep their exact bytes (CR LF line ends are part of the test).
+packages/WaterKit/Tests/WaterKitTests/Resources/*.nmea -text
