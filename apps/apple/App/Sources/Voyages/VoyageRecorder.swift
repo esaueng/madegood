@@ -75,6 +75,9 @@ final class VoyageRecorder {
             let repository = VoyageRepository.app
             let library = try repository.current()
             self.repository = repository
+            #if MADEGOOD_VOYAGES
+                makeLegDistanceReader(repository)
+            #endif
             store = library
             observer = NotificationCenter.default.addObserver(
                 forName: SyncModel.didApplyChanges, object: nil, queue: .main
@@ -86,6 +89,7 @@ final class VoyageRecorder {
                 library.activeVoyage.map { $0.id == state.voyageID } ?? true ? VoyageAutoLegs(state) : nil
             }
             lastError = nil
+            publishGlance()
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
         }
@@ -95,7 +99,42 @@ final class VoyageRecorder {
     func reload() {
         guard let current = try? repository?.current() else { return }
         store = current
+        publishGlance()
     }
+
+    #if MADEGOOD_VOYAGES
+        /// The active leg's distance so far, read off the main actor while the watch is in
+        /// reach; made when the library opens.
+        @ObservationIgnored private var legDistance: LegDistanceReader?
+
+        private func makeLegDistanceReader(_ repository: VoyageRepository) {
+            let reader = LegDistanceReader { leg in
+                guard let store = try? repository.current(), let track = try? store.track(for: leg) else { return nil }
+                let now = Date.now.timeIntervalSince1970
+                return VoyageStats(legs: [.init(leg: leg, track: track)], log: [], now: now, utcOffset: { _ in 0 })
+                    .distance
+            }
+            reader.onRead = { [weak self] in self?.publishGlance() }
+            legDistance = reader
+            WatchVoyageLink.shared.onRequest = { [weak self] in self?.publishGlance() }
+        }
+
+        /// Sends the watch what it shows of this voyage (#126, `WatchVoyageLink`).
+        private func publishGlance() {
+            let leg = activeLeg
+            let distance = leg.flatMap {
+                legDistance?.distance(for: $0, now: Self.now, wanted: WatchVoyageLink.shared.canReach)
+            }
+            let stopped = (leg != nil || watchingVoyage != nil) && !isCapturing
+            let problem = stopped ? lastError ?? "Not recording. Open MadeGood on iPhone." : nil
+            WatchVoyageLink.shared.send(
+                VoyageGlance.make(
+                    voyage: activeVoyage, leg: leg, watching: watchingVoyage, status: autoStatus, lastFix: lastFix,
+                    legDistance: distance, problem: problem))
+        }
+    #else
+        private func publishGlance() {}
+    #endif
 
     func createVoyage(named name: String) -> Voyage? {
         perform { try edit { try $0.createVoyage(named: name) } }
@@ -347,7 +386,8 @@ final class VoyageRecorder {
 
     /// Starts the location sessions, then the location the current phase asks for.
     private func startUpdates() {
-        stopUpdates()
+        defer { publishGlance() }
+        stopUpdates(publishing: false)
         locationStatus = activeLeg == nil ? Self.watchingStatus : "Waiting for a precise location"
         stationaryBefore = false
         #if DEBUG && MADEGOOD_VOYAGES
@@ -509,6 +549,7 @@ final class VoyageRecorder {
         if changed || action != nil { perform { try change { try $0.setAutoLegs(detector.state) } } }
         applyDemand()
         updateBarometer()
+        publishGlance()
         return true
     }
 
@@ -556,9 +597,12 @@ final class VoyageRecorder {
         stopUpdates()
         let resume = activeLeg == nil ? "Resume watching to continue." : "Resume the leg to continue."
         lastError = "\(message) \(resume)"
+        publishGlance()
     }
 
-    private func stopUpdates() {
+    /// Stops location; the watch hears of it unless `publishing` is false (capture restarts).
+    private func stopUpdates(publishing: Bool = true) {
+        defer { if publishing { publishGlance() } }
         updateTask?.cancel()
         updateTask = nil
         lowPower?.stop()

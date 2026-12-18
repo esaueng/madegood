@@ -137,6 +137,25 @@ hand) and Stop Watching turn it off. One voyage at a time does this.
 - Low-power fixes without a Doppler speed wake the detector only by distance, so a
   departure seen only through coarse fixes is noticed later than one with GPS speed.
 
+## On the watch
+
+While the iPhone records a leg, or waits for the next one to start by itself, the watch
+shows the voyage (#126): a card on its start screen above the sports, and a page with the
+voyage's name, whether a leg is recording or the boat is moored waiting to leave (with
+the auto-leg status), the leg's time and distance so far, the last fix's speed and course
+over ground (Doppler speed; dimmed once the fix is over a minute old), the latest log
+entry, and why recording stopped, if it did.
+
+The iPhone sends it over WatchConnectivity (`VoyageGlance`, `WatchVoyageLink`) only while
+the watch app is reachable: at once when the voyage, phase, status, leg, latest entry,
+a problem or the leg's distance changes, and otherwise at most every 5 s. Nothing is
+queued. The watch asks for it when its app becomes active and every minute while it shows
+one, and hides it after 5 minutes without word from the phone. The messages are ordered
+like the route glance's (docs/metrics.md, "Following a route"). The leg's distance is read
+from its fixes off the main thread, only while the watch is in reach (or asks), and at
+most once a minute, whether the last read worked or not. A UI test drives the page with glances the demo sends
+(`-demoVoyageGlance`).
+
 ## Battery
 
 PLAN.md §8 sets the Phase 5 exit criterion: an overnight passage recorded at 25 % or

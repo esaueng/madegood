@@ -25,8 +25,12 @@ struct MadeGoodWatchApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     RecordingTransfer.shared.setForeground(phase != .background)
                     #if MADEGOOD_VOYAGES
-                        // The route the iPhone is following, if any (#381).
-                        if phase == .active { RouteGlanceModel.shared.request() }
+                        // The route the iPhone is following (#381) and the voyage it records
+                        // (#126), if any.
+                        if phase == .active {
+                            RouteGlanceModel.shared.request()
+                            VoyageGlanceModel.shared.request()
+                        }
                     #endif
                 }
         }
