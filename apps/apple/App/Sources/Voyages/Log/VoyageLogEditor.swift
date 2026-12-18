@@ -126,7 +126,7 @@
                         }
                     }
                 }
-                .navigationTitle(isNew ? "New Log Entry" : "Log Entry")
+                .navigationTitle(isNew ? "New Log Entry" : form.kind?.title ?? "Log Entry")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {

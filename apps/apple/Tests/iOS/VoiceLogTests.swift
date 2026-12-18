@@ -422,6 +422,22 @@
             XCTAssertEqual(saved.transcript, entry.transcript)
         }
 
+        /// #122: editing a one-tap entry keeps its event, and clearing its readings still
+        /// leaves an entry worth saving.
+        func testEditingAOneTapEntryKeepsItsKind() throws {
+            let entry = VoyageQuickLog.entry(.engineOn, at: 1_000, recent: [], log: [], barometer: nil)
+            var form = VoyageLogForm(entry, speedUnit: .knots, locale: Locale(identifier: "en_US_POSIX"))
+            XCTAssertEqual(form.kind, .engineOn)
+            form.text = "Motoring through the gap"
+            let saved = try form.entry().get()
+            XCTAssertEqual(saved.kind, .engineOn)
+            XCTAssertEqual(saved.fields.engineOn, true)
+            XCTAssertEqual(saved.text, "Motoring through the gap")
+            form.clear(.engine)
+            form.text = ""
+            XCTAssertEqual(try form.entry().get().kind, .engineOn)
+        }
+
         /// #292: readings read from speech are confirmed, edited or cleared before saving.
         func testUnconfirmedReadingsMustBeCheckedBeforeSaving() throws {
             let entry = VoyageLogExtraction.draft(

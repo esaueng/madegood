@@ -43,8 +43,9 @@ callouts. So have the turnaround alert, personal records and the sailing windwar
 Voyage navigation (Phase 5 task 4) has merged behind the Voyages flag: routes, following a
 route, route sync, offline NOAA charts and the watch glance (#376–#381, #386). Its device
 checks are in docs/voyage-navigation.md. So have legs that start and end by themselves,
-with low-power location between them (#216). Next in code for Phase 5: log entries,
-stats and export (#122), and voyages through device sync (#123).
+with low-power location between them (#216), and one-tap and hourly log entries with
+the iPhone barometer (#122). Next in code for Phase 5: voyage stats and PDF/CSV export
+(#122), and voyages through device sync (#123).
 
 ## Phase 0: Foundations
 
@@ -221,7 +222,7 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 | Task | Status | Pull requests |
 |---|---|---|
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Legs that start and end by themselves, low-power moored mode, in the iPhone recorder: #216 (device checks open). Voyages are hidden in Release builds until Phase 5 ships (#138) |
-| 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310 |
+| 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | 🟡 | typed and spoken log entries, behind the Voyages flag: #310. One-tap and hourly entries with the iPhone barometer: #122 (part) |
 | 3. Voyages through device sync (voyage, log and leg-journal records) | ⬜ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342 |
 | 4. Routes and waypoints, navigation data, charts, offline regions | ✅ | planned in [voyage-navigation.md](voyage-navigation.md) (six tasks, tracked in #124). WaterKit route models, GPX routes, `RouteFollower` and magnetic declination: #376. iPhone route library, planner and GPX import/export: #377. Following a route (dashboard, alarms, Live Activity, true or magnetic): #378. Route and waypoint sync: #379, with orphaned waypoints and edits cut short by a crash: #386. Offline NOAA chart regions: #380. Next-waypoint glance and route alarms on the watch: #381. Device checks are listed in voyage-navigation.md, "Still to verify"; on-device ENC rendering: #387 |
 | 5. Watch companion | ⬜ | |
@@ -236,8 +237,9 @@ is shared as a file.
   The WaterKit policy and state machine (#217) and the iPhone recorder's wiring (#216)
   are done. Left: the device checks in #216 (a night at anchor without a false
   departure, a real departure and arrival, battery).
-- ⬜ Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export
-  (#122).
+- 🟡 Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export
+  (#122). Typed, spoken, one-tap and hourly entries with the barometer are done. Left:
+  voyage stats and PDF/CSV export.
 - ⬜ Voyages through device sync, now that sessions sync (#123).
 - ✅ Routes and waypoints on the phone, GPX routes, XTE/VMC/ETA and alarms, NOAA chart
   tiles with offline regions, labeled "not for navigation" (#124,

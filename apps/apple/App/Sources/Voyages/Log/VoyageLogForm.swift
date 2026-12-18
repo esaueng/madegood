@@ -45,6 +45,8 @@
         private let locale: Locale
         /// The stored values, kept for the fields the user leaves alone.
         private let original: VoyageLogEntry
+        /// A one-tap or automatic entry's event, kept on edit.
+        var kind: VoyageLogKind? { original.kind }
         /// What the form first showed, to tell a changed field from one put back as it was.
         private var shownFirst = Shown()
         /// Fields the user tapped Confirm on.
@@ -244,7 +246,7 @@
             let entry = VoyageLogEntry(
                 id: id, time: time != shownFirst.time ? time.timeIntervalSince1970 : original.time, position: position,
                 text: note,
-                transcript: transcript, fields: fields, unconfirmed: [])
+                transcript: transcript, fields: fields, unconfirmed: [], kind: original.kind)
             return entry.isEmpty ? .failure(.empty) : .success(entry)
         }
 

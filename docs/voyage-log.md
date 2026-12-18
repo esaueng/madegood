@@ -6,8 +6,49 @@ course and speed, sea state). Like the rest of Voyages, the log exists only in D
 builds until Phase 5 ships. The stored format is in
 [formats.md](formats.md#voyage-library-iphone).
 
-This is the first slice of #122. One-tap and hourly automatic entries, barometer sampling,
-voyage stats, PDF and CSV export, and syncing log entries are still to come there.
+Typed and spoken entries were the first slice of #122; one-tap and hourly entries with the
+iPhone barometer are the second. Voyage stats and PDF and CSV export are still to come
+there, and syncing the log is #123.
+
+## One-tap and hourly entries
+
+**Quick Entries** above the log saves an entry with one tap, in large buttons for wet
+hands: Engine On (or Engine Off, the opposite of the last engine state the log gave), Reef,
+Shake Out, Sail Change, Waypoint and Watch Change. "Logged: …" with **Undo** confirms it;
+Undo deletes that entry. An entry can be edited afterwards like any other, and keeps its
+event.
+
+Each one-tap entry saves (`VoyageQuickLog.entry`, in WaterKit):
+
+- the event (`kind`) and the time;
+- during this voyage's active leg, the last fix as its position, and the course and speed
+  over the last minute: the mean Doppler speed, and the circular mean of the courses of
+  fixes moving at least 0.5 m/s, with no course below that mean speed. Nothing is derived
+  from position differences;
+- the barometer, if the iPhone read it in the last 10 minutes;
+- for Engine On and Off, the engine state; for Reef, one more reef than the last entry
+  that gave the reefs (1 if none did); for Shake Out, one fewer, never below a full main.
+
+**Hourly Entries** (on unless turned off, in Quick Entries) adds an entry with the same
+position, course, speed and barometer once each hour of local time while a leg records: on
+the first fix after the hour, unless the voyage already has an hourly entry from that
+hour or the leg started in it. Hours missed while nothing recorded aren't filled in.
+
+### The barometer
+
+While a leg records, the app reads the iPhone's barometer (`CMAltimeter`). It saves the
+pressure at the phone, not reduced to sea level; on deck that is within a few tenths of a
+hectopascal of it. iPhones without a barometer, or without Motion & Fitness access, save
+entries without a reading.
+
+Known limits:
+
+- The Motion & Fitness prompt still names only paddle strokes. It must mention the
+  barometer before Voyages ship in Release (#138).
+- Wind from instruments or Apple Weather isn't added yet: instruments are Phase 6, and
+  Apple Weather needs a connection a boat usually lacks.
+- Only the iPhone makes these entries; the watch's quick log entry is Phase 5 task 5
+  (#126).
 
 ## Typed entries
 

@@ -27,6 +27,45 @@ final class PhoneVoyageLogUITests: XCTestCase {
             XCTAssertTrue(entry.label.contains("Wind 12.0 kn"), entry.label)
         }
 
+        /// #122: one-tap entries save at once, the engine button flips, and Undo removes the last.
+        @MainActor func testOneTapEntriesSaveAtOnceAndUndo() {
+            continueAfterFailure = false
+            let app = launchWithVoyage()
+            let engineOn = app.buttons["voyage.log.quick.engineOn"]
+            scrollTo(engineOn, in: app)
+            engineOn.tap()
+
+            let logged = app.staticTexts["voyage.log.quick.logged"]
+            XCTAssertTrue(logged.waitForExistence(timeout: 10))
+            XCTAssertEqual(logged.label, "Logged: Engine on")
+            XCTAssertTrue(app.buttons["voyage.log.quick.engineOff"].exists)
+            XCTAssertFalse(app.buttons["voyage.log.quick.engineOn"].exists)
+            let reef = app.buttons["voyage.log.quick.reef"]
+            reef.tap()
+            let reefLogged = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label == %@", "Logged: 1 reef"), object: logged)
+            XCTAssertEqual(XCTWaiter().wait(for: [reefLogged], timeout: 10), .completed, logged.label)
+            let hourly = element("voyage.log.hourly", in: app)
+            scrollTo(hourly, in: app)
+            XCTAssertEqual(hourly.value as? String, "1")
+
+            // The entries are below the voice controls.
+            let entries = app.buttons.matching(identifier: "voyage.log.entry")
+            let entry = entries.firstMatch
+            scrollTo(entry, in: app)
+            XCTAssertEqual(entries.count, 2)
+            XCTAssertTrue(entries.element(boundBy: 1).label.contains("Engine on"), entries.element(boundBy: 1).label)
+            attachDiagnostics("one-tap entries", app: app)
+
+            let undo = app.buttons["voyage.log.quick.undo"]
+            scrollTo(undo, in: app, unloaded: .above)
+            undo.tap()
+            XCTAssertFalse(logged.waitForExistence(timeout: 2))
+            scrollTo(entry, in: app)
+            XCTAssertEqual(entries.count, 1)
+            XCTAssertTrue(entry.label.contains("Engine on"), entry.label)
+        }
+
         @MainActor func testSpokenEntryIsReviewedBeforeSaving() {
             continueAfterFailure = false
             let app = launchWithVoyage(voice: [
@@ -71,7 +110,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             app.buttons["Save"].tap()
 
             let entry = app.buttons["voyage.log.entry"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            scrollTo(entry, in: app)
             XCTAssertTrue(entry.label.contains("1012 hPa"), entry.label)
             XCTAssertTrue(entry.label.contains("Gusts 20"), entry.label)
             XCTAssertFalse(entry.label.contains("Unconfirmed readings"), entry.label)
@@ -92,7 +131,7 @@ final class PhoneVoyageLogUITests: XCTestCase {
             XCTAssertEqual(app.textFields["voyage.log.windSpeed"].value as? String, "Speed")
             app.buttons["Save"].tap()
             let entry = app.buttons["voyage.log.entry"]
-            XCTAssertTrue(entry.waitForExistence(timeout: 10))
+            scrollTo(entry, in: app)
             XCTAssertTrue(entry.label.contains("Wind about 15 knots, saw dolphins"), entry.label)
         }
 
