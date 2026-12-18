@@ -248,17 +248,11 @@ final class SessionLibrary {
         Task {
             // One recording at a time, newest first as History lists them, handing results
             // over as they come rather than after the whole batch (#244).
-            var batches = AnalysisBatches()
-            var ready: [(Source, Summary?)] = []
             for (index, key) in queue.enumerated() {
                 let summary = await Task.detached(priority: .userInitiated) {
                     key.analyze().map { Summary($0, windFromDegreesTrue: key.windFromDegreesTrue) }
                 }.value
-                ready.append((key, summary))
-                if batches.shouldDeliver(at: .now, isLast: index == queue.count - 1) {
-                    deliver(ready)
-                    ready.removeAll()
-                }
+                handOver.add((key, summary), isLast: index == queue.count - 1)
             }
         }
     }
@@ -270,19 +264,8 @@ final class SessionLibrary {
         }
     }
 
-    /// When analyzed recordings are handed over: the first at once, then at most every
-    /// `interval`, as each hand-over lists the recordings folder again; and the last.
-    struct AnalysisBatches {
-        var interval: Duration = .milliseconds(500)
-        private var last: ContinuousClock.Instant?
-
-        init(interval: Duration = .milliseconds(500)) { self.interval = interval }
-
-        mutating func shouldDeliver(at now: ContinuousClock.Instant, isLast: Bool) -> Bool {
-            guard isLast || last.map({ now - $0 >= interval }) ?? true else { return false }
-            last = now
-            return true
-        }
+    @ObservationIgnored private lazy var handOver = AnalysisHandOver<(Source, Summary?)> { [weak self] results in
+        self?.deliver(results)
     }
 
     private func deliver(_ results: [(Source, Summary?)]) {
@@ -652,5 +635,49 @@ final class SessionLibrary {
         } catch {
             print("SessionLibrary: could not write the track file: \(error)")
         }
+    }
+}
+
+/// Hands analyzed recordings over to History in batches: the first at once, then at most
+/// every `interval`, as each hand-over lists the recordings folder again (#244). A result
+/// that arrives inside the window goes when the window ends, even while the next recording
+/// is still being analyzed; the last of a run goes at once.
+@MainActor
+final class AnalysisHandOver<Result> {
+    let interval: Duration
+    private let deliver: ([Result]) -> Void
+    private var waiting: [Result] = []
+    private var last: ContinuousClock.Instant?
+    private var timer: Task<Void, Never>?
+
+    init(interval: Duration = .milliseconds(500), deliver: @escaping ([Result]) -> Void) {
+        self.interval = interval
+        self.deliver = deliver
+    }
+
+    func add(_ result: Result, isLast: Bool) {
+        waiting.append(result)
+        guard !isLast, let last, ContinuousClock.now - last < interval else {
+            flush()
+            return
+        }
+        guard timer == nil else { return }
+        let due = last + interval
+        timer = Task { [weak self] in
+            try? await Task.sleep(until: due, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    /// Hands over whatever is waiting now.
+    func flush() {
+        timer?.cancel()
+        timer = nil
+        guard !waiting.isEmpty else { return }
+        let results = waiting
+        waiting.removeAll()
+        last = .now
+        deliver(results)
     }
 }

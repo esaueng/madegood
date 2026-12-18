@@ -448,7 +448,7 @@ extension XCTestCase {
         @discardableResult
         func waitForAnalyzedHistory(in app: XCUIApplication, sessions: Int = 3, timeout: TimeInterval = 15) -> XCUIElement {
             let totals = element("history.totals", in: app)
-            let prefix = "\(sessions)\u{00A0}sessions\u{00A0}· "
+            let prefix = "\(sessions)\u{00A0}\(sessions == 1 ? "session" : "sessions")\u{00A0}· "
             let predicate = NSPredicate(
                 format: "label BEGINSWITH %@ AND NOT (label CONTAINS %@)", prefix, "awaiting metrics")
             let expectation = XCTNSPredicateExpectation(predicate: predicate, object: totals)

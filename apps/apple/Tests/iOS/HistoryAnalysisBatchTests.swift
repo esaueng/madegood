@@ -30,15 +30,27 @@ final class HistoryAnalysisBatchTests: XCTestCase {
         XCTAssertEqual(SessionLibrary.analysisOrder([old, twin]), SessionLibrary.analysisOrder([twin, old]))
     }
 
-    func testTheFirstResultIsHandedOverAtOnceThenAtMostEveryInterval() {
-        let start = ContinuousClock.now
-        var batches = SessionLibrary.AnalysisBatches(interval: .milliseconds(500))
-        XCTAssertTrue(batches.shouldDeliver(at: start, isLast: false), "the first result shows at once")
-        XCTAssertFalse(batches.shouldDeliver(at: start + .milliseconds(100), isLast: false))
-        XCTAssertFalse(batches.shouldDeliver(at: start + .milliseconds(499), isLast: false))
-        XCTAssertTrue(batches.shouldDeliver(at: start + .milliseconds(500), isLast: false))
-        XCTAssertFalse(batches.shouldDeliver(at: start + .milliseconds(600), isLast: false))
-        // The last result always goes, with whatever is waiting.
-        XCTAssertTrue(batches.shouldDeliver(at: start + .milliseconds(700), isLast: true))
+    @MainActor
+    func testResultsAreHandedOverAtOnceThenWhenTheWindowEnds() async throws {
+        var delivered: [[String]] = []
+        let handOver = AnalysisHandOver<String>(interval: .milliseconds(300)) { delivered.append($0) }
+        handOver.add("newest", isLast: false)
+        XCTAssertEqual(delivered, [["newest"]], "the first result shows at once")
+        handOver.add("second", isLast: false)
+        handOver.add("third", isLast: false)
+        XCTAssertEqual(delivered.count, 1, "inside the window the results wait")
+        // The next recording takes long: the waiting ones go when the window ends, not
+        // when it finishes.
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertEqual(delivered, [["newest"], ["second", "third"]])
+        // After a quiet window a result goes at once again; the last of a run goes at once
+        // even inside a window, with what is waiting.
+        handOver.add("fourth", isLast: false)
+        XCTAssertEqual(delivered.last, ["fourth"])
+        handOver.add("fifth", isLast: false)
+        handOver.add("oldest", isLast: true)
+        XCTAssertEqual(delivered.last, ["fifth", "oldest"])
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(delivered.count, 4, "nothing is delivered twice")
     }
 }
