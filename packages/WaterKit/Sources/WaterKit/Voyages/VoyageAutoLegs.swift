@@ -43,6 +43,11 @@ public struct VoyageAutoLegs: Sendable {
     public static let mooringSaveDistance = 10.0
 
     public private(set) var state: State
+    /// The action returned last, until the caller has carried it out (`actionDone()`).
+    /// Each fix until then returns it again: a leg start or end that couldn't be saved is
+    /// retried, never lost to what the detector sees next. Not saved: a relaunch resumes
+    /// from `state`.
+    public private(set) var pending: Action?
     private var detector: VoyageDepartureDetector
 
     /// Resumes from `state`: under way when it had departed, otherwise moored at its
@@ -59,10 +64,18 @@ public struct VoyageAutoLegs: Sendable {
     public func demand(legActive: Bool) -> VoyageLocationDemand { legActive ? .navigation : detector.demand }
 
     /// Feeds one fix (see `VoyageDepartureDetector.ingest`). Returns what to do, and
-    /// whether `state` changed and should be saved.
+    /// whether `state` changed and should be saved once the action is done. While an
+    /// action is pending, returns it again without feeding the fix, unless a leg was
+    /// started or ended by hand in the meantime.
     public mutating func ingest(
         _ fix: VoyagePosition, stationaryBefore: Bool = false, legActive: Bool
     ) -> (action: Action?, stateChanged: Bool) {
+        switch pending {
+        case .startLeg where !legActive, .endLeg where legActive:
+            return (pending, false)
+        default:
+            pending = nil
+        }
         var next = state
         var action: Action?
         switch detector.ingest(fix, stationaryBefore: stationaryBefore) {
@@ -83,8 +96,12 @@ public struct VoyageAutoLegs: Sendable {
         }
         let changed = next != state
         state = next
+        pending = action
         return (action, changed)
     }
+
+    /// The pending action was carried out.
+    public mutating func actionDone() { pending = nil }
 
     private static func distance(_ a: VoyageMooring, _ b: VoyageMooring) -> Double {
         Geo.distance(lat1: a.latitude, lon1: a.longitude, lat2: b.latitude, lon2: b.longitude)

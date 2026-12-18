@@ -138,41 +138,50 @@ import Testing
         #expect(try store.track(for: leg).isEmpty)
     }
 
-    @Test func anActionThatFailsComesAgainWithTheNextFix() throws {
-        // The recorder keeps the detector from before a start or end it couldn't save; the
-        // next fix gives the same action again.
+    @Test func anActionNotYetDoneComesAgainWhateverTheNextFixShows() throws {
+        // The recorder couldn't save the leg start or end: the action stays pending, even
+        // when the next fix would have reset the detector.
         var auto = VoyageAutoLegs(.init(voyageID: voyage))
         _ = auto.ingest(fix(0, east: 0, speed: 0), legActive: false)
-        var before = auto
         var start: VoyageAutoLegs.Action?
-        var fired = 0.0
         for second in 0..<200 where start == nil {
-            before = auto
-            fired = Double(second)
-            start = auto.ingest(fix(600 + fired, east: 2 * fired, speed: 2), legActive: false).action
+            start = auto.ingest(fix(600 + Double(second), east: 2 * Double(second), speed: 2), legActive: false).action
         }
-        guard case .startLeg(let at, _) = try #require(start) else {
-            Issue.record("Expected a leg start")
-            return
-        }
-        var retry = before
-        let next = retry.ingest(fix(601 + fired, east: 2 * (fired + 1), speed: 2), legActive: false).action
-        guard case .startLeg(let retriedAt, _) = try #require(next) else {
-            Issue.record("Expected the leg start again")
-            return
-        }
-        #expect(retriedAt == at)
+        let departure = try #require(start)
+        #expect(auto.pending == departure)
+        // Back alongside, much later.
+        var result = auto.ingest(fix(5000, east: 0, speed: 0), legActive: false)
+        #expect(result.action == departure)
+        #expect(!result.stateChanged)
+        auto.actionDone()
+        #expect(auto.pending == nil)
+        #expect(auto.state.departed)
 
-        auto = retry
+        // Stops for 10 minutes; the end isn't saved, then the boat moves off again.
         var end: VoyageAutoLegs.Action?
         for second in 0..<700 where end == nil {
-            before = auto
-            fired = Double(second)
-            end = auto.ingest(fix(1000 + fired, east: 1000, speed: 0.1), legActive: true).action
+            end = auto.ingest(fix(6000 + Double(second), east: 1000, speed: 0.1), legActive: true).action
         }
         let arrival = try #require(end)
-        retry = before
-        #expect(retry.ingest(fix(1001 + fired, east: 1000, speed: 0.1), legActive: true).action == arrival)
+        result = auto.ingest(fix(6700, east: 1500, speed: 3), legActive: true)
+        #expect(result.action == arrival)
+        auto.actionDone()
+        #expect(auto.ingest(fix(6701, east: 1503, speed: 3), legActive: false).action == nil)
+    }
+
+    @Test func aPendingActionIsDroppedOnceALegIsStartedOrEndedByHand() throws {
+        var auto = VoyageAutoLegs(.init(voyageID: voyage))
+        _ = auto.ingest(fix(0, east: 0, speed: 0), legActive: false)
+        var start: VoyageAutoLegs.Action?
+        var second = 0.0
+        while start == nil, second < 200 {
+            start = auto.ingest(fix(600 + second, east: 2 * second, speed: 2), legActive: false).action
+            second += 1
+        }
+        #expect(start != nil)
+        // A leg was started by hand: the pending start is dropped and the fix is fed.
+        #expect(auto.ingest(fix(600 + second, east: 2 * second, speed: 2), legActive: true).action == nil)
+        #expect(auto.pending == nil)
     }
 
     @Test func anArrivalThatCannotSaveTheIndexKeepsTheLegAndItsFixes() throws {

@@ -154,6 +154,10 @@ final class VoyageRecorder {
                 // Following a route uses the leg's positions: it ends with the leg.
                 RouteNavigator.shared.stop()
             #endif
+        } else if store?.autoLegs == nil {
+            // The leg didn't end, and its auto legs couldn't be restored: as after a
+            // relaunch, the leg records on without them.
+            auto = nil
         }
     }
 
@@ -407,14 +411,15 @@ final class VoyageRecorder {
         let (action, changed) = detector.ingest(
             position, stationaryBefore: stationaryBefore, legActive: activeLeg != nil)
         stationaryBefore = false
-        // The detector moves on only once its action is done: one that fails (a leg the
-        // index couldn't save) comes again with the next fix.
+        auto = detector
+        // An action that fails (a leg the index couldn't save) stays pending, and comes
+        // again with the next fix; the state is saved once it is done.
         switch action {
         case .startLeg(let at, let positions):
             // Left the mooring: a leg from the fix that woke the detector, with the fixes
             // since then.
             guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
-            auto = detector
+            auto?.actionDone()
             do {
                 for fix in positions { try store?.record(fix, receivedAt: Self.now) }
                 locationStatus = "Recording positions"
@@ -426,13 +431,13 @@ final class VoyageRecorder {
             // Arrived: the leg ends where the boat stopped, and the next departure is
             // watched for from there.
             guard perform({ try store?.endLeg(arrivedAt: at) }) != nil else { return true }
-            auto = detector
+            auto?.actionDone()
             locationStatus = Self.watchingStatus
             #if MADEGOOD_VOYAGES
                 RouteNavigator.shared.stop()
             #endif
         case nil:
-            auto = detector
+            break
         }
         if changed || action != nil { perform { try store?.setAutoLegs(detector.state) } }
         applyDemand()

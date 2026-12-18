@@ -96,10 +96,13 @@ hand) and Stop Watching turn it off. One voyage at a time does this.
 - **Departure.** While watching, a confirmed departure starts a leg in the same voyage at
   the fix that woke the detector, then records the fixes since then through the leg's
   sampling.
-- **Failures.** The detector moves on only once its leg start or end is saved: if
-  saving fails, the next fix confirms the same departure or arrival and tries again.
-  Ending a leg by hand removes `auto-legs.json` before it saves the leg's end, so a crash
-  between the two leaves the leg recording, never the voyage watched again.
+- **Failures.** A leg start or end that can't be saved stays pending
+  (`VoyageAutoLegs.pending`): each fix tries it again, whatever the boat does meanwhile,
+  until it is saved or a leg is started or ended by hand. The state is saved only once
+  it is done. Ending a leg by hand removes `auto-legs.json` before it saves the leg's
+  end, so a crash between the two leaves the leg recording, never the voyage watched
+  again; if the end fails and the file can't be put back, the leg records on without
+  ending by itself, as it would after a relaunch.
 - **Location.** Full GPS (`CLLocationUpdate.liveUpdates(.otherNavigation)`) while a leg
   records or a departure is checked. While moored between legs, low power: a
   `CLLocationManager` with `desiredAccuracy` 100 m, `distanceFilter` 25 m, background
