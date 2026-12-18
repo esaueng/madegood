@@ -242,6 +242,36 @@ final class VoyageRecorder {
         return addLogEntry(entry, to: voyageID) ? entry : nil
     }
 
+    #if MADEGOOD_VOYAGES
+        /// Saves a one-tap entry made on the watch (#126): nil when saved, or saved before
+        /// (the watch may send one twice), otherwise why not, for the watch to show. A tap
+        /// that reaches the phone more than two minutes late, queued while out of reach, has
+        /// no position, course or speed: the phone keeps only its last two minutes of fixes.
+        func addEntry(fromWatch request: VoyageQuickEntry) -> String? {
+            openLibrary()
+            guard store != nil else { return lastError ?? "Voyages aren’t available on iPhone." }
+            let voyage = voyages.first { $0.id == request.voyageID }
+            var fixes: [VoyagePosition] = []
+            if let voyage, activeVoyage?.id == voyage.id {
+                fixes = recent
+                // Before the first fix since a relaunch: the leg's last saved one, if recent.
+                if fixes.isEmpty, let fix = lastFix, request.time - fix.timestamp < 600 { fixes = [fix] }
+            }
+            do {
+                guard
+                    let entry = try request.logEntry(
+                        in: voyage, fixes: fixes, barometer: barometer.latest, now: Self.now)
+                else { return nil }
+                return addLogEntry(entry, to: request.voyageID) ? nil : lastError ?? "Couldn’t save the entry."
+            } catch {
+                switch error {
+                case .unknownVoyage: return "That voyage isn’t on iPhone."
+                case .clockAhead: return "The watch’s clock is ahead of iPhone’s."
+                }
+            }
+        }
+    #endif
+
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
     func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) -> Bool {
         perform { try edit(intending: [SyncRecordID(.voyageLog, entry.id)]) { try $0.addLogEntry(entry, to: voyageID) } }

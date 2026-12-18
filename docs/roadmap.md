@@ -226,7 +226,7 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | ✅ | typed and spoken log entries, behind the Voyages flag: #310. One-tap and hourly entries with the iPhone barometer: #393. Voyage stats: #394. Log as PDF and CSV, track as GPX: #122 |
 | 3. Voyages through device sync (voyage, log and leg-journal records) | ✅ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342. Voyages, finished legs and log entries: #123 (follow-ups #397, #398) |
 | 4. Routes and waypoints, navigation data, charts, offline regions | ✅ | planned in [voyage-navigation.md](voyage-navigation.md) (six tasks, tracked in #124). WaterKit route models, GPX routes, `RouteFollower` and magnetic declination: #376. iPhone route library, planner and GPX import/export: #377. Following a route (dashboard, alarms, Live Activity, true or magnetic): #378. Route and waypoint sync: #379, with orphaned waypoints and edits cut short by a crash: #386. Offline NOAA chart regions: #380. Next-waypoint glance and route alarms on the watch: #381. Device checks are listed in voyage-navigation.md, "Still to verify"; on-device ENC rendering: #387 |
-| 5. Watch companion | 🟡 | next-waypoint glance and route alarms: #381. Voyage glance (leg time and distance, SOG and COG, latest entry): #126. Left: quick log entries and man overboard during a voyage (#126) |
+| 5. Watch companion | 🟡 | next-waypoint glance and route alarms: #381. Voyage glance (leg time and distance, SOG and COG, latest entry) and one-tap log entries from the watch: #126. Left: man overboard during a voyage (#126) |
 
 Live position sharing for people ashore is out of scope (PLAN §1, #336); its loopback
 prototype (#56) was removed in Phase 3 task 1, and its issue (#125) is closed. A voyage
@@ -247,9 +247,9 @@ is shared as a file.
   tiles with offline regions, labeled "not for navigation" (#124,
   docs/voyage-navigation.md). Left: the device checks in that document's "Still to
   verify", and current ENCs on the device (#387).
-- 🟡 Watch companion (#126): the next-waypoint glance and route alarms (#381) and the
-  voyage glance are done. Left: quick log entries from the watch, and man overboard during
-  a voyage.
+- 🟡 Watch companion (#126): the next-waypoint glance and route alarms (#381), the
+  voyage glance and one-tap log entries from the watch are done. Left: man overboard
+  during a voyage.
 - ⬜ **Exit criterion:** overnight passage at ≤ 25 % battery per 24 h, synced to a second
   device, a route followed with correct XTE/ETA (#127).
 

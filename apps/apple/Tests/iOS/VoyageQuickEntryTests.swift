@@ -1,0 +1,111 @@
+#if MADEGOOD_VOYAGES
+    import WaterKit
+    import XCTest
+
+    @testable import MadeGood
+
+    /// One-tap log entries from the watch (#126): the message and how the iPhone saves one.
+    @MainActor
+    final class VoyageQuickEntryTests: XCTestCase {
+        private var root: URL!
+
+        override func setUpWithError() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        }
+
+        override func tearDownWithError() throws {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        private func position(_ time: Double, speed: Double? = 3, course: Double? = 225) -> VoyagePosition {
+            VoyagePosition(
+                timestamp: time, latitude: 10, longitude: -30, horizontalAccuracy: 5, speed: speed, course: course)
+        }
+
+        private func request(_ kind: VoyageLogKind = .reef, voyage: UUID, at time: Double) -> VoyageQuickEntry {
+            VoyageQuickEntry(id: UUID(), voyageID: voyage, kind: kind, time: time)
+        }
+
+        func testTheMessageRoundTripsAndRefusesWhatTheWatchCantMake() throws {
+            let entry = request(voyage: UUID(), at: 1_000_000)
+            XCTAssertEqual(VoyageQuickEntry.read(entry.message), entry)
+            XCTAssertNil(VoyageQuickEntry.read([:]))
+            XCTAssertNil(VoyageQuickEntry.read(request(.hourly, voyage: UUID(), at: 1_000_000).message), "the phone's own")
+            XCTAssertNil(VoyageQuickEntry.read(request(voyage: UUID(), at: -1).message))
+            XCTAssertNil(VoyageQuickEntry.read(request(voyage: UUID(), at: 2e10).message))
+            XCTAssertNil(VoyageQuickEntry.read([VoyageQuickEntry.messageKey: Data(count: 2048)]))
+
+            XCTAssertEqual(VoyageQuickEntry.outcome(of: VoyageQuickEntry.reply(error: nil)), .saved)
+            XCTAssertEqual(VoyageQuickEntry.outcome(of: VoyageQuickEntry.reply(error: "No.")), .refused("No."))
+            XCTAssertNil(VoyageQuickEntry.outcome(of: [:]), "an iPhone build that doesn't take entries")
+        }
+
+        func testTheWatchOffersTheEngineAsTheLogLastGaveIt() {
+            XCTAssertEqual(
+                VoyageQuickEntry.kinds(engineRunning: false),
+                [.engineOn, .reef, .shakeOutReef, .sailChange, .waypointPassed, .watchChange])
+            XCTAssertEqual(VoyageQuickEntry.kinds(engineRunning: true).first, .engineOff)
+        }
+
+        func testTheGlanceSaysWhetherTheEngineRuns() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            let leg = try store.startLeg(in: voyage.id, at: 1_000_000)
+            func glance() throws -> VoyageGlance? {
+                VoyageGlance.make(
+                    voyage: try XCTUnwrap(store.activeVoyage), leg: leg, watching: nil, status: nil, lastFix: nil,
+                    legDistance: nil, problem: nil)
+            }
+            XCTAssertEqual(try glance()?.engineRunning, false)
+            try store.addLogEntry(VoyageLogEntry(time: 1_000_010, kind: .engineOn), to: voyage.id)
+            XCTAssertEqual(try glance()?.engineRunning, true)
+        }
+
+        /// The entry is timed at the tap, with the fixes before it, under the watch's ID.
+        func testTheEntryIsTheTapsWithItsPositionCourseAndSpeed() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            _ = try store.startLeg(in: voyage.id, at: 1_000_000)
+            try store.addLogEntry(
+                VoyageLogEntry(time: 1_000_010, fields: VoyageLogFields(reefs: 1), kind: .reef), to: voyage.id)
+            let tap = request(voyage: voyage.id, at: 1_000_100)
+            let fixes = [position(1_000_090), position(1_000_100, speed: 4), position(1_000_110, speed: 9)]
+            let entry = try XCTUnwrap(
+                tap.logEntry(
+                    in: store.voyages.first, fixes: fixes,
+                    barometer: .init(pressure: 101_300, time: 1_000_050), now: 1_000_130))
+            XCTAssertEqual(entry.id, tap.id)
+            XCTAssertEqual(entry.time, 1_000_100)
+            XCTAssertEqual(entry.kind, .reef)
+            XCTAssertEqual(entry.fields.reefs, 2, "counted from the log")
+            XCTAssertEqual(entry.position?.timestamp, 1_000_100, "the fix at the tap, not after it")
+            XCTAssertEqual(try XCTUnwrap(entry.fields.speed), 3.5, accuracy: 1e-9)
+            XCTAssertEqual(try XCTUnwrap(entry.fields.course), 225, accuracy: 1e-9)
+            XCTAssertEqual(entry.fields.barometer, 101_300)
+        }
+
+        func testAnEntrySentTwiceIsLoggedOnceAndOneForAnotherVoyageIsRefused() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            let tap = request(.watchChange, voyage: voyage.id, at: 1_000_000)
+            let entry = try XCTUnwrap(tap.logEntry(in: store.voyages.first, fixes: [], barometer: nil, now: 1_000_000))
+            XCTAssertNil(entry.position)
+            try store.addLogEntry(entry, to: voyage.id)
+            XCTAssertNil(
+                try tap.logEntry(in: store.voyages.first, fixes: [], barometer: nil, now: 1_000_100), "already logged")
+
+            XCTAssertThrowsError(try tap.logEntry(in: nil, fixes: [], barometer: nil, now: 1_000_000)) {
+                XCTAssertEqual($0 as? VoyageQuickEntry.Refusal, .unknownVoyage)
+            }
+            let other = request(voyage: UUID(), at: 1_000_000)
+            XCTAssertThrowsError(try other.logEntry(in: store.voyages.first, fixes: [], barometer: nil, now: 1_000_000))
+            let ahead = request(voyage: voyage.id, at: 1_000_000 + VoyageQuickEntry.maxAhead + 1)
+            XCTAssertThrowsError(try ahead.logEntry(in: store.voyages.first, fixes: [], barometer: nil, now: 1_000_000)) {
+                XCTAssertEqual($0 as? VoyageQuickEntry.Refusal, .clockAhead)
+            }
+            // A tap queued while the phone was out of reach is still taken, late.
+            let late = request(voyage: voyage.id, at: 900_000)
+            XCTAssertNotNil(try late.logEntry(in: store.voyages.first, fixes: [], barometer: nil, now: 1_000_000))
+        }
+    }
+#endif

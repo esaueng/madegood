@@ -88,13 +88,37 @@
             return VoyageGlance.message(for: glance, order: .init(link: link, launched: launched, serial: serial))
         }
 
-        /// A change the watch shows at once: another voyage, phase, status, entry or problem,
-        /// or a leg distance read again (at most once a minute, `LegDistanceReader`, and after
-        /// it no fix may come to carry it).
+        /// A change the watch shows at once: another voyage, phase, status, entry, engine state
+        /// or problem, or a leg distance read again (at most once a minute,
+        /// `LegDistanceReader`, and after it no fix may come to carry it).
         private static func changed(from old: VoyageGlance, to new: VoyageGlance) -> Bool {
             old.voyageID != new.voyageID || old.phase != new.phase || old.status != new.status
                 || old.legStartedAt != new.legStartedAt || old.lastEntry != new.lastEntry
                 || old.problem != new.problem || old.legDistance != new.legDistance
+                || old.engineRunning != new.engineRunning
+        }
+    }
+
+    extension VoyageQuickEntry {
+        /// Why the iPhone doesn't save an entry from the watch.
+        enum Refusal: Error, Equatable {
+            case unknownVoyage
+            case clockAhead
+        }
+
+        /// The log entry for this tap in `voyage`: the event at the time it was tapped, with
+        /// the position, course and speed of `fixes` (the active leg's recent ones, when
+        /// `voyage` is the one recording) and the barometer, as for a tap on the iPhone
+        /// (`VoyageQuickLog.entry`), under this entry's ID. Nil when `voyage` already holds it:
+        /// the watch may send one entry twice.
+        func logEntry(
+            in voyage: Voyage?, fixes: [VoyagePosition], barometer: VoyageQuickLog.Barometer?, now: TimeInterval
+        ) throws(Refusal) -> VoyageLogEntry? {
+            guard let voyage, voyage.id == voyageID else { throw .unknownVoyage }
+            guard !voyage.log.contains(where: { $0.id == id }) else { return nil }
+            guard time <= now + Self.maxAhead else { throw .clockAhead }
+            let made = VoyageQuickLog.entry(kind, at: time, recent: fixes, log: voyage.log, barometer: barometer)
+            return VoyageLogEntry(id: id, time: made.time, position: made.position, fields: made.fields, kind: made.kind)
         }
     }
 
@@ -124,7 +148,8 @@
                 legStartedAt: phase == .underway ? leg?.startedAt : nil,
                 legDistance: phase == .underway ? legDistance : nil,
                 speed: fix?.speed.map { min(max($0, 0), 100) }, course: fix?.course.flatMap(Self.course),
-                fixAt: fix?.timestamp, lastEntry: entry, problem: problem.map(Self.clipped))
+                fixAt: fix?.timestamp, lastEntry: entry, problem: problem.map(Self.clipped),
+                engineRunning: VoyageQuickLog.engineRunning(shown.log, at: .infinity))
             // A value a glance can't carry is left out rather than the glance.
             if !glance.isValid {
                 glance.legDistance = nil

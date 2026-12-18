@@ -5,7 +5,8 @@
     /// What the watch shows of the voyage the iPhone is recording (#126, docs/voyage-recording.md,
     /// "On the watch"): the voyage, whether a leg is recording or the boat is moored waiting
     /// to leave, the leg's start and distance so far, the last fix's speed and course over
-    /// ground, the latest log entry, and a problem that stopped recording. The iPhone sends it
+    /// ground, the latest log entry, whether the engine runs, and a problem that stopped
+    /// recording. The iPhone sends it
     /// over WatchConnectivity while the watch app is reachable, at most every `interval`
     /// unless something the watch shows at once changed, and the watch asks for it when its
     /// app becomes active, as for the route glance (`RouteGlance`, ordered by
@@ -41,6 +42,9 @@
         var lastEntry: Entry?
         /// Why the iPhone isn't recording (location off, say), in the phone's words.
         var problem: String?
+        /// Whether the engine runs, as the voyage's log last gave it: the watch offers Engine
+        /// Off while it does (`VoyageQuickEntry.kinds`). Nil from an iPhone build before it.
+        var engineRunning: Bool? = nil
 
         /// How often the phone sends a glance whose changes can wait, s.
         static let interval: TimeInterval = 5
