@@ -286,7 +286,11 @@ public enum RawSessionReader {
             }
             if line.last == 0x0D { line.removeLast() }
             if line.allSatisfy({ $0 == 0x20 || $0 == 0x09 }) { return }
-            guard let sample = try? decoder.decode(RawFormat.MotionLine.self, from: line) else {
+            // The version 3 and 4 row by hand; any other line through JSONDecoder (#244).
+            guard
+                let sample = RawFormat.MotionLine.parseRow(line)
+                    ?? (try? decoder.decode(RawFormat.MotionLine.self, from: line))
+            else {
                 report(atEOF ? .truncatedLine : .invalidLine("invalid motion row"), line: lineNumber)
                 return
             }
