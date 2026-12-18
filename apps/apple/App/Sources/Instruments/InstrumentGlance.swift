@@ -33,7 +33,8 @@
                     return nil
                 }
             }
-            func joined(_ parts: String?...) -> String? {
+            func joined(_ parts: String?...) -> String? { joined(parts) }
+            func joined(_ parts: [String?]) -> String? {
                 let present = parts.compactMap { $0 }
                 return present.isEmpty ? nil : present.joined(separator: " · ")
             }
@@ -44,12 +45,15 @@
             {
                 items.append(Item(id: "apparentWind", title: "Apparent wind", value: text))
             }
-            if let text = joined(value(.trueWindAngle).map(InstrumentDisplay.relative), value(.trueWindSpeed).map(speed)) {
-                items.append(Item(id: "trueWind", title: "True wind", value: text))
-            } else if let text = joined(
-                value(.windDirection).map { InstrumentDisplay.bearing($0) + "T" }, value(.windSpeedOverGround).map(speed))
-            {
-                items.append(Item(id: "trueWind", title: "Wind over ground", value: text))
+            // True wind, else wind over ground; a complete pair wins over half of the other.
+            let trueWind = [value(.trueWindAngle).map(InstrumentDisplay.relative), value(.trueWindSpeed).map(speed)]
+            let overGround = [
+                value(.windDirection).map { InstrumentDisplay.bearing($0) + "T" }, value(.windSpeedOverGround).map(speed),
+            ]
+            let useOverGround =
+                (!overGround.contains(nil) && trueWind.contains(nil)) || trueWind.allSatisfy { $0 == nil }
+            if let text = joined(useOverGround ? overGround : trueWind) {
+                items.append(Item(id: "trueWind", title: useOverGround ? "Wind over ground" : "True wind", value: text))
             }
             // Below the keel is what a skipper watches; else the transducer, else the surface.
             for (reference, title) in [

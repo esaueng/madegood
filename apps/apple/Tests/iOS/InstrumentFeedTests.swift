@@ -178,6 +178,39 @@
             XCTAssertEqual(InstrumentGlance(readings, at: start + 60, speed: speed).items, [])
         }
 
+        func testTheGlanceKeepsACompleteWindPairOverHalfOfTheOther() {
+            let start = Date(timeIntervalSince1970: 946_728_000)
+            var readings = InstrumentReadings()
+            let speed = { (metresPerSecond: Double) in "\(Int(metresPerSecond)) m/s" }
+            readings.update(with: [InstrumentSample(.trueWindSpeed(5), source: "II")], at: start)
+            readings.update(
+                with: [
+                    InstrumentSample(.trueWindAngle(-60), source: "II"),
+                    InstrumentSample(.windDirection(270), source: "II"),
+                    InstrumentSample(.windSpeedOverGround(6), source: "II"),
+                ], at: start + 8)
+            // The true wind speed has gone quiet: the whole wind over ground beats an angle alone.
+            let wind = InstrumentGlance(readings, at: start + 12, speed: speed).items.first { $0.id == "trueWind" }
+            XCTAssertEqual(wind, .init(id: "trueWind", title: "Wind over ground", value: "270°T · 6 m/s"))
+            // Half of each: true wind's half shows.
+            readings.update(with: [InstrumentSample(.trueWindAngle(-60), source: "II")], at: start + 20)
+            let half = InstrumentGlance(readings, at: start + 20, speed: speed).items.first { $0.id == "trueWind" }
+            XCTAssertEqual(half, .init(id: "trueWind", title: "True wind", value: "60° port"))
+        }
+
+        func testReadingsFromBeforeTheClockWentBackAreNotFresh() {
+            let start = Date(timeIntervalSince1970: 946_728_000)
+            var readings = InstrumentReadings()
+            readings.update(with: [InstrumentSample(.depth(8.5, below: .transducer), source: "II")], at: start)
+            let entry = readings.entries[.depth(.transducer)]!
+            XCTAssertTrue(readings.isFresh(entry, at: start))
+            // A screen's clock can lag what just arrived by a tick.
+            XCTAssertTrue(readings.isFresh(entry, at: start - 1))
+            // Set back two minutes: the reading's age is unknown, so it is not shown as current.
+            XCTAssertFalse(readings.isFresh(entry, at: start - 120))
+            XCTAssertEqual(InstrumentGlance(readings, at: start - 120, speed: { "\($0)" }).items, [])
+        }
+
         // MARK: Feed
 
         private final class FakeLink: InstrumentLink, @unchecked Sendable {
