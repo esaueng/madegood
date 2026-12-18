@@ -97,9 +97,11 @@ hand) and Stop Watching turn it off. One voyage at a time does this.
   the fix that woke the detector, then records the fixes since then through the leg's
   sampling.
 - **Failures.** A leg start or end that can't be saved stays pending
-  (`VoyageAutoLegs.pending`): each fix tries it again, whatever the boat does meanwhile,
-  until it is saved or a leg is started or ended by hand. The state is saved only once
-  it is done. Ending a leg by hand removes `auto-legs.json` before it saves the leg's
+  (`VoyageAutoLegs.pending`), and each fix tries it again while the detector goes on
+  seeing the fixes. A pending start gains the usable fixes since, and is dropped if the
+  boat stops again first; a pending end is dropped if the boat departs again first, and
+  the leg goes on. Starting or ending a leg by hand drops it too. The state is saved only
+  once the action is done. Ending a leg by hand removes `auto-legs.json` before it saves the leg's
   end, so a crash between the two leaves the leg recording, never the voyage watched
   again; if the end fails and the file can't be put back, the leg records on without
   ending by itself, as it would after a relaunch.

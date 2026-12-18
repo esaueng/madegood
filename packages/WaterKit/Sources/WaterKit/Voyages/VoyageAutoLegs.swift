@@ -44,9 +44,11 @@ public struct VoyageAutoLegs: Sendable {
 
     public private(set) var state: State
     /// The action returned last, until the caller has carried it out (`actionDone()`).
-    /// Each fix until then returns it again: a leg start or end that couldn't be saved is
-    /// retried, never lost to what the detector sees next. Not saved: a relaunch resumes
-    /// from `state`.
+    /// Each fix until then returns it again, so a leg start or end that couldn't be saved
+    /// is retried, while the detector goes on seeing the fixes: a pending start gains the
+    /// usable ones, and is dropped if the boat stops again before it is done; a pending
+    /// end is dropped if the boat departs again first, and the leg goes on. Not saved: a
+    /// relaunch resumes from `state`.
     public private(set) var pending: Action?
     private var detector: VoyageDepartureDetector
 
@@ -63,22 +65,21 @@ public struct VoyageAutoLegs: Sendable {
     /// detector's (low power while moored, full GPS while a departure is checked).
     public func demand(legActive: Bool) -> VoyageLocationDemand { legActive ? .navigation : detector.demand }
 
-    /// Feeds one fix (see `VoyageDepartureDetector.ingest`). Returns what to do, and
-    /// whether `state` changed and should be saved once the action is done. While an
-    /// action is pending, returns it again without feeding the fix, unless a leg was
-    /// started or ended by hand in the meantime.
+    /// Feeds one fix (see `VoyageDepartureDetector.ingest`). Returns what to do (the
+    /// pending action, while there is one), and whether `state` changed and should be
+    /// saved once the action is done. A pending action is dropped once a leg was started
+    /// or ended by hand.
     public mutating func ingest(
         _ fix: VoyagePosition, stationaryBefore: Bool = false, legActive: Bool
     ) -> (action: Action?, stateChanged: Bool) {
         switch pending {
-        case .startLeg where !legActive, .endLeg where legActive:
-            return (pending, false)
-        default:
-            pending = nil
+        case .startLeg where legActive, .endLeg where !legActive: pending = nil
+        default: break
         }
         var next = state
         var action: Action?
-        switch detector.ingest(fix, stationaryBefore: stationaryBefore) {
+        let event = detector.ingest(fix, stationaryBefore: stationaryBefore)
+        switch event {
         case .departed(let at, let positions):
             next.departed = true
             next.mooring = nil
@@ -96,8 +97,22 @@ public struct VoyageAutoLegs: Sendable {
         }
         let changed = next != state
         state = next
-        pending = action
-        return (action, changed)
+        switch (pending, event) {
+        case (nil, _):
+            pending = action
+        case (.startLeg(let at, var positions), nil):
+            // Still under way: the leg, once started, records this fix too.
+            if fix.isUsable, positions.last.map({ fix.timestamp > $0.timestamp }) ?? true {
+                positions.append(fix)
+                pending = .startLeg(at: at, positions: positions)
+            }
+        case (.startLeg, .arrived), (.endLeg, .departed):
+            // Stopped again before the leg could start, or left again before it could end.
+            pending = nil
+        case (.startLeg, .departed), (.endLeg, _):
+            break
+        }
+        return (pending, changed)
     }
 
     /// The pending action was carried out.
