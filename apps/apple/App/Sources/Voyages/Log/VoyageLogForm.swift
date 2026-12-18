@@ -246,7 +246,8 @@
             let entry = VoyageLogEntry(
                 id: id, time: time != shownFirst.time ? time.timeIntervalSince1970 : original.time, position: position,
                 text: note,
-                transcript: transcript, fields: fields, unconfirmed: [], kind: original.kind)
+                transcript: transcript, fields: fields, unconfirmed: [],
+                kind: VoyageQuickLog.kind(original.kind, editedTo: fields))
             return entry.isEmpty ? .failure(.empty) : .success(entry)
         }
 

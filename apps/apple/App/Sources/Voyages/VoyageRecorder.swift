@@ -181,9 +181,14 @@ final class VoyageRecorder {
     /// couldn't be saved.
     func addQuickEntry(_ kind: VoyageLogKind, to voyageID: UUID) -> VoyageLogEntry? {
         guard let voyage = voyages.first(where: { $0.id == voyageID }) else { return nil }
-        let entry = VoyageQuickLog.entry(
-            kind, at: Self.now, recent: activeVoyage?.id == voyageID ? recent : [], log: voyage.log,
-            barometer: barometer.latest)
+        let now = Self.now
+        var fixes: [VoyagePosition] = []
+        if activeVoyage?.id == voyageID {
+            fixes = recent
+            // Before the first fix since a relaunch: the leg's last saved one, if recent.
+            if fixes.isEmpty, let fix = lastFix, now - fix.timestamp < 600 { fixes = [fix] }
+        }
+        let entry = VoyageQuickLog.entry(kind, at: now, recent: fixes, log: voyage.log, barometer: barometer.latest)
         return addLogEntry(entry, to: voyageID) ? entry : nil
     }
 
@@ -427,7 +432,7 @@ final class VoyageRecorder {
                 interrupt(Self.message(for: error))
                 return false
             }
-            if let position { keepForLog(position) }
+            if let position { keepForLog(position, receivedAt: Self.now) }
         }
         guard let position, var detector = auto else { return true }
         let (action, changed) = detector.ingest(
@@ -443,7 +448,10 @@ final class VoyageRecorder {
             guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
             auto?.actionDone()
             do {
-                for fix in positions { try store?.record(fix, receivedAt: Self.now) }
+                for fix in positions {
+                    try store?.record(fix, receivedAt: Self.now)
+                    keepForLog(fix, receivedAt: Self.now)
+                }
                 locationStatus = "Recording positions"
             } catch {
                 interrupt(Self.message(for: error))
@@ -467,9 +475,12 @@ final class VoyageRecorder {
         return true
     }
 
-    /// Keeps the fix for log entries, and adds the hourly entry once it is due.
-    private func keepForLog(_ position: VoyagePosition) {
-        guard let leg = activeLeg, let voyage = activeVoyage else { return }
+    /// Keeps the fix for log entries, and adds the hourly entry once it is due. A fix the
+    /// leg can't record (unusable, or in the future) is ignored.
+    private func keepForLog(_ position: VoyagePosition, receivedAt: TimeInterval) {
+        guard let leg = activeLeg, let voyage = activeVoyage,
+            VoyageQuickLog.counts(position, receivedAt: receivedAt, legStartedAt: leg.startedAt)
+        else { return }
         recent.removeAll { $0.timestamp < max(leg.startedAt, position.timestamp - 120) }
         if recent.last.map({ position.timestamp > $0.timestamp }) ?? true { recent.append(position) }
         guard Self.hourlyLog else { return }

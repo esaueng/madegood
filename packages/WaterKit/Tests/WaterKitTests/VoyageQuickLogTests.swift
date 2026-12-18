@@ -109,6 +109,39 @@ import Testing
         #expect(try version(in: folder) == 2)
     }
 
+    @Test func onlyAFixTheLegCanRecordCountsForTheLog() {
+        // A fix stamped in the future, before the leg, or unusable can't make the hourly
+        // entry due.
+        #expect(VoyageQuickLog.counts(fix(100, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
+        #expect(VoyageQuickLog.counts(fix(101, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
+        #expect(!VoyageQuickLog.counts(fix(400, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
+        #expect(!VoyageQuickLog.counts(fix(40, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
+        let unusable = VoyagePosition(
+            timestamp: 100, latitude: 10, longitude: -30, horizontalAccuracy: 500, speed: 2, course: 0)
+        #expect(!VoyageQuickLog.counts(unusable, receivedAt: 100, legStartedAt: 50))
+    }
+
+    @Test func anEditedEngineEntryFollowsItsEngineState() {
+        var fields = VoyageLogFields(engineOn: false)
+        #expect(VoyageQuickLog.kind(.engineOn, editedTo: fields) == .engineOff)
+        fields.engineOn = true
+        #expect(VoyageQuickLog.kind(.engineOff, editedTo: fields) == .engineOn)
+        fields.engineOn = nil
+        #expect(VoyageQuickLog.kind(.engineOn, editedTo: fields) == .engineOn)
+        #expect(VoyageQuickLog.kind(.reef, editedTo: VoyageLogFields(engineOn: true)) == .reef)
+        #expect(VoyageQuickLog.kind(nil, editedTo: VoyageLogFields(engineOn: true)) == nil)
+
+        // The engine button reads the latest engine state or event.
+        let log = [
+            VoyageLogEntry(time: 10, fields: VoyageLogFields(engineOn: true), kind: .engineOn),
+            VoyageLogEntry(time: 20, kind: .engineOff),
+            VoyageLogEntry(time: 30, text: "Dolphins"),
+        ]
+        #expect(!VoyageQuickLog.engineRunning(log, at: 40))
+        #expect(VoyageQuickLog.engineRunning(log, at: 15))
+        #expect(!VoyageQuickLog.engineRunning([], at: 40))
+    }
+
     private func version(in folder: TempFolder) throws -> Int? {
         let data = try Data(contentsOf: folder.url.appendingPathComponent("index.json"))
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] as? Int

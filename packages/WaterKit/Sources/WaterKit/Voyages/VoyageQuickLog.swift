@@ -82,6 +82,33 @@ public enum VoyageQuickLog {
         return (course >= 360 ? 0 : course, speed)
     }
 
+    /// Whether a fix received at `receivedAt` during a leg that started at `legStartedAt`
+    /// counts for log entries: usable, not before the leg, and not in the future (as
+    /// `VoyageStore.record` rejects it). Only such a fix can make the hourly entry due.
+    public static func counts(
+        _ fix: VoyagePosition, receivedAt: TimeInterval, legStartedAt: TimeInterval
+    ) -> Bool {
+        fix.isUsable && fix.timestamp >= legStartedAt && fix.timestamp <= receivedAt + 1
+    }
+
+    /// Whether the engine runs, as the log last gave it: the latest entry at or before
+    /// `time` with an engine state, or an Engine On or Off event. False when none did.
+    public static func engineRunning(_ log: [VoyageLogEntry], at time: TimeInterval) -> Bool {
+        for entry in log.reversed() where entry.time <= time {
+            if let running = entry.fields.engineOn { return running }
+            if entry.kind == .engineOn { return true }
+            if entry.kind == .engineOff { return false }
+        }
+        return false
+    }
+
+    /// The event an edited entry keeps: an Engine On or Off entry follows the engine state
+    /// it was given, so its title never contradicts it.
+    public static func kind(_ kind: VoyageLogKind?, editedTo fields: VoyageLogFields) -> VoyageLogKind? {
+        guard kind == .engineOn || kind == .engineOff, let running = fields.engineOn else { return kind }
+        return running ? .engineOn : .engineOff
+    }
+
     /// Whether the hourly entry is due at a fix at `time` during a leg that started at
     /// `legStartedAt`: an hour of local time (`utcOffset` seconds east of UTC) has begun
     /// since the later of the leg's start and the voyage's last hourly entry. Hours missed

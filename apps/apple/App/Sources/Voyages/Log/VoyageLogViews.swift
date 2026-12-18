@@ -137,7 +137,7 @@
 
         /// The engine button logs the opposite of the last state the log gave.
         private var kinds: [VoyageLogKind] {
-            let engineOn = voyage.log.last { $0.fields.engineOn != nil }?.fields.engineOn ?? false
+            let engineOn = VoyageQuickLog.engineRunning(voyage.log, at: .infinity)
             return [
                 engineOn ? .engineOff : .engineOn, .reef, .shakeOutReef, .sailChange, .waypointPassed, .watchChange,
             ]
