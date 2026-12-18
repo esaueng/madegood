@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Anonymize a recording before sharing it or adding it to fixtures/.
 #
-#   scripts/anonymize-track <raw-folder | track.json[.gz]> <output> [--labels <labels.json>]
+#   scripts/anonymize-track <raw-folder | track.json[.gz] | log.nmea | log.signalk.ndjson> <output>
+#       [--labels <labels.json>]
 #   scripts/anonymize-track --check <path>...
 #
 # Moves positions to a fake origin (keeping distances and bearings), shifts times to
 # 2000-01-01, replaces the session ID, and drops altitude and free-text event data.
+# Instrument logs keep only what the parser reads (docs/instruments.md).
 # See packages/WaterKit/Sources/WaterKit/Privacy/Anonymizer.swift and fixtures/README.md.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

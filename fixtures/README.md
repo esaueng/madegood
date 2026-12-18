@@ -8,6 +8,9 @@ fixtures/<sport>/<name>/
   meta.json + *.ndjson.gz    a raw recording (docs/formats.md), usually trimmed
   track.json.gz              or a track v1 file instead
   labels.json                ground truth (below)
+fixtures/instruments/<name>/
+  log.nmea                   an NMEA 0183 instrument log
+  log.signalk.ndjson         or a Signal K stream (docs/instruments.md)
 ```
 
 Keep checked-in fixtures small (aim for under 2 MB). The full anonymized corpus
@@ -52,6 +55,11 @@ local directory in `fixtures/.corpus/` if a fixture is retired from the manifest
    distance and bearing. It shifts all times to 2000-01-01, replaces the session ID,
    and drops altitude, magnetic heading, and event data outside a small allowlist
    (analysis numbers and the auto-pause flag).
+
+   An instrument log goes through the same command; see
+   [Anonymizing a log](../docs/instruments.md#anonymizing-a-log). It keeps only what the
+   parser reads, so record the gateway or server's own output rather than a converted
+   one.
 
    For a paddling recording with reviewed stroke labels (see
    [How to label a session](#how-to-label-a-session)), pass them along:
