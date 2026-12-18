@@ -46,7 +46,11 @@ checks are in docs/voyage-navigation.md. So have legs that start and end by them
 with low-power location between them (#216), and one-tap and hourly log entries with
 the iPhone barometer (#393), voyage stats (#394), PDF, CSV and GPX export (#122), and
 voyages, finished legs and log entries through device sync (#123).
-Next in code for Phase 5: the watch companion (#126).
+The watch companion (#126) has merged too (#399–#401), so Phase 5's code is done; its
+device checks remain. Phase 6 started with instrument parsing and log anonymizing (#403,
+#404) and the iPhone's connection and dashboard readings (#405, #407), which are behind
+the Voyages flag, and is paused for now. Next in code: the open bugs below, starting with
+#244.
 
 ## Phase 0: Foundations
 
@@ -254,6 +258,9 @@ is shared as a file.
   device, a route followed with correct XTE/ETA (#127).
 
 ## Phase 6: Boat instruments
+
+Paused: what has merged stays in Debug builds; network discovery of Signal K servers,
+#130 and #131 wait until the work resumes.
 
 - 🟡 NMEA 0183 (TCP/UDP) and Signal K clients, connection UI, Local Network permission
   (#128): Voyages > Instruments connects and shows live readings, and the route dashboard
