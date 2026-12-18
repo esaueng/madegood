@@ -137,6 +137,26 @@ import Testing
         #expect(VoyageStats(legs: [toMidnight], log: [], now: 0, utcOffset: utc).nightsAtSea == 0)
     }
 
+    /// Re-check of #394: an offset that changes exactly at a leg's excluded end applied to
+    /// the leg, so a leg ending at midnight counted a night and one ending at noon gave
+    /// distance to the next day.
+    @Test func anOffsetThatChangesAtTheEndDoesNotApplyToTheLeg() {
+        let midnight = day0 + 86_400
+        let atMidnight: (TimeInterval) -> TimeInterval = { $0 < midnight ? 0 : 3600 }
+        let toMidnight = makeLeg(start: midnight - 2 * 3600, end: midnight, fixes: [])
+        #expect(VoyageStats(legs: [toMidnight], log: [], now: 0, utcOffset: atMidnight).nightsAtSea == 0)
+
+        let noon = day0 + 12 * 3600
+        let atNoon: (TimeInterval) -> TimeInterval = { $0 < noon ? 0 : 3600 }
+        let start = noon - 3600
+        let fixes = stride(from: 0.0, through: 3600, by: 60).map { point(start + $0, east: 2 * $0, speed: 2) }
+        let stats = VoyageStats(
+            legs: [makeLeg(start: start, end: noon, fixes: fixes)], log: [], now: 0, utcOffset: atNoon)
+        #expect(stats.daysRuns.count == 1)
+        #expect(stats.daysRuns.first?.start == day0 - 12 * 3600)
+        #expect(abs((stats.daysRuns.first?.distance ?? 0) - stats.distance) < 1e-6)
+    }
+
     /// Review of #394: fixes a minute apart while stopped (no capture gap) had no max speed.
     @Test func fixesAMinuteApartStillHaveAMaxSpeed() throws {
         let start = day0 + 8 * 3600

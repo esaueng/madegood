@@ -78,7 +78,7 @@ public struct VoyageStats: Equatable, Sendable {
             // day, and one that ends at midnight hasn't passed it. An offset that goes back
             // can put the local end before the local start; nothing then runs backwards.
             let localStart = start + utcOffset(start)
-            let localEnd = max(end + utcOffset(end), localStart)
+            let localEnd = max(Self.local(end, after: start, utcOffset), localStart)
             let firstDay = Self.index(localStart, from: Self.noonOffset)
             let lastDay = max(Self.index(localEnd, from: Self.noonOffset, endExcluded: end > start), firstDay)
             for day in firstDay...lastDay { days[day, default: 0] += 0 }
@@ -160,6 +160,16 @@ public struct VoyageStats: Equatable, Sendable {
         return Int(endExcluded && index == days ? index - 1 : index)
     }
 
+    /// The local time of `end`, an excluded end after `start`, in the offset of the time just
+    /// before it: an offset that changes exactly at the end applies only after it. Offsets
+    /// change on whole seconds, so "just before" is a second before (approximately, for a
+    /// change within an end's last fractional second).
+    private static func local(
+        _ end: Double, after start: Double, _ utcOffset: (TimeInterval) -> TimeInterval
+    ) -> Double {
+        end + utcOffset(max(start, end - 1))
+    }
+
     /// About the Unix time of the noon that starts noon-to-noon day `index`, for its label.
     private static func noon(of index: Int, _ utcOffset: (TimeInterval) -> TimeInterval) -> TimeInterval {
         let local = Double(index) * day + noonOffset
@@ -174,7 +184,7 @@ public struct VoyageStats: Equatable, Sendable {
         into days: inout [Int: Double]
     ) {
         let la = a + utcOffset(a)
-        let lb = b + utcOffset(b)
+        let lb = local(b, after: a, utcOffset)
         let first = index(la, from: noonOffset)
         let last = index(lb, from: noonOffset, endExcluded: true)
         guard lb > la, last > first else {
