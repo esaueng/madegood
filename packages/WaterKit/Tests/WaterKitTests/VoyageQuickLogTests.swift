@@ -109,16 +109,24 @@ import Testing
         #expect(try version(in: folder) == 2)
     }
 
-    @Test func onlyAFixTheLegCanRecordCountsForTheLog() {
-        // A fix stamped in the future, before the leg, or unusable can't make the hourly
-        // entry due.
-        #expect(VoyageQuickLog.counts(fix(100, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
-        #expect(VoyageQuickLog.counts(fix(101, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
-        #expect(!VoyageQuickLog.counts(fix(400, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
-        #expect(!VoyageQuickLog.counts(fix(40, speed: 2, course: 0), receivedAt: 100, legStartedAt: 50))
-        let unusable = VoyagePosition(
-            timestamp: 100, latitude: 10, longitude: -30, horizontalAccuracy: 500, speed: 2, course: 0)
-        #expect(!VoyageQuickLog.counts(unusable, receivedAt: 100, legStartedAt: 50))
+    /// The recorder keeps a fix for the log, and lets it make the hourly entry due, only
+    /// when `record` accepted it.
+    @Test func recordAcceptsOnlyFixesTheLogMayUse() throws {
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        _ = try store.startLeg(in: voyage.id, at: 100)
+        #expect(try store.record(fix(101, speed: 2, course: 0), receivedAt: 101))
+        // Skipped by sampling, still accepted.
+        #expect(try store.record(fix(102, speed: 2, course: 0), receivedAt: 102))
+        // Stamped in the future: rejected.
+        #expect(try !store.record(fix(110, speed: 2, course: 0), receivedAt: 103.5))
+
+        // Resumed after a relaunch without queued positions: nothing from before the resume.
+        var resumed = try VoyageStore(root: folder.url)
+        try resumed.resumeLeg(at: 3_605)
+        #expect(try !resumed.record(fix(3_604, speed: 2, course: 0), receivedAt: 3_606))
+        #expect(try resumed.record(fix(3_606, speed: 2, course: 0), receivedAt: 3_606))
     }
 
     @Test func anEditedEngineEntryFollowsItsEngineState() {

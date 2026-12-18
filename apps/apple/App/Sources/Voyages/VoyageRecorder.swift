@@ -422,17 +422,19 @@ final class VoyageRecorder {
     private func handle(_ position: VoyagePosition?, stationary: Bool) -> Bool {
         if activeLeg != nil {
             do {
-                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true {
+                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true,
+                    let position
+                {
                     locationStatus = "Recording positions"
                     #if MADEGOOD_VOYAGES
-                        if let position { RouteNavigator.shared.ingest(position) }
+                        RouteNavigator.shared.ingest(position)
                     #endif
+                    keepForLog(position)
                 }
             } catch {
                 interrupt(Self.message(for: error))
                 return false
             }
-            if let position { keepForLog(position, receivedAt: Self.now) }
         }
         guard let position, var detector = auto else { return true }
         let (action, changed) = detector.ingest(
@@ -448,9 +450,8 @@ final class VoyageRecorder {
             guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
             auto?.actionDone()
             do {
-                for fix in positions {
-                    try store?.record(fix, receivedAt: Self.now)
-                    keepForLog(fix, receivedAt: Self.now)
+                for fix in positions where try store?.record(fix, receivedAt: Self.now) == true {
+                    keepForLog(fix)
                 }
                 locationStatus = "Recording positions"
             } catch {
@@ -475,12 +476,11 @@ final class VoyageRecorder {
         return true
     }
 
-    /// Keeps the fix for log entries, and adds the hourly entry once it is due. A fix the
-    /// leg can't record (unusable, or in the future) is ignored.
-    private func keepForLog(_ position: VoyagePosition, receivedAt: TimeInterval) {
-        guard let leg = activeLeg, let voyage = activeVoyage,
-            VoyageQuickLog.counts(position, receivedAt: receivedAt, legStartedAt: leg.startedAt)
-        else { return }
+    /// Keeps a fix the leg accepted (`VoyageStore.record` returned true: usable, newer than
+    /// the last, not before the leg's start or resume, not in the future) for log entries,
+    /// and adds the hourly entry once it is due. Only such a fix can make it due.
+    private func keepForLog(_ position: VoyagePosition) {
+        guard let leg = activeLeg, let voyage = activeVoyage else { return }
         recent.removeAll { $0.timestamp < max(leg.startedAt, position.timestamp - 120) }
         if recent.last.map({ position.timestamp > $0.timestamp }) ?? true { recent.append(position) }
         guard Self.hourlyLog else { return }

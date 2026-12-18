@@ -82,15 +82,6 @@ public enum VoyageQuickLog {
         return (course >= 360 ? 0 : course, speed)
     }
 
-    /// Whether a fix received at `receivedAt` during a leg that started at `legStartedAt`
-    /// counts for log entries: usable, not before the leg, and not in the future (as
-    /// `VoyageStore.record` rejects it). Only such a fix can make the hourly entry due.
-    public static func counts(
-        _ fix: VoyagePosition, receivedAt: TimeInterval, legStartedAt: TimeInterval
-    ) -> Bool {
-        fix.isUsable && fix.timestamp >= legStartedAt && fix.timestamp <= receivedAt + 1
-    }
-
     /// Whether the engine runs, as the log last gave it: the latest entry at or before
     /// `time` with an engine state, or an Engine On or Off event. False when none did.
     public static func engineRunning(_ log: [VoyageLogEntry], at time: TimeInterval) -> Bool {
