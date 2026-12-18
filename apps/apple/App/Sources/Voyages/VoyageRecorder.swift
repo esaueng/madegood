@@ -71,16 +71,23 @@ final class VoyageRecorder {
 
     func openLibrary() {
         guard store == nil else { return }
+        #if MADEGOOD_VOYAGES
+            // Even if the library doesn't open: a watch mark refused at the limit is still
+            // taken once one is cleared here.
+            ManOverboard.shared.marksDidChange = { [weak self] in
+                // After the press or the watch's mark has done its work: logging writes.
+                Task { @MainActor in
+                    WatchManOverboardReceiver.retry()
+                    self?.logManOverboardMarks()
+                }
+            }
+        #endif
         do {
             let repository = VoyageRepository.app
             let library = try repository.current()
             self.repository = repository
             #if MADEGOOD_VOYAGES
                 makeLegDistanceReader(repository)
-                ManOverboard.shared.marksDidChange = { [weak self] in
-                    // After the press or the watch's mark has done its work: logging writes.
-                    Task { @MainActor in self?.logManOverboardMarks() }
-                }
             #endif
             store = library
             observer = NotificationCenter.default.addObserver(

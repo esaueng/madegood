@@ -692,10 +692,9 @@ final class ManOverboard {
     /// How the phone follows the watch's marks, by mark ID only, never by timestamp.
     /// A watch mark is adopted unless the phone cleared it, holds it, or already took it
     /// once. An adopted mark is cleared only when the watch says it cleared it
-    /// (`clearedByWatch`), in a snapshot of the same recording with a higher sequence than
-    /// the one that delivered it; a mark merely missing from a snapshot is never cleared.
-    /// So a cached older snapshot, an older watch app (no fields) or a watch at its mark
-    /// limit cannot clear a mark.
+    /// (`clearedByWatch`), in a later snapshot than the one that delivered it (`follows`);
+    /// a mark merely missing from a snapshot is never cleared. So a cached older snapshot,
+    /// an older watch app (no fields) or a watch at its mark limit cannot clear a mark.
     nonisolated static func mirrorUpdate(
         incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64, held: [Mark],
         adopted: [Adopted], cleared: [Cleared]
@@ -703,9 +702,10 @@ final class ManOverboard {
         var update = MirrorUpdate()
         let heldIDs = Set(held.map(\.identity))
         let clearedIDs = Set(clearedByWatch ?? [])
+        let realIDs = Set(held.filter { $0.id != nil }.map(\.identity))
         for record in adopted
-        where record.sessionID == sessionID && sequence > record.sequence && clearedIDs.contains(record.markID)
-            && heldIDs.contains(record.markID)
+        where clearedIDs.contains(record.markID) && heldIDs.contains(record.markID)
+            && Self.follows(record, sessionID: sessionID, sequence: sequence, realID: realIDs.contains(record.markID))
         {
             update.clear.append(record.markID)
         }
@@ -737,6 +737,16 @@ final class ManOverboard {
             update.adopt.append(mark)
         }
         return update
+    }
+
+    /// Whether a snapshot (`sessionID`, `sequence`) may clear a watch mark taken as
+    /// `record` says: a later one of the same recording or link; or, for a mark with a
+    /// real ID, one from another (#126: a mark taken from a mirrored session that the watch
+    /// clears after the session ended, so only its own link says so). A real ID names one
+    /// press on the watch, which never holds the phone's marks and never brings back one
+    /// it cleared: its clear holds whichever way it comes.
+    nonisolated static func follows(_ record: Adopted, sessionID: UUID, sequence: UInt64, realID: Bool) -> Bool {
+        record.sessionID == sessionID ? sequence > record.sequence : realID
     }
 
     /// Whether a fix measured `offset` from the press may replace a pin measured

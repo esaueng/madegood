@@ -72,6 +72,49 @@
             XCTAssertEqual(manOverboard.marks.map(\.id), [other.id])
         }
 
+        /// #126 review: the watch sends only on a change, so a mark refused here at the
+        /// limit is taken from its kept snapshot once a mark is cleared here; one cleared
+        /// here is not brought back.
+        func testAMarkRefusedAtTheLimitIsTakenOnceASlotFrees() throws {
+            let manOverboard = ManOverboard(defaults: defaults)
+            let full = (0..<ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            XCTAssertTrue(manOverboard.applyMirrored(full, sessionID: UUID(), sequence: 1))
+            XCTAssertEqual(manOverboard.marks.count, ManOverboard.markLimit)
+            var haptics: [Haptics.Event] = []
+            let link = UUID()
+            let pressed = mark(at: 1_000_000)
+            let kept = mark(at: 1_000_050)
+            XCTAssertFalse(
+                WatchManOverboardReceiver.receive(
+                    .init(link: link, sequence: 1, marks: [pressed], cleared: []), manOverboard: manOverboard,
+                    defaults: defaults, playHaptic: { haptics.append($0) }))
+            XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
+            XCTAssertFalse(
+                WatchManOverboardReceiver.retry(
+                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }),
+                "still full")
+
+            manOverboard.clear(confirmed: .mark(try XCTUnwrap(full.first?.id)))
+            XCTAssertTrue(
+                WatchManOverboardReceiver.retry(
+                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+            XCTAssertTrue(manOverboard.marks.contains { $0.id == pressed.id && $0.origin == .watch })
+            XCTAssertEqual(haptics, [.manOverboard])
+
+            // Cleared here, a watch mark stays cleared however often the snapshot is taken again.
+            manOverboard.clear(confirmed: .mark(try XCTUnwrap(full.last?.id)))
+            XCTAssertTrue(
+                WatchManOverboardReceiver.receive(
+                    .init(link: link, sequence: 2, marks: [pressed, kept], cleared: []), manOverboard: manOverboard,
+                    defaults: defaults, playHaptic: { haptics.append($0) }))
+            manOverboard.clear(confirmed: .mark(try XCTUnwrap(pressed.id)))
+            XCTAssertFalse(
+                WatchManOverboardReceiver.retry(
+                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+            XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
+            XCTAssertTrue(manOverboard.marks.contains { $0.id == kept.id })
+        }
+
         func testMarksDuringTheVoyageGoInItsLog() throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -109,7 +152,16 @@
             XCTAssertEqual(moved.add, [])
             XCTAssertEqual(moved.update.map(\.id), [entry.id])
             XCTAssertEqual(moved.update.first?.position?.latitude, 10.001)
-            XCTAssertEqual(moved.update.first?.text, entry.text, "only the position moves")
+            XCTAssertEqual(moved.update.first?.text, "Man overboard (Apple Watch)", "no longer approximate")
+
+            // A text the user rewrote stays theirs.
+            var rewritten = entry
+            rewritten.text = "Crew recovered after 4 minutes"
+            try store.updateLogEntry(rewritten, in: voyage.id)
+            XCTAssertEqual(
+                VoyageManOverboardLog.changes(
+                    for: [refined], in: try XCTUnwrap(store.voyages.first), logged: [entry.id]
+                ).update.first?.text, rewritten.text)
 
             // Deleted by the user: not logged again.
             try store.deleteLogEntry(entry.id, in: voyage.id)
