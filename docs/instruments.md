@@ -38,10 +38,17 @@ can check the connection before relying on it. Like Voyages, it is in Debug buil
 - **Local Network permission:** the first connection asks for it. If it is off, the
   status says where to turn it on. Debug builds' purpose string mentions instruments;
   Release keeps the nearby-sync one (docs/app-store.md).
+- **On the voyage:** while following a route, the route dashboard shows Instruments
+  tiles under its own: apparent wind, true wind (angle and speed, or else direction and
+  speed over ground), depth (under the keel, else under the transducer), boat speed
+  through the water, heading (true, else magnetic) and water temperature. An active
+  voyage's page lists the same readings. Only readings under 10 s old show; with none
+  the tiles are gone and the voyage page says so. Speeds use the sailing display units.
 - **Settings** stay on this iPhone (`instruments.source`, `instruments.enabled`); they
   aren't synced settings.
 - **Demo:** `-demoInstruments` replaces the connection with synthetic NMEA at the fake
-  origin, for UI tests and screenshots (`PhoneInstrumentsUITests`).
+  origin, for UI tests and screenshots (`PhoneInstrumentsUITests`); add
+  `-demoInstrumentsOn` to start with the connection already on.
 
 ## Readings
 

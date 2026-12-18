@@ -147,6 +147,10 @@ private struct VoyageDetailView: View {
             ThemedList {
                 if recorder.activeVoyage?.id == id, let leg = recorder.activeLeg {
                     activeLeg(leg)
+                    #if MADEGOOD_VOYAGES
+                        InstrumentGlanceSection(
+                            feed: .shared, speed: { UserSettings.display(for: .sailing).speed($0) })
+                    #endif
                 } else if recorder.watchingVoyage?.id == id {
                     watching
                 } else if recorder.activeLeg == nil {

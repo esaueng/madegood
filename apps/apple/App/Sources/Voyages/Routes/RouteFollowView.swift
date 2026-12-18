@@ -189,6 +189,7 @@
                     } else {
                         header
                         tiles
+                        InstrumentTiles(feed: .shared, speed: { display.speed($0) }, secondary: palette.secondary)
                         if let reading = navigator.reading, reading.isStale {
                             Label(
                                 "Last fix \(Int(reading.positionAge.rounded())) s ago",
