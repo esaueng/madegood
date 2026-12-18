@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import Observation
+import SyncKit
 import UIKit
 import WaterKit
 
@@ -14,7 +15,11 @@ import WaterKit
 final class VoyageRecorder {
     static let shared = VoyageRecorder()
 
+    /// The screens' copy of the library, read again after each change and when device
+    /// sync applies changes. Every change goes through `repository`, which sync shares.
     private var store: VoyageStore?
+    @ObservationIgnored private var repository: VoyageRepository?
+    @ObservationIgnored private var observer: (any NSObjectProtocol)?
     private var updateTask: Task<Void, Never>?
     private var lowPower: LowPowerLocation?
     private var serviceSession: CLServiceSession?
@@ -67,15 +72,15 @@ final class VoyageRecorder {
     func openLibrary() {
         guard store == nil else { return }
         do {
-            var root = URL.applicationSupportDirectory.appending(path: "Voyages", directoryHint: .isDirectory)
-            #if DEBUG
-                if let testRoot = Self.testLibraryRoot() { root = testRoot }
-            #endif
-            let library = try VoyageStore(root: root)
-            var attributes = URLResourceValues()
-            attributes.isExcludedFromBackup = true
-            try root.setResourceValues(attributes)
+            let repository = VoyageRepository.app
+            let library = try repository.current()
+            self.repository = repository
             store = library
+            observer = NotificationCenter.default.addObserver(
+                forName: SyncModel.didApplyChanges, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reload() }
+            }
             // Only the active leg's voyage can start and end its legs by itself.
             auto = library.autoLegs.flatMap { state in
                 library.activeVoyage.map { $0.id == state.voyageID } ?? true ? VoyageAutoLegs(state) : nil
@@ -86,15 +91,21 @@ final class VoyageRecorder {
         }
     }
 
+    /// Reads the library again: device sync changed it.
+    func reload() {
+        guard let current = try? repository?.current() else { return }
+        store = current
+    }
+
     func createVoyage(named name: String) -> Voyage? {
-        perform { try store?.createVoyage(named: name) }
+        perform { try edit { try $0.createVoyage(named: name) } }
     }
 
     /// Starts a leg by hand. The voyage's legs then end and start by themselves: moored
     /// until the boat leaves (so loading at the dock is not an arrival), from the mooring
     /// it was watched at, if any.
     func startLeg(in voyageID: UUID) {
-        guard perform({ try store?.startLeg(in: voyageID, at: Self.now) }) != nil else { return }
+        guard perform({ try change { try $0.startLeg(in: voyageID, at: Self.now) } }) != nil else { return }
         let mooring = auto?.state.voyageID == voyageID ? auto?.state.mooring : nil
         setAuto(VoyageAutoLegs.State(voyageID: voyageID, mooring: mooring))
         startUpdates()
@@ -115,7 +126,7 @@ final class VoyageRecorder {
 
     func resumeLeg() {
         guard !isCapturing else { return }
-        if perform({ try store?.resumeLeg(at: Self.now) }) != nil { startUpdates() }
+        if perform({ try change { try $0.resumeLeg(at: Self.now) } }) != nil { startUpdates() }
     }
 
     /// Location stopped while watching for a departure: starts it again.
@@ -135,7 +146,7 @@ final class VoyageRecorder {
         guard authorized else { return }
         if activeLeg == nil {
             startUpdates()
-        } else if perform({ try store?.resumeLeg(at: Self.now, acceptQueuedPositions: true) }) != nil {
+        } else if perform({ try change { try $0.resumeLeg(at: Self.now, acceptQueuedPositions: true) } }) != nil {
             startUpdates()
             #if MADEGOOD_VOYAGES
                 RouteLibrary.shared.open()
@@ -150,7 +161,7 @@ final class VoyageRecorder {
 
     /// Ends the leg by hand: its voyage's legs no longer start and end by themselves.
     func endLeg() {
-        if perform({ try store?.endLeg(at: Self.now, stoppingAutoLegs: true) }) != nil {
+        if perform({ try edit(intending: activeLegRecord) { try $0.endLeg(at: Self.now, stoppingAutoLegs: true) } }) != nil {
             auto = nil
             stopUpdates()
             #if MADEGOOD_VOYAGES
@@ -167,7 +178,7 @@ final class VoyageRecorder {
     /// Saves and applies `state`. False (with `lastError`) when it couldn't be saved.
     @discardableResult
     private func setAuto(_ state: VoyageAutoLegs.State?) -> Bool {
-        guard perform({ try store?.setAutoLegs(state) }) != nil else { return false }
+        guard perform({ try change { try $0.setAutoLegs(state) } }) != nil else { return false }
         auto = state.map { VoyageAutoLegs($0) }
         return true
     }
@@ -194,15 +205,18 @@ final class VoyageRecorder {
 
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
     func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) -> Bool {
-        perform { try store?.addLogEntry(entry, to: voyageID) } != nil
+        perform { try edit(intending: [SyncRecordID(.voyageLog, entry.id)]) { try $0.addLogEntry(entry, to: voyageID) } }
+            != nil
     }
 
     func updateLogEntry(_ entry: VoyageLogEntry, in voyageID: UUID) -> Bool {
-        perform { try store?.updateLogEntry(entry, in: voyageID) } != nil
+        perform { try edit(intending: [SyncRecordID(.voyageLog, entry.id)]) { try $0.updateLogEntry(entry, in: voyageID) } }
+            != nil
     }
 
     func deleteLogEntry(_ entryID: UUID, in voyageID: UUID) -> Bool {
-        perform { try store?.deleteLogEntry(entryID, in: voyageID) } != nil
+        perform { try edit(intending: [SyncRecordID(.voyageLog, entryID)]) { try $0.deleteLogEntry(entryID, in: voyageID) } }
+            != nil
     }
 
     func track(for leg: VoyageLeg) throws -> [VoyageTrackPoint] {
@@ -297,6 +311,28 @@ final class VoyageRecorder {
             testLibrariesDirectory.appending(path: id.uuidString, directoryHint: .isDirectory)
         }
     #endif
+
+    /// Runs a change that doesn't sync (a fix, a leg starting or resuming, auto legs) on
+    /// the library, then shows it. Nil when the library isn't open.
+    private func change<T>(_ body: (inout VoyageStore) throws -> T) throws -> T? {
+        guard let repository else { return nil }
+        defer { reload() }
+        return try repository.update(body)
+    }
+
+    /// Runs an edit that syncs (a voyage made, a leg ended, a log entry added, changed or
+    /// deleted) on the library, recording it for device sync (`VoyageRepository.edit`),
+    /// then shows it. Nil when the library isn't open.
+    private func edit<T>(intending: [SyncRecordID] = [], _ body: (inout VoyageStore) throws -> T) throws -> T? {
+        guard let repository else { return nil }
+        defer { reload() }
+        return try repository.edit(intending: intending, body)
+    }
+
+    /// The active leg's record, which ending it makes.
+    private var activeLegRecord: [SyncRecordID] {
+        activeLeg.map { [SyncRecordID(.legJournal, $0.id)] } ?? []
+    }
 
     private func perform<Result>(_ operation: () throws -> Result?) -> Result? {
         do {
@@ -394,7 +430,7 @@ final class VoyageRecorder {
             return false
         }
         if update.locationUnavailable || update.accuracyLimited || update.insufficientlyInUse {
-            store?.setStationaryPause(false)
+            _ = try? change { $0.setStationaryPause(false) }
             if update.accuracyLimited {
                 locationStatus = "Precise Location is off for MadeGood. Turn it on in Settings to save positions."
             } else if update.insufficientlyInUse {
@@ -410,7 +446,7 @@ final class VoyageRecorder {
         if update.stationary {
             stationaryBefore = true
             if activeLeg != nil {
-                store?.setStationaryPause(true)
+                _ = try? change { $0.setStationaryPause(true) }
                 if fixCount > 0 { locationStatus = "Stationary" }
             }
         }
@@ -422,7 +458,7 @@ final class VoyageRecorder {
     private func handle(_ position: VoyagePosition?, stationary: Bool) -> Bool {
         if activeLeg != nil {
             do {
-                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true,
+                if try change({ try $0.record(position, isStationary: stationary, receivedAt: Self.now) }) == true,
                     let position
                 {
                     locationStatus = "Recording positions"
@@ -447,10 +483,10 @@ final class VoyageRecorder {
         case .startLeg(let at, let positions):
             // Left the mooring: a leg from the fix that woke the detector, with the fixes
             // since then.
-            guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
+            guard perform({ try change { try $0.startLeg(in: detector.state.voyageID, at: at) } }) != nil else { return true }
             auto?.actionDone()
             do {
-                for fix in positions where try store?.record(fix, receivedAt: Self.now) == true {
+                for fix in positions where try change({ try $0.record(fix, receivedAt: Self.now) }) == true {
                     keepForLog(fix)
                 }
                 locationStatus = "Recording positions"
@@ -461,7 +497,7 @@ final class VoyageRecorder {
         case .endLeg(let at):
             // Arrived: the leg ends where the boat stopped, and the next departure is
             // watched for from there.
-            guard perform({ try store?.endLeg(arrivedAt: at) }) != nil else { return true }
+            guard perform({ try edit(intending: activeLegRecord) { try $0.endLeg(arrivedAt: at) } }) != nil else { return true }
             auto?.actionDone()
             locationStatus = Self.watchingStatus
             #if MADEGOOD_VOYAGES
@@ -470,7 +506,7 @@ final class VoyageRecorder {
         case nil:
             break
         }
-        if changed || action != nil { perform { try store?.setAutoLegs(detector.state) } }
+        if changed || action != nil { perform { try change { try $0.setAutoLegs(detector.state) } } }
         applyDemand()
         updateBarometer()
         return true
@@ -516,7 +552,7 @@ final class VoyageRecorder {
 
     /// Location stopped: the leg keeps a capture gap, and watching waits for Resume.
     private func interrupt(_ message: String) {
-        store?.interruptCapture()
+        _ = try? change { $0.interruptCapture() }
         stopUpdates()
         let resume = activeLeg == nil ? "Resume watching to continue." : "Resume the leg to continue."
         lastError = "\(message) \(resume)"

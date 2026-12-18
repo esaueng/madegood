@@ -80,6 +80,9 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// are committed, so a crash between the two leaves them here for `SessionSync` to
     /// commit. Sent again, the version finds nothing left to collect.
     var collecting: [SyncRecordID: SyncStamp] = [:]
+    /// Voyages added here for a leg or log entry from another device whose own voyage record
+    /// hasn't arrived (#123): the library scan doesn't stamp them as this device's.
+    var voyagesFromSync: Set<UUID> = []
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -135,6 +138,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         intents = (try? container.decodeIfPresent([SyncRecordID: SyncEditIntent].self, forKey: .intents)) ?? [:]
         routeEdit = try? container.decodeIfPresent(RouteEditIntent.self, forKey: .routeEdit)
         collecting = (try? container.decodeIfPresent([SyncRecordID: SyncStamp].self, forKey: .collecting)) ?? [:]
+        voyagesFromSync = (try? container.decodeIfPresent(Set<UUID>.self, forKey: .voyagesFromSync)) ?? []
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -345,6 +349,24 @@ final class SyncStateStore: @unchecked Sendable {
             let changes = changes(state.ledger, state.routeEdit?.before)
             let now = now ?? state.routeEdit?.at ?? .now
             state.routeEdit = nil
+            guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
+            state.pending.formUnion(changes.keys)
+            return true
+        }
+    }
+
+    /// Records one voyage edit made on this device (#123), if sync was ever set up here:
+    /// every record in `changes` (record → whether it is now a tombstone) with one stamp at
+    /// `now`, marked to be sent. Clears what was written down for `intended` and for them.
+    /// Returns whether it recorded any.
+    @discardableResult
+    func recordLocalChanges(
+        _ changes: [SyncRecordID: Bool], clearing intended: [SyncRecordID], now: Date
+    ) -> Bool {
+        guard exists else { return false }
+        return update { state in
+            for id in intended { state.intents[id] = nil }
+            for id in changes.keys { state.intents[id] = nil }
             guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
             state.pending.formUnion(changes.keys)
             return true

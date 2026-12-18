@@ -7,8 +7,8 @@ builds until Phase 5 ships. The stored format is in
 [formats.md](formats.md#voyage-library-iphone).
 
 Typed and spoken entries were the first slice of #122; one-tap and hourly entries with the
-iPhone barometer are the second, voyage stats the third, and export the last. Syncing the
-log is #123.
+iPhone barometer are the second, voyage stats the third, and export the last. The log
+syncs with the voyage to the user's other iPhones (#123, docs/device-sync.md).
 
 ## One-tap and hourly entries
 
@@ -280,7 +280,9 @@ force is stored as the midpoint of its range and marked as converted and approxi
 
 Audio is used only while listening and is never saved or sent. The transcript, the
 readings and the position are saved in the voyage library on the iPhone, which is excluded
-from backup. Nothing in the log leaves the iPhone unless the user exports it ("Export").
+from backup. With device sync on, each entry goes to the user's other iPhones end-to-end
+encrypted, as sessions do (docs/device-sync.md). Otherwise nothing in the log leaves the
+iPhone unless the user exports it ("Export").
 
 The iPhone asks for the microphone the first time the user holds Hold to Speak. The
 microphone and speech-recognition purpose strings are in Debug builds only, like Voyages.

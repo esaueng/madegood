@@ -18,6 +18,9 @@ struct SessionSyncStorage: Sendable {
     var lock: NSLock
     /// Routes and waypoints, read and written under `routes.lock`.
     var routes: RouteRepository
+    /// Voyages, legs and log entries, read and written under `voyages.lock` (#123); nil in
+    /// builds without Voyages, which skip their records as an older build does.
+    var voyages: VoyageRepository? = nil
     /// Converted copies of recordings from before raw format 2 (`sentCopy(of:)`).
     var sentCopies = SentCopies()
 
@@ -37,17 +40,24 @@ struct SessionSyncStorage: Sendable {
     /// The app's library: the stores `SessionLibrary` and `RouteLibrary` use, outside any
     /// demo library.
     @MainActor static var app: SessionSyncStorage {
-        SessionSyncStorage(
+        var storage = SessionSyncStorage(
             recordingsRoot: RecordingStore.recordingsRoot, recentlyDeleted: .shared,
             trims: SessionLibrary.trimStore, details: SessionLibrary.detailsStore,
             staging: SyncStateStore.appDirectory.appendingPathComponent("Incoming", isDirectory: true),
             lock: RecordingTransfer.storageLock, routes: .app)
+        #if MADEGOOD_VOYAGES
+            storage.voyages = .app
+        #endif
+        return storage
     }
 
     /// The lock a record is read and written under: the route library's for routes and
-    /// waypoints, the session stores' for everything else.
+    /// waypoints, the voyage library's for voyages, legs and log entries, the session stores'
+    /// for everything else.
     func lock(for id: SyncRecordID) -> NSLock {
-        id.isRouteLibrary ? routes.lock : lock
+        if id.isRouteLibrary { return routes.lock }
+        if id.isVoyageLibrary, let voyages { return voyages.lock }
+        return lock
     }
 
     /// A session as the local library holds it, for stamping what sync hasn't seen yet.
@@ -127,6 +137,7 @@ struct SessionSyncStorage: Sendable {
     /// it is sent later, not dropped). Call under `lock(for: id)`.
     func body(for id: SyncRecordID) throws -> Data? {
         if id.isRouteLibrary { return try routes.body(for: id) }
+        if id.isVoyageLibrary { return try voyages?.body(for: id) }
         guard let session = id.entity else { return nil }
         switch id.kind {
         case .sessionRecording:
@@ -285,6 +296,7 @@ struct SessionSyncStorage: Sendable {
     /// if the session returns).
     func apply(_ record: SyncRecord, ledger: SyncLedger) throws -> Outcome {
         if record.id.isRouteLibrary { return try routes.apply(record, ledger: ledger) }
+        if record.id.isVoyageLibrary { return try voyages?.apply(record, ledger: ledger) ?? .skipped }
         guard let session = record.id.entity else { return .skipped }
         switch (record.id.kind, record.body) {
         case (.sessionRecording, .data(let body)):
