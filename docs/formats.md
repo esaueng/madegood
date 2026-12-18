@@ -527,11 +527,13 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
 ```
 
 - **Version 1** has voyages and legs. **Version 2** (#292) adds each voyage's optional
-  `log`, oldest first. The reader accepts both and rejects any other version. A voyage
-  without a `log` (every voyage in version 1) has no entries.
-- The writer writes version 1 while no voyage has a log entry, and version 2 once one
-  does. The bump is needed although `log` is optional: a version 1 reader that ignored
-  `log` would drop the entries the next time it rewrote the index.
+  `log`, oldest first. **Version 3** (#122) adds a log entry's optional `kind`. The reader
+  accepts all three and rejects any other version. A voyage without a `log` (every voyage
+  in version 1) has no entries.
+- The writer writes the lowest version that holds the library: 1 while no voyage has a
+  log entry, 2 once one does, and 3 once an entry has a `kind`. The bumps are needed
+  although the fields are optional: a reader of an earlier version that ignored them
+  would drop them the next time it rewrote the index.
 - A log entry has `id` (UUID), `time` (Unix seconds), `text` (the free-text note, may be
   empty) and `fields`, plus optional `position` (the active leg's last saved position, as in
   the journal: `timestamp`, `latitude`, `longitude`, `horizontalAccuracy`, `speed`, `course`),
@@ -541,6 +543,11 @@ journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
   `course`, `speed`, `seaState`, `note`). The iPhone app makes the user confirm, edit or
   clear each of these before it saves, so it doesn't write `unconfirmed` today. Readers
   still show any marks it holds as unconfirmed.
+- `kind` (version 3) is the event of a one-tap or automatic entry: `engineOn`,
+  `engineOff`, `reef`, `shakeOutReef`, `sailChange`, `waypointPassed`, `watchChange`, or
+  `hourly` for the automatic hourly entry. Typed and spoken entries have none. An entry
+  with a `kind` is saved even with an empty note and no readings
+  ([voyage-log.md](voyage-log.md#one-tap-and-hourly-entries)).
 - Every `fields` value is optional and SI: `windSpeed` and `speed` in m/s, `windDirection`
   (where the wind blows from) and `course` in degrees true from 0 to 360, `barometer` in
   pascals, `reefs` as a count (0 is a full main), `engineOn` as a boolean, `sails` as

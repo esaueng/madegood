@@ -14,11 +14,14 @@ public struct VoyageLogEntry: Codable, Identifiable, Equatable, Sendable {
     public var fields: VoyageLogFields
     /// Fields read from a spoken entry that the user has not confirmed yet.
     public var unconfirmed: Set<VoyageLogField>
+    /// What a one-tap or automatic entry records (index version 3). Nil for typed and
+    /// spoken entries.
+    public var kind: VoyageLogKind?
 
     public init(
         id: UUID = UUID(), time: TimeInterval, position: VoyagePosition? = nil, text: String = "",
         transcript: String? = nil, fields: VoyageLogFields = VoyageLogFields(),
-        unconfirmed: Set<VoyageLogField> = []
+        unconfirmed: Set<VoyageLogField> = [], kind: VoyageLogKind? = nil
     ) {
         self.id = id
         self.time = time
@@ -27,10 +30,11 @@ public struct VoyageLogEntry: Codable, Identifiable, Equatable, Sendable {
         self.transcript = transcript
         self.fields = fields
         self.unconfirmed = unconfirmed
+        self.kind = kind
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, time, position, text, transcript, fields, unconfirmed
+        case id, time, position, text, transcript, fields, unconfirmed, kind
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +46,7 @@ public struct VoyageLogEntry: Codable, Identifiable, Equatable, Sendable {
         transcript = try container.decodeIfPresent(String.self, forKey: .transcript)
         fields = try container.decodeIfPresent(VoyageLogFields.self, forKey: .fields) ?? VoyageLogFields()
         unconfirmed = Set(try container.decodeIfPresent([VoyageLogField].self, forKey: .unconfirmed) ?? [])
+        kind = try container.decodeIfPresent(VoyageLogKind.self, forKey: .kind)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -56,13 +61,41 @@ public struct VoyageLogEntry: Codable, Identifiable, Equatable, Sendable {
         if !unconfirmed.isEmpty {
             try container.encode(unconfirmed.sorted { $0.rawValue < $1.rawValue }, forKey: .unconfirmed)
         }
+        try container.encodeIfPresent(kind, forKey: .kind)
     }
 
-    /// Whether the entry holds anything worth saving.
+    /// Whether the entry holds anything worth saving. A one-tap or automatic entry always
+    /// does: its kind is the event.
     public var isEmpty: Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        kind == nil
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && fields == VoyageLogFields()
+    }
+}
+
+/// What a one-tap or automatic log entry records.
+public enum VoyageLogKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case engineOn, engineOff
+    /// A reef taken in, or shaken out.
+    case reef, shakeOutReef
+    case sailChange
+    case waypointPassed
+    case watchChange
+    /// The automatic hourly entry while a leg records.
+    case hourly
+
+    public var title: String {
+        switch self {
+        case .engineOn: "Engine on"
+        case .engineOff: "Engine off"
+        case .reef: "Reefed"
+        case .shakeOutReef: "Shook out a reef"
+        case .sailChange: "Sail change"
+        case .waypointPassed: "Waypoint passed"
+        case .watchChange: "Watch change"
+        case .hourly: "Hourly"
+        }
     }
 }
 

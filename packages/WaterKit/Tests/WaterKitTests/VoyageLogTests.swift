@@ -66,7 +66,7 @@ import Testing
 
     @Test func rejectsANewerLibrary() throws {
         let folder = try TempFolder()
-        try Data(#"{"version":3,"voyages":[]}"#.utf8).write(to: folder.url.appendingPathComponent("index.json"))
+        try Data(#"{"version":4,"voyages":[]}"#.utf8).write(to: folder.url.appendingPathComponent("index.json"))
         #expect(throws: VoyageStore.StoreError.unsupportedVersion) { try VoyageStore(root: folder.url) }
     }
 

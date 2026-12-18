@@ -1,0 +1,162 @@
+import Foundation
+import Testing
+
+@testable import WaterKit
+
+/// One-tap and hourly log entries (#122). Synthetic fixes near (10, -30).
+@Suite struct VoyageQuickLogTests {
+    @Test func aOneTapEntryHasItsEventThePositionAndTheMotionOfTheLastMinute() throws {
+        let recent = [
+            fix(0, speed: 9, course: 180),  // older than the window
+            fix(70, speed: 3, course: 350),
+            fix(80, speed: 3, course: 10),
+            fix(110, speed: 2, course: 0),
+            fix(120, speed: nil, course: nil),
+        ]
+        let entry = VoyageQuickLog.entry(
+            .engineOn, at: 120, recent: recent, log: [], barometer: .init(pressure: 101_250, time: 100))
+        #expect(entry.kind == .engineOn)
+        #expect(entry.time == 120)
+        #expect(entry.position == recent.last)
+        #expect(entry.fields.engineOn == true)
+        #expect(entry.fields.barometer == 101_250)
+        let speed = try #require(entry.fields.speed)
+        #expect(abs(speed - 8.0 / 3) < 1e-9, "the Doppler mean of the last minute")
+        let course = try #require(entry.fields.course)
+        #expect(course < 0.01 || course > 359.99, "the circular mean of 350, 10 and 0")
+        #expect(!entry.isEmpty)
+
+        let off = VoyageQuickLog.entry(.engineOff, at: 130, recent: recent, log: [], barometer: nil)
+        #expect(off.fields.engineOn == false)
+        #expect(off.fields.barometer == nil)
+    }
+
+    @Test func noCourseWhenSlowOrWithoutSpeedAndNoStaleBarometer() {
+        let drifting = [fix(100, speed: 0.2, course: 90), fix(110, speed: 0.3, course: 270)]
+        let entry = VoyageQuickLog.entry(
+            .watchChange, at: 110, recent: drifting, log: [], barometer: .init(pressure: 101_000, time: 110 - 601))
+        #expect(entry.fields.speed == 0.25)
+        #expect(entry.fields.course == nil)
+        #expect(entry.fields.barometer == nil)
+        #expect(entry.fields == VoyageLogFields(speed: 0.25))
+
+        let noLeg = VoyageQuickLog.entry(.sailChange, at: 110, recent: [], log: [], barometer: nil)
+        #expect(noLeg.position == nil)
+        #expect(noLeg.fields == VoyageLogFields())
+        #expect(!noLeg.isEmpty)
+    }
+
+    @Test func reefsCountFromTheLastEntryThatGaveThem() {
+        let log = [
+            VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 1)),
+            VoyageLogEntry(time: 20, text: "Squall ahead"),
+        ]
+        #expect(VoyageQuickLog.entry(.reef, at: 30, recent: [], log: log, barometer: nil).fields.reefs == 2)
+        #expect(VoyageQuickLog.entry(.shakeOutReef, at: 30, recent: [], log: log, barometer: nil).fields.reefs == 0)
+        #expect(VoyageQuickLog.entry(.reef, at: 30, recent: [], log: [], barometer: nil).fields.reefs == 1)
+        let full = [VoyageLogEntry(time: 10, fields: VoyageLogFields(reefs: 0))]
+        #expect(VoyageQuickLog.entry(.shakeOutReef, at: 30, recent: [], log: full, barometer: nil).fields.reefs == 0)
+        // An entry after the tap doesn't count.
+        let later = [VoyageLogEntry(time: 40, fields: VoyageLogFields(reefs: 2))]
+        #expect(VoyageQuickLog.entry(.reef, at: 30, recent: [], log: later, barometer: nil).fields.reefs == 1)
+    }
+
+    @Test func theHourlyEntryIsDueOnceEachLocalHourAfterTheLegStarts() {
+        let hour = 3600.0
+        let start = 100 * hour + 1800  // half past
+        // Not before the next hour of the leg.
+        #expect(!VoyageQuickLog.hourlyDue(at: start + 1700, legStartedAt: start, lastHourly: nil, utcOffset: 0))
+        #expect(VoyageQuickLog.hourlyDue(at: 101 * hour + 1, legStartedAt: start, lastHourly: nil, utcOffset: 0))
+        // Once made, not again that hour.
+        let made = 101 * hour + 1
+        #expect(!VoyageQuickLog.hourlyDue(at: 101 * hour + 900, legStartedAt: start, lastHourly: made, utcOffset: 0))
+        #expect(
+            VoyageQuickLog.hourlyDue(at: 102 * hour, legStartedAt: start, lastHourly: 101 * hour + 1, utcOffset: 0))
+        // Hours missed while nothing recorded give one entry, not several.
+        #expect(
+            VoyageQuickLog.hourlyDue(at: 105 * hour + 5, legStartedAt: start, lastHourly: 101 * hour, utcOffset: 0))
+        // An entry from an earlier leg in the same hour doesn't hold back the new leg's next hour.
+        #expect(
+            !VoyageQuickLog.hourlyDue(at: start + 60, legStartedAt: start, lastHourly: start - 600, utcOffset: 0))
+        // Local hours: at UTC+05:30 the hour begins at :30 UTC.
+        let offset = 5.5 * hour
+        #expect(!VoyageQuickLog.hourlyDue(at: start + 1, legStartedAt: start - 60, lastHourly: nil, utcOffset: 0))
+        #expect(VoyageQuickLog.hourlyDue(at: start + 1, legStartedAt: start - 60, lastHourly: nil, utcOffset: offset))
+    }
+
+    @Test func aLibraryWithOneTapEntriesIsVersion3AndReadsBack() throws {
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        try store.addLogEntry(VoyageLogEntry(time: 100, text: "Left the dock"), to: voyage.id)
+        #expect(try version(in: folder) == 2)
+
+        let entry = VoyageQuickLog.entry(
+            .hourly, at: 200, recent: [fix(190, speed: 2, course: 45)], log: [],
+            barometer: .init(pressure: 101_300, time: 180))
+        try store.addLogEntry(entry, to: voyage.id)
+        #expect(try version(in: folder) == 3)
+        let json = try String(contentsOf: folder.url.appendingPathComponent("index.json"), encoding: .utf8)
+        #expect(json.contains(#""kind":"hourly""#))
+
+        let reopened = try VoyageStore(root: folder.url)
+        #expect(reopened.voyages.first?.log.last == entry)
+        #expect(reopened.voyages.first?.log.first?.kind == nil)
+
+        // Without a kind left, it is written as version 2 again.
+        var store2 = reopened
+        try store2.deleteLogEntry(entry.id, in: voyage.id)
+        #expect(try version(in: folder) == 2)
+    }
+
+    /// The recorder keeps a fix for the log, and lets it make the hourly entry due, only
+    /// when `record` accepted it.
+    @Test func recordAcceptsOnlyFixesTheLogMayUse() throws {
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        _ = try store.startLeg(in: voyage.id, at: 100)
+        #expect(try store.record(fix(101, speed: 2, course: 0), receivedAt: 101))
+        // Skipped by sampling, still accepted.
+        #expect(try store.record(fix(102, speed: 2, course: 0), receivedAt: 102))
+        // Stamped in the future: rejected.
+        #expect(try !store.record(fix(110, speed: 2, course: 0), receivedAt: 103.5))
+
+        // Resumed after a relaunch without queued positions: nothing from before the resume.
+        var resumed = try VoyageStore(root: folder.url)
+        try resumed.resumeLeg(at: 3_605)
+        #expect(try !resumed.record(fix(3_604, speed: 2, course: 0), receivedAt: 3_606))
+        #expect(try resumed.record(fix(3_606, speed: 2, course: 0), receivedAt: 3_606))
+    }
+
+    @Test func anEditedEngineEntryFollowsItsEngineState() {
+        var fields = VoyageLogFields(engineOn: false)
+        #expect(VoyageQuickLog.kind(.engineOn, editedTo: fields) == .engineOff)
+        fields.engineOn = true
+        #expect(VoyageQuickLog.kind(.engineOff, editedTo: fields) == .engineOn)
+        fields.engineOn = nil
+        #expect(VoyageQuickLog.kind(.engineOn, editedTo: fields) == .engineOn)
+        #expect(VoyageQuickLog.kind(.reef, editedTo: VoyageLogFields(engineOn: true)) == .reef)
+        #expect(VoyageQuickLog.kind(nil, editedTo: VoyageLogFields(engineOn: true)) == nil)
+
+        // The engine button reads the latest engine state or event.
+        let log = [
+            VoyageLogEntry(time: 10, fields: VoyageLogFields(engineOn: true), kind: .engineOn),
+            VoyageLogEntry(time: 20, kind: .engineOff),
+            VoyageLogEntry(time: 30, text: "Dolphins"),
+        ]
+        #expect(!VoyageQuickLog.engineRunning(log, at: 40))
+        #expect(VoyageQuickLog.engineRunning(log, at: 15))
+        #expect(!VoyageQuickLog.engineRunning([], at: 40))
+    }
+
+    private func version(in folder: TempFolder) throws -> Int? {
+        let data = try Data(contentsOf: folder.url.appendingPathComponent("index.json"))
+        return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] as? Int
+    }
+
+    private func fix(_ time: Double, speed: Double?, course: Double?) -> VoyagePosition {
+        VoyagePosition(
+            timestamp: time, latitude: 10, longitude: -30, horizontalAccuracy: 5, speed: speed, course: course)
+    }
+}

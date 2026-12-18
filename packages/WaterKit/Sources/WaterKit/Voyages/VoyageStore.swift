@@ -65,15 +65,19 @@ public struct VoyageStore {
         }
     }
 
-    /// Version 1: voyages and legs. Version 2 (#292) adds each voyage's `log`. A library
-    /// is written as version 1 while no voyage has a log entry, so older builds still open it.
+    /// Version 1: voyages and legs. Version 2 (#292) adds each voyage's `log`. Version 3
+    /// (#122) adds a log entry's `kind`. A library is written at the lowest version that
+    /// holds it, so older builds still open what they can read in full.
     private struct Index: Codable {
         var version = 1
         var voyages: [Voyage] = []
 
-        static let supportedVersions = 1...2
+        static let supportedVersions = 1...3
 
-        var versionToWrite: Int { voyages.contains { !$0.log.isEmpty } ? 2 : 1 }
+        var versionToWrite: Int {
+            if voyages.contains(where: { $0.log.contains { $0.kind != nil } }) { return 3 }
+            return voyages.contains { !$0.log.isEmpty } ? 2 : 1
+        }
     }
 
     private let root: URL

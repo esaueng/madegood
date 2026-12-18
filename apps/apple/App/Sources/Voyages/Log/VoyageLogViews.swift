@@ -8,8 +8,25 @@
     final class VoyageLogController {
         let composer: VoiceLogComposer
         var editing: VoyageLogEntry?
+        /// The one-tap entry just saved, until undone or another is made.
+        private(set) var lastQuick: VoyageLogEntry?
+        private let voyageID: UUID
+        private let recorder: VoyageRecorder
+
+        /// Saves a one-tap entry now.
+        func quick(_ kind: VoyageLogKind) {
+            lastQuick = recorder.addQuickEntry(kind, to: voyageID)
+        }
+
+        /// Deletes the one-tap entry just saved.
+        func undoQuick() {
+            guard let entry = lastQuick, recorder.deleteLogEntry(entry.id, in: voyageID) else { return }
+            lastQuick = nil
+        }
 
         init(voyageID: UUID, recorder: VoyageRecorder) {
+            self.voyageID = voyageID
+            self.recorder = recorder
             let position = { @MainActor [recorder] () -> VoyagePosition? in
                 guard recorder.activeVoyage?.id == voyageID, let fix = recorder.lastFix,
                     Date.now.timeIntervalSince1970 - fix.timestamp < 600
@@ -28,13 +45,14 @@
         }
     }
 
-    /// The voyage's log on its screen: hold to speak, type an entry, and the entries,
-    /// newest first.
+    /// The voyage's log on its screen: one-tap entries, hold to speak, type an entry, and
+    /// the entries, newest first.
     struct VoyageLogSection: View {
         let voyage: Voyage
         let log: VoyageLogController
 
         var body: some View {
+            QuickEntriesSection(voyage: voyage, log: log)
             Section {
                 VoiceLogControls(composer: log.composer)
                     .listRowSeparator(.hidden)
@@ -108,6 +126,59 @@
                         },
                         delete: item.isNew ? nil : { recorder.deleteLogEntry(item.entry.id, in: voyage.id) })
                 }
+        }
+    }
+
+    /// One-tap entries, in large targets for wet hands, and the hourly entry setting.
+    private struct QuickEntriesSection: View {
+        let voyage: Voyage
+        let log: VoyageLogController
+        @AppStorage(VoyageRecorder.hourlyLogKey) private var hourly = true
+
+        /// The engine button logs the opposite of the last state the log gave.
+        private var kinds: [VoyageLogKind] {
+            let engineOn = VoyageQuickLog.engineRunning(voyage.log, at: .infinity)
+            return [
+                engineOn ? .engineOff : .engineOn, .reef, .shakeOutReef, .sailChange, .waypointPassed, .watchChange,
+            ]
+        }
+
+        private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+        var body: some View {
+            Section {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(kinds, id: \.self) { kind in
+                        Button {
+                            log.quick(kind)
+                        } label: {
+                            Label(VoyageLogText.buttonTitle(kind), systemImage: VoyageLogText.symbol(kind))
+                                .font(.body.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("voyage.log.quick.\(kind.rawValue)")
+                    }
+                }
+                .padding(.vertical, 4)
+                if let entry = log.lastQuick, voyage.log.contains(where: { $0.id == entry.id }) {
+                    HStack {
+                        Text("Logged: \(VoyageLogText.title(entry))")
+                            .accessibilityIdentifier("voyage.log.quick.logged")
+                        Spacer()
+                        Button("Undo") { log.undoQuick() }
+                            .accessibilityIdentifier("voyage.log.quick.undo")
+                    }
+                }
+                Toggle("Hourly Entries", isOn: $hourly)
+                    .accessibilityIdentifier("voyage.log.hourly")
+            } header: {
+                Text("Quick Entries")
+            } footer: {
+                Text(
+                    "Each entry saves the time, and during a leg the position, course and speed, with the barometer when this iPhone has one. While a leg records, Hourly Entries adds one each hour."
+                )
+            }
         }
     }
 
@@ -212,6 +283,13 @@
         let entry: VoyageLogEntry
         let speedUnit: SpeedUnit
 
+        /// The readings below the title: an engine entry's title already says the engine.
+        private var shownFields: VoyageLogFields {
+            var fields = entry.fields
+            if entry.kind == .engineOn || entry.kind == .engineOff { fields.engineOn = nil }
+            return fields
+        }
+
         var body: some View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -222,7 +300,11 @@
                         Image(systemName: "mic").accessibilityLabel("Spoken")
                     }
                 }
-                let readings = VoyageLogText.readings(entry.fields, speedUnit: speedUnit)
+                if let kind = entry.kind {
+                    Text("\(Image(systemName: VoyageLogText.symbol(kind))) \(kind.title)")
+                        .font(.callout.weight(.semibold))
+                }
+                let readings = VoyageLogText.readings(shownFields, speedUnit: speedUnit)
                 if !readings.isEmpty {
                     Text(readings.joined(separator: " · ")).font(.callout)
                 }
@@ -246,6 +328,41 @@
     enum VoyageLogText {
         /// The speed unit the log shows: the sailing setting's (knots by default).
         @MainActor static var speedUnit: SpeedUnit { UserSettings.display(for: .sailing).speed }
+
+        /// A one-tap button's title.
+        static func buttonTitle(_ kind: VoyageLogKind) -> String {
+            switch kind {
+            case .engineOn: "Engine On"
+            case .engineOff: "Engine Off"
+            case .reef: "Reef"
+            case .shakeOutReef: "Shake Out"
+            case .sailChange: "Sail Change"
+            case .waypointPassed: "Waypoint"
+            case .watchChange: "Watch Change"
+            case .hourly: "Hourly"
+            }
+        }
+
+        static func symbol(_ kind: VoyageLogKind) -> String {
+            switch kind {
+            case .engineOn, .engineOff: "engine.combustion"
+            case .reef: "arrow.down.to.line"
+            case .shakeOutReef: "arrow.up.to.line"
+            case .sailChange: "sailboat"
+            case .waypointPassed: "mappin.and.ellipse"
+            case .watchChange: "person.2"
+            case .hourly: "clock"
+            }
+        }
+
+        /// What a one-tap entry logged: its event, or its reefs for a reef.
+        static func title(_ entry: VoyageLogEntry) -> String {
+            switch entry.kind {
+            case .reef?, .shakeOutReef?: entry.fields.reefs.map(reefsText) ?? entry.kind?.title ?? ""
+            case let kind?: kind.title
+            case nil: "Entry"
+            }
+        }
 
         static func readings(_ fields: VoyageLogFields, speedUnit: SpeedUnit) -> [String] {
             var parts: [String] = []

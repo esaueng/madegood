@@ -22,6 +22,9 @@ final class VoyageRecorder {
     private var auto: VoyageAutoLegs?
     /// Core Location reported the phone stationary since the last fix.
     private var stationaryBefore = false
+    /// The active leg's fixes of the last two minutes, for a log entry's course and speed.
+    private var recent: [VoyagePosition] = []
+    private let barometer = VoyageBarometer()
     #if DEBUG && MADEGOOD_VOYAGES
         private var demoTask: Task<Void, Never>?
     #endif
@@ -169,6 +172,26 @@ final class VoyageRecorder {
         return true
     }
 
+    /// Whether a leg adds a log entry each hour by itself (on unless turned off).
+    static let hourlyLogKey = "voyageHourlyLog"
+    static var hourlyLog: Bool { UserDefaults.standard.object(forKey: hourlyLogKey) as? Bool ?? true }
+
+    /// Saves a one-tap entry now: the event, with the active leg's position, course and
+    /// speed when it is this voyage's, and the barometer. Nil (with `lastError`) when it
+    /// couldn't be saved.
+    func addQuickEntry(_ kind: VoyageLogKind, to voyageID: UUID) -> VoyageLogEntry? {
+        guard let voyage = voyages.first(where: { $0.id == voyageID }) else { return nil }
+        let now = Self.now
+        var fixes: [VoyagePosition] = []
+        if activeVoyage?.id == voyageID {
+            fixes = recent
+            // Before the first fix since a relaunch: the leg's last saved one, if recent.
+            if fixes.isEmpty, let fix = lastFix, now - fix.timestamp < 600 { fixes = [fix] }
+        }
+        let entry = VoyageQuickLog.entry(kind, at: now, recent: fixes, log: voyage.log, barometer: barometer.latest)
+        return addLogEntry(entry, to: voyageID) ? entry : nil
+    }
+
     /// Saves a new log entry. True when saved; the error shows in `lastError` otherwise.
     func addLogEntry(_ entry: VoyageLogEntry, to voyageID: UUID) -> Bool {
         perform { try store?.addLogEntry(entry, to: voyageID) } != nil
@@ -243,6 +266,7 @@ final class VoyageRecorder {
         static func forgetTestLibraryIfRequested() {
             guard ProcessInfo.processInfo.arguments.contains("-resetSettings") else { return }
             try? FileManager.default.removeItem(at: testLibraryMarker)
+            UserDefaults.standard.removeObject(forKey: hourlyLogKey)
         }
 
         /// Whether this launch is a UI test's, which shows the test-only controls.
@@ -294,12 +318,14 @@ final class VoyageRecorder {
             if VoyageAutoDemo.isRequested {
                 demand = .navigation
                 startDemo()
+                updateBarometer()
                 return
             }
         #endif
         serviceSession = CLServiceSession(authorization: .whenInUse)
         backgroundSession = CLBackgroundActivitySession()
         applyDemand()
+        updateBarometer()
     }
 
     /// Switches location to what the current phase asks for: full GPS while a leg records
@@ -396,11 +422,14 @@ final class VoyageRecorder {
     private func handle(_ position: VoyagePosition?, stationary: Bool) -> Bool {
         if activeLeg != nil {
             do {
-                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true {
+                if try store?.record(position, isStationary: stationary, receivedAt: Self.now) == true,
+                    let position
+                {
                     locationStatus = "Recording positions"
                     #if MADEGOOD_VOYAGES
-                        if let position { RouteNavigator.shared.ingest(position) }
+                        RouteNavigator.shared.ingest(position)
                     #endif
+                    keepForLog(position)
                 }
             } catch {
                 interrupt(Self.message(for: error))
@@ -421,7 +450,9 @@ final class VoyageRecorder {
             guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
             auto?.actionDone()
             do {
-                for fix in positions { try store?.record(fix, receivedAt: Self.now) }
+                for fix in positions where try store?.record(fix, receivedAt: Self.now) == true {
+                    keepForLog(fix)
+                }
                 locationStatus = "Recording positions"
             } catch {
                 interrupt(Self.message(for: error))
@@ -441,7 +472,32 @@ final class VoyageRecorder {
         }
         if changed || action != nil { perform { try store?.setAutoLegs(detector.state) } }
         applyDemand()
+        updateBarometer()
         return true
+    }
+
+    /// Keeps a fix the leg accepted (`VoyageStore.record` returned true: usable, newer than
+    /// the last, not before the leg's start or resume, not in the future) for log entries,
+    /// and adds the hourly entry once it is due. Only such a fix can make it due.
+    private func keepForLog(_ position: VoyagePosition) {
+        guard let leg = activeLeg, let voyage = activeVoyage else { return }
+        recent.removeAll { $0.timestamp < max(leg.startedAt, position.timestamp - 120) }
+        if recent.last.map({ position.timestamp > $0.timestamp }) ?? true { recent.append(position) }
+        guard Self.hourlyLog else { return }
+        let lastHourly = voyage.log.last { $0.kind == .hourly }?.time
+        let offset = TimeInterval(TimeZone.current.secondsFromGMT(for: Date(timeIntervalSince1970: position.timestamp)))
+        guard
+            VoyageQuickLog.hourlyDue(
+                at: position.timestamp, legStartedAt: leg.startedAt, lastHourly: lastHourly, utcOffset: offset)
+        else { return }
+        let entry = VoyageQuickLog.entry(
+            .hourly, at: position.timestamp, recent: recent, log: voyage.log, barometer: barometer.latest)
+        _ = addLogEntry(entry, to: voyage.id)
+    }
+
+    /// The barometer runs while a leg records.
+    private func updateBarometer() {
+        if demand != nil, activeLeg != nil { barometer.start() } else { barometer.stop() }
     }
 
     private static func message(for error: any Error) -> String {
@@ -476,6 +532,8 @@ final class VoyageRecorder {
             demoTask = nil
         #endif
         demand = nil
+        barometer.stop()
+        recent = []
         backgroundSession?.invalidate()
         backgroundSession = nil
         serviceSession?.invalidate()

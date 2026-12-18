@@ -89,7 +89,7 @@ TIMINGS = {
     "PhoneSportOrderUITests": 46,
     "PhoneStartLineUITests": 205,
     "PhoneStatisticsUITests": 69,
-    "PhoneVoyageLogUITests": 240,
+    "PhoneVoyageLogUITests": 280,
     "PhoneVoyageUITests": 140,
     "PhoneVoyagesAvailabilityUITests": 16,
     "PhoneWatchMirrorUITests": 26,

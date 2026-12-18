@@ -64,8 +64,9 @@ final class PhoneVoyageUITests: XCTestCase {
         XCTAssertFalse(resume.exists)
 
         app.buttons["End Leg"].tap()
+        // Saved legs are below the log.
         let savedLeg = app.buttons["voyage.savedLeg"]
-        XCTAssertTrue(savedLeg.waitForExistence(timeout: 10))
+        scrollTo(savedLeg, in: app)
         savedLeg.tap()
         XCTAssertTrue(app.staticTexts["Capture Gaps"].waitForExistence(timeout: 10))
     }
@@ -98,9 +99,9 @@ final class PhoneVoyageUITests: XCTestCase {
 
         // Stops for 10 minutes on the script's clock: the leg ends, and the next departure
         // is watched for.
-        let savedLeg = app.buttons["voyage.savedLeg"]
-        XCTAssertTrue(savedLeg.waitForExistence(timeout: 60))
-        XCTAssertFalse(app.buttons["End Leg"].exists)
+        let ended = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: app.buttons["End Leg"])
+        XCTAssertEqual(XCTWaiter().wait(for: [ended], timeout: 60), .completed)
         let stop = app.buttons["voyage.stopWatching"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
         wait(for: status, value: "Moored", timeout: 10)
@@ -109,6 +110,9 @@ final class PhoneVoyageUITests: XCTestCase {
         stop.tap()
         XCTAssertTrue(watch.waitForExistence(timeout: 10))
         XCTAssertFalse(status.exists)
+        // Saved legs are below the log.
+        let savedLeg = app.buttons["voyage.savedLeg"]
+        scrollTo(savedLeg, in: app)
         savedLeg.tap()
         XCTAssertTrue(app.staticTexts["Positions saved"].waitForExistence(timeout: 10))
     }
