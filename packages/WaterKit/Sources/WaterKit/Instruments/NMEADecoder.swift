@@ -358,12 +358,18 @@ struct Fields {
         return Int(text)
     }
 
+    /// Nothing, or `.` and digits.
+    static func isFraction<S: StringProtocol>(_ text: S) -> Bool {
+        text.isEmpty || (text.first == "." && text.dropFirst().allSatisfy { $0.isASCII && $0.isNumber })
+    }
+
     /// `hhmmss[.ss]` in seconds since midnight.
     func timeOfDay(_ index: Int) -> Double? {
         let text = self[index]
         guard text.count >= 6, let hours = Self.digits(text.prefix(2)),
             let minutes = Self.digits(text.dropFirst(2).prefix(2)),
-            Self.digits(text.dropFirst(4).prefix(2)) != nil, let seconds = Double(text.dropFirst(4)), hours < 24,
+            Self.digits(text.dropFirst(4).prefix(2)) != nil, Self.isFraction(text.dropFirst(6)),
+            let seconds = Double(text.dropFirst(4)), hours < 24,
             minutes < 60, seconds < 61
         else { return nil }
         return Double(hours * 3600 + minutes * 60) + seconds

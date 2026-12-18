@@ -230,6 +230,8 @@ import Testing
         #expect(readings("GPZDA,-10000,01,01,2000,00,00").isEmpty, "a signed hour")
         #expect(readings("GPZDA,12-100,01,01,2000,00,00").isEmpty)
         #expect(readings("GPZDA,1200-1,01,01,2000,00,00").isEmpty)
+        #expect(readings("GPZDA,123519e-1,01,01,2000,00,00").isEmpty, "an exponent")
+        #expect(!readings("GPZDA,123519.,01,01,2000,00,00").isEmpty)
         #expect(readings("GPZDA,120000,+1,01,2000,00,00").isEmpty)
         #expect(readings("GPRMC,000000,A,,,,,,,-10180,,").isEmpty)
         #expect(readings("GPGLL,-100.0000,N,03000.0000,W,120000,A,A").isEmpty, "a signed latitude")
