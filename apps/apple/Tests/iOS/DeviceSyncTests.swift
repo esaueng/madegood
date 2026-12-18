@@ -1470,6 +1470,83 @@ final class DeviceSyncTests: XCTestCase {
         XCTAssertTrue(try b.routeLibrary.waypoints.isEmpty)
     }
 
+    /// #386: edits the app wrote but didn't record before it stopped (a crash between the
+    /// write and the ledger) are recorded after a relaunch, before anything is fetched, and
+    /// reach the other phone: a session's name, a session's deletion and a route edit.
+    func testEditsWrittenButNotRecordedBeforeACrashAreSentAfterARelaunch() async throws {
+        let keychain = MemorySyncKeyStore()
+        let a = phone("A", keys: keychain)
+        let b = phone("B", keys: keychain)
+        let (named, deleted) = (UUID(), UUID())
+        try a.addRecording(named, track: "first")
+        try a.addRecording(deleted, track: "second")
+        await a.sync.turnOn()
+        await b.sync.turnOn()
+        clock.advance(10)
+        try await a.editDetails(named, name: "Before", notes: "")
+        let route = try await plannedRoute(on: a)
+        await syncAll([a, b])
+        XCTAssertEqual(try b.details(named), SessionDetails(name: "Before", notes: ""))
+        XCTAssertEqual(try b.routeLibrary.route(route.id)?.name, "Passage")
+
+        // Each write happens with its note written down first; the app stops before the
+        // ledger records any of them.
+        clock.advance(10)
+        let details = SyncRecordID(.sessionDetails, named)
+        let recording = SyncRecordID(.sessionRecording, deleted)
+        XCTAssertTrue(a.store.intend(details))
+        try a.storage.lock.withLock {
+            try a.storage.details.save(SessionDetails(name: "After", notes: ""), sessionId: named)
+        }
+        XCTAssertTrue(a.store.intend(recording))
+        try a.storage.lock.withLock {
+            let folder = try XCTUnwrap(a.storage.historyFolder(for: deleted))
+            _ = try a.storage.recentlyDeleted.moveIn(folder, now: clock.now)
+        }
+        a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary))
+        var written = try RouteStore(root: a.storage.routes.root)
+        try written.renameRoute(route.id, to: "Renamed", at: clock.now)
+        let before = a.store.state.ledger
+        XCTAssertEqual(before.entry(for: recording)?.isTombstone, false, "not recorded")
+
+        let relaunched = phone("A", keys: keychain)
+        await relaunched.sync.start()
+        let state = relaunched.store.state
+        XCTAssertTrue(state.intents.isEmpty)
+        XCTAssertNil(state.routeEditBefore)
+        XCTAssertEqual(state.ledger.entry(for: recording)?.isTombstone, true)
+        XCTAssertGreaterThan(
+            try XCTUnwrap(state.ledger.entry(for: details)).stamp, try XCTUnwrap(before.entry(for: details)).stamp)
+        await syncAll([relaunched, b])
+        XCTAssertEqual(try b.details(named), SessionDetails(name: "After", notes: ""))
+        XCTAssertNotNil(b.storage.deletedEntry(for: deleted), "in Recently Deleted on B too")
+        try assertSameRoutes(relaunched, b)
+        XCTAssertEqual(try b.routeLibrary.route(route.id)?.name, "Renamed")
+    }
+
+    /// #386: a note written down for an edit that never wrote (the app stopped first) only
+    /// gives what is there a newer stamp; a recording still in History isn't deleted.
+    func testANoteForAnEditThatNeverWroteChangesNothing() async throws {
+        let (a, b) = try await twoSyncedPhones()
+        let session = UUID()
+        try a.addRecording(session, track: "kept")
+        await a.sync.scanNow()
+        await syncAll([a, b])
+        let recording = SyncRecordID(.sessionRecording, session)
+        XCTAssertEqual(a.store.state.ledger.entry(for: recording)?.isTombstone, false)
+        XCTAssertTrue(a.store.intend(recording))
+        a.store.beginRouteEdit(RouteLibrarySnapshot(try a.routeLibrary))
+        let before = a.store.state.ledger
+
+        let relaunched = phone("A", keys: a.keys)
+        await relaunched.sync.start()
+        XCTAssertTrue(relaunched.store.state.intents.isEmpty)
+        XCTAssertNil(relaunched.store.state.routeEditBefore)
+        XCTAssertEqual(relaunched.store.state.ledger.entries, before.entries)
+        await syncAll([relaunched, b])
+        XCTAssertNotNil(try b.storage.lock.withLock { b.storage.historyFolder(for: session) })
+    }
+
     func testConflictingEditsOfARouteEndWithTheNewerOneEverywhere() async throws {
         let (a, b) = try await twoSyncedPhones()
         let route = try await plannedRoute(on: a)

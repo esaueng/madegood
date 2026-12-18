@@ -67,6 +67,13 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     var nearbyKey: SyncKeyID?
     /// When this device last finished an exchange with a nearby device.
     var nearbyLastSynced: Date?
+    /// Session records a local edit is about to change (#386): written before the edit's
+    /// own write, and cleared in the same update that records the change, so a crash
+    /// between the write and the record leaves them here for `SessionSync` to record.
+    var intents: Set<SyncRecordID> = []
+    /// The route library as it was before a local edit being written (#386), with the same
+    /// purpose as `intents`: the next edit or scan records what changed since.
+    var routeEditBefore: RouteLibrarySnapshot?
 
     /// A received version kept to apply later, as it came (sealed), with what its envelope
     /// says, so a newer version replaces it and an older one doesn't.
@@ -118,6 +125,8 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         nearbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .nearbyEnabled) ?? false
         nearbyKey = try container.decodeIfPresent(SyncKeyID.self, forKey: .nearbyKey)
         nearbyLastSynced = try container.decodeIfPresent(Date.self, forKey: .nearbyLastSynced)
+        intents = try container.decodeIfPresent(Set<SyncRecordID>.self, forKey: .intents) ?? []
+        routeEditBefore = try container.decodeIfPresent(RouteLibrarySnapshot.self, forKey: .routeEditBefore)
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -226,18 +235,44 @@ final class SyncStateStore: @unchecked Sendable {
         update { state in
             state.ledger.recordLocalChange(to: id, isTombstone: isTombstone, now: now.timeIntervalSince1970)
             state.pending.insert(id)
+            state.intents.remove(id)
         }
         return true
     }
 
-    /// Records one change made on this device to the records `changes` returns from the
-    /// ledger (record → whether it is now a tombstone), with one stamp, if sync was ever set
-    /// up here, and marks them to be sent. Returns whether it recorded any.
+    /// Writes down, before a local edit's write, that it is about to change `id`, if sync
+    /// was ever set up here (`intents`). Returns whether it did.
     @discardableResult
-    func recordLocalChanges(now: Date = .now, _ changes: (SyncLedger) -> [SyncRecordID: Bool]) -> Bool {
+    func intend(_ id: SyncRecordID) -> Bool {
+        guard exists else { return false }
+        update { _ = $0.intents.insert(id) }
+        return true
+    }
+
+    /// The edit noted with `intend` failed before writing anything.
+    func abandon(_ id: SyncRecordID) {
+        guard exists else { return }
+        update { _ = $0.intents.remove(id) }
+    }
+
+    /// Writes down the route library before a local edit's write, if sync was ever set up
+    /// here (`routeEditBefore`).
+    func beginRouteEdit(_ before: RouteLibrarySnapshot) {
+        guard exists else { return }
+        update { $0.routeEditBefore = before }
+    }
+
+    /// Records a local route edit: the records `changes` returns from the ledger and the
+    /// library written down before it (if any), with one stamp, and clears that in the
+    /// same update. Returns whether it recorded any.
+    @discardableResult
+    func recordRouteEdit(
+        now: Date = .now, _ changes: (_ ledger: SyncLedger, _ before: RouteLibrarySnapshot?) -> [SyncRecordID: Bool]
+    ) -> Bool {
         guard exists else { return false }
         return update { state in
-            let changes = changes(state.ledger)
+            let changes = changes(state.ledger, state.routeEditBefore)
+            state.routeEditBefore = nil
             guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
             state.pending.formUnion(changes.keys)
             return true
@@ -255,6 +290,7 @@ final class SyncStateStore: @unchecked Sendable {
             let recording = SyncRecordID(.sessionRecording, session)
             state.ledger.recordLocalChange(to: recording, now: now.timeIntervalSince1970)
             state.pending.insert(recording)
+            state.intents.remove(recording)
             state.startPull(session)
         }
         return true

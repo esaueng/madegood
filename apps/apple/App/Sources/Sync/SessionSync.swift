@@ -378,6 +378,8 @@ actor SessionSync: SyncTransportDelegate {
             guard isCurrent(mine) else { return }
         }
         publish()
+        // Before anything from elsewhere lands on top of an edit the app stopped in.
+        recoverInterruptedEdits()
         try await transport.fetchChanges()
         guard isCurrent(mine) else { return }
         // A first fetch since starting over decides what the zone already knows; only then
@@ -476,6 +478,56 @@ actor SessionSync: SyncTransportDelegate {
 
     // MARK: Local changes
 
+    /// Records local edits whose write happened but whose record didn't (the app stopped
+    /// between them, #386): the session records written down as about to change
+    /// (`SyncLocalState.intents`), as they are now, and the route library's changes since it
+    /// was written down (`RouteRepository.recoverInterruptedEdit`). A record whose edit never
+    /// wrote is recorded as it is, which changes nothing but its stamp. Returns whether it
+    /// recorded any.
+    @discardableResult
+    func recoverInterruptedEdits() -> Bool {
+        let routes = storage.routes.lock.withLock { storage.routes.recoverInterruptedEdit() }
+        guard store.exists, !store.state.intents.isEmpty else { return routes }
+        let isRecording = self.isRecording
+        let now = now()
+        let sessions = storage.lock.withLock {
+            let local = storage.localSessions(isRecording: isRecording)
+            return store.update { state in
+                let byID = Dictionary(local.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+                var recorded = false
+                for id in state.intents.sorted() {
+                    state.intents.remove(id)
+                    guard let session = id.entity.flatMap({ byID[$0] }) else { continue }
+                    let entry = state.ledger.entry(for: id)
+                    switch id.kind {
+                    case .sessionRecording:
+                        if let deletedAt = session.deletedAt {
+                            // Deleted here: a tombstone at the deletion time, as `delete` records.
+                            guard entry.map({ !$0.isTombstone }) ?? false else { continue }
+                            state.ledger.recordLocalChange(
+                                to: id, isTombstone: true, now: deletedAt.timeIntervalSince1970)
+                        } else {
+                            // Back from Recently Deleted here, as `recordRecovery` records.
+                            guard entry?.isTombstone == true else { continue }
+                            state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
+                            state.startPull(session.sessionId)
+                        }
+                    case .sessionTrim, .sessionDetails:
+                        // A trim or details saved in History: their new version, as it is.
+                        guard session.deletedAt == nil, entry != nil else { continue }
+                        state.ledger.recordLocalChange(to: id, now: now.timeIntervalSince1970)
+                    default:
+                        continue
+                    }
+                    state.pending.insert(id)
+                    recorded = true
+                }
+                return recorded
+            }
+        }
+        return routes || sessions
+    }
+
     /// Stamps local sessions the ledger doesn't know: finished recordings in History (and
     /// their trims and details), and those in Recently Deleted as tombstones at their
     /// deletion time; and routes it doesn't know, with their waypoints
@@ -493,8 +545,9 @@ actor SessionSync: SyncTransportDelegate {
     /// device (`afterPeerExchange`), whose tombstones have been applied by then.
     @discardableResult
     private func scanLibrary(afterPeerExchange: Bool = false) -> Bool {
+        let recovered = recoverInterruptedEdits()
         let state = store.state
-        guard state.hasFetchedZone || (afterPeerExchange && !state.isEnabled) else { return false }
+        guard state.hasFetchedZone || (afterPeerExchange && !state.isEnabled) else { return recovered }
         let isRecording = self.isRecording
         let now = now().timeIntervalSince1970
         var returned: [RecordingStore.Entry] = []
@@ -900,9 +953,10 @@ actor SessionSync: SyncTransportDelegate {
                 }
                 let change: SessionSyncStorage.Outcome.Change
                 let restamp: [SyncRecordID: Bool]
+                let collected: [SyncRecordID: SyncStamp]
                 switch outcome {
-                case .applied(let applied, let ids):
-                    (change, restamp) = (applied, ids)
+                case .applied(let applied, let ids, let derived):
+                    (change, restamp, collected) = (applied, ids, derived)
                 case .skipped:
                     skipped += 1
                     return .none
@@ -920,6 +974,12 @@ actor SessionSync: SyncTransportDelegate {
                     if state.ledger.recordLocalChanges(restamp, now: time) != nil {
                         state.pending.formUnion(restamp.keys)
                     }
+                    // Deletions derived from what was removed (`SyncStamp.collecting`): as if
+                    // received, and sent like this device's own.
+                    for (id, stamp) in collected {
+                        state.ledger.commit(stamp, isTombstone: true, for: id, now: time)
+                        if state.ledger.entry(for: id)?.stamp == stamp { state.pending.insert(id) }
+                    }
                     // Whatever the change here (added, back from Recently Deleted, or already
                     // written before a crash): pulls are idempotent.
                     if restoresSession { state.startPull(session) }
@@ -927,9 +987,10 @@ actor SessionSync: SyncTransportDelegate {
                     // meets the same version there and stops.
                     if relay { state.pending.insert(record.id) }
                 }
-                if change == .none, restamp.isEmpty { return .none }
+                if change == .none, restamp.isEmpty, collected.isEmpty { return .none }
                 return .applied(
-                    deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [], restamped: !restamp.isEmpty)
+                    deleted: change == .deleted ? deletedEntry.map { [$0] } ?? [] : [],
+                    restamped: !restamp.isEmpty || !collected.isEmpty)
             case .keepLocal:
                 // A kept version that is older than this device's: nothing to answer.
                 if retrying { return .none }
@@ -1189,6 +1250,8 @@ actor SessionSync: SyncTransportDelegate {
     /// A nearby connection under `key` is open: write versions that failed to write before.
     func peerConnected(key: SyncKey) async {
         guard nearbyIsCurrent(key) else { return }
+        // Before anything the nearby device sends lands on top of an edit the app stopped in.
+        recoverInterruptedEdits()
         await retryWaiting()
     }
 

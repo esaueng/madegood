@@ -877,11 +877,24 @@ route and its waypoints meet:
   way: the device adds it from the route's body and stamps it. An edit on the device to a
   route still using such a waypoint stamps the waypoint again too.
 - A deleted route goes; its waypoints go with their own tombstones.
+- **Collected waypoints (#386).** A route version or deletion that leaves a waypoint the
+  route used unused, where the device holds that waypoint live, removes it. The deletion
+  is stamped `[revision, "~collected"]`, the revision being the waypoint's own
+  (`SyncStamp.collecting`). It orders right after that version (the device ID sorts after
+  every device's lowercase-hex ID) and before any later revision. So every device that
+  collects the same version writes the same record, whatever order versions reach it in.
+  This happens when a device kept a waypoint for a route that has since been changed or
+  deleted elsewhere: one device removes the waypoint, another renames the route still
+  using it, and the route is then deleted. Collecting follows only from what the device
+  holds. A waypoint no route uses yet is still kept for its route on the way.
+- A collected deletion never outlasts a route that uses the waypoint. A route on the
+  device that uses it keeps it, stamped again as a change of the device's own; a route
+  that arrives later brings it back the same way, whatever its stamp.
 
-Known limit: when a waypoint is removed on one device, its route is renamed on another
-still using it, and the route is then deleted, a device that got the rename before the
-waypoint's deletion keeps the waypoint and stamps it again. That copy outlives the route,
-unused, on every device. Devices still agree; the waypoint just isn't shown anywhere.
+A device that kept such a waypoint and never syncs again leaves its copy unused on the
+others (not shown anywhere), as before. A build from before collected deletions
+treats one as an ordinary deletion and may keep the waypoint, still deleted in its ledger,
+for a route that uses it; update every device that syncs.
 
 ### CloudKit layout
 

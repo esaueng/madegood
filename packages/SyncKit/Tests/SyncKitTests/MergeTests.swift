@@ -13,6 +13,24 @@ import Testing
         #expect(!(SyncStamp(revision: 2, device: "a") < SyncStamp(revision: 2, device: "a")))
     }
 
+    /// #386: a collected version orders right after the one it removes, whichever device
+    /// made that one, and before any later revision; every device derives the same stamp.
+    @Test func collectedStampsFollowTheVersionTheyRemove() throws {
+        let live = SyncStamp(revision: 1_000, device: UUID().uuidString.lowercased())
+        let collected = SyncStamp.collecting(live)
+        #expect(collected.isCollected && !live.isCollected)
+        #expect(live < collected)
+        #expect(SyncStamp(revision: 1_000, device: "ffffffff-ffff-ffff-ffff-ffffffffffff") < collected)
+        #expect(collected < SyncStamp(revision: 1_001, device: "0"))
+        #expect(SyncStamp.collecting(SyncStamp(revision: 1_000, device: "other")) == collected)
+        // It travels in an envelope like any stamp, and a local change orders after it.
+        #expect(collected.isEncodable)
+        var ledger = SyncLedger(device: "a")
+        let id = SyncRecordID(.waypoint, session)
+        ledger.commit(collected, isTombstone: true, for: id, now: 0)
+        #expect(ledger.recordLocalChange(to: id, now: 0) > collected)
+    }
+
     @Test func theClockNeverGoesBackwards() {
         var clock = SyncClock()
         let first = clock.next(now: 100, device: "a")
