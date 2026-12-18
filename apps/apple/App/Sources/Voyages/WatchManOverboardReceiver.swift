@@ -12,17 +12,9 @@
     /// cleared here (`retry`), since the watch sends again only on a change.
     @MainActor
     enum WatchManOverboardReceiver {
-        static let defaultsKey = "manOverboard.watchLinks"
+        static let defaultsKey = "manOverboard.watchLinkSequences"
         /// Watches (links) whose last sequence is kept.
         static let linksKept = 8
-
-        /// One watch: its last snapshot's sequence, and the new marks in that snapshot
-        /// refused at the limit.
-        struct Link: Codable, Equatable {
-            var link: UUID
-            var sequence: UInt64
-            var refused: [ManOverboard.Mark]
-        }
 
         /// Applies `snapshot`. Returns whether it adopted a new mark.
         @discardableResult
@@ -31,51 +23,33 @@
             defaults: UserDefaults = .standard,
             playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
         ) -> Bool {
-            var links = links(in: defaults)
-            if let last = links.first(where: { $0.link == snapshot.link }), snapshot.sequence <= last.sequence {
+            let key = snapshot.link.uuidString
+            var seen = defaults.array(forKey: defaultsKey) as? [[String]] ?? []
+            if let last = seen.first(where: { $0.first == key }).flatMap({ $0.last }).flatMap(UInt64.init),
+                snapshot.sequence <= last
+            {
                 return false
             }
-            let result = manOverboard.applyMirroredMarks(
-                snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence)
-            links.removeAll { $0.link == snapshot.link }
-            links.append(Link(link: snapshot.link, sequence: snapshot.sequence, refused: result.refused))
-            save(links, in: defaults)
-            if result.adopted { playHaptic(.manOverboard) }
-            return result.adopted
-        }
-
-        /// Offers again the marks refused at the limit, after the marks here changed: taken
-        /// now if a mark was cleared since. One the watch has cleared since, as any
-        /// snapshot said, is not taken (`ManOverboard.mirrorUpdate`). Returns whether it
-        /// adopted a mark.
-        @discardableResult
-        static func retry(
-            manOverboard: ManOverboard = .shared, defaults: UserDefaults = .standard,
-            playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
-        ) -> Bool {
-            var links = links(in: defaults)
-            guard manOverboard.marks.count < ManOverboard.markLimit, links.contains(where: { !$0.refused.isEmpty })
-            else { return false }
-            var adopted = false
-            for index in links.indices where !links[index].refused.isEmpty {
-                let result = manOverboard.applyMirroredMarks(
-                    links[index].refused, sessionID: links[index].link, sequence: links[index].sequence)
-                links[index].refused = result.refused
-                adopted = adopted || result.adopted
-            }
-            save(links, in: defaults)
+            seen.removeAll { $0.first == key }
+            seen.append([key, String(snapshot.sequence)])
+            defaults.set(Array(seen.suffix(linksKept)), forKey: defaultsKey)
+            let adopted = manOverboard.applyMirroredMarks(
+                snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence,
+                keepRefused: true
+            ).adopted
             if adopted { playHaptic(.manOverboard) }
             return adopted
         }
 
-        private static func links(in defaults: UserDefaults) -> [Link] {
-            defaults.data(forKey: defaultsKey).flatMap { try? JSONDecoder().decode([Link].self, from: $0) } ?? []
-        }
-
-        private static func save(_ links: [Link], in defaults: UserDefaults) {
-            if let data = try? JSONEncoder().encode(Array(links.suffix(linksKept))) {
-                defaults.set(data, forKey: defaultsKey)
-            }
+        /// Offers again the marks refused at the limit, after the marks here changed
+        /// (`ManOverboard.retryRefused`). Returns whether it adopted a mark.
+        @discardableResult
+        static func retry(
+            manOverboard: ManOverboard = .shared, playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
+        ) -> Bool {
+            let adopted = manOverboard.retryRefused()
+            if adopted { playHaptic(.manOverboard) }
+            return adopted
         }
     }
 

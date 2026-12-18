@@ -91,13 +91,13 @@
             XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
             XCTAssertFalse(
                 WatchManOverboardReceiver.retry(
-                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }),
+                    manOverboard: manOverboard, playHaptic: { haptics.append($0) }),
                 "still full")
 
             manOverboard.clear(confirmed: .mark(try XCTUnwrap(full.first?.id)))
             XCTAssertTrue(
                 WatchManOverboardReceiver.retry(
-                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+                    manOverboard: manOverboard, playHaptic: { haptics.append($0) }))
             XCTAssertTrue(manOverboard.marks.contains { $0.id == pressed.id && $0.origin == .watch })
             XCTAssertEqual(haptics, [.manOverboard])
 
@@ -110,7 +110,7 @@
             manOverboard.clear(confirmed: .mark(try XCTUnwrap(pressed.id)))
             XCTAssertFalse(
                 WatchManOverboardReceiver.retry(
-                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+                    manOverboard: manOverboard, playHaptic: { haptics.append($0) }))
             XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
             XCTAssertTrue(manOverboard.marks.contains { $0.id == kept.id })
         }
@@ -134,11 +134,36 @@
             var haptics: [Haptics.Event] = []
             XCTAssertFalse(
                 WatchManOverboardReceiver.retry(
-                    manOverboard: manOverboard, defaults: defaults, playHaptic: { haptics.append($0) }))
+                    manOverboard: manOverboard, playHaptic: { haptics.append($0) }))
             XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id })
             XCTAssertEqual(haptics, [])
             // Nor by a mirrored snapshot from before the clear.
             XCTAssertFalse(manOverboard.applyMirrored([pressed], sessionID: UUID(), sequence: 1))
+        }
+
+        /// #126 re-check 2: a refused mark the watch cleared is dropped as the clear arrives,
+        /// so it stays dropped after the clear memory has moved on.
+        func testARefusedMarkOutlivesNoClear() throws {
+            let manOverboard = ManOverboard(defaults: defaults)
+            let full = (0..<ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            XCTAssertTrue(manOverboard.applyMirrored(full, sessionID: UUID(), sequence: 1))
+            let pressed = mark(at: 1_000_000)
+            XCTAssertFalse(
+                WatchManOverboardReceiver.receive(
+                    .init(link: UUID(), sequence: 1, marks: [pressed], cleared: []), manOverboard: manOverboard,
+                    defaults: defaults, playHaptic: { _ in }))
+            let mirror = UUID()
+            manOverboard.applyMirrored([], clearedByWatch: [try XCTUnwrap(pressed.id)], sessionID: mirror, sequence: 2)
+            for sequence in UInt64(3)...6 {
+                let others = (0..<(2 * ManOverboard.memoryLimit)).map { _ in UUID() }
+                manOverboard.applyMirrored([], clearedByWatch: others, sessionID: mirror, sequence: sequence)
+            }
+
+            manOverboard.clear(confirmed: .mark(try XCTUnwrap(full.first?.id)))
+            // A fresh instance reads what was kept, as after a relaunch.
+            let relaunched = ManOverboard(defaults: defaults)
+            XCTAssertFalse(WatchManOverboardReceiver.retry(manOverboard: relaunched, playHaptic: { _ in }))
+            XCTAssertFalse(relaunched.marks.contains { $0.id == pressed.id })
         }
 
         func testMarksDuringTheVoyageGoInItsLog() throws {

@@ -238,8 +238,9 @@ final class ManOverboard {
         static let cleared = "manOverboard.cleared"
         static let adopted = "manOverboard.adopted"
         static let watchCleared = "manOverboard.watchCleared"
+        static let refused = "manOverboard.refusedWatchMarks"
         static let awaitingSince = "manOverboard.awaitingFixSince"
-        static let all = [legacyMark, marks, cleared, adopted, watchCleared, awaitingSince]
+        static let all = [legacyMark, marks, cleared, adopted, watchCleared, refused, awaitingSince]
     }
 
     private let defaults: UserDefaults
@@ -273,6 +274,15 @@ final class ManOverboard {
     /// IDs the watch said it cleared, in any snapshot, most recent last: a mark with one of
     /// them as its real ID is never taken, whichever way it comes later (#126).
     private var watchCleared: [UUID]
+    /// New watch marks refused at `markLimit` that `retryRefused` offers again, oldest
+    /// first (#126). A watch clear of one removes it as it arrives, from either path.
+    private var refused: [Refused]
+
+    struct Refused: Codable, Equatable, Sendable {
+        var mark: Mark
+        var sessionID: UUID
+        var sequence: UInt64
+    }
     /// Approximate pins on this device that a fix measured nearer the press may still
     /// replace, by mark ID: the press on the monotonic clock, and how far from it the
     /// pinned fix was, s (signed). In memory only; a relaunch keeps the pin as it is.
@@ -323,6 +333,7 @@ final class ManOverboard {
         adopted = defaults.data(forKey: Key.adopted).flatMap { try? decoder.decode([Adopted].self, from: $0) } ?? []
         watchCleared =
             defaults.data(forKey: Key.watchCleared).flatMap { try? decoder.decode([UUID].self, from: $0) } ?? []
+        refused = defaults.data(forKey: Key.refused).flatMap { try? decoder.decode([Refused].self, from: $0) } ?? []
         // Stored as a Date, not seconds since 1970, so it reads back exactly.
         awaitingFixSince = defaults.object(forKey: Key.awaitingSince) as? Date
     }
@@ -666,16 +677,22 @@ final class ManOverboard {
         applyMirroredMarks(incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence).adopted
     }
 
-    /// `applyMirrored`, also returning the new marks refused at `markLimit` (#126: the
-    /// iPhone offers them again once a mark is cleared, `WatchManOverboardReceiver`).
+    /// `applyMirrored`, also returning the new marks refused at `markLimit`. With
+    /// `keepRefused` (the watch's own link, which sends again only on a change, #126),
+    /// they are kept for `retryRefused`.
+    @discardableResult
     func applyMirroredMarks(
-        _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
+        _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64,
+        keepRefused: Bool = false
     ) -> (adopted: Bool, refused: [Mark]) {
         rememberWatchCleared(clearedByWatch ?? [])
         let update = Self.mirrorUpdate(
             incoming: incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence,
             held: marks, adopted: adopted, cleared: cleared, watchCleared: Set(watchCleared))
         guard !update.isEmpty else { return (false, []) }
+        defer {
+            if keepRefused { keep(update.adopt, sessionID: sessionID, sequence: sequence) }
+        }
         for id in update.clear { remove(id) }
         for mark in update.refresh {
             guard let index = marks.firstIndex(where: { $0.identity == mark.identity }) else { continue }
@@ -969,6 +986,48 @@ final class ManOverboard {
         // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
         watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
         if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
+        // A refused mark the watch cleared is never offered again, however many clears follow.
+        let newIDs = Set(new)
+        setRefused(refused.filter { $0.mark.id == nil || !newIDs.contains($0.mark.identity) })
+    }
+
+    /// Keeps, of a snapshot's new marks (`candidates`), those still not held: refused at
+    /// the limit. Only marks with a real ID.
+    private func keep(_ candidates: [Mark], sessionID: UUID, sequence: UInt64) {
+        let held = Set(marks.map(\.identity))
+        let new = candidates.filter { $0.id != nil && !held.contains($0.identity) }
+        let newIDs = Set(new.map(\.identity))
+        let kept = refused.filter { !held.contains($0.mark.identity) && !newIDs.contains($0.mark.identity) }
+        setRefused(kept + new.map { Refused(mark: $0, sessionID: sessionID, sequence: sequence) })
+    }
+
+    /// Offers again the watch marks refused at the limit (`applyMirroredMarks` with
+    /// `keepRefused`), after a mark here was cleared. One the phone holds, took before or
+    /// cleared, or the watch has cleared since, is not taken (`mirrorUpdate`). Returns
+    /// whether it adopted a mark.
+    @discardableResult
+    func retryRefused() -> Bool {
+        guard marks.count < Self.markLimit, !refused.isEmpty else { return false }
+        let offered = refused
+        setRefused([])
+        var adoptedAny = false
+        for item in offered {
+            let result = applyMirroredMarks(
+                [item.mark], sessionID: item.sessionID, sequence: item.sequence, keepRefused: true)
+            adoptedAny = adoptedAny || result.adopted
+        }
+        return adoptedAny
+    }
+
+    private func setRefused(_ items: [Refused]) {
+        let items = Array(items.suffix(2 * Self.markLimit))
+        guard items != refused else { return }
+        refused = items
+        if items.isEmpty {
+            defaults.removeObject(forKey: Key.refused)
+        } else if let data = try? JSONEncoder().encode(items) {
+            defaults.set(data, forKey: Key.refused)
+        }
     }
 
     private func rememberAdopted(_ record: Adopted) {
