@@ -317,78 +317,68 @@ private struct HistoryTotals: View {
 private struct HistorySummaryCard: View {
     let items: [SessionLibrary.Item]
     let display: LiveDisplay
-    @Environment(\.calendar) private var calendar
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let summaries = items.compactMap(\.summary)
         let totals = SessionLibrary.totals(items)
         let fastest = summaries.compactMap(\.metrics.maxSpeed10s).max()
-        // Recording start, as the date filters and rows use (a trim can move the track's start).
-        let days = Set(items.compactMap { $0.entry.startedAt.map(calendar.startOfDay) }).count
         let pending = items.count - totals.count
         // No totals until at least one session is analyzed, as in the month lines.
         let analyzed = totals.count > 0
         VStack(alignment: .leading, spacing: 0) {
             let distance = MetricValue(
                 title: "Distance", value: analyzed ? display.distance(totals.distance) : "–",
-                color: Theme.Metric.distance)
+                color: Theme.Metric.distance, size: .medium)
             let moving = MetricValue(
-                title: "Moving time", value: analyzed ? Formatting.duration(totals.movingTime) : "–",
-                color: Theme.Metric.time)
+                title: "Moving", value: analyzed ? Formatting.duration(totals.movingTime) : "–",
+                color: Theme.Metric.time, size: .medium)
             let speed = MetricValue(
-                title: "Fastest 10 s", value: display.speed(fastest), color: Theme.Metric.speed, size: .medium)
+                title: "Max 10 s", value: display.speed(fastest), color: Theme.Metric.speed, size: .medium)
             let sessions = MetricValue(title: "Sessions", value: "\(items.count)", size: .medium)
-            Group {
-                // One column at accessibility sizes, so no caption is cut short.
-                if dynamicTypeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 14) {
+            // One row, as on each session's card; two rows when the text is larger, and one
+            // column at accessibility sizes, so no caption is cut short.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 8) {
+                    distance
+                    moving
+                    speed
+                    sessions
+                }
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                    GridRow {
                         distance
                         moving
+                    }
+                    GridRow {
                         speed
                         sessions
                     }
-                } else {
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
-                        GridRow {
-                            distance
-                            moving
-                        }
-                        GridRow {
-                            speed
-                            sessions
-                        }
-                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    distance
+                    moving
+                    speed
+                    sessions
                 }
             }
-            .padding(16)
-            Divider().padding(.leading, 16)
-            Text(footer(days: days, pending: pending))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+            .padding(14)
+            // Only while sessions are still being analyzed: the totals are partial until then.
+            if pending > 0 {
+                Divider().padding(.leading, 14)
+                Text("\(pending) awaiting metrics")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+            }
         }
         .background(Theme.card)
         .clipShape(.rect(cornerRadius: 20, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(HistoryTotals.line(items: items, display: display))
-        .accessibilityValue(accessibilityValue(days: days, fastest: fastest))
+        .accessibilityValue(fastest.map { "fastest 10 seconds \(display.speed($0))" } ?? "")
         .accessibilityIdentifier("history.totals")
-    }
-
-    /// What the card shows beyond the shared totals line: the days and the fastest 10 s.
-    private func accessibilityValue(days: Int, fastest: Double?) -> String {
-        var parts = ["on \(days) \(days == 1 ? "day" : "days")"]
-        if let fastest { parts.append("fastest 10 seconds \(display.speed(fastest))") }
-        return parts.joined(separator: ", ")
-    }
-
-    private func footer(days: Int, pending: Int) -> String {
-        var parts = ["On \(days) \(days == 1 ? "day" : "days")"]
-        if pending > 0 { parts.append("\(pending) awaiting metrics") }
-        return Formatting.metricLine(parts)
     }
 }
 
