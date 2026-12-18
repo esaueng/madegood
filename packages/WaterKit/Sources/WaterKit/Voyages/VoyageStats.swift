@@ -74,18 +74,24 @@ public struct VoyageStats: Equatable, Sendable {
             for (on, off) in engine {
                 timeUnderEngine += max(0, min(off, end) - max(on, start))
             }
-            for day in Self.day(start, utcOffset)...Self.day(end, utcOffset) { days[day, default: 0] += 0 }
-            var midnight = Self.nextMidnight(after: start, utcOffset)
-            while midnight < end {
-                nights.insert(Self.day(midnight, utcOffset, at: 0))
-                midnight = Self.nextMidnight(after: midnight, utcOffset)
-            }
+            // In local time, the end excluded: a leg that ends at noon has no part of the next
+            // day, and one that ends at midnight hasn't passed it. An offset that goes back
+            // can put the local end before the local start; nothing then runs backwards.
+            let localStart = start + utcOffset(start)
+            let localEnd = max(end + utcOffset(end), localStart)
+            let firstDay = Self.index(localStart, from: Self.noonOffset)
+            let lastDay = max(Self.index(localEnd, from: Self.noonOffset, endExcluded: end > start), firstDay)
+            for day in firstDay...lastDay { days[day, default: 0] += 0 }
+            let firstDate = Self.index(localStart, from: 0)
+            let lastDate = Self.index(localEnd, from: 0, endExcluded: true)
+            if lastDate > firstDate { nights.formUnion(firstDate + 1...lastDate) }
 
             // The max speed, in runs of fixes between capture gaps.
             var times: [Double] = []
             var speeds: [Double] = []
             func closeRun() {
-                if let best = SpeedProfile(t: times, v: speeds).bestMean(window: Self.maxSpeedWindow) {
+                let profile = SpeedProfile(t: times, v: speeds)
+                if let best = profile.bestWindow(Self.maxSpeedWindow, maxGap: Self.maxInterval)?.speed {
                     maxSpeed = max(maxSpeed ?? best, best)
                 }
                 times = []
@@ -145,48 +151,40 @@ public struct VoyageStats: Equatable, Sendable {
     private static let day = 86_400.0
     private static let noonOffset = 43_200.0
 
-    /// The noon-to-noon day a time falls in (counted from the epoch's local noon), or with
-    /// `at: 0`, the midnight-to-midnight day.
-    private static func day(
-        _ time: TimeInterval, _ utcOffset: (TimeInterval) -> TimeInterval, at start: Double = noonOffset
-    ) -> Int {
-        Int(((time + utcOffset(time) - start) / day).rounded(.down))
+    /// The day a local time (Unix seconds plus the offset) falls in, days starting `from`
+    /// seconds after local midnight: noon-to-noon days with `noonOffset`, dates with 0.
+    /// With `endExcluded`, a time exactly at a day's start belongs to the day before.
+    private static func index(_ local: Double, from start: Double, endExcluded: Bool = false) -> Int {
+        let days = (local - start) / day
+        let index = days.rounded(.down)
+        return Int(endExcluded && index == days ? index - 1 : index)
     }
 
-    /// The Unix time of the noon that starts noon-to-noon day `index`.
+    /// About the Unix time of the noon that starts noon-to-noon day `index`, for its label.
     private static func noon(of index: Int, _ utcOffset: (TimeInterval) -> TimeInterval) -> TimeInterval {
         let local = Double(index) * day + noonOffset
         return local - utcOffset(local - utcOffset(local))
     }
 
-    /// The first local midnight after `time`.
-    private static func nextMidnight(after time: TimeInterval, _ utcOffset: (TimeInterval) -> TimeInterval)
-        -> TimeInterval
-    {
-        let local = (((time + utcOffset(time)) / day).rounded(.down) + 1) * day
-        var midnight = local - utcOffset(time)
-        // Across a change of offset, use the offset in force at that midnight.
-        midnight = local - utcOffset(midnight)
-        return midnight > time ? midnight : midnight + day
-    }
-
     /// Adds distance `d`, run from `a` to `b`, to the noon-to-noon days it spans, in
-    /// proportion to the time in each.
+    /// proportion to the local time in each. If the offset goes back within it, it all
+    /// counts in the day it started in.
     private static func spread(
         _ d: Double, from a: Double, to b: Double, _ utcOffset: (TimeInterval) -> TimeInterval,
         into days: inout [Int: Double]
     ) {
-        let first = day(a, utcOffset)
-        let last = day(b, utcOffset)
-        guard first != last else {
+        let la = a + utcOffset(a)
+        let lb = b + utcOffset(b)
+        let first = index(la, from: noonOffset)
+        let last = index(lb, from: noonOffset, endExcluded: true)
+        guard lb > la, last > first else {
             days[first, default: 0] += d
             return
         }
-        var from = a
-        for index in first...last {
-            let to = index == last ? b : min(b, noon(of: index + 1, utcOffset))
-            if to > from { days[index, default: 0] += d * (to - from) / (b - a) }
-            from = max(from, to)
+        for day in first...last {
+            let dayStart = Double(day) * Self.day + noonOffset
+            let part = min(lb, dayStart + Self.day) - max(la, dayStart)
+            if part > 0 { days[day, default: 0] += d * part / (lb - la) }
         }
     }
 }

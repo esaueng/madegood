@@ -103,6 +103,60 @@ import Testing
         #expect(abs(runs.map(\.distance).reduce(0, +) - stats.distance) < 1e-6)
     }
 
+    /// Review of #394: an offset that goes back near noon put the local end before the
+    /// local start, and building the day range trapped.
+    @Test func anOffsetThatGoesBackNearNoonDoesNotCrash() {
+        let change = day0 + 11.5 * 3600
+        let offset: (TimeInterval) -> TimeInterval = { $0 < change ? 3600 : 0 }
+        let start = day0 + 11.25 * 3600  // 12:15 local
+        let end = day0 + 11.75 * 3600  // 11:45 local
+        let fixes = [
+            point(start, east: 0, speed: 2), point(start + 900, east: 1800, speed: 2), point(end, east: 3600, speed: 2),
+        ]
+        let leg = makeLeg(start: start, end: end, fixes: fixes)
+        let stats = VoyageStats(legs: [leg], log: [], now: 0, utcOffset: offset)
+        #expect(stats.timeUnderway == 1800)
+        #expect(abs(stats.daysRuns.map(\.distance).reduce(0, +) - stats.distance) < 1e-6)
+        #expect(stats.nightsAtSea == 0)
+    }
+
+    /// Review of #394: an offset that jumps forward at midnight counted a night before the
+    /// date changed.
+    @Test func anOffsetThatJumpsAtMidnightCountsNoNightBeforeIt() {
+        let midnight = day0 + 86_400
+        let offset: (TimeInterval) -> TimeInterval = { $0 < midnight ? 0 : 3600 }
+        let evening = makeLeg(start: midnight - 2 * 3600, end: midnight - 1800, fixes: [])
+        #expect(VoyageStats(legs: [evening], log: [], now: 0, utcOffset: offset).nightsAtSea == 0)
+        let overnight = makeLeg(start: midnight - 2 * 3600, end: midnight + 3600, fixes: [])
+        #expect(VoyageStats(legs: [overnight], log: [], now: 0, utcOffset: offset).nightsAtSea == 1)
+        // Two legs in the same night count it once; a leg ending at midnight hasn't passed it.
+        let first = makeLeg(start: midnight - 3600, end: midnight + 600, fixes: [])
+        let second = makeLeg(start: midnight + 1200, end: midnight + 7200, fixes: [])
+        #expect(VoyageStats(legs: [first, second], log: [], now: 0, utcOffset: utc).nightsAtSea == 1)
+        let toMidnight = makeLeg(start: midnight - 3600, end: midnight, fixes: [])
+        #expect(VoyageStats(legs: [toMidnight], log: [], now: 0, utcOffset: utc).nightsAtSea == 0)
+    }
+
+    /// Review of #394: fixes a minute apart while stopped (no capture gap) had no max speed.
+    @Test func fixesAMinuteApartStillHaveAMaxSpeed() throws {
+        let start = day0 + 8 * 3600
+        let fixes = [point(start, east: 0, speed: 0.2), point(start + 61, east: 0, speed: 0.2)]
+        let stats = VoyageStats(
+            legs: [makeLeg(start: start, end: start + 61, fixes: fixes)], log: [], now: 0, utcOffset: utc)
+        #expect(abs(try #require(stats.averageSpeed) - 0.2) < 1e-9)
+        #expect(abs(try #require(stats.maxSpeed) - 0.2) < 1e-9)
+    }
+
+    /// Review of #394: a leg ending exactly at noon had an empty day's run after it.
+    @Test func aLegEndingAtNoonHasNoDayAfterIt() {
+        let start = day0 + 11 * 3600
+        let leg = makeLeg(start: start, end: day0 + 12 * 3600, fixes: steady(from: start, seconds: 3600, speed: 2))
+        let stats = VoyageStats(legs: [leg], log: [], now: 0, utcOffset: utc)
+        #expect(stats.daysRuns.count == 1)
+        #expect(stats.daysRuns.first?.start == day0 - 12 * 3600)
+        #expect(abs((stats.daysRuns.first?.distance ?? 0) - stats.distance) < 1e-6)
+    }
+
     @Test func anEmptyVoyageHasNoSpeeds() {
         let stats = VoyageStats(legs: [], log: [], now: day0, utcOffset: utc)
         #expect(stats == VoyageStats())
