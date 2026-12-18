@@ -55,7 +55,7 @@ class NextVersionTests(unittest.TestCase):
             [str(self.dir / "scripts" / "next-version")], cwd=self.dir, capture_output=True, text=True,
             env={
                 **os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GITHUB_REPOSITORY": "",
-                "NEXT_VERSION_LABELS": json.dumps(self.labels), **env,
+                "NEXT_VERSION_LABELS": json.dumps(self.labels), "NEXT_VERSION_RUNS": "[]", **env,
             },
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -76,6 +76,25 @@ class NextVersionTests(unittest.TestCase):
         self.pr(1, "apps/apple/App/Sources/A.swift")
         out = self.run_script()
         self.assertEqual((out["version"], out["bump"], out["record"]), ("1.0.0", "none", "true"))
+
+    def test_bootstrap_skips_runs_that_uploaded_nothing_or_are_not_behind_head(self):
+        uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
+        self.git("checkout", "-q", "-b", "feature")
+        branch = self.commit("Branch (#7)", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 5.0.0\n"})
+        self.git("checkout", "-q", "main")
+        skipped = self.pr(2, "apps/apple/App/Sources/B.swift", ["release: minor"])
+        runs = [
+            {"sha": skipped, "uploaded": False},  # a dispatch that skipped the upload
+            {"sha": branch, "uploaded": True},  # not behind main
+            {"sha": "0" * 40, "uploaded": True},  # not in this checkout
+            {"sha": uploaded, "uploaded": True},
+        ]
+        out = self.run_script(NEXT_VERSION_RUNS=json.dumps(runs))
+        self.assertEqual((out["version"], out["base"]), ("1.1.0", uploaded[:12]))
+
+    def test_first_upload_takes_the_bump_floor(self):
+        out = self.run_script(BUMP="minor")
+        self.assertEqual((out["version"], out["bump"]), ("1.1.0", "minor"))
 
     def test_bootstraps_from_the_last_uploaded_commit(self):
         uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
@@ -129,8 +148,15 @@ class NextVersionTests(unittest.TestCase):
         self.pr(1, "apps/apple/App/Sources/A.swift")
         out = self.run_script(RELEASE_TAG="v1.5.0")
         self.assertEqual((out["version"], out["bump"]), ("1.5.0", "tag"))
-        self.assertIn("older than the recorded 1.3.0", self.failure(RELEASE_TAG="v1.2.9"))
+        self.assertIn("older than 1.3.0", self.failure(RELEASE_TAG="v1.2.9"))
         self.assertIn("Not a three-part version", self.failure(RELEASE_TAG="v1.2"))
+
+    def test_a_release_tag_never_goes_below_the_xcconfig(self):
+        self.record("1.4.0")
+        self.commit("Version 2 (#9)", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 2.0.0\n"})
+        self.labels["9"] = ["release: none"]
+        self.assertIn("older than 2.0.0", self.failure(RELEASE_TAG="v1.5.0"))
+        self.assertEqual(self.run_script(RELEASE_TAG="v2.0.0")["version"], "2.0.0")
 
     def test_ignores_records_not_behind_head_and_malformed_tags(self):
         self.record("1.1.0")

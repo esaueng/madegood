@@ -17,7 +17,8 @@ Two overrides win when they are higher: MARKETING_VERSION in MadeGood.xcconfig, 
 `v<version>` tag that started the run (RELEASE_TAG), which must not go backwards.
 
 Before the first tag exists, the base is the xcconfig version at the commit of the last
-successful TestFlight run (BOOTSTRAP_SHA, found with `gh` when unset).
+TestFlight run whose upload succeeded, on a commit behind HEAD (BOOTSTRAP_SHA, found with
+`gh` when unset).
 
 Prints `version=`, `bump=`, `base=` and `record=` lines for $GITHUB_OUTPUT; `record` is
 true when no tag yet holds this version. Commit subjects and labels are never printed.
@@ -28,6 +29,7 @@ Environment:
   BUMP                auto (default), patch, minor or major
   BOOTSTRAP_SHA       the last uploaded commit, when there is no testflight/* tag
   NEXT_VERSION_LABELS JSON {"<pr number>": ["label", ...]} used instead of gh (tests)
+  NEXT_VERSION_RUNS   JSON [{"sha": ..., "uploaded": bool}, ...] used instead of gh (tests)
 """
 
 from __future__ import annotations
@@ -104,17 +106,44 @@ def recorded() -> tuple[tuple[int, int, int], str] | None:
     return best
 
 
+def successful_runs(repository: str) -> list[dict]:
+    """Recent successful TestFlight runs, newest first: their commit and whether the upload
+    job itself succeeded (a run from a branch skips it and still succeeds)."""
+    fixed = os.environ.get("NEXT_VERSION_RUNS")
+    if fixed:
+        return json.loads(fixed)
+    if not repository:
+        return []
+    runs = gh(
+        "api", f"repos/{repository}/actions/workflows/testflight.yml/runs?status=success&per_page=30",
+        "--jq", ".workflow_runs[] | [.id, .head_sha] | @tsv",
+    )
+    result = []
+    for line in runs.splitlines():
+        run_id, _, sha = line.partition("\t")
+        jobs = gh(
+            "api", f"repos/{repository}/actions/runs/{run_id}/jobs",
+            "--jq", '.jobs[] | select(.name == "Archive and upload") | .conclusion',
+        )
+        result.append({"sha": sha, "uploaded": "success" in jobs.split()})
+    return result
+
+
+def is_ancestor(commit: str) -> bool:
+    return subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=ROOT, capture_output=True
+    ).returncode == 0
+
+
 def bootstrap_sha(repository: str) -> str | None:
+    """The commit of the last upload: the newest successful upload behind HEAD."""
     sha = os.environ.get("BOOTSTRAP_SHA", "").strip()
     if sha:
         return sha
-    if not repository:
-        return None
-    out = gh(
-        "api", f"repos/{repository}/actions/workflows/testflight.yml/runs?status=success&per_page=1",
-        "--jq", ".workflow_runs[0].head_sha // empty",
-    ).strip()
-    return out or None
+    for run in successful_runs(repository):
+        if run.get("uploaded") and is_ancestor(run["sha"]):
+            return run["sha"]
+    return None
 
 
 def labels_for(number: str, repository: str, fixed: dict[str, list[str]] | None) -> list[str]:
@@ -154,7 +183,9 @@ def main() -> None:
         if sha:
             base = (xcconfig_version(sha), sha)
     if base is None:
-        version, bump, since = xcconfig_version(), "none", "xcconfig"
+        # Nothing uploaded yet to bump from: the xcconfig version, raised by any floor.
+        bump = floor if floor != "auto" else "none"
+        version, since = bumped(xcconfig_version(), bump), "xcconfig"
     else:
         base_version, base_commit = base
         bump = "none"
@@ -172,8 +203,10 @@ def main() -> None:
     tag = os.environ.get("RELEASE_TAG", "").strip()
     if tag:
         wanted = parse(tag.removeprefix("v"))
-        if base is not None and wanted < base[0]:
-            raise SystemExit(f"{tag} is older than the recorded {show(base[0])}")
+        # Never below what was uploaded or what the xcconfig asks for.
+        lowest = max(base[0], xcconfig_version()) if base is not None else xcconfig_version()
+        if wanted < lowest:
+            raise SystemExit(f"{tag} is older than {show(lowest)}, the recorded or xcconfig version")
         version, bump = wanted, "tag"
     exists = bool(git("tag", "--list", f"{TAG_PREFIX}{show(version)}").strip())
     print(f"version={show(version)}")

@@ -55,9 +55,10 @@ The **version** (`CFBundleShortVersionString`, `1.2.0`) is chosen on every run b
   Use it for the first build after an App Store release when nothing that ships has
   changed: App Store Connect closes a released version to new builds.
 - A higher `MARKETING_VERSION` in the xcconfig wins, and so does a `v*` tag that started
-  the run. A tag older than the recorded version fails the run.
+  the run. A tag older than the recorded version or the xcconfig's fails the run.
 - Before the first `testflight/*` tag, the base is the xcconfig version at the commit of
-  the last successful TestFlight run.
+  the last TestFlight run whose upload succeeded on main. With no such run, the build
+  takes the xcconfig version, raised by the **bump** input if one is chosen.
 
 The xcconfig's `MARKETING_VERSION` is otherwise only the version of local builds; it
 doesn't follow the uploads.
