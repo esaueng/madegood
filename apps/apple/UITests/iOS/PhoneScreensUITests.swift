@@ -40,7 +40,7 @@ final class PhoneScreensUITests: XCTestCase {
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
         // The cards are tall, so the list loads only the first rows; the totals card
         // counts every demo session.
-        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· ")
+        waitForAnalyzedHistory(in: app)
         sleep(2)  // let the summaries finish computing
         attachScreenshot("\(appearance) history")
 
@@ -91,11 +91,7 @@ final class HistoryFiltersUITests: XCTestCase {
         let app = launchDemoHistory()
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 10))
-        let totals = element("history.totals", in: app)
-        XCTAssertTrue(totals.waitForExistence(timeout: 15))
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}nm"), object: totals)
-        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 15), .completed)
+        let totals = waitForAnalyzedHistory(in: app)
         let allTotals = totals.label
         XCTAssertTrue(allTotals.hasPrefix("3\u{00A0}sessions\u{00A0}· "), allTotals)
         // VoiceOver hears what the card adds to the totals line: the days and the best 10 s.
@@ -140,11 +136,7 @@ final class HistoryFiltersUITests: XCTestCase {
         ])
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 10))
-        let totals = element("history.totals", in: app)
-        XCTAssertTrue(totals.waitForExistence(timeout: 15))
-        let ready = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "\u{00A0}nm"), object: totals)
-        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 15), .completed, totals.label)
+        let totals = waitForAnalyzedHistory(in: app)
         attachScreenshot("History totals at the largest text size")
         // At this size the totals card fills the screen, so the month header is below it.
         let monthTotals = app.staticTexts["month.totals"].firstMatch
