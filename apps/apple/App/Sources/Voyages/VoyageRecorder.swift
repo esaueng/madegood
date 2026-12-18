@@ -95,6 +95,10 @@ final class VoyageRecorder {
             #endif
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
+            #if MADEGOOD_VOYAGES
+                // Entries from the watch kept from an earlier launch wait for it to open.
+                scheduleWatchRetry()
+            #endif
         }
     }
 

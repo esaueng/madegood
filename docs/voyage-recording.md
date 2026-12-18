@@ -170,8 +170,9 @@ Change. A tap logs the event at the time of the tap, in the voyage the page show
   remembers the IDs it saved (the last 1000), so an entry that arrives both ways is
   logged once, and stays deleted if it was deleted in between.
 - A queued entry the iPhone can't save when it arrives (the library unreadable, say) is
-  kept on the iPhone and tried again when the library opens, before the next entry from
-  the watch, and every minute while it waits: the watch no longer holds it.
+  kept on the iPhone, across launches, and tried again when the library opens, before the
+  next entry from the watch, and every minute while it waits (also while the library
+  can't be opened): the watch no longer holds it.
 
 The iPhone saves it like a tap on its own screen (`VoyageQuickLog.entry`): the position,
 course and speed from the leg's fixes at or before the tap, the barometer, and the reefs
