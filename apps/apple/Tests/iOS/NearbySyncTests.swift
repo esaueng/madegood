@@ -107,6 +107,37 @@ final class NearbySyncTests: XCTestCase {
         XCTAssertEqual(a.store.state.ledger.entries, b.store.state.ledger.entries)
     }
 
+    func testVoyagesLegsAndLogEntriesSyncNearby() async throws {
+        let (a, b) = try await twoNearbyPhones()
+        let start = clock.now.timeIntervalSince1970
+        let voyage = try await a.editVoyages { try $0.createVoyage(named: "Passage") }
+        let leg = try a.updateVoyages { try $0.startLeg(in: voyage.id, at: start) }
+        for index in 0..<3 {
+            let time = start + Double(index) * 10
+            let fix = VoyagePosition(
+                timestamp: time, latitude: 10, longitude: -30 + Double(index) * 1e-4, horizontalAccuracy: 5, speed: 2,
+                course: 90)
+            try a.updateVoyages { try $0.record(fix, receivedAt: time) }
+        }
+        clock.advance(30)
+        let end = clock.now.timeIntervalSince1970
+        try await a.editVoyages(intending: [.init(.legJournal, leg.id)]) { try $0.endLeg(at: end) }
+        let entry = VoyageLogEntry(time: end, text: "Anchored")
+        try await a.editVoyages(intending: [.init(.voyageLog, entry.id)]) { try $0.addLogEntry(entry, to: voyage.id) }
+        try await syncNearby(a, b)
+        XCTAssertEqual(try b.voyageLibrary.voyages, try a.voyageLibrary.voyages)
+        let arrived = try XCTUnwrap(try b.voyageLibrary.voyages.first?.legs.first)
+        XCTAssertEqual(try b.voyageLibrary.track(for: arrived), try a.voyageLibrary.track(for: arrived))
+
+        clock.advance(10)
+        try await b.editVoyages(intending: [.init(.voyageLog, entry.id)]) {
+            try $0.deleteLogEntry(entry.id, in: voyage.id)
+        }
+        try await syncNearby(b, a)
+        XCTAssertEqual(try a.voyageLibrary.voyages.first?.log, [])
+        XCTAssertEqual(a.store.state.ledger.entries, b.store.state.ledger.entries)
+    }
+
     /// The inventories decide what travels: a record the other side holds at the same
     /// version is never sent, and an edit sends only the edited record.
     func testOnlyRecordsThePeerLacksAreSent() async throws {

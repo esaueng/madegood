@@ -2,11 +2,11 @@
 
 How the iPhone app syncs sessions between a person's own devices (PLAN.md §7, #336). The
 formats are in [formats.md](formats.md): "Sync envelope v1", "Session records", "Route and
-waypoint records" and "CloudKit layout". This page covers how the code fits together and how to test it.
+waypoint records", "Voyage records" and "CloudKit layout". This page covers how the code fits together and how to test it.
 
-Today: **sessions** (recordings, trims, details, deletions) and **routes and waypoints**
-**over iCloud and directly with nearby iPhones** on the same network. Voyages and legs
-sync later (PLAN.md Phase 5).
+Today: **sessions** (recordings, trims, details, deletions), **routes and waypoints**,
+and, in builds with Voyages, **voyages, finished legs and log entries** (#123), **over
+iCloud and directly with nearby iPhones** on the same network.
 The watch never syncs over the network: it hands sessions to the phone, and only the
 iPhone app links `packages/SyncKit`.
 
@@ -20,6 +20,7 @@ iPhone app links `packages/SyncKit`.
 | `CloudKitTransport` | `App/Sources/Sync/CloudKitTransport.swift` | CKSyncEngine on the private database, one zone; the key check read and created directly; `CloudKitRecordMapping` turns sealed records into CKRecords. |
 | `SessionSyncStorage` | `App/Sources/Sync/SessionSyncStorage.swift` | Reads a record's body from the app's stores and writes incoming ones through them (History, Recently Deleted, trims, details), under `RecordingTransfer.storageLock`. |
 | `RouteRepository` | `App/Sources/Sync/RouteRepository.swift` | The route library as the planner and sync share it, under its own lock: records each local edit with one stamp, gives route and waypoint bodies, and applies incoming ones by the merge rules in formats.md. |
+| `VoyageRepository` | `App/Sources/Sync/VoyageRepository.swift` | The voyage library as the recorder and sync share it, under its own lock: records each edit that syncs with one stamp, gives voyage, leg and log entry bodies, and applies incoming ones by the merge rules in formats.md. |
 | `RecordingContainer` | `App/Sources/Sync/RecordingContainer.swift` | Packs a recording folder into one deterministic body. |
 | `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
 | `KeychainSyncKeyStore` | `App/Sources/Sync/SyncKeyStore.swift` | The key in the iCloud Keychain: synchronizable generic passwords, after first unlock, service `app.madegood.sync-key`, account = key ID hex. |
@@ -66,11 +67,20 @@ iPhone app links `packages/SyncKit`.
   collect a waypoint it left unused (docs/formats.md, "Route and waypoint records"): a
   deletion at a stamp derived from the waypoint's own (`SyncStamp.collecting`), committed
   as if received and sent like this device's own.
+- **Voyages (#123).** `VoyageRecorder` changes the library only through
+  `VoyageRepository`, under the voyage library's lock: fixes, a leg starting or resuming
+  and auto-leg state with `update` (not synced), and a voyage made, a leg ended and a log
+  entry added, changed or deleted with `edit`, which compares the voyages before and after
+  and stamps every record that changed with one stamp. A leg still recording is never sent.
+  The recorder reads the library again when sync applies changes
+  (`SyncModel.didApplyChanges`). The scan stamps what the ledger doesn't know. Voyage sync
+  runs only in builds with Voyages, and never for a UI test's own library.
 - **Edits cut short (#386).** A local edit writes its content, then records it in the
   ledger. So that a crash between the two can't leave an edit that is never sent, each edit
   first writes down in `state.json` what it is about to change, and when. For a session's
   trim, details, deletion or undo (`SessionLibrary.journalingSyncChange`) that is the
-  record, with a digest of a trim's or details' body before the edit (`intents`). For a
+  record, with a digest of a trim's or details' body before the edit (`intents`), and the
+  same for a voyage edit's log entries and the leg it ends. For a
   route edit it is the whole library as it was (`routeEdit`). If `state.json` can't be
   saved, the edit isn't made. The update that records the change clears the note, and an
   edit that throws before writing clears it too. A note left behind is recorded before the

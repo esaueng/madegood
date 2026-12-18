@@ -492,14 +492,17 @@ actor SessionSync: SyncTransportDelegate {
             let collected = storage.routes.recoverCollections(now: now())
             return recovered || collected
         }
-        guard store.exists, !store.state.intents.isEmpty else { return routes }
+        let voyages = storage.voyages?.recoverInterruptedEdits() ?? false
+        guard store.exists, store.state.intents.keys.contains(where: { !$0.isVoyageLibrary }) else {
+            return routes || voyages
+        }
         let isRecording = self.isRecording
         let sessions = storage.lock.withLock {
             let local = storage.localSessions(isRecording: isRecording)
             return store.update { state in
                 let byID = Dictionary(local.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
                 var recorded = false
-                for (id, intent) in state.intents.sorted(by: { $0.key < $1.key }) {
+                for (id, intent) in state.intents.sorted(by: { $0.key < $1.key }) where !id.isVoyageLibrary {
                     let at = intent.at.timeIntervalSince1970
                     guard let session = id.entity.flatMap({ byID[$0] }) else {
                         state.intents[id] = nil
@@ -540,7 +543,7 @@ actor SessionSync: SyncTransportDelegate {
                 return recorded
             }
         }
-        return routes || sessions
+        return routes || voyages || sessions
     }
 
     /// Stamps local sessions the ledger doesn't know: finished recordings in History (and
@@ -633,11 +636,23 @@ actor SessionSync: SyncTransportDelegate {
                 return true
             }
         }
+        let stampedVoyages =
+            storage.voyages.map { voyages in
+                voyages.lock.withLock {
+                    guard let library = voyages.storeForScan() else { return false }
+                    return store.update { state in
+                        let changes = VoyageRepository.unstamped(in: library, ledger: state.ledger)
+                        guard state.ledger.recordLocalChanges(changes, now: now) != nil else { return false }
+                        state.pending.formUnion(changes.keys)
+                        return true
+                    }
+                }
+            } ?? false
         if !returned.isEmpty {
             onApplied(returned)
             publish()
         }
-        return stamped || stampedRoutes
+        return stamped || stampedRoutes || stampedVoyages
     }
 
     private func enqueuePending() async {

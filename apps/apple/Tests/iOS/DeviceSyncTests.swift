@@ -1943,15 +1943,22 @@ final class Phone: @unchecked Sendable {
     /// The last data version of a recording this phone sealed before deleting it.
     private(set) var sealedRecordingVersionBeforeDeletion: SealedRecord?
 
-    init(directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock, retryBase: Duration) {
+    init(
+        directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock, retryBase: Duration,
+        voyages: Bool = true
+    ) {
         store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
-        storage = SessionSyncStorage(
+        var storage = SessionSyncStorage(
             recordingsRoot: directory.appendingPathComponent("Recordings"),
             recentlyDeleted: RecentlyDeleted(directory: directory.appendingPathComponent("RecentlyDeleted")),
             trims: SessionTrimStore(directory: directory.appendingPathComponent("Trims")),
             details: SessionDetailsStore(directory: directory.appendingPathComponent("Details")),
             staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock(),
             routes: RouteRepository(root: directory.appendingPathComponent("Routes"), sync: store))
+        if voyages {
+            storage.voyages = VoyageRepository(root: directory.appendingPathComponent("Voyages"), sync: store)
+        }
+        self.storage = storage
         detailsDirectory = directory.appendingPathComponent("Details")
         trimsDirectory = directory.appendingPathComponent("Trims")
         self.keys = keys
@@ -2046,6 +2053,25 @@ final class Phone: @unchecked Sendable {
         let result = try storage.routes.edit(at: clock.now, body)
         await sync.localChangesRecorded()
         return result
+    }
+
+    var voyageLibrary: VoyageStore {
+        get throws { try XCTUnwrap(storage.voyages).current() }
+    }
+
+    /// A voyage edit that syncs, as `VoyageRecorder` makes one: through the repository,
+    /// which records it.
+    @discardableResult
+    func editVoyages<T>(intending: [SyncRecordID] = [], _ body: (inout VoyageStore) throws -> T) async throws -> T {
+        let result = try XCTUnwrap(storage.voyages).edit(intending: intending, at: clock.now, body)
+        await sync.localChangesRecorded()
+        return result
+    }
+
+    /// A voyage change that doesn't sync (a leg starting, a fix), as `VoyageRecorder` makes one.
+    @discardableResult
+    func updateVoyages<T>(_ body: (inout VoyageStore) throws -> T) throws -> T {
+        try XCTUnwrap(storage.voyages).update(body)
     }
 
     /// Writes down an edit about to change `id`, as `SessionLibrary.journalingSyncChange`

@@ -351,6 +351,24 @@ final class SyncStateStore: @unchecked Sendable {
         }
     }
 
+    /// Records one voyage edit made on this device (#123), if sync was ever set up here:
+    /// every record in `changes` (record → whether it is now a tombstone) with one stamp at
+    /// `now`, marked to be sent. Clears what was written down for `intended` and for them.
+    /// Returns whether it recorded any.
+    @discardableResult
+    func recordLocalChanges(
+        _ changes: [SyncRecordID: Bool], clearing intended: [SyncRecordID], now: Date
+    ) -> Bool {
+        guard exists else { return false }
+        return update { state in
+            for id in intended { state.intents[id] = nil }
+            for id in changes.keys { state.intents[id] = nil }
+            guard state.ledger.recordLocalChanges(changes, now: now.timeIntervalSince1970) != nil else { return false }
+            state.pending.formUnion(changes.keys)
+            return true
+        }
+    }
+
     /// Records that a session came back from Recently Deleted on this device, if sync was ever
     /// set up here: its recording as a new version, and its trim and details to be pulled
     /// from the zone (`toPull`), so the newest version anywhere wins. Call under the storage

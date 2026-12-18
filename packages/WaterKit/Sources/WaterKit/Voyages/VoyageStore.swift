@@ -1,6 +1,6 @@
 import Foundation
 
-public struct Voyage: Codable, Identifiable, Sendable {
+public struct Voyage: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let name: String
     public fileprivate(set) var legs: [VoyageLeg] = []
@@ -10,6 +10,14 @@ public struct Voyage: Codable, Identifiable, Sendable {
     init(id: UUID, name: String) {
         self.id = id
         self.name = name
+    }
+
+    /// The same voyage under another name.
+    fileprivate func renamed(_ name: String) -> Voyage {
+        var voyage = Voyage(id: id, name: name)
+        voyage.legs = legs
+        voyage.log = log
+        return voyage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -34,7 +42,7 @@ public struct Voyage: Codable, Identifiable, Sendable {
     }
 }
 
-public struct VoyageLeg: Codable, Identifiable, Sendable {
+public struct VoyageLeg: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public let startedAt: TimeInterval
     public fileprivate(set) var endedAt: TimeInterval?
@@ -47,7 +55,7 @@ public struct VoyageLeg: Codable, Identifiable, Sendable {
 public struct VoyageStore {
     public enum StoreError: LocalizedError {
         case emptyName, unknownVoyage, activeLegExists, noActiveLeg, captureStopped, unsupportedVersion, clockBehind
-        case emptyLogEntry, unknownLogEntry
+        case emptyLogEntry, unknownLogEntry, unfinishedLeg
 
         public var errorDescription: String? {
             switch self {
@@ -61,6 +69,7 @@ public struct VoyageStore {
                 "The iPhone clock is behind the last recorded position. Check Date & Time before resuming."
             case .emptyLogEntry: "Add a note or a reading to the log entry."
             case .unknownLogEntry: "This log entry could not be found."
+            case .unfinishedLeg: "Only a finished leg can be added."
             }
         }
     }
@@ -339,6 +348,92 @@ public struct VoyageStore {
         var next = index
         next.voyages[voyageIndex].log.removeAll { $0.id == entryID }
         try save(next)
+    }
+
+    // MARK: Device sync
+
+    /// Writes a voyage from another device (#123): adds it, or renames this one. Its legs
+    /// and log stay as they are here.
+    public mutating func putVoyage(id: UUID, name: String) throws {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { throw StoreError.emptyName }
+        var next = index
+        if let voyageIndex = next.voyages.firstIndex(where: { $0.id == id }) {
+            guard next.voyages[voyageIndex].name != trimmedName else { return }
+            next.voyages[voyageIndex] = next.voyages[voyageIndex].renamed(trimmedName)
+        } else {
+            Self.ensureVoyage(id: id, name: trimmedName, in: &next)
+        }
+        try save(next)
+    }
+
+    /// Writes a finished leg from another device and its saved fixes (#123), adding its
+    /// voyage (named `voyageName`) if this device doesn't have it. A leg this device already
+    /// has is left as it is: a finished leg never changes. The leg goes among the voyage's
+    /// legs by start time, always before a leg recording here, which stays the last. Its
+    /// journal is written before the index, so the index never names a leg without fixes.
+    /// Returns whether it was added.
+    @discardableResult
+    public mutating func insertFinishedLeg(
+        _ leg: VoyageLeg, track: [VoyageTrackPoint], voyageID: UUID, voyageName: String
+    ) throws -> Bool {
+        guard let end = leg.endedAt, end >= leg.startedAt else { throw StoreError.unfinishedLeg }
+        guard !voyages.contains(where: { $0.legs.contains { $0.id == leg.id } }) else { return false }
+        var next = index
+        Self.ensureVoyage(id: voyageID, name: voyageName, in: &next)
+        guard let voyageIndex = next.voyages.firstIndex(where: { $0.id == voyageID }) else {
+            throw StoreError.unknownVoyage
+        }
+        var data = Data()
+        for point in track { data.append(try RawFormat.line(point)) }
+        try data.write(to: journal(for: leg), options: Self.writeOptions)
+        var legs = next.voyages[voyageIndex].legs
+        let recording = legs.last.map { $0.endedAt == nil } ?? false
+        let finishedCount = recording ? legs.count - 1 : legs.count
+        let position = legs[..<finishedCount].lastIndex { $0.startedAt <= leg.startedAt }.map { $0 + 1 } ?? 0
+        legs.insert(leg, at: position)
+        next.voyages[voyageIndex].legs = legs
+        try save(next)
+        return true
+    }
+
+    /// Writes a log entry from another device (#123): replaces the entry with its ID, in
+    /// whichever voyage holds it, or adds it to voyage `voyageID` (added, named
+    /// `voyageName`, if this device doesn't have it), keeping the log in time order.
+    public mutating func putLogEntry(_ entry: VoyageLogEntry, voyageID: UUID, voyageName: String) throws {
+        var next = index
+        for voyageIndex in next.voyages.indices {
+            next.voyages[voyageIndex].log.removeAll { $0.id == entry.id }
+        }
+        Self.ensureVoyage(id: voyageID, name: voyageName, in: &next)
+        guard let voyageIndex = next.voyages.firstIndex(where: { $0.id == voyageID }) else {
+            throw StoreError.unknownVoyage
+        }
+        var log = next.voyages[voyageIndex].log
+        log.insert(entry, at: log.lastIndex { $0.time <= entry.time }.map { $0 + 1 } ?? 0)
+        next.voyages[voyageIndex].log = log
+        try save(next)
+    }
+
+    /// Removes the log entry with this ID from whichever voyage holds it (#123). Returns
+    /// whether there was one.
+    @discardableResult
+    public mutating func removeLogEntry(_ entryID: UUID) throws -> Bool {
+        guard voyages.contains(where: { $0.log.contains { $0.id == entryID } }) else { return false }
+        var next = index
+        for voyageIndex in next.voyages.indices {
+            next.voyages[voyageIndex].log.removeAll { $0.id == entryID }
+        }
+        try save(next)
+        return true
+    }
+
+    /// Adds an empty voyage to `index` if it has none with this ID, newest first as
+    /// `createVoyage` adds them. A blank name becomes "Voyage".
+    private static func ensureVoyage(id: UUID, name: String, in index: inout Index) {
+        guard !index.voyages.contains(where: { $0.id == id }) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        index.voyages.insert(Voyage(id: id, name: trimmed.isEmpty ? "Voyage" : trimmed), at: 0)
     }
 
     /// The leg's saved fixes: none after its end (an arrival's, left by a crash before

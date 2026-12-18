@@ -854,8 +854,8 @@ so it must not name the key (an earlier draft put the key ID in it; nothing ship
 ### Session records
 
 What an envelope seals for each session record kind (`apps/apple/App/Sources/Sync/`).
-Voyages, legs and settings don't sync yet; routes do ([Route and waypoint
-records](#route-and-waypoint-records)).
+Settings don't sync yet; routes and voyages do ([Route and waypoint
+records](#route-and-waypoint-records), [Voyage records](#voyage-records)).
 
 - **`session.recording`** is a **recording container v1**: one deterministic byte string
   of a recording folder's files, so every device that holds a recording holds the same
@@ -958,6 +958,54 @@ A device that kept such a waypoint and never syncs again leaves its copy unused 
 others (not shown anywhere), as before. A build from before collected deletions
 treats one as an ordinary deletion and may keep the waypoint, still deleted in its ledger,
 for a route that uses it; update every device that syncs.
+
+### Voyage records
+
+The [voyage library](#voyage-library-iphone) syncs (#123) as one record per voyage, one per
+finished leg and one per log entry (`VoyageRecordBodies` in WaterKit,
+`VoyageRepository.swift` in `apps/apple/App/Sources/Sync/`), through both transports like
+session records, in builds with Voyages (`MADEGOOD_VOYAGES`). JSON keys are sorted; values
+are as in the library file.
+
+- **`voyage`** is `{"name":"Passage","version":1}`.
+- **`voyage.log`** (one record per entry, `voyage.log/<entry id>`) is
+  `{"entry":{…},"version":1,"voyage":{"id":"…","name":"Passage"}}`: the entry as the index
+  holds it, and its voyage's lowercase ID and name.
+- **`leg.journal`** (`leg.journal/<leg id>`) is a header line,
+  `{"leg":{"endedAt":200,"id":"…","startedAt":100},"version":1,"voyage":{"id":"…","name":"Passage"}}`
+  (the leg as the index holds it, with its `endingGap` if any), a newline, then the leg's
+  saved fixes, oldest first, one journal line each, as in its `.ndjson` journal. Only a
+  finished leg is a record: a leg still recording stays on the device recording it, and is
+  sent once it ends.
+
+A reader skips (does not apply or record) a body of another version, a blank voyage name,
+a body whose leg or entry ID is not the record's, a leg without an end or ending before it
+starts, a time that isn't finite, or a fix line it can't read.
+
+**Merging.** Each record is last writer wins, as for sessions:
+
+- A voyage is added, or renamed. Its legs and log stay.
+- A leg or entry whose voyage the device doesn't have adds the voyage, named as the record
+  says, so it can be written before the voyage's own record arrives.
+- A finished leg is added with its fixes, in start-time order among the voyage's finished
+  legs and always before a leg recording on the device, which stays last. A finished leg
+  never changes: one the device has is left as it is.
+- A log entry replaces the device's copy, wherever it is, in time order in its voyage. A
+  deleted entry goes.
+- This version has no way to delete a voyage or a leg: their tombstones are skipped.
+
+**One edit, one stamp.** An edit on the device stamps every record it changed with one
+stamp: a voyage made, a leg ended, an entry added, changed or deleted (a tombstone). A
+fix, a leg starting or resuming, and auto-leg state are not edits that sync. As for
+sessions, an edit first writes down the records it is about to change (an entry it edits,
+adds or deletes, the leg it ends) with a digest of each body before it, so one cut short
+before its record is recorded at the next start; the scan stamps whatever the ledger
+doesn't know (a library from before sync was set up): log entries, finished legs, and each
+voyage none of whose legs or entries came from another device.
+
+A build from before these records, or one without Voyages (Release today), skips and
+counts them without recording them as applied, so a build with Voyages still applies them
+later.
 
 ### CloudKit layout
 

@@ -44,8 +44,9 @@ Voyage navigation (Phase 5 task 4) has merged behind the Voyages flag: routes, f
 route, route sync, offline NOAA charts and the watch glance (#376–#381, #386). Its device
 checks are in docs/voyage-navigation.md. So have legs that start and end by themselves,
 with low-power location between them (#216), and one-tap and hourly log entries with
-the iPhone barometer (#393), voyage stats (#394), and PDF, CSV and GPX export (#122).
-Next in code for Phase 5: voyages through device sync (#123).
+the iPhone barometer (#393), voyage stats (#394), PDF, CSV and GPX export (#122), and
+voyages, finished legs and log entries through device sync (#123).
+Next in code for Phase 5: the watch companion (#126).
 
 ## Phase 0: Foundations
 
@@ -240,7 +241,8 @@ is shared as a file.
 - ✅ Log entries (one-tap, hourly automatic, barometer), voyage stats, PDF/CSV export
   (#122). Not covered: wind from instruments or Apple Weather (instruments are Phase 6,
   #128–#131), and photo entries.
-- ⬜ Voyages through device sync, now that sessions sync (#123).
+- ✅ Voyages, finished legs and log entries through device sync (#123). A leg syncs once
+  it ends; deleting a voyage or leg isn't possible yet, so neither syncs.
 - ✅ Routes and waypoints on the phone, GPX routes, XTE/VMC/ETA and alarms, NOAA chart
   tiles with offline regions, labeled "not for navigation" (#124,
   docs/voyage-navigation.md). Left: the device checks in that document's "Still to
