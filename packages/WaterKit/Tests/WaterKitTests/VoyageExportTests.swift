@@ -38,6 +38,8 @@ import Testing
         // Review of #395: a comma followed by a combining mark is one Character, still a comma.
         #expect(VoyageExport.quoted("a,\u{301}b") == "\"a,\u{301}b\"")
         #expect(VoyageExport.quoted("caf\u{E9}") == "caf\u{E9}")
+        // Re-check of #395: a quote followed by a combining mark is doubled too.
+        #expect(Array(VoyageExport.quoted("a\"\u{301}b").unicodeScalars) == Array("\"a\"\"\u{301}b\"".unicodeScalars))
         #expect(VoyageExport.text("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")")
         #expect(VoyageExport.text("+1") == "'+1")
         #expect(VoyageExport.text("-1") == "'-1")
