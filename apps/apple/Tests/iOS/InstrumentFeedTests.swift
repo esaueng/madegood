@@ -198,6 +198,17 @@
             XCTAssertEqual(half, .init(id: "trueWind", title: "True wind", value: "60° port"))
         }
 
+        func testTheInstrumentClockCountsElapsedTimeNotTheWallClock() {
+            let launch = ContinuousClock.now
+            let clock = InstrumentClock(start: Date(timeIntervalSince1970: 946_728_000), at: launch)
+            XCTAssertEqual(clock.date(at: launch), Date(timeIntervalSince1970: 946_728_000))
+            XCTAssertEqual(
+                clock.date(at: launch + .milliseconds(12_500)).timeIntervalSince1970, 946_728_012.5, accuracy: 1e-6)
+            // Ages measured on it only grow, whatever the iPhone's clock is set to meanwhile.
+            let first = InstrumentClock.now()
+            XCTAssertGreaterThanOrEqual(InstrumentClock.now(), first)
+        }
+
         func testReadingsFromBeforeTheClockWentBackAreNotFresh() {
             let start = Date(timeIntervalSince1970: 946_728_000)
             var readings = InstrumentReadings()

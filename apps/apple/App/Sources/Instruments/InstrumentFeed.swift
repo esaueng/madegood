@@ -3,6 +3,28 @@
     import Observation
     import WaterKit
 
+    /// The time instrument readings are stamped and aged with: the wall clock at launch, moved
+    /// on by a monotonic clock that keeps counting while the iPhone sleeps. Setting the
+    /// iPhone's clock back or forward doesn't move it, so an old reading never looks new.
+    struct InstrumentClock: Sendable {
+        static let shared = InstrumentClock()
+
+        let start: Date
+        let startInstant: ContinuousClock.Instant
+
+        init(start: Date = Date(), at startInstant: ContinuousClock.Instant = .now) {
+            self.start = start
+            self.startInstant = startInstant
+        }
+
+        static func now() -> Date { shared.date(at: .now) }
+
+        func date(at instant: ContinuousClock.Instant) -> Date {
+            let elapsed = startInstant.duration(to: instant).components
+            return start.addingTimeInterval(Double(elapsed.seconds) + Double(elapsed.attoseconds) * 1e-18)
+        }
+    }
+
     /// The boat's instruments on the local network (#128): connects to the source set in
     /// Voyages > Instruments, keeps the latest reading of each kind, and reconnects after a
     /// failure, waiting 1, 2, 4... up to 30 seconds. The first connection to the local
@@ -44,7 +66,7 @@
         init(
             defaults: UserDefaults = InstrumentFeed.defaultStorage,
             makeLink: @escaping (InstrumentSource) -> (any InstrumentLink)? = InstrumentFeed.link(for:),
-            now: @escaping () -> Date = Date.init
+            now: @escaping () -> Date = InstrumentClock.now
         ) {
             self.defaults = defaults
             self.makeLink = makeLink

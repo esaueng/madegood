@@ -145,8 +145,9 @@
         /// second, so it can lag what just arrived.
         static let clockSlack: TimeInterval = 2
 
-        /// Within `freshFor` of arriving. A reading from further ahead than `clockSlack` came
-        /// before the clock was set back, so its age is unknown and it doesn't count.
+        /// Within `freshFor` of arriving. Times come from `InstrumentClock`, which the iPhone's
+        /// clock settings don't move; a reading from further ahead than `clockSlack` is
+        /// treated as of unknown age all the same.
         func isFresh(_ entry: Entry, at time: Date) -> Bool {
             (-Self.clockSlack...Self.freshFor).contains(time.timeIntervalSince(entry.received))
         }

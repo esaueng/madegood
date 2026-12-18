@@ -90,8 +90,8 @@
 
         var body: some View {
             if feed.isEnabled {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let items = InstrumentGlance(feed.readings, at: context.date, speed: speed).items
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let items = InstrumentGlance(feed.readings, at: InstrumentClock.now(), speed: speed).items
                     if !items.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Instruments").font(.caption.weight(.semibold)).foregroundStyle(secondary)
@@ -129,7 +129,7 @@
         let speed: (Double) -> String
         /// Ticks each second so readings that go quiet disappear. A timeline view around
         /// the section would make it one row.
-        @State private var now = Date.now
+        @State private var now = InstrumentClock.now()
 
         var body: some View {
             if feed.isEnabled {
@@ -147,7 +147,7 @@
                 }
                 .task {
                     while !Task.isCancelled {
-                        now = .now
+                        now = InstrumentClock.now()
                         try? await Task.sleep(for: .seconds(1))
                     }
                 }
