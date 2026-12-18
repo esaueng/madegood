@@ -12,7 +12,8 @@
         init(feed: InstrumentFeed) {
             self.feed = feed
             _draft = State(initialValue: feed.source)
-            _portText = State(initialValue: String(feed.source.port))
+            // A port that wasn't one was saved as 0: show it empty, for the placeholder.
+            _portText = State(initialValue: feed.source.port == 0 ? "" : String(feed.source.port))
         }
 
         var body: some View {
@@ -88,6 +89,8 @@
                 // Keep a port the user typed; swap a default for the new type's.
                 if portText.isEmpty || portText == String(old.defaultPort) { portText = String(new.defaultPort) }
             }
+            // Leaving the screen before the pause below still keeps the edits.
+            .onDisappear { feed.update(source: edited, enabled: feed.isEnabled) }
             // Apply edits once typing pauses, so each keystroke doesn't reconnect.
             .task(id: DraftKey(source: draft, port: portText)) {
                 try? await Task.sleep(for: .milliseconds(700))

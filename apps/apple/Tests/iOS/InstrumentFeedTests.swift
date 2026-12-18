@@ -223,9 +223,14 @@
             links[0].handler?(.data(Data(line("IIHDT,092.0,T").utf8), endsMessage: true))
             await settle()
             XCTAssertEqual(feed.readings.entries.count, 1)
+            XCTAssertNotNil(feed.lastData)
+            XCTAssertEqual(feed.received, 1)
             feed.update(source: InstrumentSource(kind: .signalK, host: "boat.local", port: 3000), enabled: true)
             XCTAssertTrue(links[0].cancelled)
             XCTAssertTrue(feed.readings.entries.isEmpty)
+            XCTAssertNil(feed.lastData, "the new source hasn't sent anything yet")
+            XCTAssertEqual(feed.received, 0)
+            XCTAssertEqual(feed.unreadable, 0)
             XCTAssertEqual(links.count, 2)
             // A Signal K link's messages are read as Signal K.
             let delta = #"{"updates":[{"values":[{"path":"navigation.headingTrue","value":1.5707963267948966}]}]}"#

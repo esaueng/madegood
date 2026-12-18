@@ -38,7 +38,8 @@
         func cancel()
     }
 
-    /// The same network only: no cellular, no peer-to-peer Wi-Fi.
+    /// The local network only (Wi-Fi, or a wired adapter on the boat's network): never
+    /// cellular, nor peer-to-peer Wi-Fi.
     private func localParameters(_ parameters: NWParameters) -> NWParameters {
         parameters.prohibitedInterfaceTypes = [.cellular]
         parameters.includePeerToPeer = false
@@ -156,6 +157,9 @@
         private var senders: [NWConnection] = []
         private var handler: (@Sendable (InstrumentLinkEvent) -> Void)?
 
+        /// UDP flows kept at once.
+        static let maxSenders = 16
+
         init(port: UInt16) { self.port = port }
 
         func start(_ handler: @escaping @Sendable (InstrumentLinkEvent) -> Void) {
@@ -170,12 +174,16 @@
             lock.withLock { self.listener = listener }
             listener.newConnectionHandler = { [weak self] sender in
                 guard let self else { return sender.cancel() }
-                // One connection per sending address; a few at most on a boat.
-                let kept = self.lock.withLock { () -> Bool in
-                    guard self.handler != nil, self.senders.count < 16 else { return false }
+                // One flow per sending address and port; a few at a time on a boat. UDP
+                // never says a sender went away (a gateway restarting gets a new port), so
+                // past the limit the oldest flow goes rather than the newest.
+                let (kept, dropped) = self.lock.withLock { () -> (Bool, NWConnection?) in
+                    guard self.handler != nil else { return (false, nil) }
+                    let oldest = self.senders.count >= Self.maxSenders ? self.senders.removeFirst() : nil
                     self.senders.append(sender)
-                    return true
+                    return (true, oldest)
                 }
+                dropped?.cancel()
                 guard kept else { return sender.cancel() }
                 sender.start(queue: self.queue)
                 self.receive(from: sender)

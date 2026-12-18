@@ -116,6 +116,41 @@
             XCTAssertEqual(recorder.problems, [])
         }
 
+        func testUDPMakesRoomForANewSenderWhenFull() throws {
+            let port = UInt16.random(in: 40_000...50_000)
+            let recorder = Recorder()
+            let link = UDPInstrumentLink(port: port)
+            link.start(recorder.record)
+            defer { link.cancel() }
+            wait(for: [recorder.ready], timeout: 5)
+            // As many flows as the link keeps, each from its own source port, then one more:
+            // a gateway that restarted, say.
+            var senders: [NWConnection] = []
+            defer { senders.forEach { $0.cancel() } }
+            for index in 0...UDPInstrumentLink.maxSenders {
+                let sender = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .udp)
+                sender.start(queue: queue)
+                senders.append(sender)
+                let sent = expectation(description: "sent \(index)")
+                sender.send(content: Data("old\(index)\n".utf8), completion: .contentProcessed { _ in sent.fulfill() })
+                wait(for: [sent], timeout: 5)
+            }
+            wait(for: [recorder.data], timeout: 5)
+            let arrived = expectation(description: "the newest sender's data")
+            let fresh = "$IIHDT,092.0,T*29\r\n"
+            let newest = try XCTUnwrap(senders.last)
+            DispatchQueue.global().async {
+                for _ in 0..<50 where !String(decoding: recorder.payload, as: UTF8.self).contains(fresh) {
+                    newest.send(content: Data(fresh.utf8), completion: .idempotent)
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+                arrived.fulfill()
+            }
+            wait(for: [arrived], timeout: 10)
+            XCTAssertTrue(String(decoding: recorder.payload, as: UTF8.self).contains(fresh))
+            XCTAssertEqual(recorder.problems, [])
+        }
+
         func testSignalKReadsWebSocketMessages() throws {
             let parameters = NWParameters.tcp
             parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)

@@ -22,8 +22,10 @@ can check the connection before relying on it. Like Voyages, it is in Debug buil
 | NMEA 0183 (UDP) | nothing: listens on this iPhone for datagrams sent to it | 10110 |
 | Signal K | `ws://<address>:<port>/signalk/v1/stream?subscribe=self` | 3000 |
 
-- **Links** use Network framework on the Wi-Fi only (no cellular, no peer-to-peer). TCP
-  and the WebSocket time out after 10 s and use keepalives.
+- **Links** use Network framework on the local network only: Wi-Fi, or a wired adapter on
+  the boat's network, never cellular or peer-to-peer Wi-Fi. TCP and the WebSocket time
+  out after 10 s and use keepalives. UDP keeps up to 16 senders' flows; past that the
+  oldest goes, as UDP never says a sender (a restarted gateway) went away.
 - **UDP broadcast** isn't received yet: iOS delivers broadcast and multicast only to apps
   with Apple's multicast networking entitlement, which has to be requested. A gateway set
   to send to this iPhone's address works.

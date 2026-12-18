@@ -56,7 +56,13 @@
         /// Saves the source and whether to connect, and reconnects if either changed.
         func update(source newSource: InstrumentSource, enabled: Bool) {
             guard newSource != source || enabled != isEnabled else { return }
-            if newSource != source { readings = InstrumentReadings() }
+            if newSource != source {
+                // Another source: nothing from the last one counts for this one.
+                readings = InstrumentReadings()
+                lastData = nil
+                received = 0
+                unreadable = 0
+            }
             source = newSource
             isEnabled = enabled
             newSource.save(to: defaults)

@@ -52,5 +52,19 @@ final class PhoneInstrumentsUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(instruments.waitForExistence(timeout: 10))
         XCTAssertTrue(instruments.label.contains("Off"), instruments.label)
+
+        // A port typed just before leaving is kept.
+        instruments.tap()
+        let port = element("instruments.port", in: app)
+        XCTAssertTrue(port.waitForExistence(timeout: 10))
+        // At the end of the right-aligned number.
+        port.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+        port.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
+        port.typeText("2")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(instruments.waitForExistence(timeout: 10))
+        instruments.tap()
+        XCTAssertTrue(port.waitForExistence(timeout: 10))
+        XCTAssertEqual(port.value as? String, "102")
     }
 }
