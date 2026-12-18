@@ -52,7 +52,7 @@ final class PhoneAppStoreScreenshots: XCTestCase {
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15))
         // The cards are tall, so the list loads only the first few rows; the totals card
         // counts every demo session once all three are analyzed.
-        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· ")
+        waitForAnalyzedHistory(in: app)
         sleep(3)  // summaries and route previews
         attachAppStoreScreenshot("03-history")
     }

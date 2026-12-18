@@ -7,7 +7,7 @@ final class PhoneLogbookUITests: XCTestCase {
     private func openHistory(_ app: XCUIApplication) {
         app.tabBars.buttons["History"].tap()
         // Every demo session is analyzed before answers count all three.
-        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· ")
+        waitForAnalyzedHistory(in: app)
     }
 
     private func ask(_ question: String, in app: XCUIApplication) {

@@ -9,7 +9,7 @@ final class PhoneStatisticsUITests: XCTestCase {
         app.tabBars.buttons["History"].tap()
         XCTAssertTrue(app.buttons["session.row"].firstMatch.waitForExistence(timeout: 15))
         // Every demo session is analyzed before the totals count all three.
-        waitForLabelPrefix(element("history.totals", in: app), "3\u{00A0}sessions\u{00A0}· ")
+        waitForAnalyzedHistory(in: app)
         app.buttons["history.statistics"].tap()
         XCTAssertTrue(app.navigationBars["Statistics"].waitForExistence(timeout: 10))
 

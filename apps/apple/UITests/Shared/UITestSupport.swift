@@ -442,6 +442,22 @@ extension XCTestCase {
             XCTAssertTrue(element.exists && element.isHittable, "\(element) never came into view above")
         }
 
+        /// Waits until History's totals count every demo session with its metrics: History
+        /// publishes summaries as each recording is analyzed (#244), so "3 sessions · " alone
+        /// also matches "3 sessions · 3 awaiting metrics" or a partial distance.
+        @discardableResult
+        func waitForAnalyzedHistory(in app: XCUIApplication, sessions: Int = 3, timeout: TimeInterval = 15) -> XCUIElement {
+            let totals = element("history.totals", in: app)
+            let prefix = "\(sessions)\u{00A0}\(sessions == 1 ? "session" : "sessions")\u{00A0}· "
+            let predicate = NSPredicate(
+                format: "label BEGINSWITH %@ AND NOT (label CONTAINS %@)", prefix, "awaiting metrics")
+            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: totals)
+            XCTAssertEqual(
+                XCTWaiter().wait(for: [expectation], timeout: timeout), .completed,
+                "History never counted \(sessions) analyzed sessions; last totals: \(totals.exists ? totals.label : "missing")")
+            return totals
+        }
+
         /// Dismisses an open menu with a tap outside it, on the window's top-left margin.
         func closeMenu(in app: XCUIApplication) {
             app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.2)).tap()
