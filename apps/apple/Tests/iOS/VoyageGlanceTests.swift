@@ -144,6 +144,79 @@
             XCTAssertEqual(sent.count, 6)
         }
 
+        /// Review of #399: a stopped recording says so, not "Leg recording".
+        func testThePhaseSaysWhenRecordingStopped() {
+            XCTAssertEqual(glance().phaseText, "Leg recording · Under way")
+            XCTAssertEqual(glance(status: nil).phaseText, "Leg recording")
+            XCTAssertEqual(glance(problem: "Location is off.").phaseText, "Recording stopped")
+            var waiting = glance(status: "Moored")
+            waiting.phase = .watching
+            XCTAssertEqual(waiting.phaseText, "Waiting to leave · Moored")
+            waiting.problem = "Location is off."
+            XCTAssertEqual(waiting.phaseText, "Watching stopped")
+        }
+
+        /// Review of #399: text with many combining marks per character is clipped short enough
+        /// for the watch to take the message.
+        func testLongCombiningTextStillReachesTheWatch() throws {
+            let heavy = String(repeating: "e" + String(repeating: "\u{301}", count: 30), count: 200)
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: heavy)
+            let leg = try store.startLeg(in: voyage.id, at: 1_000_000)
+            try store.addLogEntry(VoyageLogEntry(time: 1_000_010, text: heavy), to: voyage.id)
+            let made = try XCTUnwrap(
+                VoyageGlance.make(
+                    voyage: XCTUnwrap(store.activeVoyage), leg: leg, watching: nil, status: heavy, lastFix: nil,
+                    legDistance: nil, problem: heavy))
+            let message = VoyageGlance.message(for: made, order: .init(link: UUID(), launched: 1, serial: 1))
+            XCTAssertLessThan(try XCTUnwrap(message[VoyageGlance.messageKey] as? Data).count, 16 << 10)
+            XCTAssertEqual(VoyageGlance.read(message), .glance(made))
+            XCTAssertLessThanOrEqual(made.voyageName.unicodeScalars.count, 200)
+        }
+
+        /// Review of #399: the leg's distance is read off the main actor, only while the watch
+        /// can show it, once at a time and at most every minute.
+        func testTheLegDistanceIsReadOnlyWhenWantedAndAtMostEveryMinute() async throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            let leg = try store.startLeg(in: voyage.id, at: 1_000_000)
+            var elsewhere = try VoyageStore(root: root.appendingPathComponent("Other"))
+            let other = try elsewhere.startLeg(in: elsewhere.createVoyage(named: "Other").id, at: 1_000_000)
+            let reads = Reads()
+            let reader = LegDistanceReader { _ in
+                XCTAssertFalse(Thread.isMainThread)
+                return await reads.next()
+            }
+            var updates = 0
+            reader.onRead = { updates += 1 }
+
+            XCTAssertNil(reader.distance(for: leg, now: 1_000_000, wanted: false))
+            await Task.yield()
+            let none = await reads.count
+            XCTAssertEqual(none, 0, "not wanted: not read")
+
+            XCTAssertNil(reader.distance(for: leg, now: 1_000_000, wanted: true))
+            XCTAssertNil(reader.distance(for: leg, now: 1_000_001, wanted: true))
+            try await waitUntil { updates == 1 }
+            let once = await reads.count
+            XCTAssertEqual(once, 1, "one read at a time")
+            XCTAssertEqual(reader.distance(for: leg, now: 1_000_059, wanted: true), 100)
+            await Task.yield()
+            let fresh = await reads.count
+            XCTAssertEqual(fresh, 1, "fresh for a minute")
+
+            XCTAssertEqual(reader.distance(for: leg, now: 1_000_061, wanted: true), 100, "the last one until read")
+            try await waitUntil { updates == 2 }
+            XCTAssertEqual(reader.distance(for: leg, now: 1_000_062, wanted: true), 200)
+            XCTAssertNil(reader.distance(for: other, now: 1_000_062, wanted: true), "another leg's isn't shown")
+            try await waitUntil { updates == 3 }
+        }
+
+        private func waitUntil(_ condition: () -> Bool) async throws {
+            for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+
         func testNothingGoesOutOfReachAndTheReplyHasTheLatest() throws {
             var sent: [VoyageGlance.Received?] = []
             var reachable = false
@@ -155,6 +228,16 @@
             link.send(nil)
             XCTAssertEqual(sent, [.ended], "the watch had it from the reply")
             XCTAssertEqual(VoyageGlance.read(link.reply()), .ended)
+        }
+    }
+
+    /// Distances handed out in turn (100, 200, …) by a test's reads, counted.
+    private actor Reads {
+        var count = 0
+
+        func next() -> Double {
+            count += 1
+            return Double(count) * 100
         }
     }
 #endif

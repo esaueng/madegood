@@ -75,6 +75,9 @@ final class VoyageRecorder {
             let repository = VoyageRepository.app
             let library = try repository.current()
             self.repository = repository
+            #if MADEGOOD_VOYAGES
+                makeLegDistanceReader(repository)
+            #endif
             store = library
             observer = NotificationCenter.default.addObserver(
                 forName: SyncModel.didApplyChanges, object: nil, queue: .main
@@ -100,24 +103,26 @@ final class VoyageRecorder {
     }
 
     #if MADEGOOD_VOYAGES
-        /// The active leg's distance so far, read again from its fixes at most every minute.
-        @ObservationIgnored private var legDistance: (leg: UUID, at: TimeInterval, metres: Double)?
+        /// The active leg's distance so far, read off the main actor while the watch is in
+        /// reach; made when the library opens.
+        @ObservationIgnored private var legDistance: LegDistanceReader?
+
+        private func makeLegDistanceReader(_ repository: VoyageRepository) {
+            let reader = LegDistanceReader { leg in
+                guard let store = try? repository.current(), let track = try? store.track(for: leg) else { return nil }
+                let now = Date.now.timeIntervalSince1970
+                return VoyageStats(legs: [.init(leg: leg, track: track)], log: [], now: now, utcOffset: { _ in 0 })
+                    .distance
+            }
+            reader.onRead = { [weak self] in self?.publishGlance() }
+            legDistance = reader
+        }
 
         /// Sends the watch what it shows of this voyage (#126, `WatchVoyageLink`).
         private func publishGlance() {
             let leg = activeLeg
-            var distance: Double?
-            if let leg {
-                let now = Self.now
-                if let cached = legDistance, cached.leg == leg.id, (0..<60).contains(now - cached.at) {
-                    distance = cached.metres
-                } else if let track = try? track(for: leg) {
-                    let metres =
-                        VoyageStats(legs: [.init(leg: leg, track: track)], log: [], now: now, utcOffset: { _ in 0 })
-                        .distance
-                    legDistance = (leg.id, now, metres)
-                    distance = metres
-                }
+            let distance = leg.flatMap {
+                legDistance?.distance(for: $0, now: Self.now, wanted: WatchVoyageLink.shared.canReach)
             }
             let stopped = (leg != nil || watchingVoyage != nil) && !isCapturing
             let problem = stopped ? lastError ?? "Not recording. Open MadeGood on iPhone." : nil

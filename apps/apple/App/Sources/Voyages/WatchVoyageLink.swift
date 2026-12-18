@@ -69,6 +69,9 @@
             sentEnded = false
         }
 
+        /// Whether the watch app is in reach now: only then is the glance worth its cost.
+        var canReach: Bool { isReachable() }
+
         /// The answer to the watch's request: the glance now, or that there is none.
         func reply() -> [String: Any] {
             if latest != nil { sentEnded = false }
@@ -139,8 +142,53 @@
             return degrees.truncatingRemainder(dividingBy: 360)
         }
 
-        private static func clipped(_ text: String) -> String {
-            text.count <= 200 ? text : String(text.prefix(199)) + "…"
+        /// At most 200 Unicode scalars (so at most 200 characters, and 800 bytes, whatever
+        /// combining marks the text holds): the watch refuses a message of 16 KiB or more.
+        static func clipped(_ text: String) -> String {
+            guard text.unicodeScalars.count > 200 else { return text }
+            var scalars = String.UnicodeScalarView()
+            scalars.append(contentsOf: text.unicodeScalars.prefix(199))
+            return String(scalars) + "…"
+        }
+    }
+
+    /// The active leg's distance so far for the watch's glance (#126), read from the leg's
+    /// fixes off the main actor, only while the watch can show it (`wanted`), and at most
+    /// every `refreshEvery`: a multi-day leg's journal is long, and the recorder calls this
+    /// on every fix. Until a read finishes, the last one's distance (or none) is shown.
+    @MainActor
+    final class LegDistanceReader {
+        static let refreshEvery: TimeInterval = 60
+
+        private var known: (leg: UUID, at: TimeInterval, metres: Double)?
+        private var reading = false
+        private let read: @Sendable (VoyageLeg) async -> Double?
+        /// Called on the main actor once a read has finished with a distance.
+        var onRead: (@MainActor () -> Void)?
+
+        /// `read` runs off the main actor.
+        init(read: @escaping @Sendable (VoyageLeg) async -> Double?) {
+            self.read = read
+        }
+
+        /// The distance known for `leg` at `now` (Unix s), starting a read when `wanted` and
+        /// the known one is from another leg or older than `refreshEvery`.
+        func distance(for leg: VoyageLeg, now: TimeInterval, wanted: Bool) -> Double? {
+            let current = known?.leg == leg.id ? known : nil
+            let due = current.map { !(0..<Self.refreshEvery).contains(now - $0.at) } ?? true
+            if wanted, due, !reading {
+                reading = true
+                let read = self.read
+                Task { [weak self] in
+                    let metres = await read(leg)
+                    guard let self else { return }
+                    self.reading = false
+                    guard let metres else { return }
+                    self.known = (leg.id, now, metres)
+                    self.onRead?()
+                }
+            }
+            return current?.metres
         }
     }
 #endif

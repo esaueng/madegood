@@ -49,6 +49,14 @@
         /// A fix older than this shows its speed and course as old, s.
         static let fixFreshFor: TimeInterval = 60
 
+        /// "Leg recording · Under way" or "Waiting to leave · Moored"; "Recording stopped" or
+        /// "Watching stopped" when the iPhone isn't (`problem`).
+        var phaseText: String {
+            if problem != nil { return phase == .underway ? "Recording stopped" : "Watching stopped" }
+            let text = phase == .underway ? "Leg recording" : "Waiting to leave"
+            return [text, status].compactMap { $0 }.joined(separator: " · ")
+        }
+
         /// WatchConnectivity message keys.
         static let messageKey = "voyageGlance"
         static let endedKey = "voyageGlanceEnded"

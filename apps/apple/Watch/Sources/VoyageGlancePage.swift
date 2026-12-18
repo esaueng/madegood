@@ -137,9 +137,10 @@
                     .font(.headline)
                     .lineLimit(2)
                     .accessibilityIdentifier("voyage.name")
-                Text(Self.phaseText(glance))
+                Text(glance.phaseText)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(glance.phase == .underway ? Color.green : .secondary)
+                    .foregroundStyle(
+                        glance.problem != nil ? Color.orange : glance.phase == .underway ? Color.green : .secondary)
                     .accessibilityIdentifier("voyage.phase")
                 if let problem = glance.problem {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
@@ -156,6 +157,8 @@
                         row("SOG", display.speed(glance.speed), id: "voyage.speed", dimmed: !fresh)
                         row("COG", glance.course.map { "\(LiveDisplay.course($0))T" } ?? "–", id: "voyage.course", dimmed: !fresh)
                     }
+                    // Figures from before recording stopped.
+                    .opacity(glance.problem == nil ? 1 : 0.55)
                 }
                 if let entry = glance.lastEntry {
                     VStack(alignment: .leading, spacing: 0) {
@@ -201,16 +204,10 @@
                 .units(allowed: [.days, .hours, .minutes], width: .narrow))
         }
 
-        /// "Leg recording · Under way", or "Waiting to leave · Moored".
-        static func phaseText(_ glance: VoyageGlance) -> String {
-            let phase = glance.phase == .underway ? "Leg recording" : "Waiting to leave"
-            return [phase, glance.status].compactMap { $0 }.joined(separator: " · ")
-        }
-
         /// "Leg recording · 4.2 nm" for the start screen's card, or the problem.
         static func summary(_ glance: VoyageGlance) -> String {
             if let problem = glance.problem { return problem }
-            guard glance.phase == .underway else { return phaseText(glance) }
+            guard glance.phase == .underway else { return glance.phaseText }
             let distance = glance.legDistance.map { UserSettings.display(for: .sailing).distance($0) }
             return ["Leg recording", distance].compactMap { $0 }.joined(separator: " · ")
         }
