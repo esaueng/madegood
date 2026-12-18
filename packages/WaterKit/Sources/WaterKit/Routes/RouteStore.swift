@@ -30,7 +30,7 @@ public struct RouteStore {
 
     /// The most waypoints one route holds.
     public static let maximumWaypoints = 1_000
-    static let fileName = "routes.json"
+    public static let fileName = "routes.json"
 
     /// Version 1: routes and waypoints.
     struct Library: Codable, Equatable {

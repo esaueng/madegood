@@ -62,7 +62,34 @@ iPhone app links `packages/SyncKit`.
   The scan stamps routes the ledger doesn't know (planned before sync was set up) with
   their waypoints. Applying a route or waypoint can record a change of this device's own
   (a waypoint a newer route still uses, kept over its deletion): it is stamped after the
-  incoming version and sent, and nearby devices are told.
+  incoming version and sent, and nearby devices are told. Applying a route can also
+  collect a waypoint it left unused (docs/formats.md, "Route and waypoint records"): a
+  deletion at a stamp derived from the waypoint's own (`SyncStamp.collecting`), committed
+  as if received and sent like this device's own.
+- **Edits cut short (#386).** A local edit writes its content, then records it in the
+  ledger. So that a crash between the two can't leave an edit that is never sent, each edit
+  first writes down in `state.json` what it is about to change, and when. For a session's
+  trim, details, deletion or undo (`SessionLibrary.journalingSyncChange`) that is the
+  record, with a digest of a trim's or details' body before the edit (`intents`). For a
+  route edit it is the whole library as it was (`routeEdit`). If `state.json` can't be
+  saved, the edit isn't made. The update that records the change clears the note, and an
+  edit that throws before writing clears it too. A note left behind is recorded before the
+  next fetch or nearby exchange, and at every scan (`SessionSync.recoverInterruptedEdits`),
+  and for routes also before the next edit, at the time of the edit:
+  - A session record gets a new version as it is now, only if the edit happened: a
+    tombstone at the deletion time for a recording in Recently Deleted that the ledger
+    holds live, a new data version and a pull for one back in History that it holds
+    deleted, or a new version of a trim or details whose body differs from the digest.
+  - A route edit records what changed since the library that was written down, with one
+    stamp.
+  A note for an edit that never wrote changes nothing, so it can't give an old version a
+  newer stamp than another device's edit. An incoming version can be cut short the same
+  way: written to `routes.json`, not to the ledger. Sent again, a route deletion then finds
+  nothing to remove and no waypoint to collect. So a version that collects waypoints
+  first writes its collected deletions down (`collecting`), and the same pass commits and
+  sends those whose waypoint is gone (`RouteRepository.recoverCollections`). A waypoint is
+  never collected for being missing alone. Notes this version can't read are dropped,
+  never the state.
 - **Send.** The transport asks `sealedRecord(named:)` for each queued opaque name; the
   coordinator reads the body and the ledger's stamp together under the lock and seals
   them. A save confirms the version only if the ledger still holds that stamp. A record

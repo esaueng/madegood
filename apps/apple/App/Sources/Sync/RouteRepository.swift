@@ -67,24 +67,80 @@ final class RouteRepository: @unchecked Sendable {
     /// as a whole), if sync was ever set up here. A waypoint the ledger holds deleted that an
     /// edited route still uses is recorded again too: the edit came after the deletion.
     /// What the edit saved is kept and recorded even when it throws afterwards.
+    ///
+    /// The library as it was is written down in the sync state before the edit writes, and
+    /// cleared when its changes are recorded (#386): an edit cut short between the two (a
+    /// crash) is recorded by the next edit or scan (`recoverInterruptedEdit`). When it can't
+    /// be written down, the edit isn't made (`SyncStateStore.JournalUnsaved`).
     func edit<T>(at date: Date = .now, _ body: (inout RouteStore) throws -> T) throws -> T {
         let (result, didRecord): (Result<T, any Error>, Bool) = try lock.withLock {
             let before = try storeLocked()
+            let recovered = recoverInterruptedEdit()
+            let snapshot = RouteLibrarySnapshot(before)
+            do {
+                try sync?.beginRouteEdit(snapshot, at: date)
+            } catch {
+                return (.failure(error), recovered)
+            }
             var store = before
             let result = Result { try body(&store) }
             opened = store
             let didRecord =
-                sync?.recordLocalChanges(now: date) { ledger in
-                    Self.changes(from: before, to: store, ledger: ledger)
+                sync?.recordRouteEdit(now: date) { ledger, _ in
+                    Self.changes(from: snapshot, to: RouteLibrarySnapshot(store), ledger: ledger)
                 } ?? false
-            return (result, didRecord)
+            return (result, didRecord || recovered)
         }
         if didRecord { recorded() }
         return try result.get()
     }
 
+    /// Records an edit whose write happened but whose record didn't (the app stopped
+    /// between them): what changed since the library written down before it, at the time
+    /// it was made. Returns whether it recorded any. Call under `lock`.
+    @discardableResult
+    func recoverInterruptedEdit() -> Bool {
+        guard let sync, sync.exists, sync.state.routeEdit != nil, let store = try? storeLocked() else {
+            return false
+        }
+        let current = RouteLibrarySnapshot(store)
+        return sync.recordRouteEdit(now: nil) { ledger, before in
+            before.map { Self.changes(from: $0, to: current, ledger: ledger) } ?? [:]
+        }
+    }
+
+    /// Commits collected deletions an incoming version wrote down before writing the
+    /// library (`SyncLocalState.collecting`), when the app stopped before the ledger
+    /// committed them (#386): sent again, that version finds nothing left to collect. Each
+    /// whose waypoint is gone is committed and sent as `apply`'s caller would have; one
+    /// still here was never written, and is only forgotten. With no library file at all
+    /// (it opens empty), nothing says the version was written: all are forgotten. Returns
+    /// whether it committed any. Call under `lock`.
+    @discardableResult
+    func recoverCollections(now: Date = .now) -> Bool {
+        guard let sync, sync.exists, !sync.state.collecting.isEmpty, let store = try? storeLocked() else {
+            return false
+        }
+        let saved = FileManager.default.fileExists(atPath: root.appendingPathComponent(RouteStore.fileName).path)
+        let here = Set(store.waypoints.map(\.id))
+        return sync.update { state in
+            var committed = false
+            for (id, stamp) in state.collecting {
+                state.collecting[id] = nil
+                guard saved, let waypoint = id.entity, !here.contains(waypoint) else { continue }
+                state.ledger.commit(stamp, isTombstone: true, for: id, now: now.timeIntervalSince1970)
+                guard state.ledger.entry(for: id)?.stamp == stamp else { continue }
+                state.pending.insert(id)
+                committed = true
+            }
+            return committed
+        }
+    }
+
     /// The records an edit from `before` to `after` changed: true for a deletion.
-    static func changes(from before: RouteStore, to after: RouteStore, ledger: SyncLedger) -> [SyncRecordID: Bool] {
+    static func changes(
+        from before: RouteLibrarySnapshot, to after: RouteLibrarySnapshot, ledger: SyncLedger
+    ) -> [SyncRecordID: Bool] {
         var changes: [SyncRecordID: Bool] = [:]
         func diff<Item: Identifiable & Equatable>(_ old: [Item], _ new: [Item], _ kind: SyncRecordID.Kind)
         where Item.ID == UUID {
@@ -159,6 +215,15 @@ final class RouteRepository: @unchecked Sendable {
     /// - A deleted waypoint goes when no route uses it. A route here newer than the deletion
     ///   that still uses it keeps it (`superseded`). An older one keeps it until the version
     ///   that dropped it arrives.
+    /// - A route version or deletion that leaves a waypoint the route used unused, where the
+    ///   ledger holds that waypoint live (a device brought it back for a route since
+    ///   changed or deleted), removes it with a collected deletion (`collected`): its stamp
+    ///   is derived from the waypoint's own (`SyncStamp.collecting`), so every device that
+    ///   collects the same version writes the same record, whatever order versions arrive in.
+    /// - A collected deletion never outlasts a route that uses the waypoint: a route here, or
+    ///   one that arrives, brings it back as a change made here (`superseded`, `restamp`),
+    ///   as for a route newer than a deletion. Collecting only follows from what this device
+    ///   holds; a route on its way to it is not an error to be held against.
     ///
     /// Call under `lock`.
     func apply(_ record: SyncRecord, ledger: SyncLedger) throws -> SessionSyncStorage.Outcome {
@@ -175,7 +240,9 @@ final class RouteRepository: @unchecked Sendable {
             for waypoint in incoming.waypoints {
                 if here.insert(waypoint.id).inserted { waypoints.append(waypoint) }
                 let id = SyncRecordID(.waypoint, waypoint.id)
-                if let entry = ledger.entry(for: id), entry.isTombstone, entry.stamp < record.stamp {
+                if let entry = ledger.entry(for: id), entry.isTombstone,
+                    entry.stamp < record.stamp || entry.stamp.isCollected
+                {
                     restamp[id] = false
                 }
             }
@@ -202,6 +269,9 @@ final class RouteRepository: @unchecked Sendable {
             change = .edited
         case (.waypoint, .tombstone):
             let users = routes.filter { $0.waypointIDs.contains(entity) }
+            // A collected deletion was made for a waypoint no route used: any route that uses
+            // it here proves it is still wanted.
+            if record.stamp.isCollected, !users.isEmpty { return .superseded }
             if users.contains(where: { route in
                 // A route the ledger doesn't know is this device's own, newer than anything.
                 ledger.entry(for: SyncRecordID(.route, route.id)).map { $0.stamp > record.stamp } ?? true
@@ -216,23 +286,48 @@ final class RouteRepository: @unchecked Sendable {
             return .skipped
         }
         let used = Set(routes.flatMap(\.waypointIDs))
+        // The waypoints the changed route used before this version, for collecting.
+        let usedBefore =
+            record.id.kind == .route
+            ? Set(store.routes.filter { $0.id == entity }.flatMap(\.waypointIDs)) : []
+        var collected: [SyncRecordID: SyncStamp] = [:]
         waypoints.removeAll { waypoint in
             guard !used.contains(waypoint.id) else { return false }
             let id = SyncRecordID(.waypoint, waypoint.id)
             // The incoming waypoint itself, used by no route yet: it is what is written.
             if id == record.id { return false }
+            guard let entry = ledger.entry(for: id) else { return false }
             // Kept only for a route that no longer uses it, and deleted in the ledger.
-            return ledger.entry(for: id)?.isTombstone == true
+            if entry.isTombstone { return true }
+            // Live, and left unused by this version of the route that used it: collected.
+            guard usedBefore.contains(waypoint.id) else { return false }
+            collected[id] = SyncStamp.collecting(entry.stamp)
+            return true
         }
+        // Written down first, so a crash before the ledger commits them still collects them.
+        try sync?.beginCollecting(collected)
         do {
             try store.replace(routes: routes, waypoints: waypoints)
         } catch RouteStore.StoreError.unreadable {
             // A version that can't be part of a valid library here (a waypoint over the
             // limit, say): not written.
+            sync?.abandonCollecting(collected.keys)
             return .skipped
         }
         opened = store
-        return .applied(change, restamp: restamp)
+        return .applied(change, restamp: restamp, collected: collected)
+    }
+}
+
+/// The route library's content, as written down before a local edit (#386,
+/// `RouteEditIntent.before`).
+struct RouteLibrarySnapshot: Codable, Sendable, Equatable {
+    var routes: [Route]
+    var waypoints: [Waypoint]
+
+    init(_ store: RouteStore) {
+        routes = store.routes
+        waypoints = store.waypoints
     }
 }
 

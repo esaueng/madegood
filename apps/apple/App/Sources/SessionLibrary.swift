@@ -275,12 +275,15 @@ final class SessionLibrary {
         guard Self.source(for: source.entry.folder) == source else { throw EditError.recordingChanged }
         // Under the transfer's lock, as device sync writes incoming trims under it.
         try RecordingTransfer.storageLock.withLock {
-            if let trim {
-                try Self.trimStore.save(trim, for: session)
-            } else {
-                try Self.trimStore.restoreOriginal(sessionId: session.meta.sessionId)
+            let id = SyncRecordID(.sessionTrim, session.meta.sessionId)
+            try Self.journalingSyncChange(id) {
+                if let trim {
+                    try Self.trimStore.save(trim, for: session)
+                } else {
+                    try Self.trimStore.restoreOriginal(sessionId: session.meta.sessionId)
+                }
             }
-            Self.recordSyncChange(.init(.sessionTrim, session.meta.sessionId))
+            Self.recordSyncChange(id)
         }
         var updated = source
         updated.savedTrim = trim.map(SavedTrim.trimmed) ?? .original
@@ -323,8 +326,11 @@ final class SessionLibrary {
             guard case .success(let details) = Self.loadDetails(sessionId: sessionId) else {
                 throw EditError.detailsUnreadable
             }
-            try Self.detailsStore.save(update(details ?? SessionDetails()), sessionId: sessionId)
-            Self.recordSyncChange(.init(.sessionDetails, sessionId))
+            let id = SyncRecordID(.sessionDetails, sessionId)
+            try Self.journalingSyncChange(id) {
+                try Self.detailsStore.save(update(details ?? SessionDetails()), sessionId: sessionId)
+            }
+            Self.recordSyncChange(id)
         }
     }
 
@@ -341,12 +347,11 @@ final class SessionLibrary {
                 guard RecordingStore.entry(in: item.entry.folder) == item.entry else {
                     throw EditError.recordingChanged
                 }
-                let moved = try RecentlyDeleted.shared.moveIn(item.entry.folder)
+                let id = item.entry.meta.map { SyncRecordID(.sessionRecording, $0.sessionId) }
+                let moved = try Self.journalingSyncChange(id) { try RecentlyDeleted.shared.moveIn(item.entry.folder) }
                 // A tombstone at the deletion time: the session moves to Recently Deleted on
                 // the person's other devices too, with the same 30 days to undo it.
-                if let sessionId = item.entry.meta?.sessionId {
-                    Self.recordSyncChange(.init(.sessionRecording, sessionId), isTombstone: true, at: moved.deletedAt)
-                }
+                if let id { Self.recordSyncChange(id, isTombstone: true, at: moved.deletedAt) }
             }
         } catch EditError.recordingChanged {
             reload()
@@ -389,18 +394,46 @@ final class SessionLibrary {
         defer { reload() }
         // Under the transfer's lock, so a file from the watch can't start the same folder.
         try RecordingTransfer.storageLock.withLock {
-            try RecentlyDeleted.shared.restore(item.entry, to: RecordingStore.root)
+            let sessionId = item.entry.meta?.sessionId
+            try Self.journalingSyncChange(sessionId.map { SyncRecordID(.sessionRecording, $0) }) {
+                try RecentlyDeleted.shared.restore(item.entry, to: RecordingStore.root)
+            }
             // A newer version than the tombstone: it comes back on the other devices too,
             // with its trim and details.
-            if let sessionId = item.entry.meta?.sessionId {
-                Self.recordSyncRecovery(of: sessionId)
-            }
+            if let sessionId { Self.recordSyncRecovery(of: sessionId) }
         }
     }
 
     /// Whether this library is a demo one (UI tests, screenshots), which never syncs.
     nonisolated static var isDemoLibrary: Bool {
         DemoOffWater.storage != nil || RecordingStore.demoNamespace != nil
+    }
+
+    /// Runs a write that changes `id`, having written down in device sync's state that it is
+    /// about to (if sync was ever set up here), with a trim's or details' body before it, so
+    /// a crash between the write and `recordSyncChange` (or `recordSyncRecovery`), which
+    /// clear it, still records the change at the next scan, and only if the write happened
+    /// (`SessionSync`, #386). A write that throws changed nothing. Throws without writing
+    /// when the note can't be saved, or a trim's or details' body can't be read. Call under
+    /// `RecordingTransfer.storageLock`.
+    nonisolated static func journalingSyncChange<T>(_ id: SyncRecordID?, _ write: () throws -> T) throws -> T {
+        var journaled = false
+        if let id, !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments) {
+            let before: Data? = try id.entity.flatMap { session in
+                switch id.kind {
+                case .sessionTrim: try SessionRecordBodies.encode(trimStore.load(sessionId: session))
+                case .sessionDetails: try SessionRecordBodies.encode(detailsStore.load(sessionId: session))
+                default: nil
+                }
+            }
+            journaled = try SyncStateStore.app.intend(id, at: .now, bodyBefore: before)
+        }
+        do {
+            return try write()
+        } catch {
+            if journaled, let id { SyncStateStore.app.abandon(id) }
+            throw error
+        }
     }
 
     /// Records a change to a session in device sync's ledger, if sync was ever set up here,

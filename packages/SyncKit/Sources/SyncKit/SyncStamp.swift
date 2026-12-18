@@ -28,6 +28,22 @@ public struct SyncStamp: Comparable, Hashable, Sendable, Codable, CustomStringCo
 
     public var description: String { "[\(revision), \(device)]" }
 
+    /// The device ID of collected versions (`collecting`): sorts after every device's random
+    /// ID (lowercase hex and hyphens), and no device uses it.
+    public static let collectedDevice = "~collected"
+
+    /// The stamp of a deletion that every device derives alike from the version it removes
+    /// (an unused waypoint's, docs/formats.md "Route and waypoint records"): the same
+    /// revision, made by `collectedDevice`. It orders right after `stamp` and before any
+    /// later revision, so devices that collect the same version write the same record, and a
+    /// version made after it still wins.
+    public static func collecting(_ stamp: SyncStamp) -> SyncStamp {
+        SyncStamp(revision: stamp.revision, device: collectedDevice)
+    }
+
+    /// Whether this version was collected (`collecting`) rather than made by a device.
+    public var isCollected: Bool { device == Self.collectedDevice }
+
     var isEncodable: Bool {
         (0...Self.maximumRevision).contains(revision) && !device.isEmpty
             && device.utf8.count <= Self.maximumDeviceByteCount
