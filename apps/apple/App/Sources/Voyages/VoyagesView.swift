@@ -161,6 +161,18 @@ private struct VoyageDetailView: View {
                     VoyageLogSection(voyage: voyage, log: log)
                 #endif
                 let finished = voyage.legs.filter { $0.endedAt != nil }
+                #if MADEGOOD_VOYAGES
+                    if !voyage.legs.isEmpty {
+                        Section {
+                            NavigationLink {
+                                VoyageStatsView(voyage: voyage, recorder: recorder)
+                            } label: {
+                                Label("Voyage Stats", systemImage: "chart.bar")
+                            }
+                            .accessibilityIdentifier("voyage.stats")
+                        }
+                    }
+                #endif
                 if !finished.isEmpty {
                     Section("Saved Legs") {
                         ForEach(finished.reversed()) { leg in

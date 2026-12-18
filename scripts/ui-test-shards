@@ -90,7 +90,7 @@ TIMINGS = {
     "PhoneStartLineUITests": 205,
     "PhoneStatisticsUITests": 69,
     "PhoneVoyageLogUITests": 280,
-    "PhoneVoyageUITests": 140,
+    "PhoneVoyageUITests": 150,
     "PhoneVoyagesAvailabilityUITests": 16,
     "PhoneWatchMirrorUITests": 26,
     "PhoneWeatherUITests": 62,
