@@ -41,7 +41,7 @@
         }
 
         func testPositionsAreDegreesAndDecimalMinutes() {
-            func text(_ lat: Double, _ lon: Double) -> String {
+            func text(_ lat: Double, _ lon: Double) -> String? {
                 VoyageLogPDF.position(
                     VoyagePosition(
                         timestamp: 0, latitude: lat, longitude: lon, horizontalAccuracy: 5, speed: nil, course: nil))
@@ -49,6 +49,29 @@
             XCTAssertEqual(text(10, -30.5), "10°00.000′N 030°30.000′W")
             XCTAssertEqual(text(-9.999_999_9, 179.999_999_9), "10°00.000′S 180°00.000′E")
             XCTAssertEqual(text(0.016_75, 5.1), "00°01.005′N 005°06.000′E")
+            // Review of #395: a position off the globe trapped converting to Int.
+            XCTAssertNil(text(1e20, 0))
+            XCTAssertNil(text(0, -1e300))
+        }
+
+        /// Review of #395: an entry with a damaged position exports without it.
+        func testAnEntryWithAPositionOffTheGlobeExportsWithoutIt() throws {
+            let voyage = try makeVoyage(entries: [entry(t0, position: (1e20, 0), text: "Damaged")])
+            let stats = VoyageStats(legs: [], log: voyage.log, now: t0, utcOffset: { _ in 0 })
+            let text = VoyageLogPDF.text(voyage: voyage, stats: stats, display: display, timeZone: utc).string
+            XCTAssertTrue(text.contains("Damaged"))
+            XCTAssertFalse(text.contains("′N"))
+        }
+
+        /// Review of #395: pages stopped at 2000, dropping the rest of a long log.
+        func testEveryLineIsPlacedHoweverManyPagesItTakes() {
+            let lines = (0..<2100).map { "Line \($0)" }.joined(separator: "\n")
+            let text = NSAttributedString(string: lines, attributes: [.font: UIFont.systemFont(ofSize: 10)])
+            let (_, layout, containers) = VoyageLogPDF.pages(text, body: CGSize(width: 200, height: 14))
+            XCTAssertGreaterThan(containers.count, 2000)
+            XCTAssertEqual(NSMaxRange(layout.glyphRange(for: containers[containers.count - 1])), layout.numberOfGlyphs)
+            let empty = VoyageLogPDF.pages(NSAttributedString(), body: CGSize(width: 200, height: 14))
+            XCTAssertEqual(empty.2.count, 1)
         }
 
         func testALongLogRunsOntoMorePagesWithEveryEntry() throws {

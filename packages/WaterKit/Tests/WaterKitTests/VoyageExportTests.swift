@@ -35,6 +35,9 @@ import Testing
         let entry = VoyageLogEntry(time: t0, text: "Reefed, \"early\"\nsecond line")
         let row = VoyageExport.csv([entry]).components(separatedBy: "\r\n").dropFirst().joined(separator: "\r\n")
         #expect(row.contains(",\"Reefed, \"\"early\"\"\nsecond line\","))
+        // Review of #395: a comma followed by a combining mark is one Character, still a comma.
+        #expect(VoyageExport.quoted("a,\u{301}b") == "\"a,\u{301}b\"")
+        #expect(VoyageExport.quoted("caf\u{E9}") == "caf\u{E9}")
         #expect(VoyageExport.text("=HYPERLINK(\"x\")") == "'=HYPERLINK(\"x\")")
         #expect(VoyageExport.text("+1") == "'+1")
         #expect(VoyageExport.text("-1") == "'-1")

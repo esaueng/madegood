@@ -118,9 +118,12 @@ public enum VoyageExport {
         return "'" + value
     }
 
-    /// A cell, quoted when it holds a comma, a quote or a line break (RFC 4180).
+    /// A cell, quoted when it holds a comma, a quote or a line break (RFC 4180). Checked by
+    /// scalar: a comma followed by a combining mark is one `Character` but still a comma to
+    /// a CSV reader.
     static func quoted(_ cell: String) -> String {
-        guard cell.contains(where: { $0 == "," || $0 == "\"" || $0.isNewline }) else { return cell }
+        let special: Set<Unicode.Scalar> = [",", "\"", "\n", "\r"]
+        guard cell.unicodeScalars.contains(where: special.contains) else { return cell }
         return "\"" + cell.replacingOccurrences(of: "\"", with: "\"\"") + "\""
     }
 }

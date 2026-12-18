@@ -107,25 +107,12 @@
         }
         private static let margin: CGFloat = 48
         private static let footerHeight: CGFloat = 24
-        /// A guard against a layout that never ends.
-        private static let maxPages = 2000
-
         static func data(
             voyage: Voyage, stats: VoyageStats, display: LiveDisplay, timeZone: TimeZone, pageSize: CGSize = pageSize
         ) -> Data {
-            let storage = NSTextStorage(attributedString: text(voyage: voyage, stats: stats, display: display, timeZone: timeZone))
-            let layout = NSLayoutManager()
-            storage.addLayoutManager(layout)
+            let text = text(voyage: voyage, stats: stats, display: display, timeZone: timeZone)
             let body = CGSize(width: pageSize.width - 2 * margin, height: pageSize.height - 2 * margin - footerHeight)
-            var containers: [NSTextContainer] = []
-            repeat {
-                let container = NSTextContainer(size: body)
-                container.lineFragmentPadding = 0
-                layout.addTextContainer(container)
-                containers.append(container)
-                layout.ensureLayout(for: container)
-            } while NSMaxRange(layout.glyphRange(for: containers[containers.count - 1])) < layout.numberOfGlyphs
-                && containers.count < maxPages
+            let (storage, layout, containers) = pages(text, body: body)
 
             let format = UIGraphicsPDFRendererFormat()
             format.documentInfo = [kCGPDFContextTitle as String: voyage.name, kCGPDFContextCreator as String: "MadeGood"]
@@ -143,6 +130,32 @@
                     footer.draw(at: CGPoint(x: margin, y: pageSize.height - margin))
                 }
             }
+        }
+
+        /// `text` laid out on pages with a body of `body`: one text container per page, until
+        /// every glyph is placed, however many pages that takes. A page that places nothing
+        /// ends it, since no later page could (a line taller than the page, which these fonts
+        /// never make). The storage is returned to keep the layout alive.
+        static func pages(_ text: NSAttributedString, body: CGSize) -> (NSTextStorage, NSLayoutManager, [NSTextContainer]) {
+            let storage = NSTextStorage(attributedString: text)
+            let layout = NSLayoutManager()
+            storage.addLayoutManager(layout)
+            var containers: [NSTextContainer] = []
+            var placed = 0
+            while placed < layout.numberOfGlyphs || containers.isEmpty {
+                let container = NSTextContainer(size: body)
+                container.lineFragmentPadding = 0
+                layout.addTextContainer(container)
+                layout.ensureLayout(for: container)
+                let end = NSMaxRange(layout.glyphRange(for: container))
+                if end <= placed, !containers.isEmpty {
+                    layout.removeTextContainer(at: containers.count)
+                    break
+                }
+                containers.append(container)
+                placed = end
+            }
+            return (storage, layout, containers)
         }
 
         /// The document's text.
@@ -197,7 +210,7 @@
             for entry in voyage.log.sorted(by: { $0.time < $1.time }) {
                 let title = entry.kind.map { " — \($0.title)" } ?? ""
                 add("\(Date(timeIntervalSince1970: entry.time).formatted(dateTime))\(title)", .entry)
-                if let position = entry.position { add(Self.position(position), .detail) }
+                if let position = entry.position.flatMap(Self.position) { add(position, .detail) }
                 // As in the log's rows: an engine entry's title already says the engine.
                 var fields = entry.fields
                 if entry.kind == .engineOn || entry.kind == .engineOff { fields.engineOn = nil }
@@ -217,8 +230,10 @@
             return out
         }
 
-        /// Degrees and decimal minutes: 10°00.000′N 030°30.000′W.
-        static func position(_ position: VoyagePosition) -> String {
+        /// Degrees and decimal minutes: 10°00.000′N 030°30.000′W. Nil for a position off
+        /// the globe, which a damaged library could hold.
+        static func position(_ position: VoyagePosition) -> String? {
+            guard (-90...90).contains(position.latitude), (-180...180).contains(position.longitude) else { return nil }
             func part(_ value: Double, width: Int, positive: String, negative: String) -> String {
                 let thousandths = Int((abs(value) * 60_000).rounded())
                 let degrees = thousandths / 60_000
