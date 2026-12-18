@@ -275,14 +275,13 @@ final class VoyageRepository: @unchecked Sendable {
         }
     }
 
-    /// Notes, and saves, before the write that adds it, a voyage a leg or entry from
-    /// another device adds here, so the scan never takes it for this device's own, even
-    /// after the app stops before the merge saves the rest of the sync state. Saving that
-    /// early also writes the merge's state so far: the incoming stamp, still uncommitted,
-    /// as when a write fails.
+    /// Notes, before the write that adds it, a voyage a leg or entry from another device
+    /// adds here, so the scan doesn't take it for this device's own. Saved with the rest of
+    /// the merge: if the app stops first, the scan stamps it with the name the record
+    /// carried, which is the same.
     private func noteVoyageFromSync(_ id: UUID, in store: VoyageStore) {
         guard !store.voyages.contains(where: { $0.id == id }) else { return }
-        sync?.update { _ = $0.voyagesFromSync.insert(id) }
+        sync?.update(persist: false) { _ = $0.voyagesFromSync.insert(id) }
     }
 }
 
