@@ -244,8 +244,25 @@ public struct VoyageStore {
         return sampling.lastSeen != previousTime
     }
 
+    /// Ends the active leg at `time` (or its last fix, if later). With `stoppingAutoLegs`,
+    /// as when it is ended by hand, its voyage's legs stop starting and ending by
+    /// themselves first (`setAutoLegs(nil)`): a crash between the two writes leaves the leg
+    /// recording, never a voyage watched again after the person ended it. If ending it then
+    /// fails, the auto state is restored.
     @discardableResult
-    public mutating func endLeg(at time: TimeInterval) throws -> VoyageLeg {
+    public mutating func endLeg(at time: TimeInterval, stoppingAutoLegs: Bool = false) throws -> VoyageLeg {
+        guard activeLeg != nil else { throw StoreError.noActiveLeg }
+        guard stoppingAutoLegs, let auto = autoLegs else { return try endLegNow(at: time) }
+        try setAutoLegs(nil)
+        do {
+            return try endLegNow(at: time)
+        } catch {
+            try? setAutoLegs(auto)
+            throw error
+        }
+    }
+
+    private mutating func endLegNow(at time: TimeInterval) throws -> VoyageLeg {
         guard let leg = activeLeg else { throw StoreError.noActiveLeg }
         if sampling == nil { try recoverTrack(for: leg) }
         let coverage =
@@ -257,14 +274,16 @@ public struct VoyageStore {
     }
 
     /// Ends the active leg at an arrival detected at `time`, the first fix of the stop
-    /// (`VoyageAutoLegs`): the fixes saved after it, all at the stop, are removed from the
-    /// journal, so the leg ends where the boat stopped. No capture gap ends it: the fixes
-    /// that confirmed the arrival covered the stop.
+    /// (`VoyageAutoLegs`), so the leg ends where the boat stopped. No capture gap ends it:
+    /// the fixes that confirmed the arrival covered the stop. The index is saved first; the
+    /// fixes the journal holds after the end, all at the stop, are then removed. Reading a
+    /// leg ignores any after its end, so a crash before they go loses nothing.
     @discardableResult
     public mutating func endLeg(arrivedAt time: TimeInterval) throws -> VoyageLeg {
         guard let leg = activeLeg else { throw StoreError.noActiveLeg }
-        try discardTrack(after: time, of: leg)
-        return try finishLeg(at: max(time, leg.startedAt, activeLastFix?.timestamp ?? leg.startedAt), endingGap: nil)
+        let finished = try finishLeg(at: max(time, leg.startedAt), endingGap: nil)
+        if let end = finished.endedAt { try? truncateJournal(of: finished, after: end) }
+        return finished
     }
 
     private mutating func finishLeg(at endedAt: TimeInterval, endingGap: VoyageGap?) throws -> VoyageLeg {
@@ -318,8 +337,12 @@ public struct VoyageStore {
         try save(next)
     }
 
+    /// The leg's saved fixes: none after its end (an arrival's, left by a crash before
+    /// they were removed).
     public func track(for leg: VoyageLeg) throws -> [VoyageTrackPoint] {
-        try readTrack(for: leg).points
+        let points = try readTrack(for: leg).points
+        guard let end = leg.endedAt else { return points }
+        return points.filter { $0.position.timestamp <= end }
     }
 
     private mutating func save(_ next: Index) throws {
@@ -358,13 +381,13 @@ public struct VoyageStore {
     }
 
     /// Truncates the leg's journal after its last point at or before `time` (and any torn
-    /// tail), then reloads what remains.
-    private mutating func discardTrack(after time: TimeInterval, of leg: VoyageLeg) throws {
+    /// tail).
+    private func truncateJournal(of leg: VoyageLeg, after time: TimeInterval) throws {
         let data: Data
         do {
             data = try Data(contentsOf: journal(for: leg))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return try recoverTrack(for: leg)
+            return
         }
         let decoder = JSONDecoder()
         var kept = data.startIndex
@@ -379,7 +402,6 @@ public struct VoyageStore {
             try handle.truncate(atOffset: UInt64(kept - data.startIndex))
             try handle.synchronize()
         }
-        try recoverTrack(for: leg)
     }
 
     private mutating func recoverTrack(for leg: VoyageLeg) throws {

@@ -88,12 +88,18 @@ hand) and Stop Watching turn it off. One voyage at a time does this.
   leg's sampling skips. A fix after Core Location reported the phone stationary is
   passed as `stationaryBefore`.
 - **Arrival.** The active leg ends at the arrival, dated back to the stop's first fix
-  (`VoyageStore.endLeg(arrivedAt:)`): the fixes the leg saved after it, all at the stop,
-  are removed from its journal. Following a route ends with the leg. The phone then
-  watches for the next departure from the stop's mean position.
+  (`VoyageStore.endLeg(arrivedAt:)`): the index is saved first, then the fixes the leg
+  saved after it, all at the stop, are removed from its journal. Reading a leg ignores
+  fixes after its end, so a crash between the two loses nothing. Following a route ends
+  with the leg. The phone then watches for the next departure from the stop's mean
+  position.
 - **Departure.** While watching, a confirmed departure starts a leg in the same voyage at
   the fix that woke the detector, then records the fixes since then through the leg's
   sampling.
+- **Failures.** The detector moves on only once its leg start or end is saved: if
+  saving fails, the next fix confirms the same departure or arrival and tries again.
+  Ending a leg by hand removes `auto-legs.json` before it saves the leg's end, so a crash
+  between the two leaves the leg recording, never the voyage watched again.
 - **Location.** Full GPS (`CLLocationUpdate.liveUpdates(.otherNavigation)`) while a leg
   records or a departure is checked. While moored between legs, low power: a
   `CLLocationManager` with `desiredAccuracy` 100 m, `distanceFilter` 25 m, background

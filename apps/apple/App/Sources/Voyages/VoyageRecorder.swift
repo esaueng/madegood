@@ -147,8 +147,8 @@ final class VoyageRecorder {
 
     /// Ends the leg by hand: its voyage's legs no longer start and end by themselves.
     func endLeg() {
-        if perform({ try store?.endLeg(at: Self.now) }) != nil {
-            setAuto(nil)
+        if perform({ try store?.endLeg(at: Self.now, stoppingAutoLegs: true) }) != nil {
+            auto = nil
             stopUpdates()
             #if MADEGOOD_VOYAGES
                 // Following a route uses the leg's positions: it ends with the leg.
@@ -407,12 +407,14 @@ final class VoyageRecorder {
         let (action, changed) = detector.ingest(
             position, stationaryBefore: stationaryBefore, legActive: activeLeg != nil)
         stationaryBefore = false
-        auto = detector
+        // The detector moves on only once its action is done: one that fails (a leg the
+        // index couldn't save) comes again with the next fix.
         switch action {
         case .startLeg(let at, let positions):
             // Left the mooring: a leg from the fix that woke the detector, with the fixes
             // since then.
-            guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { break }
+            guard perform({ try store?.startLeg(in: detector.state.voyageID, at: at) }) != nil else { return true }
+            auto = detector
             do {
                 for fix in positions { try store?.record(fix, receivedAt: Self.now) }
                 locationStatus = "Recording positions"
@@ -423,14 +425,14 @@ final class VoyageRecorder {
         case .endLeg(let at):
             // Arrived: the leg ends where the boat stopped, and the next departure is
             // watched for from there.
-            if perform({ try store?.endLeg(arrivedAt: at) }) != nil {
-                locationStatus = Self.watchingStatus
-                #if MADEGOOD_VOYAGES
-                    RouteNavigator.shared.stop()
-                #endif
-            }
+            guard perform({ try store?.endLeg(arrivedAt: at) }) != nil else { return true }
+            auto = detector
+            locationStatus = Self.watchingStatus
+            #if MADEGOOD_VOYAGES
+                RouteNavigator.shared.stop()
+            #endif
         case nil:
-            break
+            auto = detector
         }
         if changed || action != nil { perform { try store?.setAutoLegs(detector.state) } }
         applyDemand()

@@ -138,6 +138,123 @@ import Testing
         #expect(try store.track(for: leg).isEmpty)
     }
 
+    @Test func anActionThatFailsComesAgainWithTheNextFix() throws {
+        // The recorder keeps the detector from before a start or end it couldn't save; the
+        // next fix gives the same action again.
+        var auto = VoyageAutoLegs(.init(voyageID: voyage))
+        _ = auto.ingest(fix(0, east: 0, speed: 0), legActive: false)
+        var before = auto
+        var start: VoyageAutoLegs.Action?
+        var fired = 0.0
+        for second in 0..<200 where start == nil {
+            before = auto
+            fired = Double(second)
+            start = auto.ingest(fix(600 + fired, east: 2 * fired, speed: 2), legActive: false).action
+        }
+        guard case .startLeg(let at, _) = try #require(start) else {
+            Issue.record("Expected a leg start")
+            return
+        }
+        var retry = before
+        let next = retry.ingest(fix(601 + fired, east: 2 * (fired + 1), speed: 2), legActive: false).action
+        guard case .startLeg(let retriedAt, _) = try #require(next) else {
+            Issue.record("Expected the leg start again")
+            return
+        }
+        #expect(retriedAt == at)
+
+        auto = retry
+        var end: VoyageAutoLegs.Action?
+        for second in 0..<700 where end == nil {
+            before = auto
+            fired = Double(second)
+            end = auto.ingest(fix(1000 + fired, east: 1000, speed: 0.1), legActive: true).action
+        }
+        let arrival = try #require(end)
+        retry = before
+        #expect(retry.ingest(fix(1001 + fired, east: 1000, speed: 0.1), legActive: true).action == arrival)
+    }
+
+    @Test func anArrivalThatCannotSaveTheIndexKeepsTheLegAndItsFixes() throws {
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        let leg = try store.startLeg(in: voyage.id, at: 100)
+        for t in [101.0, 110, 120, 130] { try store.record(fix(t, east: t, speed: 3)) }
+        for t in stride(from: 140.0, through: 800, by: 1) { try store.record(fix(t, east: 140, speed: 0)) }
+        let saved = try store.track(for: leg).count
+
+        let index = try breakIndex(in: folder)
+        #expect(throws: (any Error).self) { try store.endLeg(arrivedAt: 140) }
+        #expect(store.activeLeg?.id == leg.id)
+        try restoreIndex(index, in: folder)
+        let reopened = try VoyageStore(root: folder.url)
+        #expect(reopened.activeLeg?.id == leg.id)
+        #expect(try reopened.track(for: leg).count == saved, "no fix was dropped")
+    }
+
+    @Test func anEndedLegIgnoresFixesSavedAfterItsEnd() throws {
+        // A crash after an arrival saved the index, before the fixes after it were removed.
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        let leg = try store.startLeg(in: voyage.id, at: 100)
+        for t in [101.0, 110, 120, 130] { try store.record(fix(t, east: t, speed: 3)) }
+        let journal = folder.url.appendingPathComponent("\(leg.id.uuidString.lowercased()).ndjson")
+        let before = try Data(contentsOf: journal)
+        for t in [140.0, 200, 260] { try store.record(fix(t, east: 140, speed: 0)) }
+        let after = try Data(contentsOf: journal)
+        _ = try store.endLeg(arrivedAt: 135)
+        try after.write(to: journal)
+        #expect(try Data(contentsOf: journal).count > before.count)
+
+        let reopened = try VoyageStore(root: folder.url)
+        let ended = try #require(reopened.voyages.first?.legs.first)
+        #expect(try reopened.track(for: ended).map(\.position.timestamp) == [101, 110, 120, 130])
+    }
+
+    @Test func endingALegByHandStopsAutoLegsFirstAndRestoresThemIfItFails() throws {
+        let folder = try TempFolder()
+        var store = try VoyageStore(root: folder.url)
+        let voyage = try store.createVoyage(named: "Synthetic passage")
+        let leg = try store.startLeg(in: voyage.id, at: 100)
+        try store.record(fix(101, east: 0, speed: 3))
+        let state = VoyageAutoLegs.State(voyageID: voyage.id, departed: true)
+        try store.setAutoLegs(state)
+        let autoFile = folder.url.appendingPathComponent("auto-legs.json")
+
+        // The index can't be saved: the leg stays active and so do its auto legs.
+        let index = try breakIndex(in: folder)
+        #expect(throws: (any Error).self) { try store.endLeg(at: 200, stoppingAutoLegs: true) }
+        #expect(store.activeLeg?.id == leg.id)
+        #expect(store.autoLegs == state)
+        #expect(FileManager.default.fileExists(atPath: autoFile.path))
+        try restoreIndex(index, in: folder)
+
+        // Saved: the auto legs are gone before the leg's end, and stay gone after a relaunch.
+        try store.endLeg(at: 200, stoppingAutoLegs: true)
+        #expect(store.activeLeg == nil)
+        #expect(store.autoLegs == nil)
+        #expect(!FileManager.default.fileExists(atPath: autoFile.path))
+        #expect(try VoyageStore(root: folder.url).autoLegs == nil)
+    }
+
+    /// Puts a non-empty folder where index.json goes, so saving it fails; returns the file.
+    private func breakIndex(in folder: TempFolder) throws -> Data {
+        let url = folder.url.appendingPathComponent("index.json")
+        let data = try Data(contentsOf: url)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        try Data("x".utf8).write(to: url.appendingPathComponent("blocker"))
+        return data
+    }
+
+    private func restoreIndex(_ data: Data, in folder: TempFolder) throws {
+        let url = folder.url.appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: url)
+        try data.write(to: url)
+    }
+
     private func fix(_ time: Double, east: Double, speed: Double) -> VoyagePosition {
         let point = Geo.destination(lat: 0, lon: 0, bearing: 90, distance: east)
         return VoyagePosition(
