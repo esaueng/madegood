@@ -1015,8 +1015,9 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
             let reachable = session.isReachable
             #if MADEGOOD_VOYAGES
-                // The route the iPhone follows may have changed or ended out of reach (#381).
-                if reachable { Self.requestRouteGlance() }
+                // The route the iPhone follows (#381) and the voyage it records (#126) may have
+                // changed or ended out of reach.
+                if reachable { Self.requestGlances() }
             #endif
             sendQueue.async {
                 if reachable {
@@ -1956,22 +1957,26 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
         }
     #endif
 
-    // MARK: Route glance (#381)
+    // MARK: Route glance (#381) and voyage glance (#126)
 
     #if MADEGOOD_VOYAGES
         #if os(iOS)
-            /// The watch asks for the route the phone is following (its app became active).
+            /// The watch asks for the route the phone is following, or the voyage it records
+            /// (its app became active).
             nonisolated func session(
                 _ session: WCSession, didReceiveMessage message: [String: Any],
                 replyHandler: @escaping ([String: Any]) -> Void
             ) {
-                guard message[RouteGlance.requestKey] != nil else {
+                let route = message[RouteGlance.requestKey] != nil
+                guard route || message[VoyageGlance.requestKey] != nil else {
                     replyHandler([:])
                     return
                 }
                 let reply = SendableReply(send: replyHandler)
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { reply.send(WatchRouteLink.shared.reply()) }
+                    MainActor.assumeIsolated {
+                        reply.send(route ? WatchRouteLink.shared.reply() : WatchVoyageLink.shared.reply())
+                    }
                 }
             }
 
@@ -1979,18 +1984,27 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
                 let send: ([String: Any]) -> Void
             }
         #else
-            /// The route the phone is following, or that it stopped (`WatchRouteLink`).
+            /// The route the phone is following (`WatchRouteLink`) or the voyage it records
+            /// (`WatchVoyageLink`), or that it stopped.
             nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
-                guard let (received, order) = RouteGlance.readOrdered(message) else { return }
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
+                if let (received, order) = RouteGlance.readOrdered(message) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
+                    }
+                } else if let (received, order) = VoyageGlance.readOrdered(message) {
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { VoyageGlanceModel.shared.receive(received, order: order) }
+                    }
                 }
             }
 
-            /// Asks the phone for its route glance, if the watch app is active.
-            nonisolated static func requestRouteGlance() {
+            /// Asks the phone for its route and voyage glances, if the watch app is active.
+            nonisolated static func requestGlances() {
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { RouteGlanceModel.shared.request() }
+                    MainActor.assumeIsolated {
+                        RouteGlanceModel.shared.request()
+                        VoyageGlanceModel.shared.request()
+                    }
                 }
             }
         #endif
@@ -2135,7 +2149,7 @@ final class RecordingTransfer: NSObject, WCSessionDelegate, Sendable {
             sendAllPending(requeue: .stuck)
             #if MADEGOOD_VOYAGES
                 // A launch that became active before the session did asked too early (#381).
-                Self.requestRouteGlance()
+                Self.requestGlances()
             #endif
         #else
             finishInterruptedJoins()

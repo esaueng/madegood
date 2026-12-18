@@ -1,0 +1,160 @@
+#if MADEGOOD_VOYAGES
+    import WaterKit
+    import XCTest
+
+    @testable import MadeGood
+
+    /// The voyage glance the iPhone sends the watch (#126): what it holds for a leg under way or
+    /// a voyage waiting to leave, its message, and how often the phone sends it. Synthetic
+    /// positions near 10°N 30°W.
+    @MainActor
+    final class VoyageGlanceTests: XCTestCase {
+        private var root: URL!
+
+        override func setUpWithError() throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("VoyageGlance-\(UUID().uuidString)")
+        }
+
+        override func tearDownWithError() throws {
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        private func position(_ time: Double, speed: Double? = 3, course: Double? = 225) -> VoyagePosition {
+            VoyagePosition(
+                timestamp: time, latitude: 10, longitude: -30, horizontalAccuracy: 5, speed: speed, course: course)
+        }
+
+        private func glance(status: String? = "Under way", entry: String? = nil, problem: String? = nil) -> VoyageGlance {
+            VoyageGlance(
+                voyageID: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, voyageName: "Passage",
+                phase: .underway, status: status, legStartedAt: 1_000_000, legDistance: 1000, speed: 3, course: 225,
+                fixAt: 1_000_000, lastEntry: entry.map { .init(title: $0, time: 1_000_000) }, problem: problem)
+        }
+
+        func testALegUnderWayAndAVoyageWaitingToLeave() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: "Passage")
+            let leg = try store.startLeg(in: voyage.id, at: 1_000_000)
+            try store.addLogEntry(VoyageLogEntry(time: 1_000_010, text: "Cast off"), to: voyage.id)
+            let recording = try XCTUnwrap(store.activeVoyage)
+
+            let underway = try XCTUnwrap(
+                VoyageGlance.make(
+                    voyage: recording, leg: leg, watching: nil, status: "Under way", lastFix: position(1_000_020),
+                    legDistance: 120, problem: nil))
+            XCTAssertEqual(underway.phase, .underway)
+            XCTAssertEqual(underway.voyageName, "Passage")
+            XCTAssertEqual(underway.legStartedAt, 1_000_000)
+            XCTAssertEqual(underway.legDistance, 120)
+            XCTAssertEqual(underway.speed, 3)
+            XCTAssertEqual(underway.course, 225)
+            XCTAssertEqual(underway.fixAt, 1_000_020)
+            XCTAssertEqual(underway.lastEntry, .init(title: "Cast off", time: 1_000_010))
+            XCTAssertEqual(underway.status, "Under way")
+
+            // Moored between legs: no leg figures.
+            let ended = try store.endLeg(at: 1_000_100)
+            let moored = try XCTUnwrap(store.voyages.first)
+            let watching = try XCTUnwrap(
+                VoyageGlance.make(
+                    voyage: nil, leg: nil, watching: moored, status: "Moored", lastFix: position(1_000_090),
+                    legDistance: 120, problem: nil))
+            XCTAssertEqual(watching.phase, .watching)
+            XCTAssertNil(watching.legStartedAt)
+            XCTAssertNil(watching.legDistance)
+            XCTAssertNil(watching.speed)
+            XCTAssertNil(watching.fixAt)
+            XCTAssertEqual(watching.lastEntry?.title, "Cast off")
+
+            // Neither: nothing to show. A finished leg isn't one under way.
+            XCTAssertNil(
+                VoyageGlance.make(
+                    voyage: moored, leg: ended, watching: nil, status: nil, lastFix: nil, legDistance: nil, problem: nil))
+        }
+
+        func testValuesAGlanceCantCarryAreLeftOut() throws {
+            var store = try VoyageStore(root: root)
+            let voyage = try store.createVoyage(named: String(repeating: "N", count: 300))
+            let leg = try store.startLeg(in: voyage.id, at: 1_000_000)
+            let recording = try XCTUnwrap(store.activeVoyage)
+            let glance = try XCTUnwrap(
+                VoyageGlance.make(
+                    voyage: recording, leg: leg, watching: nil, status: nil,
+                    lastFix: position(1_000_010, speed: -1, course: 725), legDistance: 1e12, problem: nil))
+            XCTAssertEqual(glance.voyageName.count, 200)
+            XCTAssertEqual(glance.speed, 0)
+            XCTAssertEqual(glance.course, 5)
+            XCTAssertNil(glance.legDistance)
+            XCTAssertTrue(glance.isValid)
+            XCTAssertNil(
+                VoyageGlance.make(
+                    voyage: recording, leg: leg, watching: nil, status: nil, lastFix: position(1_000_010, course: -1),
+                    legDistance: nil, problem: nil)?.course)
+        }
+
+        func testTheMessageRoundTripsAndRefusesWhatItCantShow() throws {
+            let order = RouteGlance.Order(link: UUID(), launched: 1_000_000, serial: 4)
+            let message = VoyageGlance.message(for: glance(entry: "Reefed"), order: order)
+            let read = try XCTUnwrap(VoyageGlance.readOrdered(message))
+            XCTAssertEqual(read.received, .glance(glance(entry: "Reefed")))
+            XCTAssertEqual(read.order, order)
+            XCTAssertEqual(VoyageGlance.readOrdered(VoyageGlance.message(for: nil, order: order))?.received, .ended)
+            // A route glance message isn't a voyage glance, and the other way round.
+            XCTAssertNil(VoyageGlance.read(RouteGlance.message(for: nil)))
+            XCTAssertNil(RouteGlance.read(message))
+
+            var fast = glance()
+            fast.speed = 500
+            let data = try JSONEncoder().encode(fast)
+            XCTAssertNil(VoyageGlance.read([VoyageGlance.messageKey: data]))
+            XCTAssertNil(VoyageGlance.read([VoyageGlance.messageKey: Data(count: 20_000)]))
+            XCTAssertNil(VoyageGlance.readOrdered([VoyageGlance.messageKey: try JSONEncoder().encode(glance())]))
+        }
+
+        func testThePhoneSendsChangesAtOnceAndTheRestEveryInterval() {
+            var sent: [VoyageGlance.Received?] = []
+            var now = Date(timeIntervalSince1970: 1_000_000)
+            let link = WatchVoyageLink(isReachable: { true }, transmit: { sent.append(VoyageGlance.read($0)) }, clock: { now })
+            link.send(glance())
+            XCTAssertEqual(sent.count, 1)
+            // The same glance isn't sent again; a new distance waits for the interval.
+            link.send(glance())
+            now += 1
+            var further = glance()
+            further.legDistance = 1100
+            link.send(further)
+            XCTAssertEqual(sent.count, 1)
+            now += VoyageGlance.interval
+            link.send(further)
+            XCTAssertEqual(sent.last, .glance(further))
+            // A new entry, status or problem goes at once.
+            now += 0.5
+            link.send(glance(entry: "Reefed"))
+            XCTAssertEqual(sent.last, .glance(glance(entry: "Reefed")))
+            now += 0.5
+            link.send(glance(status: "Stopped", entry: "Reefed"))
+            XCTAssertEqual(sent.count, 4)
+            now += 0.5
+            link.send(glance(status: "Stopped", entry: "Reefed", problem: "Location is off."))
+            XCTAssertEqual(sent.count, 5)
+            // Nothing recorded or watched: the end, once.
+            link.send(nil)
+            link.send(nil)
+            XCTAssertEqual(sent.last, .ended)
+            XCTAssertEqual(sent.count, 6)
+        }
+
+        func testNothingGoesOutOfReachAndTheReplyHasTheLatest() throws {
+            var sent: [VoyageGlance.Received?] = []
+            var reachable = false
+            let link = WatchVoyageLink(isReachable: { reachable }, transmit: { sent.append(VoyageGlance.read($0)) })
+            link.send(glance())
+            XCTAssertEqual(sent, [])
+            XCTAssertEqual(VoyageGlance.read(link.reply()), .glance(glance()))
+            reachable = true
+            link.send(nil)
+            XCTAssertEqual(sent, [.ended], "the watch had it from the reply")
+            XCTAssertEqual(VoyageGlance.read(link.reply()), .ended)
+        }
+    }
+#endif

@@ -86,6 +86,7 @@ final class VoyageRecorder {
                 library.activeVoyage.map { $0.id == state.voyageID } ?? true ? VoyageAutoLegs(state) : nil
             }
             lastError = nil
+            publishGlance()
         } catch {
             lastError = "Couldn’t open the voyage library. \(error.localizedDescription)"
         }
@@ -95,7 +96,39 @@ final class VoyageRecorder {
     func reload() {
         guard let current = try? repository?.current() else { return }
         store = current
+        publishGlance()
     }
+
+    #if MADEGOOD_VOYAGES
+        /// The active leg's distance so far, read again from its fixes at most every minute.
+        @ObservationIgnored private var legDistance: (leg: UUID, at: TimeInterval, metres: Double)?
+
+        /// Sends the watch what it shows of this voyage (#126, `WatchVoyageLink`).
+        private func publishGlance() {
+            let leg = activeLeg
+            var distance: Double?
+            if let leg {
+                let now = Self.now
+                if let cached = legDistance, cached.leg == leg.id, (0..<60).contains(now - cached.at) {
+                    distance = cached.metres
+                } else if let track = try? track(for: leg) {
+                    let metres =
+                        VoyageStats(legs: [.init(leg: leg, track: track)], log: [], now: now, utcOffset: { _ in 0 })
+                        .distance
+                    legDistance = (leg.id, now, metres)
+                    distance = metres
+                }
+            }
+            let stopped = (leg != nil || watchingVoyage != nil) && !isCapturing
+            let problem = stopped ? lastError ?? "Not recording. Open MadeGood on iPhone." : nil
+            WatchVoyageLink.shared.send(
+                VoyageGlance.make(
+                    voyage: activeVoyage, leg: leg, watching: watchingVoyage, status: autoStatus, lastFix: lastFix,
+                    legDistance: distance, problem: problem))
+        }
+    #else
+        private func publishGlance() {}
+    #endif
 
     func createVoyage(named name: String) -> Voyage? {
         perform { try edit { try $0.createVoyage(named: name) } }
@@ -347,7 +380,8 @@ final class VoyageRecorder {
 
     /// Starts the location sessions, then the location the current phase asks for.
     private func startUpdates() {
-        stopUpdates()
+        defer { publishGlance() }
+        stopUpdates(publishing: false)
         locationStatus = activeLeg == nil ? Self.watchingStatus : "Waiting for a precise location"
         stationaryBefore = false
         #if DEBUG && MADEGOOD_VOYAGES
@@ -509,6 +543,7 @@ final class VoyageRecorder {
         if changed || action != nil { perform { try change { try $0.setAutoLegs(detector.state) } } }
         applyDemand()
         updateBarometer()
+        publishGlance()
         return true
     }
 
@@ -556,9 +591,12 @@ final class VoyageRecorder {
         stopUpdates()
         let resume = activeLeg == nil ? "Resume watching to continue." : "Resume the leg to continue."
         lastError = "\(message) \(resume)"
+        publishGlance()
     }
 
-    private func stopUpdates() {
+    /// Stops location; the watch hears of it unless `publishing` is false (capture restarts).
+    private func stopUpdates(publishing: Bool = true) {
+        defer { if publishing { publishGlance() } }
         updateTask?.cancel()
         updateTask = nil
         lowPower?.stop()

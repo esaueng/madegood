@@ -71,6 +71,7 @@ struct WatchContentView: View {
             reload()
             #if DEBUG && MADEGOOD_VOYAGES
                 RouteGlanceDemo.startIfRequested()
+                VoyageGlanceDemo.startIfRequested()
             #endif
             #if DEBUG
                 // A press with no position to mark, for UI tests of a waiting press (with
@@ -102,7 +103,10 @@ private struct StartScreen: View {
     @State private var store = SettingsStore.shared
     @State private var settingsSport: Sport?
     #if MADEGOOD_VOYAGES
-        @State private var showsRoute = false
+        /// A glance from the iPhone opened from its card. One destination for both: two
+        /// `navigationDestination(isPresented:)` on one view open only one of them.
+        enum Glance: Hashable { case route, voyage }
+        @State private var glance: Glance?
     #endif
     @State private var titleScale: CGFloat = 1
 
@@ -110,8 +114,10 @@ private struct StartScreen: View {
         ScrollView {
             VStack(spacing: 5) {
                 #if MADEGOOD_VOYAGES
-                    // The route the iPhone is following, above the sports (#381).
-                    RouteGlanceCard(model: .shared) { showsRoute = true }
+                    // The voyage the iPhone records (#126) and the route it follows (#381),
+                    // above the sports.
+                    VoyageGlanceCard(model: .shared) { glance = .voyage }
+                    RouteGlanceCard(model: .shared) { glance = .route }
                 #endif
                 ForEach(store.startList(), id: \.self) { sport in
                     SportCard(
@@ -165,9 +171,15 @@ private struct StartScreen: View {
             SportSettingsForm(sport: sport)
         }
         #if MADEGOOD_VOYAGES
-            .navigationDestination(isPresented: $showsRoute) {
-                ScrollView { RouteGlanceView(model: .shared) }
-                    .navigationTitle("Route")
+            .navigationDestination(item: $glance) { glance in
+                switch glance {
+                case .route:
+                    ScrollView { RouteGlanceView(model: .shared) }
+                        .navigationTitle("Route")
+                case .voyage:
+                    ScrollView { VoyageGlanceView(model: .shared) }
+                        .navigationTitle("Voyage")
+                }
             }
         #endif
     }
