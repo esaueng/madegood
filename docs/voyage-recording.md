@@ -10,11 +10,14 @@ The decisions live in WaterKit, which is pure Swift and tested on Linux:
 - `VoyageDepartureDetector` is the departure and arrival state machine. It also says
   which `VoyageLocationDemand` (navigation or low power) the phone should ask for.
 
-The iPhone recorder already uses the policy for the fixes a leg keeps. Mapping each
-demand to Core Location settings, and turning detector events into leg starts and ends,
-is tracked in #216. Until it lands, legs start and end by hand and location runs at full
-GPS for the whole leg. Every value is SI (m, s, m/s, degrees true). Speeds are Doppler speeds
-(`CLLocation.speed`), never speeds derived from position differences.
+- `VoyageAutoLegs` (#216) runs the detector for a voyage between and during its legs,
+  says when to start or end one, and holds what survives a relaunch.
+
+The iPhone recorder (`VoyageRecorder`) uses the policy for the fixes a leg keeps, maps
+each demand to Core Location, and starts and ends legs on the detector's events (see
+"Legs that start and end by themselves"). Every value is SI (m, s, m/s, degrees true).
+Speeds are Doppler speeds (`CLLocation.speed`), never speeds derived from position
+differences.
 
 ## Sampling rates
 
@@ -75,6 +78,55 @@ but it still restarts the departure run.
 A leg started by hand at the dock starts the detector in Moored, so loading the boat
 before casting off is not an arrival. Arrivals are only detected after a departure.
 
+## Legs that start and end by themselves
+
+A voyage's legs start and end by themselves (#216) from the moment a leg is started by
+hand, or Watch for Departure is tapped on a voyage without an active leg. End Leg (by
+hand) and Stop Watching turn it off. One voyage at a time does this.
+
+- **Feeding.** The recorder feeds the detector every usable fix, including the ones a
+  leg's sampling skips. A fix after Core Location reported the phone stationary is
+  passed as `stationaryBefore`.
+- **Arrival.** The active leg ends at the arrival, dated back to the stop's first fix
+  (`VoyageStore.endLeg(arrivedAt:)`): the index is saved first, then the fixes the leg
+  saved after it, all at the stop, are removed from its journal. Reading a leg ignores
+  fixes after its end, so a crash between the two loses nothing. Following a route ends
+  with the leg. The phone then watches for the next departure from the stop's mean
+  position.
+- **Departure.** While watching, a confirmed departure starts a leg in the same voyage at
+  the fix that woke the detector, then records the fixes since then through the leg's
+  sampling.
+- **Failures.** A leg start or end that can't be saved stays pending
+  (`VoyageAutoLegs.pending`), and each fix tries it again while the detector goes on
+  seeing the fixes. A pending start gains the usable fixes since, and is dropped if the
+  boat stops again first; a pending end is dropped if the boat departs again first, and
+  the leg goes on. Starting or ending a leg by hand drops it too. The state is saved only
+  once the action is done. Ending a leg by hand removes `auto-legs.json` before it saves the leg's
+  end, so a crash between the two leaves the leg recording, never the voyage watched
+  again; if the end fails and the file can't be put back, the leg records on without
+  ending by itself, as it would after a relaunch.
+- **Location.** Full GPS (`CLLocationUpdate.liveUpdates(.otherNavigation)`) while a leg
+  records or a departure is checked. While moored between legs, low power: a
+  `CLLocationManager` with `desiredAccuracy` 100 m, `distanceFilter` 25 m, background
+  updates allowed and automatic pauses off. The background activity session stays open
+  in both, so the blue location indicator shows while watching.
+- **Relaunch.** The voyage, whether the boat has departed, and the mooring are saved in
+  `auto-legs.json` (formats.md, "Voyage library"): on each departure and arrival, when
+  the mooring has moved 10 m from the saved one, and when the feature is turned on or
+  off. A relaunch resumes under way, or moored at the saved mooring. A departure that was
+  being checked starts over from the mooring.
+- **Screen.** The voyage shows Moored, Leaving the mooring, Under way or Stopped; while
+  watching, Start Leg, Stop Watching, and Resume Watching after location stopped.
+
+### Known limits
+
+- Ending the active leg at the arrival removes the fixes of the 10-minute stop. The
+  mooring keeps their mean.
+- The phone isn't relaunched by low-power location: if iOS ends the app while it watches
+  at the mooring, watching resumes the next time the app opens.
+- The UI test drives a scripted passage (`-demoVoyageAuto`) on its own clock; Core
+  Location's behavior in each mode is checked only on a device.
+
 ### Known limits
 
 - A departure slower than 1.0 m/s, such as creeping out of a marina, is detected only
@@ -97,7 +149,8 @@ and has not been measured.
 
 ## Formats
 
-The sampling and departure changes do not alter any stored format. The detector's state
-lives in memory. The voyage index and leg journals are described in
+The sampling changes do not alter any stored format. Legs that start and end by
+themselves add `auto-legs.json` beside the index; the detector's other state lives in
+memory. The voyage index, leg journals and `auto-legs.json` are described in
 [formats.md](formats.md#voyage-library-iphone); log entries (#292) added
 version 2 of the index ([voyage-log.md](voyage-log.md)).

@@ -29,6 +29,22 @@ struct VoyagesView: View {
                         .accessibilityValue(recorder.isCapturing ? "Recording" : "Capture interrupted")
                         .accessibilityIdentifier("voyage.activeLeg")
                     }
+                } else if let watching = recorder.watchingVoyage {
+                    Section("Watching for departure") {
+                        NavigationLink(value: watching.id) {
+                            Label {
+                                VStack(alignment: .leading) {
+                                    Text(watching.name)
+                                    Text(recorder.isCapturing ? (recorder.autoStatus ?? "") : "Location stopped")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: recorder.isCapturing ? "anchor" : "pause.circle")
+                            }
+                        }
+                        .accessibilityIdentifier("voyage.watching")
+                    }
                 }
                 if let error = recorder.lastError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -121,11 +137,17 @@ private struct VoyageDetailView: View {
             ThemedList {
                 if recorder.activeVoyage?.id == id, let leg = recorder.activeLeg {
                     activeLeg(leg)
+                } else if recorder.watchingVoyage?.id == id {
+                    watching
                 } else if recorder.activeLeg == nil {
                     Section {
                         Button("Start Leg", systemImage: "location") { recorder.startLeg(in: id) }
+                        Button("Watch for Departure", systemImage: "anchor") { recorder.watchForDeparture(in: id) }
+                            .accessibilityIdentifier("voyage.watchForDeparture")
                     } footer: {
-                        Text("MadeGood uses location in the background until you end the leg.")
+                        Text(
+                            "MadeGood uses location in the background until you end the leg. A leg ends by itself 10 minutes after the boat stops, and the next one starts when it leaves. Watch for Departure starts the first one that way."
+                        )
                     }
                 } else {
                     Text("End the active leg before starting another.")
@@ -167,8 +189,43 @@ private struct VoyageDetailView: View {
         }
     }
 
+    @ViewBuilder private var watching: some View {
+        Section {
+            if recorder.isCapturing {
+                autoStatus
+                if recorder.locationStatus != VoyageRecorder.watchingStatus {
+                    Label(recorder.locationStatus, systemImage: "location")
+                }
+            } else {
+                Text("Location stopped. Resume to keep watching for a departure.")
+                    .foregroundStyle(.secondary)
+                Button("Resume Watching", systemImage: "play.fill", action: recorder.resumeWatching)
+            }
+            Button("Start Leg", systemImage: "location") { recorder.startLeg(in: id) }
+            Button("Stop Watching", role: .destructive, action: recorder.stopWatching)
+                .accessibilityIdentifier("voyage.stopWatching")
+        } header: {
+            Text("Watching for departure")
+        } footer: {
+            Text(
+                "MadeGood checks your position with low-power location and starts a leg when the boat leaves the mooring."
+            )
+        }
+    }
+
+    @ViewBuilder private var autoStatus: some View {
+        if let status = recorder.autoStatus {
+            LabeledContent("Status", value: status)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Status")
+                .accessibilityValue(status)
+                .accessibilityIdentifier("voyage.autoStatus")
+        }
+    }
+
     @ViewBuilder private func activeLeg(_ leg: VoyageLeg) -> some View {
         Section("Active leg") {
+            if recorder.autoVoyageID == id { autoStatus }
             LabeledContent("Started") {
                 Text(Date(timeIntervalSince1970: leg.startedAt), format: .dateTime.month().day().hour().minute())
             }

@@ -82,6 +82,9 @@ public struct VoyageStore {
     public private(set) var activeLastFix: VoyagePosition?
     public private(set) var activeLatestGap: VoyageGap?
     public private(set) var activeFixCount = 0
+    /// The voyage whose legs start and end by themselves, and where it stands (#216):
+    /// `auto-legs.json` beside the index. Nil when no voyage does.
+    public private(set) var autoLegs: VoyageAutoLegs.State?
 
     public var voyages: [Voyage] { index.voyages }
 
@@ -105,6 +108,62 @@ public struct VoyageStore {
         }
         guard Index.supportedVersions.contains(index.version) else { throw StoreError.unsupportedVersion }
         if let leg = activeLeg { try recoverTrack(for: leg) }
+        autoLegs = Self.readAutoLegs(at: autoLegsURL, voyages: index.voyages)
+    }
+
+    /// Starts, updates or (with nil) stops a voyage's legs starting and ending by
+    /// themselves. The file is replaced atomically.
+    public mutating func setAutoLegs(_ state: VoyageAutoLegs.State?) throws {
+        guard state != autoLegs else { return }
+        if let state {
+            guard voyages.contains(where: { $0.id == state.voyageID }) else { throw StoreError.unknownVoyage }
+            let file = AutoLegsFile(version: 1, state: state)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            try encoder.encode(file).write(to: autoLegsURL, options: Self.writeOptions)
+        } else {
+            do {
+                try FileManager.default.removeItem(at: autoLegsURL)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        }
+        autoLegs = state
+    }
+
+    /// `auto-legs.json`: version 1, with the state's fields beside it.
+    private struct AutoLegsFile: Codable {
+        var version: Int
+        var state: VoyageAutoLegs.State
+
+        private enum CodingKeys: String, CodingKey { case version }
+
+        init(version: Int, state: VoyageAutoLegs.State) {
+            self.version = version
+            self.state = state
+        }
+
+        init(from decoder: Decoder) throws {
+            version = try decoder.container(keyedBy: CodingKeys.self).decode(Int.self, forKey: .version)
+            state = try VoyageAutoLegs.State(from: decoder)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(version, forKey: .version)
+            try state.encode(to: encoder)
+        }
+    }
+
+    private var autoLegsURL: URL { root.appendingPathComponent("auto-legs.json") }
+
+    /// The saved state, or nil when there is none, it can't be read (or is another
+    /// version's), or it names a voyage the index doesn't have. Legs then start and end by
+    /// hand, which loses nothing recorded.
+    private static func readAutoLegs(at url: URL, voyages: [Voyage]) -> VoyageAutoLegs.State? {
+        guard let data = try? Data(contentsOf: url),
+            let file = try? JSONDecoder().decode(AutoLegsFile.self, from: data), file.version == 1,
+            voyages.contains(where: { $0.id == file.state.voyageID })
+        else { return nil }
+        return file.state
     }
 
     @discardableResult
@@ -185,20 +244,55 @@ public struct VoyageStore {
         return sampling.lastSeen != previousTime
     }
 
+    /// Ends the active leg at `time` (or its last fix, if later). With `stoppingAutoLegs`,
+    /// as when it is ended by hand, its voyage's legs stop starting and ending by
+    /// themselves first (`setAutoLegs(nil)`): a crash between the two writes leaves the leg
+    /// recording, never a voyage watched again after the person ended it. If ending it then
+    /// fails, the auto state is restored.
     @discardableResult
-    public mutating func endLeg(at time: TimeInterval) throws -> VoyageLeg {
-        guard let voyage = activeVoyage, let leg = activeLeg,
-            let voyageIndex = voyages.firstIndex(where: { $0.id == voyage.id })
-        else { throw StoreError.noActiveLeg }
+    public mutating func endLeg(at time: TimeInterval, stoppingAutoLegs: Bool = false) throws -> VoyageLeg {
+        guard activeLeg != nil else { throw StoreError.noActiveLeg }
+        guard stoppingAutoLegs, let auto = autoLegs else { return try endLegNow(at: time) }
+        try setAutoLegs(nil)
+        do {
+            return try endLegNow(at: time)
+        } catch {
+            try? setAutoLegs(auto)
+            throw error
+        }
+    }
+
+    private mutating func endLegNow(at time: TimeInterval) throws -> VoyageLeg {
+        guard let leg = activeLeg else { throw StoreError.noActiveLeg }
         if sampling == nil { try recoverTrack(for: leg) }
         let coverage =
             sampling
             ?? VoyageSampling(
                 startedAt: leg.startedAt, acceptsFrom: leg.startedAt, lastSaved: activeLastFix, interrupted: true)
         let endedAt = max(time, leg.startedAt, coverage.lastSeen ?? activeLastFix?.timestamp ?? leg.startedAt)
+        return try finishLeg(at: endedAt, endingGap: coverage.gap(until: endedAt))
+    }
+
+    /// Ends the active leg at an arrival detected at `time`, the first fix of the stop
+    /// (`VoyageAutoLegs`), so the leg ends where the boat stopped. No capture gap ends it:
+    /// the fixes that confirmed the arrival covered the stop. The index is saved first; the
+    /// fixes the journal holds after the end, all at the stop, are then removed. Reading a
+    /// leg ignores any after its end, so a crash before they go loses nothing.
+    @discardableResult
+    public mutating func endLeg(arrivedAt time: TimeInterval) throws -> VoyageLeg {
+        guard let leg = activeLeg else { throw StoreError.noActiveLeg }
+        let finished = try finishLeg(at: max(time, leg.startedAt), endingGap: nil)
+        if let end = finished.endedAt { try? truncateJournal(of: finished, after: end) }
+        return finished
+    }
+
+    private mutating func finishLeg(at endedAt: TimeInterval, endingGap: VoyageGap?) throws -> VoyageLeg {
+        guard let voyage = activeVoyage, let leg = activeLeg,
+            let voyageIndex = voyages.firstIndex(where: { $0.id == voyage.id })
+        else { throw StoreError.noActiveLeg }
         var finished = leg
         finished.endedAt = endedAt
-        finished.endingGap = coverage.gap(until: endedAt)
+        finished.endingGap = endingGap
         var next = index
         next.voyages[voyageIndex].legs[next.voyages[voyageIndex].legs.count - 1] = finished
         try save(next)
@@ -243,8 +337,12 @@ public struct VoyageStore {
         try save(next)
     }
 
+    /// The leg's saved fixes: none after its end (an arrival's, left by a crash before
+    /// they were removed).
     public func track(for leg: VoyageLeg) throws -> [VoyageTrackPoint] {
-        try readTrack(for: leg).points
+        let points = try readTrack(for: leg).points
+        guard let end = leg.endedAt else { return points }
+        return points.filter { $0.position.timestamp <= end }
     }
 
     private mutating func save(_ next: Index) throws {
@@ -280,6 +378,30 @@ public struct VoyageStore {
             try decoder.decode(VoyageTrackPoint.self, from: Data($0))
         }
         return (points, committed, data.count)
+    }
+
+    /// Truncates the leg's journal after its last point at or before `time` (and any torn
+    /// tail).
+    private func truncateJournal(of leg: VoyageLeg, after time: TimeInterval) throws {
+        let data: Data
+        do {
+            data = try Data(contentsOf: journal(for: leg))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return
+        }
+        let decoder = JSONDecoder()
+        var kept = data.startIndex
+        while let newline = data[kept...].firstIndex(of: 0x0A) {
+            let point = try decoder.decode(VoyageTrackPoint.self, from: data[kept..<newline])
+            guard point.position.timestamp <= time else { break }
+            kept = newline + 1
+        }
+        if kept < data.endIndex {
+            let handle = try FileHandle(forWritingTo: journal(for: leg))
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: UInt64(kept - data.startIndex))
+            try handle.synchronize()
+        }
     }
 
     private mutating func recoverTrack(for leg: VoyageLeg) throws {

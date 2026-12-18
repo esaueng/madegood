@@ -70,6 +70,65 @@ final class PhoneVoyageUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Capture Gaps"].waitForExistence(timeout: 10))
     }
 
+    /// #216: a voyage watched at its mooring starts a leg when the boat leaves and ends it
+    /// when it stops, then watches for the next departure. A scripted passage
+    /// (`-demoVoyageAuto`) stands in for Core Location.
+    @MainActor func testALegStartsAndEndsByItselfWhileWatching() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["MADEGOOD_TEST_VOYAGES"] = UUID().uuidString
+        app.launchArguments += ["-demoVoyageAuto"]
+        launchFresh(app)
+        openVoyages(in: app)
+        createVoyage(named: "Synthetic passage \(UUID().uuidString.prefix(8))", in: app)
+
+        let watch = app.buttons["voyage.watchForDeparture"]
+        XCTAssertTrue(watch.waitForExistence(timeout: 10))
+        watch.tap()
+        let status = element("voyage.autoStatus", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertEqual(status.value as? String, "Moored")
+        XCTAssertTrue(app.buttons["voyage.stopWatching"].exists)
+
+        // Leaves the mooring: a leg starts by itself.
+        XCTAssertTrue(app.buttons["End Leg"].waitForExistence(timeout: 30))
+        wait(for: status, value: "Under way", timeout: 20)
+        let savedCount = element("voyage.activeFixCount", in: app)
+        XCTAssertGreaterThan(try XCTUnwrap((savedCount.value as? String).flatMap(Int.init)), 0)
+
+        // Stops for 10 minutes on the script's clock: the leg ends, and the next departure
+        // is watched for.
+        let savedLeg = app.buttons["voyage.savedLeg"]
+        XCTAssertTrue(savedLeg.waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["End Leg"].exists)
+        let stop = app.buttons["voyage.stopWatching"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 10))
+        wait(for: status, value: "Moored", timeout: 10)
+        attachDiagnostics("watching after arrival", app: app)
+
+        stop.tap()
+        XCTAssertTrue(watch.waitForExistence(timeout: 10))
+        XCTAssertFalse(status.exists)
+        savedLeg.tap()
+        XCTAssertTrue(app.staticTexts["Positions saved"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func createVoyage(named name: String, in app: XCUIApplication) {
+        app.buttons["New Voyage"].tap()
+        let form = app.alerts["New Voyage"]
+        let field = form.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(name)
+        form.buttons["Create"].tap()
+    }
+
+    @MainActor private func wait(for element: XCUIElement, value: String, timeout: TimeInterval) {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == %@", value), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation], timeout: timeout), .completed, "\(value)")
+    }
+
     @MainActor private func openVoyages(in app: XCUIApplication) {
         let tab = app.tabBars.buttons["Voyages"]
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
