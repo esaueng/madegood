@@ -174,21 +174,24 @@ struct RecentSessionCard: View {
 /// network, no place names.
 struct HistoryRouteBanner: View {
     let route: HistoryRoute
+    /// Whether the route may spread across the whole banner. Off where labels sit over the
+    /// banner's corners (the Start screen), so the route stays in the middle square.
+    let fillsWidth: Bool
     @ScaledMetric private var height: CGFloat
 
-    init(route: HistoryRoute, height: CGFloat = 96) {
+    init(route: HistoryRoute, height: CGFloat = 72, fillsWidth: Bool = true) {
         self.route = route
+        self.fillsWidth = fillsWidth
         _height = ScaledMetric(wrappedValue: height)
     }
 
     var body: some View {
         Canvas { context, size in
-            let inset: CGFloat = 14
-            let scale = min(size.width, size.height) - inset * 2
+            let fit = Self.fit(route, in: size, inset: 12, fillsWidth: fillsWidth)
             let style = StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
             for span in route.spans {
                 let points = span.map { point in
-                    CGPoint(x: size.width / 2 + point.x * scale, y: size.height / 2 + point.y * scale)
+                    CGPoint(x: fit.center.x + point.x * fit.scale, y: fit.center.y + point.y * fit.scale)
                 }
                 if points.count == 1, let point = points.first {
                     let dot = CGRect(x: point.x - 2, y: point.y - 2, width: 4, height: 4)
@@ -208,5 +211,28 @@ struct HistoryRouteBanner: View {
                 startPoint: .top, endPoint: .bottom)
         )
         .accessibilityHidden(true)
+    }
+
+    /// The largest scale, north up and undistorted, at which the whole route fits inside the
+    /// inset banner, and where its middle goes: a route across a wide banner fills its width
+    /// instead of only its height. Without `fillsWidth` it fits the banner's middle square.
+    nonisolated static func fit(
+        _ route: HistoryRoute, in size: CGSize, inset: CGFloat, fillsWidth: Bool = true
+    ) -> (scale: CGFloat, center: CGPoint) {
+        let points = route.spans.joined()
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+            let minY = points.map(\.y).min(), let maxY = points.map(\.y).max()
+        else { return (0, center) }
+        let side = min(size.width, size.height)
+        let width = max(0, (fillsWidth ? size.width : side) - inset * 2)
+        let height = max(0, (fillsWidth ? size.height : side) - inset * 2)
+        // A straight north–south or east–west route has no extent across it, so only its
+        // length limits the scale.
+        let byWidth = maxX - minX > 1e-9 ? width / (maxX - minX) : CGFloat.infinity
+        let byHeight = maxY - minY > 1e-9 ? height / (maxY - minY) : CGFloat.infinity
+        let scale = min(byWidth, byHeight)
+        guard scale.isFinite else { return (0, center) }
+        return (scale, CGPoint(x: center.x - (minX + maxX) / 2 * scale, y: center.y - (minY + maxY) / 2 * scale))
     }
 }

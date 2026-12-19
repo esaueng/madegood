@@ -253,7 +253,8 @@ struct StartHeaderThumbnail: View {
                     .frame(width: height, height: height)
             case .lastOuting:
                 GeometryReader { proxy in
-                    HistoryRouteBanner(route: outing?.summary?.historyRoute ?? .example, height: height * 1.5)
+                    HistoryRouteBanner(
+                        route: outing?.summary?.historyRoute ?? .example, height: height * 1.5, fillsWidth: false)
                         .frame(width: proxy.size.width * 1.5)
                         .scaleEffect(2.0 / 3, anchor: .topLeading)
                 }
@@ -364,7 +365,7 @@ private struct OutingCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let route {
-                HistoryRouteBanner(route: route, height: 88)
+                HistoryRouteBanner(route: route, height: 88, fillsWidth: false)
                     .overlay(alignment: .bottomTrailing) {
                         Text("Not for navigation")
                             .font(.caption2)
