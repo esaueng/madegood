@@ -38,6 +38,7 @@ Run the checks for every area you touch before you push.
 | Site lint/format | `pnpm check` (Biome: HTML, CSS, JSON) |
 | Site checks | `scripts/check-site` (assets-only config, links, preview packaging) |
 | Site dev server | `pnpm -C site dev` (local only, no Cloudflare account) |
+| TestFlight version choice | `scripts/test-next-version` (after changing `scripts/next-version`) |
 | Privacy tests | `python3 -m unittest discover -s .github/privacy -p 'test_*.py'` (after changing workflows or `site/wrangler.jsonc`) |
 
 Each row works once the Phase 0 task that adds it has merged. If a command fails
@@ -101,5 +102,8 @@ have their own test: `scripts/test-ci-simulator`.
 
 - One focused change per pull request, branched from `main`, squash-merged.
 - Sign off every commit (`git commit -s`); a DCO check enforces it.
+- Label each pull request `release: major`, `release: minor`, `release: patch` or
+  `release: none` for the version the next TestFlight build takes (docs/releasing.md
+  "Versions"). Only the owner chooses major.
 - Describe what changed, why, and how it was tested; list anything left unverified
   (for example, behavior only testable on a physical watch).

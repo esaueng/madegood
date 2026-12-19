@@ -5,13 +5,20 @@ name: TestFlight
 # processed it (about 10–30 minutes).
 #
 # Runs when someone with write access starts it (Actions > TestFlight > Run workflow) or
-# pushes a version tag (v1.0.0, ...). Uploads use the exact version in MadeGood.xcconfig.
-# Release credentials live only in the protected release environment. The workflow maps
-# its RELEASE_* environment secrets to the names expected by the build. See
-# docs/releasing.md.
+# pushes a version tag (v1.0.0, ...). scripts/next-version chooses the version from the
+# changes since the last upload, and a separate job records it as a testflight/<version>
+# tag once the upload succeeds. Release credentials live only in the protected release
+# environment. The workflow maps its RELEASE_* environment secrets to the names expected
+# by the build. See docs/releasing.md.
 
 on:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump at least (auto picks it from the merged pull requests)"
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
   push:
     tags: ["v*"]
 
@@ -30,6 +37,14 @@ jobs:
     timeout-minutes: 45
     environment:
       name: release
+    # Reads the last upload's run and the merged pull requests' labels to choose the version.
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      record: ${{ steps.version.outputs.record }}
     env:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       TUIST_DISABLE_ANALYTICS: "1"
@@ -41,6 +56,9 @@ jobs:
         run: xcodebuild -version
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The history and testflight/* tags since the last upload.
+          fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       # Prevent an older or unmerged commit from being uploaded with a newer build number.
@@ -51,6 +69,22 @@ jobs:
             echo "::error::This commit is not main's current tip ($tip); run the workflow from main."
             exit 1
           fi
+
+      # docs/releasing.md "Versions". The script prints the version, the bump and a commit
+      # hash, never commit subjects or labels.
+      - name: Choose the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump || 'auto' }}
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: |
+          chosen="$(scripts/next-version)"
+          printf '%s\n' "$chosen"
+          printf '%s\n' "$chosen" >> "$GITHUB_OUTPUT"
+          version="$(sed -n 's/^version=//p' <<< "$chosen")"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::No version chosen"; exit 1; }
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
 
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
@@ -178,3 +212,29 @@ jobs:
           path: |
             ${{ runner.temp }}/testflight/*.log
           retention-days: 7
+
+  # Records the uploaded version on the commit it was built from, so the next upload bumps
+  # from here. Its own job: the only one that can write to the repository, with no release
+  # secrets and no third-party actions. testflight/* tags can't be moved or deleted.
+  record:
+    name: Record the version
+    needs: upload
+    if: needs.upload.outputs.record == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the uploaded commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.upload.outputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Bad version"; exit 1; }
+          # A re-run, or a later run of the same version, finds it recorded already.
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/testflight/$VERSION" > /dev/null 2>&1; then
+            echo "testflight/$VERSION is already recorded"
+            exit 0
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/testflight/$VERSION" -f "sha=$GITHUB_SHA" > /dev/null
+          echo "Recorded testflight/$VERSION"

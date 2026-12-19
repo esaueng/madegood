@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Exercise scripts/next-version on throwaway repositories, without GitHub or Xcode."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "next-version"
+
+
+class NextVersionTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        (self.dir / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.dir / "scripts" / "next-version")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+        self.git("config", "tag.gpgSign", "false")
+        self.git("config", "commit.gpgSign", "false")
+        self.commit("Initial", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 1.0.0\n"})
+        self.labels: dict[str, list[str]] = {}
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args], cwd=self.dir, check=True, capture_output=True, text=True,
+            env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"},
+        ).stdout.strip()
+
+    def commit(self, subject: str, files: dict[str, str]) -> str:
+        for path, text in files.items():
+            target = self.dir / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+            self.git("add", path)
+        self.git("commit", "-q", "-m", subject)
+        return self.git("rev-parse", "HEAD")
+
+    def pr(self, number: int, path: str, labels: list[str] | None = None) -> str:
+        if labels is not None:
+            self.labels[str(number)] = labels
+        return self.commit(f"Change {number} (#{number})", {path: f"{number}\n"})
+
+    def run_script(self, **env: str) -> dict[str, str]:
+        result = subprocess.run(
+            [str(self.dir / "scripts" / "next-version")], cwd=self.dir, capture_output=True, text=True,
+            env={
+                **os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GITHUB_REPOSITORY": "",
+                "NEXT_VERSION_LABELS": json.dumps(self.labels), "NEXT_VERSION_RUNS": "[]", **env,
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def failure(self, **env: str) -> str:
+        result = subprocess.run(
+            [str(self.dir / "scripts" / "next-version")], cwd=self.dir, capture_output=True, text=True,
+            env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "NEXT_VERSION_LABELS": "{}", **env},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        return result.stderr
+
+    def record(self, version: str, commit: str = "HEAD"):
+        self.git("tag", f"testflight/{version}", commit)
+
+    def test_without_any_record_uses_the_xcconfig_version(self):
+        self.pr(1, "apps/apple/App/Sources/A.swift")
+        out = self.run_script()
+        self.assertEqual((out["version"], out["bump"], out["record"]), ("1.0.0", "none", "true"))
+
+    def test_bootstrap_skips_runs_that_uploaded_nothing_or_are_not_behind_head(self):
+        uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
+        self.git("checkout", "-q", "-b", "feature")
+        branch = self.commit("Branch (#7)", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 5.0.0\n"})
+        self.git("checkout", "-q", "main")
+        skipped = self.pr(2, "apps/apple/App/Sources/B.swift", ["release: minor"])
+        runs = [
+            {"sha": skipped, "uploaded": False},  # a dispatch that skipped the upload
+            {"sha": branch, "uploaded": True},  # not behind main
+            {"sha": "0" * 40, "uploaded": True},  # not in this checkout
+            {"sha": uploaded, "uploaded": True},
+        ]
+        out = self.run_script(NEXT_VERSION_RUNS=json.dumps(runs))
+        self.assertEqual((out["version"], out["base"]), ("1.1.0", uploaded[:12]))
+
+    def test_bootstrap_reads_finished_runs_by_their_upload_job(self):
+        """From GitHub (a stand-in gh): every finished run counts, even one whose recording
+        failed, and only by whether its upload job succeeded."""
+        uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
+        skipped = self.pr(2, "apps/apple/App/Sources/B.swift", ["release: minor"])
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(f"""#!/bin/sh
+case "$*" in
+  *"/actions/workflows/testflight.yml/runs?status=completed&per_page=100"*)
+    printf '3\\t{skipped}\\n2\\t{uploaded}\\n1\\t{"1" * 40}\\n' ;;
+  *"/actions/runs/3/jobs"*) echo skipped ;;
+  *"/actions/runs/2/jobs"*) echo success ;;
+  *"/issues/"*) ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+""")
+        (bin_dir / "gh").chmod(0o755)
+        out = self.run_script(
+            GITHUB_REPOSITORY="owner/name", NEXT_VERSION_RUNS="", PATH=f"{bin_dir}:{os.environ['PATH']}")
+        self.assertEqual((out["version"], out["base"]), ("1.1.0", uploaded[:12]))
+
+    def test_first_upload_takes_the_bump_floor(self):
+        out = self.run_script(BUMP="minor")
+        self.assertEqual((out["version"], out["bump"]), ("1.1.0", "minor"))
+
+    def test_bootstraps_from_the_last_uploaded_commit(self):
+        uploaded = self.pr(1, "apps/apple/App/Sources/A.swift")
+        self.pr(2, "apps/apple/App/Sources/B.swift", ["release: minor"])
+        out = self.run_script(BOOTSTRAP_SHA=uploaded)
+        self.assertEqual((out["version"], out["bump"]), ("1.1.0", "minor"))
+
+    def test_unlabeled_app_change_is_a_patch_and_other_changes_are_none(self):
+        self.record("1.0.0")
+        self.pr(1, "docs/roadmap.md")
+        self.pr(2, "apps/apple/UITests/iOS/T.swift")
+        self.pr(3, "packages/WaterKit/Tests/WaterKitTests/T.swift")
+        self.assertEqual(self.run_script()["version"], "1.0.0")
+        self.assertEqual(self.run_script()["record"], "false")
+        self.pr(4, "packages/WaterKit/Sources/WaterKit/A.swift")
+        out = self.run_script()
+        self.assertEqual((out["version"], out["bump"], out["record"]), ("1.0.1", "patch", "true"))
+
+    def test_the_largest_label_wins_and_none_silences_an_app_change(self):
+        self.record("1.2.3")
+        self.pr(1, "apps/apple/App/Sources/A.swift", ["release: none"])
+        self.assertEqual(self.run_script()["version"], "1.2.3")
+        self.pr(2, "docs/a.md", ["enhancement", "release: minor"])
+        self.pr(3, "apps/apple/App/Sources/B.swift", ["release: patch"])
+        self.assertEqual(self.run_script()["version"], "1.3.0")
+        self.pr(4, "apps/apple/Watch/Sources/C.swift", ["release: major"])
+        self.assertEqual(self.run_script()["version"], "2.0.0")
+
+    def test_counts_only_changes_since_the_newest_record(self):
+        self.pr(1, "apps/apple/App/Sources/A.swift", ["release: major"])
+        self.record("2.0.0")
+        self.pr(2, "apps/apple/App/Sources/B.swift")
+        self.assertEqual(self.run_script()["version"], "2.0.1")
+
+    def test_bump_input_sets_a_floor(self):
+        self.record("1.4.0")
+        self.pr(1, "docs/a.md")
+        self.assertEqual(self.run_script(BUMP="patch")["version"], "1.4.1")
+        self.pr(2, "apps/apple/App/Sources/A.swift", ["release: minor"])
+        self.assertEqual(self.run_script(BUMP="patch")["version"], "1.5.0")
+        self.assertIn("BUMP must be", self.failure(BUMP="huge"))
+
+    def test_a_higher_xcconfig_version_wins(self):
+        self.record("1.0.0")
+        self.commit("Version 2 (#9)", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 2.0.0\n"})
+        self.labels["9"] = ["release: none"]
+        self.assertEqual(self.run_script()["version"], "2.0.0")
+
+    def test_a_release_tag_sets_the_version_but_never_goes_back(self):
+        self.record("1.3.0")
+        self.pr(1, "apps/apple/App/Sources/A.swift")
+        out = self.run_script(RELEASE_TAG="v1.5.0")
+        self.assertEqual((out["version"], out["bump"]), ("1.5.0", "tag"))
+        self.assertIn("older than 1.3.0", self.failure(RELEASE_TAG="v1.2.9"))
+        self.assertIn("Not a three-part version", self.failure(RELEASE_TAG="v1.2"))
+
+    def test_a_release_tag_never_goes_below_the_xcconfig(self):
+        self.record("1.4.0")
+        self.commit("Version 2 (#9)", {"apps/apple/Config/MadeGood.xcconfig": "MARKETING_VERSION = 2.0.0\n"})
+        self.labels["9"] = ["release: none"]
+        self.assertIn("older than 2.0.0", self.failure(RELEASE_TAG="v1.5.0"))
+        self.assertEqual(self.run_script(RELEASE_TAG="v2.0.0")["version"], "2.0.0")
+
+    def test_ignores_records_not_behind_head_and_malformed_tags(self):
+        self.record("1.1.0")
+        self.git("checkout", "-q", "-b", "side")
+        self.pr(1, "apps/apple/App/Sources/A.swift")
+        self.record("9.0.0")
+        self.git("checkout", "-q", "main")
+        self.git("tag", "testflight/latest")
+        self.pr(2, "apps/apple/App/Sources/B.swift")
+        self.assertEqual(self.run_script()["version"], "1.1.1")
+
+    def test_prints_no_subjects_or_labels(self):
+        self.record("1.0.0")
+        self.commit("Secret subject (#5)", {"apps/apple/App/Sources/A.swift": "x\n"})
+        self.labels["5"] = ["release: minor", "private-label"]
+        result = subprocess.run(
+            [str(self.dir / "scripts" / "next-version")], cwd=self.dir, capture_output=True, text=True,
+            env={**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "NEXT_VERSION_LABELS": json.dumps(self.labels)},
+        )
+        self.assertNotIn("Secret", result.stdout + result.stderr)
+        self.assertNotIn("private-label", result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
