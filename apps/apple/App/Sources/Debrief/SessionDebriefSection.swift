@@ -64,7 +64,7 @@ struct SessionDebriefSection: View {
             Text("Debrief")
         } footer: {
             Text(
-                "Chosen on this iPhone by Apple’s on-device model from this session’s numbers. MadeGood writes every sentence and figure and checks each comparison."
+                "Picked on this iPhone by Apple’s on-device model. MadeGood writes and checks every figure."
             )
         }
     }

@@ -431,15 +431,27 @@ extension XCTestCase {
         }
 
         /// Scrolls a list back up until `element`, above the loaded rows, is in view. Drags run
-        /// over the lower half of the window, clear of a map at the top.
+        /// over the lower half of the window, clear of a map at the top, and start below the
+        /// session panel's header, which drags the panel itself.
         func scrollUpTo(_ element: XCUIElement, in app: XCUIApplication, column: CGFloat = 0.5) {
             let window = app.windows.firstMatch
             for _ in 0..<10 where !(element.exists && element.isHittable) {
-                let from = window.coordinate(withNormalizedOffset: CGVector(dx: column, dy: 0.5))
-                let to = window.coordinate(withNormalizedOffset: CGVector(dx: column, dy: 0.85))
+                let start = max(0.5, panelContentTop(in: app) ?? 0)
+                let from = window.coordinate(withNormalizedOffset: CGVector(dx: column, dy: start))
+                let to = window.coordinate(withNormalizedOffset: CGVector(dx: column, dy: min(start + 0.35, 0.92)))
                 from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
             }
             XCTAssertTrue(element.exists && element.isHittable, "\(element) never came into view above")
+        }
+
+        /// Where the session panel's scrolling content starts, as a share of the window's
+        /// height: below its grabber and title, which drag the panel rather than scroll it.
+        /// Nil when no session panel is showing.
+        func panelContentTop(in app: XCUIApplication) -> CGFloat? {
+            let panel = app.descendants(matching: .any)["session.panel"].firstMatch
+            guard panel.exists, !panel.frame.isEmpty else { return nil }
+            let window = app.windows.firstMatch.frame
+            return min(0.9, (panel.frame.minY + 110 - window.minY) / max(window.height, 1))
         }
 
         /// Waits until History's totals count every demo session with its metrics: History

@@ -85,9 +85,15 @@ extension Theme {
 /// that start with a digit (or "–" for no value) are drawn large, the rest as units.
 struct MetricValue: View {
     enum Size {
-        case large, medium
+        case large, medium, small
 
-        var number: Font { self == .large ? .title.weight(.bold) : .title3.weight(.bold) }
+        var number: Font {
+            switch self {
+            case .large: .title.weight(.bold)
+            case .medium: .title3.weight(.bold)
+            case .small: .headline.weight(.semibold)
+            }
+        }
     }
 
     let title: String
