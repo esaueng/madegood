@@ -117,7 +117,6 @@ struct MetricValue: View {
             }
             styled
                 .monospacedDigit()
-                .fontDesign(.rounded)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 // No default identifier: UI tests find card values by their text.
@@ -166,7 +165,6 @@ struct StatTile: View {
             Text(value)
                 .foregroundStyle(.primary)
                 .font(.title3.weight(.semibold).monospacedDigit())
-                .fontDesign(.rounded)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .accessibilityIdentifier(identifier ?? "stat.\(title)")

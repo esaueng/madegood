@@ -31,7 +31,6 @@ struct LogbookAnswerView: View {
             Section {
                 Text("“\(question.text)”")
                     .font(.title3.weight(.semibold))
-                    .fontDesign(.rounded)
                     .accessibilityIdentifier("logbook.question")
                     .cardRow()
             }
@@ -261,7 +260,6 @@ private struct LogbookAnswerCard: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(value)
                 .font(.largeTitle.weight(.bold).monospacedDigit())
-                .fontDesign(.rounded)
             if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
         }
         .accessibilityElement(children: .combine)

@@ -93,7 +93,6 @@ private struct SessionTitle: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .font(.body.weight(.semibold))
-                    .fontDesign(.rounded)
                     .lineLimit(2)
                 // A named session still says its sport, beside any trim.
                 let notes = [
@@ -133,7 +132,6 @@ struct RecentSessionCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title)
                         .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
                         .lineLimit(1)
                     if let startedAt = item.entry.startedAt {
                         Text(startedAt, format: .dateTime.weekday(.abbreviated).day().month())

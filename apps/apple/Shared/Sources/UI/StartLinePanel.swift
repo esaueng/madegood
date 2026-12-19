@@ -64,7 +64,7 @@ struct StartLinePanel: View {
         if let position = reading.position {
             VStack(spacing: 0) {
                 Text(display.lineDistance(position.distance))
-                    .font(.system(size: compact ? 30 : 44, weight: .semibold, design: .rounded).monospacedDigit())
+                    .font(.system(size: compact ? 30 : 44, weight: .semibold).monospacedDigit())
                     .foregroundStyle(position.isOver ? Theme.startWarning : .primary)
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)

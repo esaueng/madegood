@@ -172,6 +172,5 @@ private struct RecordRow: View {
     private var valueText: some View {
         Text(value)
             .font(.title3.weight(.semibold).monospacedDigit())
-            .fontDesign(.rounded)
     }
 }

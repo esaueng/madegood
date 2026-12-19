@@ -542,7 +542,6 @@ struct SessionDetailView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .font(.headline)
-                .fontDesign(.rounded)
                 HStack(spacing: 8) {
                     if name.isEmpty {
                         Text(startedAt, format: .dateTime.hour().minute())

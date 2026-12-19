@@ -150,7 +150,6 @@ private struct ConfirmationCardView<Details: View>: View {
                 .padding(.bottom, 14)
             Text(card.title)
                 .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilitySortPriority(4)
