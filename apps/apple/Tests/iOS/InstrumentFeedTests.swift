@@ -1,4 +1,4 @@
-#if MADEGOOD_VOYAGES
+#if DEBUG && MADEGOOD_VOYAGES  // uses Debug-only demo fixtures
     import Foundation
     import WaterKit
     import XCTest
