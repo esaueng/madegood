@@ -211,7 +211,7 @@
         func importFile(from url: URL) {
             guard let store else { return }
             do {
-                try store.importFile(from: url)
+                _ = try store.importFile(from: url)
                 lastError = nil
             } catch ChartStore.StoreError.notAChart(.unsupportedFormat(let format)) {
                 lastError =

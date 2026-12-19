@@ -12,8 +12,8 @@ engine hours and polars follow in #130.
 ## On the iPhone
 
 Voyages > Instruments sets where the instruments are and shows what arrives, so a sailor
-can check the connection before relying on it. Like Voyages, it is in Debug builds only
-(`MADEGOOD_VOYAGES`) until Voyages ships. The code is in
+can check the connection before relying on it. It is part of Voyages (`MADEGOOD_VOYAGES`),
+so TestFlight builds have it too (docs/releasing.md, "Voyages"); it stays off until set up. The code is in
 `apps/apple/App/Sources/Instruments/`.
 
 | Type | Connects to | Default port |
@@ -36,8 +36,8 @@ can check the connection before relying on it. Like Voyages, it is in Debug buil
 - **Reconnecting:** after a failure the feed waits 1, 2, 4… up to 30 s before trying
   again. Returning to the app tries again at once, and data arriving resets the wait.
 - **Local Network permission:** the first connection asks for it. If it is off, the
-  status says where to turn it on. Debug builds' purpose string mentions instruments;
-  Release keeps the nearby-sync one (docs/app-store.md).
+  status says where to turn it on. The purpose string mentions instruments and
+  nearby sync (docs/app-store.md).
 - **On the voyage:** while following a route, the route dashboard shows Instruments
   tiles under its own: apparent wind, true wind (angle and speed, or else direction and
   speed over ground), depth (under the keel, else under the transducer), boat speed

@@ -117,17 +117,21 @@
             let format = UIGraphicsPDFRendererFormat()
             format.documentInfo = [kCGPDFContextTitle as String: voyage.name, kCGPDFContextCreator as String: "MadeGood"]
             let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: pageSize), format: format)
-            return renderer.pdfData { context in
-                for (index, container) in containers.enumerated() {
-                    context.beginPage()
-                    let range = layout.glyphRange(for: container)
-                    let origin = CGPoint(x: margin, y: margin)
-                    layout.drawBackground(forGlyphRange: range, at: origin)
-                    layout.drawGlyphs(forGlyphRange: range, at: origin)
-                    let footer = NSAttributedString(
-                        string: "\(voyage.name) · Page \(index + 1) of \(containers.count)",
-                        attributes: [.font: UIFont.systemFont(ofSize: 8), .foregroundColor: UIColor.darkGray])
-                    footer.draw(at: CGPoint(x: margin, y: pageSize.height - margin))
+            // The storage owns the layout manager, and an optimized build may release it
+            // after its last use, so keep it alive while the pages draw.
+            return withExtendedLifetime(storage) {
+                renderer.pdfData { context in
+                    for (index, container) in containers.enumerated() {
+                        context.beginPage()
+                        let range = layout.glyphRange(for: container)
+                        let origin = CGPoint(x: margin, y: margin)
+                        layout.drawBackground(forGlyphRange: range, at: origin)
+                        layout.drawGlyphs(forGlyphRange: range, at: origin)
+                        let footer = NSAttributedString(
+                            string: "\(voyage.name) · Page \(index + 1) of \(containers.count)",
+                            attributes: [.font: UIFont.systemFont(ofSize: 8), .foregroundColor: UIColor.darkGray])
+                        footer.draw(at: CGPoint(x: margin, y: pageSize.height - margin))
+                    }
                 }
             }
         }

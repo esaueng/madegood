@@ -274,7 +274,6 @@
         /// The Live Activity's content.
         func state() -> VoyageActivityAttributes.ContentState {
             let display = UserSettings.display(for: .sailing)
-            let date = clock()
             if isFinished || follower?.isFinished == true {
                 return VoyageActivityAttributes.ContentState(
                     waypoint: waypoints.last?.name ?? "", distance: "", bearing: "", isFinished: true)

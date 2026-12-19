@@ -553,7 +553,7 @@ recordings are not exported.
 
 ## Voyage library (iPhone)
 
-Voyages exist only in Debug builds (`MADEGOOD_VOYAGES`, #138). WaterKit's `VoyageStore`
+Voyages exist in builds with `MADEGOOD_VOYAGES` (Debug, and Release since TestFlight 1.1; docs/releasing.md). WaterKit's `VoyageStore`
 keeps them in an app-owned `Voyages` directory in Application Support, excluded from
 backup: an `index.json` with every voyage and leg, and one newline-delimited position
 journal per leg, `<lowercase-leg-id>.ndjson`. The index is replaced atomically.
@@ -617,8 +617,8 @@ entries are read is in
 
 ## Route library (iPhone)
 
-Routes and waypoints are planned only in Debug builds, with Voyages (a Release build keeps
-the ones device sync brings, without showing them). WaterKit's `RouteStore`
+Routes and waypoints are planned in builds with Voyages (a build without them keeps the
+ones device sync brings, without showing them). WaterKit's `RouteStore`
 (`Routes/RouteStore.swift`) keeps them in one `routes.json` in an app-owned `Routes`
 directory in Application Support, beside `Voyages` and, like it, excluded from backup. The
 file is replaced atomically on every change. Not for navigation.

@@ -8,8 +8,8 @@ final class PhoneAppStoreScreenshots: XCTestCase {
         continueAfterFailure = false
     }
 
-    /// Light appearance, and the Release tab bar: Debug (needed for the demo data) would
-    /// otherwise show the Voyages tab, which Release doesn't have.
+    /// Light appearance, and no Voyages tab: the App Store listing doesn't describe Voyages
+    /// yet (docs/app-store.md, item 12).
     private let look = ["-app.appearance", "light", "-releaseTabs"]
 
     /// The start screen: local conditions, sport cards and the last sessions.

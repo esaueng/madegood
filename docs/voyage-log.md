@@ -43,8 +43,6 @@ entries without a reading.
 
 Known limits:
 
-- The Motion & Fitness prompt still names only paddle strokes. It must mention the
-  barometer before Voyages ship in Release (#138).
 - Wind from instruments or Apple Weather isn't added yet: instruments are Phase 6, and
   Apple Weather needs a connection a boat usually lacks.
 - The watch makes one-tap entries too (#126, docs/voyage-recording.md, "On the watch"),
@@ -287,4 +285,4 @@ encrypted, as sessions do (docs/device-sync.md). Otherwise nothing in the log le
 iPhone unless the user exports it ("Export").
 
 The iPhone asks for the microphone the first time the user holds Hold to Speak. The
-microphone and speech-recognition purpose strings are in Debug builds only, like Voyages.
+microphone and speech-recognition purpose strings are in every build with Voyages (docs/app-store.md).

@@ -63,17 +63,24 @@ The **version** (`CFBundleShortVersionString`, `1.2.0`) is chosen on every run b
 The xcconfig's `MARKETING_VERSION` is otherwise only the version of local builds; it
 doesn't follow the uploads.
 
-## Voyages for 1.0
+## Voyages
 
-`MADEGOOD_VOYAGES` is a Swift compilation condition set in the Debug configuration in
-[`apps/apple/Project.swift`](../apps/apple/Project.swift). Release keeps the Voyages tab
-and its settings hidden and skips voyage recording recovery.
-Existing voyage legs, including interrupted recordings, stay on disk.
+`MADEGOOD_VOYAGES` is a Swift compilation condition (`voyagesCondition` in
+[`apps/apple/Project.swift`](../apps/apple/Project.swift)). It was set in Debug only for
+1.0 (#138), and is set in Debug and Release since TestFlight 1.1, so TestFlight builds
+have the Voyages tab, voyage recording and its recovery at launch, routes, charts, the
+voyage log and Voyages > Instruments, for the Phase 5 device checks (PLAN §8, the exit
+criteria). The iPhone's location, motion, microphone, speech-recognition and Local
+Network purpose strings describe Voyages (docs/app-store.md, "Purpose strings").
 
-When Phase 5 ships, add `MADEGOOD_VOYAGES` to the Release configuration's
-`SWIFT_ACTIVE_COMPILATION_CONDITIONS` alongside `$(inherited)` and regenerate the
-Xcode project with `tuist generate --no-open`. Update the Release expectations in
-`PhoneVoyagesAvailabilityUITests` and `VoyageLaunchDelegateTests` when enabling it.
+The App Store listing, review notes and screenshots still leave Voyages out; update
+them before submitting a build with Voyages for review (docs/app-store.md, item 12).
+
+To hide Voyages in Release again, remove `voyagesCondition` from the Release
+configuration, take the Voyages wording back out of the iPhone purpose strings, and
+restore the Release expectations in `PhoneVoyagesAvailabilityUITests` and
+`VoyageLaunchDelegateTests`. Existing voyage legs, including interrupted recordings,
+stay on disk.
 
 ## Publish the landing page download link
 
