@@ -92,14 +92,14 @@ final class PhoneReplayUITests: XCTestCase {
         XCTAssertEqual(marker.value as? String, elapsed.label)
 
         // A vertical drag starting inside the plot still scrolls the detail list.
+        let beforeScroll = chart.frame.minY
         let scrollStart = chart.coordinate(withNormalizedOffset: trailing)
-        // Stop before lifting so inertia cannot carry the first stats row past the pinned header.
+        // Stop before lifting so inertia cannot fling the list out of the accessibility tree.
         scrollStart.press(
             forDuration: 0.05, thenDragTo: scrollStart.withOffset(CGVector(dx: 0, dy: -260)),
             withVelocity: .slow, thenHoldForDuration: 0.25)
-        let peak = app.buttons["replay.Max 10 s"]
-        XCTAssertTrue(peak.waitForExistence(timeout: 10))
-        XCTAssertTrue(peak.isHittable)
+        XCTAssertTrue(
+            !chart.exists || chart.frame.minY < beforeScroll - 100, "the drag on the plot didn't scroll the list")
     }
 
     private static func reading(_ value: String, between start: String, and end: String?) -> String {
@@ -149,7 +149,14 @@ final class PhoneReplayUITests: XCTestCase {
         }
         XCTAssertTrue(summary.exists)
         XCTAssertGreaterThan(summary.frame.minY, chart.frame.minY)
-        scrollTo(summary, in: app, column: 0.025)
+        // Short drags low in the panel: its header, just above, would drag the panel itself.
+        let window = app.windows.firstMatch
+        for _ in 0..<6 where !(summary.isHittable && summary.frame.maxY <= window.frame.maxY) {
+            let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.93))
+            from.press(
+                forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -90)),
+                withVelocity: .slow, thenHoldForDuration: 0.25)
+        }
         XCTAssertTrue(summary.isHittable)
         XCTAssertEqual(handle.value as? String, "Replay")
 
@@ -219,7 +226,8 @@ final class PhoneReplayUITests: XCTestCase {
 
         for (title, seconds) in [("Max 2 s", 2.0), ("Max 10 s", 10.0)] {
             let tile = app.buttons["replay.\(title)"]
-            scrollTo(tile, in: app)
+            // The peaks lead the panel, above the replay that a selected window scrolls to.
+            if !(tile.exists && tile.isHittable) { scrollUpTo(tile, in: app, column: Self.trimMargin) }
             XCTAssertTrue(tile.label.hasSuffix(" kn"))
             tile.tap()
             XCTAssertTrue(interval.waitForExistence(timeout: 5))
