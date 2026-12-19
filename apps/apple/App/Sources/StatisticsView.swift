@@ -145,7 +145,6 @@ private struct StatisticsChart: View {
     private var titleText: some View {
         Text(title)
             .font(.headline)
-            .fontDesign(.rounded)
             .foregroundStyle(color)
     }
 

@@ -353,7 +353,7 @@ struct WindPicker: View {
                     arrow("chevron.left", by: -1, id: "wind.previous", label: "Turn left")
                     VStack(spacing: 0) {
                         Text(index.map { WindDirection.names[$0] } ?? (WatchStartNotice.isShowing ? "Wind" : "–"))
-                            .font(.system(index == nil ? .headline : .title2, design: .rounded).weight(.bold))
+                            .font(.system(index == nil ? .headline : .title2).weight(.bold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                         Text(

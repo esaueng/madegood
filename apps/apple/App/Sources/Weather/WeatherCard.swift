@@ -180,7 +180,7 @@ struct ConditionsCard: View {
             case .horizon:
                 VStack(alignment: .leading, spacing: 2) {
                     Text(text.temperature)
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .font(.system(size: 32, weight: .bold))
                         .monospacedDigit()
                         .accessibilityIdentifier("weather.temperature")
                     headline(text)
@@ -196,7 +196,7 @@ struct ConditionsCard: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                         Text(text.windSpeed)
-                            .font(.title.bold()).fontDesign(.rounded)
+                            .font(.title.bold())
                             .monospacedDigit()
                         if let peak = text.gustSpeed {
                             Text("Gusts \(peak)").font(.footnote.weight(.medium))
@@ -278,7 +278,6 @@ struct ConditionsCard: View {
     private func headline(_ text: WeatherText) -> some View {
         Text(text.headline)
             .font(.subheadline.weight(.bold))
-            .fontDesign(.rounded)
             .accessibilityIdentifier("weather.headline")
     }
 

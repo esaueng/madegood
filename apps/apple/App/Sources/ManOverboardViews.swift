@@ -123,7 +123,7 @@ struct ManOverboardScreen: View {
                     .accessibilityLabel(arrowLabel(guidance))
                     .accessibilityIdentifier("mob.arrow")
                 Text(display.distance(guidance.distance))
-                    .font(.system(.largeTitle, design: .rounded).weight(.bold).monospacedDigit())
+                    .font(.system(.largeTitle).weight(.bold).monospacedDigit())
                     .accessibilityLabel("Distance \(display.distance(guidance.distance))")
                     .accessibilityIdentifier("mob.distance")
                 Text("Bearing \(LiveDisplay.course(guidance.bearing)) true")

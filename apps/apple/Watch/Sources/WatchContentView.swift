@@ -442,7 +442,7 @@ private struct CountdownTimerPage: View {
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 0) {
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 42, weight: .semibold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 42, weight: .semibold).monospacedDigit())
                             .foregroundStyle(isFinal ? Theme.startWarning : Theme.pearl)
                             .minimumScaleFactor(0.5)
                             .lineLimit(1)
@@ -1070,7 +1070,7 @@ private struct StrokesPage: View {
                 let rate = HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(strokes?.strokeRate.map { "\(Int($0.rounded()))" } ?? "–")
                         .heroNumber(size: heroSize, rowSize: rowSize)
-                    Text("spm").font(.system(size: rowSize, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                    Text("spm").font(.system(size: rowSize, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 // The target state beside the rate, or below it when the line is full
                 // (large text sizes).
@@ -1147,7 +1147,7 @@ private enum HeroValueText {
         guard splitsUnit, let unit = parts.unit else { return Text(verbatim: value) }
         // The unit's own font wins over the hero font applied to the whole line.
         let unitText = Text(verbatim: unit)
-            .font(.system(size: unitSize, weight: .semibold, design: .rounded))
+            .font(.system(size: unitSize, weight: .semibold))
             .foregroundStyle(.secondary)
         return Text("\(Text(verbatim: parts.number)) \(unitText)")
     }
@@ -1179,7 +1179,6 @@ private struct MiniReadings: View {
                     Text(item.title).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(item.value)
-                        .fontDesign(.rounded)
                         .monospacedDigit()
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -1233,7 +1232,7 @@ extension Text {
     }
 
     private func heroFont(_ size: CGFloat) -> Text {
-        font(.system(size: size, weight: .semibold, design: .rounded).monospacedDigit())
+        font(.system(size: size, weight: .semibold).monospacedDigit())
     }
 }
 
@@ -1264,7 +1263,7 @@ private struct SpeedPage: View {
 
     private func largeResult(_ row: SpeedCategoryReadings.Row, display: LiveDisplay) -> some View {
         HeroValueText.text(display.speed(row.value), splitsUnit: true, unitSize: 15)
-            .font(.system(.headline, design: .rounded, weight: .bold).monospacedDigit())
+            .font(.system(.headline, weight: .bold).monospacedDigit())
             .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -1349,7 +1348,7 @@ private struct SpeedPage: View {
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                 Text(display.speed(row.value))
-                                    .font(.system(size: valueSize, weight: .semibold, design: .rounded).monospacedDigit())
+                                    .font(.system(size: valueSize, weight: .semibold).monospacedDigit())
                                     .foregroundStyle(isLuminanceReduced || row.value == nil ? .secondary : .primary)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.7)
@@ -1482,7 +1481,7 @@ private struct MotorboatPage: View {
                 .foregroundStyle(Theme.brightPetrol)
                 .accessibilityIdentifier("page.motorboat")
             Text(display.distance(metrics?.distance ?? 0))
-                .font(.system(size: 36, weight: .semibold, design: .rounded).monospacedDigit())
+                .font(.system(size: 36, weight: .semibold).monospacedDigit())
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
                 .accessibilityLabel("Trip")
@@ -1588,7 +1587,6 @@ private struct Field: View {
     private func valueStyle(_ text: Text) -> some View {
         text
             .font(large ? .title3 : .body)
-            .fontDesign(.rounded)
             .fontWeight(large ? .semibold : .medium)
             .monospacedDigit()
             .lineLimit(1)
@@ -2190,7 +2188,7 @@ private struct SummaryView: View {
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(item.color)
                             Text(item.value)
-                                .font(.system(.title3, design: .rounded).weight(.semibold).monospacedDigit())
+                                .font(.system(.title3).weight(.semibold).monospacedDigit())
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.6)
                                 .accessibilityIdentifier("field.\(item.title)")

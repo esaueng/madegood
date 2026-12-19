@@ -275,7 +275,6 @@ private struct MonthHeader: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
                 // Concrete colors: section headers dim hierarchical styles.
                 .foregroundStyle(Color.primary)
             if title != "Receiving" {

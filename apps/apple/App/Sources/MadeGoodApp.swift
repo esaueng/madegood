@@ -8,6 +8,8 @@ struct MadeGoodApp: App {
     private let demoSeedFailed: Bool
 
     init() {
+        // Large titles set tight, as the website's headings are.
+        UINavigationBar.appearance().largeTitleTextAttributes = [.kern: -0.9]
         // Share sheets from an earlier run are gone; so is any need for their files.
         ExportFiles.removeAll()
         #if DEBUG && MADEGOOD_VOYAGES

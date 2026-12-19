@@ -460,7 +460,6 @@ private struct StartView: View {
                 } header: {
                     let title = Text("Recent")
                         .font(.title3.weight(.bold))
-                        .fontDesign(.rounded)
                         .foregroundStyle(Color.primary)
                     let seeAll = Button("See All", action: showHistory)
                         .font(.subheadline.weight(.semibold))
@@ -644,9 +643,10 @@ private struct StartHeader: View {
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
+                // The website's wordmark: SF Pro, heavy, set tight.
                 Text("MadeGood")
-                    .font(.title2.weight(.bold))
-                    .fontDesign(.rounded)
+                    .font(.title2.weight(.heavy))
+                    .tracking(-0.8)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 // Ticks so the date rolls over at midnight while the screen stays open.
@@ -781,7 +781,6 @@ private struct PhoneSportCard: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sport.displayName)
                             .font(.headline)
-                            .fontDesign(.rounded)
                             .foregroundStyle(.primary)
                             // Wraps rather than truncates at large text sizes.
                             .lineLimit(2)
@@ -900,7 +899,7 @@ private struct PhoneCountdownView: View {
                                 )
                                 .rotationEffect(.degrees(-90))
                             Text(Formatting.elapsed(Double(seconds)))
-                                .font(.system(size: 76, weight: .bold, design: .rounded).monospacedDigit())
+                                .font(.system(size: 76, weight: .bold).monospacedDigit())
                                 .foregroundStyle(isFinal ? Theme.startWarning : .primary)
                                 .minimumScaleFactor(0.5)
                                 .lineLimit(1)
@@ -957,7 +956,7 @@ private struct PhoneCountdownView: View {
                         .frame(width: 58, height: 58)
                         .accessibilityHidden(true)
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 80, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 80, weight: .bold).monospacedDigit())
                             .foregroundStyle(isFinal ? Theme.startWarning : .primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
@@ -993,7 +992,7 @@ private struct PhoneCountdownView: View {
                     TimelineView(.periodic(from: .now, by: 0.25)) { _ in
                         let seconds = countdown.timer.displaySeconds(at: SessionController.now)
                         Text(Formatting.elapsed(Double(seconds)))
-                            .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                            .font(.system(size: 26, weight: .bold).monospacedDigit())
                             .foregroundStyle(seconds <= 10 ? Theme.startWarning : .primary)
                             .accessibilityLabel("\(seconds) seconds to start")
                             .accessibilityIdentifier("countdown.pinnedTime")
@@ -1504,7 +1503,7 @@ private struct LiveView: View {
             metric.caption(badge: .prominent, alignment: .center).font(.headline)
             // Leave room for a supporting reading above the pinned controls on short screens.
             metric.reading(
-                numberFont: .system(size: min(primarySize, 76), weight: .bold, design: .rounded),
+                numberFont: .system(size: min(primarySize, 76), weight: .bold),
                 unitFont: .title2.weight(.semibold), unitColor: Theme.pearl.opacity(0.85))
         }
         .frame(maxWidth: .infinity)
@@ -1517,7 +1516,7 @@ private struct LiveView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         metric.caption.font(.subheadline)
                         metric.reading(
-                            numberFont: .system(.title2, design: .rounded).weight(.bold), unitFont: .subheadline)
+                            numberFont: .system(.title2).weight(.bold), unitFont: .subheadline)
                     }
                     .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1632,7 +1631,7 @@ private struct LiveView: View {
 
     private func metricRow(_ metric: LiveMetric) -> some View {
         let reading = metric.reading(
-            numberFont: .system(.title2, design: .rounded).weight(.bold), unitFont: .footnote)
+            numberFont: .system(.title2).weight(.bold), unitFont: .footnote)
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 metric.caption.font(.caption).fixedSize()

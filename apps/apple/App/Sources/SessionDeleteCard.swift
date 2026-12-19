@@ -38,7 +38,6 @@ struct SessionDeleteSummary: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
                 if let startedAt = item.entry.startedAt {
                     Text(startedAt, format: .dateTime.weekday(.abbreviated).day().month().year().hour().minute())
                         .font(.footnote)
