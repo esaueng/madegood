@@ -643,9 +643,9 @@ private struct StartHeader: View {
                 .foregroundStyle(Color.accentColor)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                // The website's wordmark: SF Pro, heavy, set tight.
+                // The website's wordmark: SF Pro, bold, set tight.
                 Text("MadeGood")
-                    .font(.title2.weight(.heavy))
+                    .font(.title2.weight(.bold))
                     .tracking(-0.8)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
