@@ -1,8 +1,8 @@
 # Voyage navigation: routes, charts and following a route
 
 The plan for Phase 5 task 4 (PLAN §5b, "Routes and waypoints", and §8). Voyages are
-compiled only into Debug builds (`MADEGOOD_VOYAGES`) until Phase 5 ships, so nothing here
-reaches Release before then.
+compiled into builds with `MADEGOOD_VOYAGES`: Debug, and Release (TestFlight) since 1.1
+(docs/releasing.md, "Voyages").
 
 MadeGood becomes a navigation **aid** on the water: real nautical charts, routes and
 waypoints, live data for the leg ahead, and alarms. It is not a certified chartplotter or

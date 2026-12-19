@@ -1,7 +1,7 @@
 # Voyage recording: adaptive sampling, moored mode, departure and arrival
 
-Voyages are compiled only into Debug builds (`MADEGOOD_VOYAGES`) until Phase 5 ships.
-Release builds and Sessions recording are unaffected by everything here.
+Voyages are compiled into builds with `MADEGOOD_VOYAGES`: Debug, and Release (TestFlight)
+since 1.1 (docs/releasing.md, "Voyages"). Sessions recording is unaffected by everything here.
 
 The decisions live in WaterKit, which is pure Swift and tested on Linux:
 

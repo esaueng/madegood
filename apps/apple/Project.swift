@@ -45,24 +45,12 @@ let iPhoneEntitlements: Entitlements = .dictionary(
     ]) { _, new in new }.merging(iCloudEntitlements) { _, new in new }
 )
 
-/// Release's Local Network purpose string: nearby sync only.
-let localNetworkUsage =
-    "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted."
-
-/// Boat instruments (#128) are part of Voyages, so only Debug builds connect to them and
-/// say so in the Local Network purpose string.
-let instrumentsLocalNetworkUsage =
-    "MadeGood connects to your boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can sync, and everything synced is encrypted."
-
-/// Voice log entries (#292) are part of Voyages, which is Debug-only (#138), so their
-/// purpose strings are added to Debug builds of the iPhone app only: Xcode merges these
-/// generated keys into the Info.plist. Release keeps no microphone or speech strings.
-let voiceLogUsageSettings: SettingsDictionary = [
-    "GENERATE_INFOPLIST_FILE": "YES",
-    "INFOPLIST_KEY_NSMicrophoneUsageDescription":
-        "MadeGood listens only while you hold the button to speak a voyage log entry, and turns it into text on this iPhone. The audio isn’t saved or sent anywhere.",
-    "INFOPLIST_KEY_NSSpeechRecognitionUsageDescription":
-        "MadeGood transcribes spoken voyage log entries on this iPhone, without sending audio to a server. The transcript is saved with the log entry.",
+/// Voyages (Phase 5) are in Debug and Release builds since TestFlight 1.1 (#138 hid them
+/// for 1.0). `MADEGOOD_VOYAGES` stays a compilation condition so they can be hidden again
+/// by removing it from both configurations below; the purpose strings then go back to
+/// leaving Voyages out (docs/releasing.md, "Voyages").
+let voyagesCondition: SettingsDictionary = [
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) MADEGOOD_VOYAGES",
 ]
 
 func plist(_ parts: [String: Plist.Value]...) -> InfoPlist {
@@ -84,10 +72,10 @@ let project = Project(
         configurations: [
             .debug(
                 name: .debug,
-                settings: ["SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) MADEGOOD_VOYAGES"],
+                settings: voyagesCondition,
                 xcconfig: "Config/MadeGood.xcconfig"
             ),
-            .release(name: .release, xcconfig: "Config/MadeGood.xcconfig"),
+            .release(name: .release, settings: voyagesCondition, xcconfig: "Config/MadeGood.xcconfig"),
         ]
     ),
     targets: [
@@ -98,10 +86,18 @@ let project = Project(
             bundleId: "$(BUNDLE_ID_PREFIX)",
             deploymentTargets: iOSTarget,
             infoPlist: plist(versionKeys, usageKeys, [
-                // The iPhone also shows local conditions and runs the anchor alarm. Release-accurate:
-                // Voyages is Debug-only (#138), so voyage legs are not mentioned.
+                // The iPhone also records voyages, follows routes, shows local conditions and
+                // runs the anchor alarm.
                 "NSLocationWhenInUseUsageDescription":
-                    "MadeGood records your track, speed and course during a session, including with the screen off. It also uses your position for start-line pings, to mark a man-overboard position and guide you back to it, to set an anchor point and watch for drift while the anchor alarm is armed, and, rounded to about 11 km, for local conditions if you turn them on.",
+                    "MadeGood records your track, speed and course during a session or a voyage, including with the screen off. It also uses your position for start-line pings, to mark a man-overboard position and guide you back to it, to follow a route you planned, to set an anchor point and watch for drift while the anchor alarm is armed, and, rounded to about 11 km, for local conditions if you turn them on.",
+                // The iPhone also reads air pressure for the voyage log's barometer.
+                "NSMotionUsageDescription":
+                    "MadeGood records motion during a session to count paddle strokes, and reads air pressure during a voyage for the log’s barometer. The samples stay on your devices.",
+                // Spoken voyage log entries (#292), transcribed on the device.
+                "NSMicrophoneUsageDescription":
+                    "MadeGood listens only while you hold the button to speak a voyage log entry, and turns it into text on this iPhone. The audio isn’t saved or sent anywhere.",
+                "NSSpeechRecognitionUsageDescription":
+                    "MadeGood transcribes spoken voyage log entries on this iPhone, without sending audio to a server. The transcript is saved with the log entry.",
                 "NSAlarmKitUsageDescription":
                     "MadeGood sounds an alarm if your boat drifts outside the swing radius you set, or if usable GPS positions stop arriving while the anchor alarm is armed.",
                 "UILaunchScreen": [:],
@@ -124,9 +120,10 @@ let project = Project(
                 // The CloudKit container iCloud sync uses (the entitlement above).
                 "MadeGoodCloudKitContainer": "iCloud.$(BUNDLE_ID_PREFIX)",
                 // Sync with nearby devices (docs/device-sync.md): Bonjour on the local
-                // network, and the camera only to scan a pairing code.
-                // Debug builds also connect to boat instruments (#128), part of Voyages.
-                "NSLocalNetworkUsageDescription": "$(MADEGOOD_LOCAL_NETWORK_USAGE)",
+                // network, and the camera only to scan a pairing code. Voyages also connect
+                // to boat instruments on the local network (#128).
+                "NSLocalNetworkUsageDescription":
+                    "MadeGood connects to your boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can sync, and everything synced is encrypted.",
                 "NSBonjourServices": ["_madegood-sync._tcp", "_madegood-pair._tcp"],
                 "NSCameraUsageDescription":
                     "MadeGood uses the camera only to scan the pairing code your other iPhone shows, to sync with it. Nothing is recorded.",
@@ -146,17 +143,11 @@ let project = Project(
             settings: .settings(configurations: [
                 .debug(
                     name: .debug,
-                    settings: voiceLogUsageSettings.merging([
-                        "MADEGOOD_APS_ENVIRONMENT": "development",
-                        "MADEGOOD_LOCAL_NETWORK_USAGE": .string(instrumentsLocalNetworkUsage),
-                    ]) { _, new in new }
+                    settings: ["MADEGOOD_APS_ENVIRONMENT": "development"]
                 ),
                 .release(
                     name: .release,
-                    settings: [
-                        "MADEGOOD_APS_ENVIRONMENT": "production",
-                        "MADEGOOD_LOCAL_NETWORK_USAGE": .string(localNetworkUsage),
-                    ]
+                    settings: ["MADEGOOD_APS_ENVIRONMENT": "production"]
                 ),
             ]),
         ),

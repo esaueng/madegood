@@ -11,15 +11,12 @@ final class VoyageLaunchDelegateTests: XCTestCase {
     }
 
     @MainActor
-    func testNormalLaunchOnlyOpensTheLibraryWhenVoyagesAreEnabled() {
+    func testNormalLaunchResumesAnActiveVoyage() {
+        // Voyages are in Debug and Release builds, so a normal launch recovers the leg in both.
         var recoveryCount = 0
         VoyageLaunchDelegate.restoreActiveLeg(isReplayDemo: false) {
             recoveryCount += 1
         }
-        #if DEBUG
-            XCTAssertEqual(recoveryCount, 1)
-        #else
-            XCTAssertEqual(recoveryCount, 0)
-        #endif
+        XCTAssertEqual(recoveryCount, 1)
     }
 }

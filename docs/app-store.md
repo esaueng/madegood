@@ -24,7 +24,7 @@ get a rejection.
 | 9 | ~~Purpose strings predate the start line, iPhone man-overboard and the anchor alarm.~~ Done: both location strings in `Project.swift` name start-line pings and man-overboard marks, and the iPhone one names the anchor alarm; the AlarmKit string names the GPS backup alarm; the Health read string names heart-rate zones; the motion string says the samples stay on the device. | 5.1.1(i), as item 6. |
 | 10 | ~~Label and policy predate public profiles, route images and rate limiting.~~ Obsolete (#336): the server, public profiles and route images are gone. The label below is **Data Not Collected** and `/privacy` describes the on-device app. | The label and the policy must match what the app does. |
 | 11 | ~~No support page.~~ Done (#136): https://madegood.app/support has the contact address support@madegood.app (forwarding tested by the owner), GitHub issues, common questions and the navigation notice. It is the Support URL below. | App Store Connect requires a Support URL that leads to a way to contact the developer. |
-| 12 | ~~The Voyages tab ships in Release builds.~~ Done (#138): `MADEGOOD_VOYAGES` is set in Debug only, so Release has no Voyages tab or settings and skips voyage recovery. The listing, the review notes and the purpose strings do not mention Voyages. Submit an archive built after #138 merges. | Metadata must describe what the build does (2.3.1). |
+| 12 | **Voyages are in Release builds again, for TestFlight.** #138 hid them for 1.0; since TestFlight 1.1, `MADEGOOD_VOYAGES` is set in Release too ([releasing.md](releasing.md#voyages)), so the phone can be checked on a real passage. The purpose strings describe Voyages; the [listing](#listing), the [review notes](#review-notes-draft) and the App Store screenshots (`-releaseTabs`) still leave them out. Before submitting a build with Voyages for review, describe Voyages in all three and recheck the NOAA note under the label, or hide Voyages in Release again. | Metadata must describe what the build does (2.3.1). |
 | 13 | ~~The iPhone sends weather requests to a non-Apple weather service.~~ Done (#137): local conditions and the sailing wind comparison use Apple WeatherKit on the device with a 0.1° grid cell. Since #141 the iPhone keeps WeatherKit answers only in a purgeable cache in Library/Caches with entry caps (reused for up to 15 minutes for conditions, 1 hour for forecast wind and 24 hours for historical wind; expired entries stay until the app's cleanup at launch or foreground, or iOS purges the cache) and removes the entries older versions stored in preferences; this document and `/privacy` describe that. One-time setup: enable WeatherKit on the iPhone App ID ([releasing.md](releasing.md#enable-apple-weather-on-the-iphone-app-id)). Live WeatherKit answers and the attribution assets are still unverified on a signed build. | The label and the policy below assume WeatherKit for all weather. |
 | 14 | **App Review needs a screen recording of a real session.** The demo modes (`-demoSession`, `-demoOCS`, `-demoOffWater`) are Debug-only (`DemoFeed.isEnabled` is `false` in Release), and tacks, gybes, planing, strokes and the start line's time to burn and line bias cannot be shown on land. Record a real session on the water with the Release build and attach it in App Store Connect → App Review Information → Attachment (or link it in the notes). Don't show the precise location of a home or other private place. | Without it, a reviewer can check only speed and distance (2.1, completeness). |
 | 15 | ~~Confirm Cloudflare's production settings.~~ Obsolete (#336): the app sends nothing to a MadeGood server. The website is a static assets-only Worker with observability and Logpush off ([site.md](site.md)); the website section of `/privacy` covers what Cloudflare sees when someone visits it. | The label no longer depends on what the zone retains. |
@@ -68,12 +68,12 @@ Apple or where the user sends it:
   ([WeatherKit](https://developer.apple.com/weatherkit/)). Not declared: the data goes
   to Apple.
 - **Apple Maps** loads map images for the area on screen. Not declared, as above.
-- **NOAA charts (#380), Debug-only with Voyages for now.** Charts download directly from
+- **NOAA charts (#380), with Voyages (TestFlight builds since 1.1, item 12).** Charts download directly from
   NOAA, which sees your IP address and which region you download. Nothing is sent while
   you sail. With NOAA charts installed, the Charts screen asks NOAA for its list of every
   region at most once a day on Wi-Fi (Settings: Check for Updates). The request goes to
   NOAA, a third party, carries no identifier from the app, and never reaches the
-  developer. Not declared; recheck this when Voyages ships in Release.
+  developer. Not declared; recheck this before submitting a build with Voyages for review.
 - **Apple Health.** When Save to Health is on, the workout, its pause and resume events,
   route, heart rate and the recording UUID (as the HealthKit sync identifier) go to
   Apple Health on the user's devices. Not collected by MadeGood.
@@ -149,8 +149,10 @@ background use is started by the user and holds a `CLBackgroundActivitySession`,
 shows the background location indicator throughout:
 
 - **A recording** (`SessionRecorder`), from Start to Stop.
-- **Voyage legs** (`VoyageRecorder`) are Debug-only for 1.0 (#138, item 12): Release
-  has no Voyages tab and skips leg recovery at launch, so it never starts one.
+- **A voyage leg** (`VoyageRecorder`), from its start (by hand, or by itself when auto
+  departure is on) to its end, with low-power location while moored between legs
+  ([voyage-recording.md](voyage-recording.md)). A leg cut short by a relaunch resumes at
+  launch. Voyages are in Release builds since TestFlight 1.1 (item 12).
 - **The anchor alarm** (`AnchorWatch`), only while armed. It runs standard updates
   through `CLLocationManager` with `allowsBackgroundLocationUpdates` and
   `pausesLocationUpdatesAutomatically = false`, so fixes keep arriving while the boat
@@ -222,38 +224,31 @@ two minutes after they stop. Stop on a sounding drift alarm snoozes it for two m
 ### Purpose strings
 
 Checked against the code for this draft (items 6 and 9). They describe the Release
-build: Voyages is hidden there (#138), so no string mentions voyage legs. The iPhone and watch share
-the Health and motion strings; each app has its own location string. The iPhone app's
+build, which has Voyages since TestFlight 1.1 (item 12). The iPhone and watch share
+the Health strings; each app has its own location and motion string. The iPhone app's
 Local Network and camera strings are for nearby device sync and QR pairing
-([device-sync.md](device-sync.md#nearby-devices)); the watch has neither. No Always,
-Bluetooth, photos, microphone, contacts or tracking string is needed: nothing uses those
+([device-sync.md](device-sync.md#nearby-devices)) and for boat instruments
+([instruments.md](instruments.md)); the watch has neither. The iPhone's microphone and
+speech-recognition strings are for spoken voyage log entries ([voyage-log.md](voyage-log.md)).
+No Always, Bluetooth, photos, contacts or tracking string is needed: nothing uses those
 APIs.
 
 | Key | App | String |
 |---|---|---|
-| `NSLocationWhenInUseUsageDescription` | iPhone | "MadeGood records your track, speed and course during a session, including with the screen off. It also uses your position for start-line pings, to mark a man-overboard position and guide you back to it, to set an anchor point and watch for drift while the anchor alarm is armed, and, rounded to about 11 km, for local conditions if you turn them on." |
+| `NSLocationWhenInUseUsageDescription` | iPhone | "MadeGood records your track, speed and course during a session or a voyage, including with the screen off. It also uses your position for start-line pings, to mark a man-overboard position and guide you back to it, to follow a route you planned, to set an anchor point and watch for drift while the anchor alarm is armed, and, rounded to about 11 km, for local conditions if you turn them on." |
 | `NSLocationWhenInUseUsageDescription` | Watch | "MadeGood records your track, speed and course during a session, including with the screen off. It also uses your position for start-line pings, and to mark a man-overboard position and guide you back to it." |
 | `NSAlarmKitUsageDescription` | iPhone | "MadeGood sounds an alarm if your boat drifts outside the swing radius you set, or if usable GPS positions stop arriving while the anchor alarm is armed." |
-| `NSMotionUsageDescription` | Both | "MadeGood records motion during a session to count paddle strokes. The samples stay in the recording on your devices." Motion is recorded at 50 Hz in every sport and used live for strokes in kayak, canoe and SUP. |
-| `NSLocalNetworkUsageDescription` | iPhone | "MadeGood finds your other iPhones on the same Wi-Fi to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can connect, and everything is encrypted." Asked when Nearby Devices is first turned on, or when pairing. `NSBonjourServices` lists `_madegood-sync._tcp` and `_madegood-pair._tcp`. |
+| `NSMotionUsageDescription` | iPhone | "MadeGood records motion during a session to count paddle strokes, and reads air pressure during a voyage for the log’s barometer. The samples stay on your devices." Motion is recorded at 50 Hz in every sport and used live for strokes in kayak, canoe and SUP; the barometer (`CMAltimeter`) runs only during a voyage leg. |
+| `NSMotionUsageDescription` | Watch | "MadeGood records motion during a session to count paddle strokes. The samples stay in the recording on your devices." |
+| `NSLocalNetworkUsageDescription` | iPhone | "MadeGood connects to your boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices. Only devices with your sync key can sync, and everything synced is encrypted." Asked when Nearby Devices is first turned on, when pairing, or on the first instrument connection. `NSBonjourServices` lists `_madegood-sync._tcp` and `_madegood-pair._tcp`. |
+| `NSMicrophoneUsageDescription` | iPhone | "MadeGood listens only while you hold the button to speak a voyage log entry, and turns it into text on this iPhone. The audio isn’t saved or sent anywhere." Asked the first time Hold to Speak is held. |
+| `NSSpeechRecognitionUsageDescription` | iPhone | "MadeGood transcribes spoken voyage log entries on this iPhone, without sending audio to a server. The transcript is saved with the log entry." |
 | `NSCameraUsageDescription` | iPhone | "MadeGood uses the camera only to scan the pairing code your other iPhone shows, to sync with it. Nothing is recorded." Asked only by Join with a QR Code. |
 | `NSHealthShareUsageDescription` | Both | See [HealthKit](#healthkit). |
 | `NSHealthUpdateUsageDescription` | Both | See [HealthKit](#healthkit). |
 
-Debug builds of the iPhone app use another `NSLocalNetworkUsageDescription`, which also
-mentions boat instruments ([instruments.md](instruments.md)): "MadeGood connects to your
-boat’s instruments on the same Wi-Fi, if you set them up in Voyages, and finds your other
-iPhones on it to sync your sessions directly with them, if you turn on Nearby Devices.
-Only devices with your sync key can sync, and everything synced is encrypted."
-`Project.swift` sets it per configuration (`MADEGOOD_LOCAL_NETWORK_USAGE`). When Voyages
-ships, use it in Release too and update the table.
-
-Debug builds of the iPhone app also carry `NSMicrophoneUsageDescription` and
-`NSSpeechRecognitionUsageDescription` for spoken voyage log entries ([voyage-log.md](voyage-log.md)).
-`Project.swift` adds them to the Debug configuration only, and the voice code is compiled
-only with `MADEGOOD_VOYAGES`, so Release neither has the strings nor links the microphone
-and speech APIs. When Voyages ships, move both strings into this table. Audio and
-transcripts stay on the device, so neither changes the privacy label.
+Microphone audio and speech transcripts stay on the device, so neither changes the
+privacy label.
 
 ## Background audio
 
@@ -309,7 +304,8 @@ Draft justification for App Review
 ## Review notes (draft)
 
 Paste the quoted block into App Store Connect → App Review Information → Notes. It
-describes a Release archive with Voyages hidden (item 12).
+describes a Release archive without Voyages; add them before submitting a build that has
+them (item 12).
 Attach the screen recording of a real session (item 14). App Store Connect allows 4,000 bytes;
 as plain text (bold markers removed, one line per paragraph) the note is 3,475 UTF-8
 bytes.

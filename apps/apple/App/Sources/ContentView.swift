@@ -17,8 +17,9 @@ struct ContentView: View {
     @State private var savedSession: URL?
 
     #if MADEGOOD_VOYAGES
-        /// `-releaseTabs` (Debug builds only, where Voyages exists) shows the tab bar Release
-        /// ships, without Voyages, for the App Store screenshots (scripts/app-store-screenshots).
+        /// `-releaseTabs` hides the Voyages tab for the App Store screenshots
+        /// (scripts/app-store-screenshots), whose listing doesn't describe Voyages yet
+        /// (docs/app-store.md, item 12).
         static let releaseTabs = ProcessInfo.processInfo.arguments.contains("-releaseTabs")
     #endif
 

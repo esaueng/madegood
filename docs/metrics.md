@@ -1057,7 +1057,7 @@ These are cues, not metrics, but they follow fixed rules:
     headers). It shows struck through while cues cannot play, with the reason for
     VoiceOver ("Spoken cues muted, water lock"): water lock without headphones, a
     countdown, man overboard, the anchor alarm, or a spoken voyage log entry being
-    captured (Debug builds; docs/voyage-log.md) (`CueSpeaker.muteReason`, checked each
+    captured (docs/voyage-log.md) (`CueSpeaker.muteReason`, checked each
     second). A target sign shows when paddling targets are set.
   - **Banners** appear for 5 s beside the iPhone recording status. On Watch they use
     the secondary readings on metrics pages, the middle of the map or the bottom of
@@ -1784,7 +1784,7 @@ and arrival, and ticked once a second between fixes:
 - Several from one update come most urgent first: lost GPS, off course, the route's end,
   a waypoint, GPS back, back on course.
 
-**On the iPhone** (Voyages, Debug builds until Phase 5 ships). "Follow Route" in a route's
+**On the iPhone** (Voyages). "Follow Route" in a route's
 menu follows it with the positions of the active voyage leg (`RouteNavigator`); ending the
 leg stops it, and a relaunch during the leg follows on from the same waypoint. The
 dashboard shows the chart (north-up or course-up), the next waypoint, bearing (true or
