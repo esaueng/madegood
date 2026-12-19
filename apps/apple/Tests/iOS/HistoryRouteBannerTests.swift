@@ -17,8 +17,10 @@ final class HistoryRouteBannerTests: XCTestCase {
     }
 
     /// Every drawn point, from the fit the banner uses.
-    private func drawn(_ route: HistoryRoute, in size: CGSize, inset: CGFloat) -> [CGPoint] {
-        let fit = HistoryRouteBanner.fit(route, in: size, inset: inset)
+    private func drawn(
+        _ route: HistoryRoute, in size: CGSize, inset: CGFloat, fillsWidth: Bool = true
+    ) -> [CGPoint] {
+        let fit = HistoryRouteBanner.fit(route, in: size, inset: inset, fillsWidth: fillsWidth)
         return route.spans.joined().map {
             CGPoint(x: fit.center.x + $0.x * fit.scale, y: fit.center.y + $0.y * fit.scale)
         }
@@ -53,5 +55,20 @@ final class HistoryRouteBannerTests: XCTestCase {
         XCTAssertEqual(points.map(\.y).min()!, 12, accuracy: 1e-6)
         XCTAssertEqual(points.map(\.y).max()!, 60, accuracy: 1e-6)
         XCTAssertEqual(points[0].x, 180, accuracy: 1e-6)
+    }
+
+    /// Regression (#413 review): the Start screen lays labels over the banner's corners, so
+    /// there the route keeps to the middle square and a wide route stays clear of them.
+    func testAWideRouteKeepsToTheMiddleSquareWhenNotFillingTheWidth() {
+        let points = drawn(
+            route([(0, 0), (-0.001, 0.003), (-0.0017, 0.006)]), in: CGSize(width: 360, height: 88), inset: 12,
+            fillsWidth: false)
+        let xs = points.map(\.x)
+        let ys = points.map(\.y)
+        // The square is 88 wide at the middle: x from 136 to 224, inset 12 to 148...212.
+        XCTAssertEqual(xs.min()!, 148, accuracy: 1e-6)
+        XCTAssertEqual(xs.max()!, 212, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(ys.min()!, 12 - 1e-6)
+        XCTAssertLessThanOrEqual(ys.max()!, 76 + 1e-6)
     }
 }
