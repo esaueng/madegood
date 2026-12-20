@@ -111,5 +111,3 @@ described in [SECURITY.md](SECURITY.md).
 ## License
 
 [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
-
-Created in [T3 Code](https://t3.codes).
