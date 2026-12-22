@@ -192,6 +192,18 @@ if ((SECONDS - start > 40)); then
   failures=$((failures + 1))
 fi
 
+log="$work/ui-tests.log"
+flaky="/src/WatchTests.swift:67: error: -[UITests.WatchTests testBanner] : XCTAssertTrue failed - no banner"
+printf '%s\n' "$flaky" "Test Case '-[UITests.WatchTests testBanner]' passed (9.1 seconds)." >"$log"
+run 0 "an ordinary failure that passed on retry is not a crash" sim_check_no_crash "$log" app.example.watchkitapp
+printf '%s\n' "$flaky" "<unknown>:0: error: -[UITests.WatchTests testPing] : app.example.watchkitapp crashed" \
+  "Test Case '-[UITests.WatchTests testPing]' passed (9.1 seconds)." >"$log"
+run fail "a crash fails the run even if the test passed on retry" sim_check_no_crash "$log" app.example.watchkitapp
+expect_output "UITests.WatchTests testPing" "crash on retry"
+printf '%s\n' "/src/WatchTests.swift:9: error: -[UITests.WatchTests testMap] : Failed to get matching snapshot: Lost connection to the application (pid 1)." >"$log"
+run fail "losing the app's process counts as a crash" sim_check_no_crash "$log" app.example.watchkitapp
+run fail "a missing test log is not a pass" sim_check_no_crash "$work/none.log" app.example.watchkitapp
+
 if ((failures)); then
   echo "$failures check(s) failed"
   exit 1

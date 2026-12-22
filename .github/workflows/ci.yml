@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
       - run: scripts/test-ci-changes
       - run: scripts/test-next-version
+      - run: scripts/test-watch-ui-gate
       - id: filter
         env:
           EVENT: ${{ github.event_name }}
@@ -271,7 +272,8 @@ jobs:
             ${{ runner.temp }}/UnitTests.xcresult
           retention-days: 7
 
-  # Each UI job publishes its own results. None gates `CI`.
+  # Each UI job publishes its own results. None gates `CI`, but a TestFlight upload needs
+  # a passing Watch UI tests job for its code (scripts/watch-ui-gate finds it by name).
   # The iPhone suite runs in shards of about equal run time (scripts/ui-test-shards),
   # each about 35 minutes of tests after a 10-25 minute boot and build. The `shard` numbers must
   # be 1 to the script's SHARD_COUNT; the UI test shards job checks that.
@@ -503,7 +505,8 @@ jobs:
             ../../scripts/ui-test-shards verify-retry "${retry[@]}"
 
       # One retry absorbs the watch simulator's occasional failed launch; a test still has
-      # to pass on its own run.
+      # to pass on its own run. A crash of the app fails the job even if the retry passed:
+      # TestFlight uploads rely on this job (scripts/watch-ui-gate).
       - name: Watch UI tests
         if: matrix.platform == 'watchOS'
         # A ~10 minute build and ~45 minutes of tests, plus about 3.5 minutes for each
@@ -532,6 +535,7 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
             2>&1 | tee "$RUNNER_TEMP/ui-tests.log" \
             | grep --line-buffered -E '(error|warning):|Test Case|\*\* TEST'
+          sim_check_no_crash "$RUNNER_TEMP/ui-tests.log" app.madegood.watchkitapp
 
       # Screenshots for reviewing UI changes (synthetic demo data only).
       - name: Upload test results and screenshots

@@ -8,7 +8,9 @@ Development identity stored as a protected environment secret (step 7 below).
 
 ## Shipping a build
 
-- **Any time:** Actions → TestFlight → Run workflow (needs write access). The version is
+- **First:** the Watch UI tests must have passed for this code
+  ([below](#watch-ui-tests-before-an-upload)), or the workflow refuses to upload.
+- **Then:** Actions → TestFlight → Run workflow (needs write access). The version is
   chosen for you; the run's **bump** input can raise it (see [Versions](#versions)).
 - To pin a version yourself, push a matching tag from main's tip
   (`git tag v1.2.0 && git push origin v1.2.0`; only the owner can create `v*` tags), or
@@ -25,6 +27,48 @@ steps.
 
 The apps talk to no MadeGood server, so a build needs no API address or other
 deployment setting (#336).
+
+## Watch UI tests before an upload
+
+The simulator UI suites run on demand and don't gate merges, so the workflow's first job,
+**Require passing Watch UI tests**, checks them before the job that holds the release
+secrets starts ([`scripts/watch-ui-gate`](../scripts/watch-ui-gate)). It exists because
+TestFlight 1.1.0 shipped a watch crash the suite had caught (#418). The upload job checks
+again before it uses any secret, because it may start much later: it waits for the release
+approval, and **Re-run failed jobs** keeps the first job's earlier result.
+
+To pass it, run Actions → CI → Run workflow on `main` (`gh workflow run ci.yml --ref main`,
+about 90 minutes), wait for its **Watch UI tests** job, then start TestFlight. The other
+jobs of that run don't matter to the check. A run on a pull request's branch works too if
+the branch is up to date with `main`, because what must match is the content, not the
+commit:
+
+- **Compared:** the path, mode and blob hash of every file in `apps/apple/` and
+  `packages/`, `.github/workflows/ci.yml`, `scripts/ci-simulator.sh`,
+  `scripts/pick-simulator`, the mise configuration and `.gitattributes`. A later merge
+  that changes only docs, the site or other scripts keeps the pass; one that changes any
+  of these, iPhone code included, needs a new run.
+- **Which runs count:** manual (`workflow_dispatch`) runs of this repository's `ci.yml`
+  among its 100 newest. Starting one needs write access. Pull request runs never count.
+- **What passes:** the newest result for matching code must be a success. A newer failed or
+  unfinished job refuses the upload even if an older one passed. Canceled and skipped jobs
+  are no result. **Re-run failed jobs** replaces a failure.
+- An API error or an unexpected answer refuses the upload; run the workflow again.
+- **Not covered:** the suite tests a Debug build with demo data on a simulator, and
+  TestFlight archives Release. A fault only in Release, or only on a real watch, passes.
+
+The Watch job retries a failing test once. A test that passes on its retry counts as a
+pass, unless the app crashed or its process was lost in either try: that fails the job.
+
+**Override:** if a known flaky test blocks an urgent build, tick **Override: upload even
+though the Watch UI tests have not passed for this code** (`skip_watch_ui_gate`) when
+starting the workflow. It is off by default, applies to that run and its re-runs, and puts
+a warning in the run summary for whoever approves the release. Read the failures first:
+#418 was filed as flaky.
+
+**Tags:** a pushed `v*` tag has no inputs, so it is always checked. To override for a tagged
+version, run the workflow by hand from the tag:
+`gh workflow run testflight.yml --ref v1.2.0 -f skip_watch_ui_gate=true`.
 
 ## Versions
 
