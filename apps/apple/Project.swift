@@ -22,7 +22,7 @@ let usageKeys: [String: Plist.Value] = [
     "NSHealthShareUsageDescription":
         "MadeGood reads your heart rate during a session to show it live, with your heart-rate zone, and in your session summary.",
     "NSHealthUpdateUsageDescription":
-        "MadeGood saves your sessions to Health as workouts, with the route and heart rate, if you turn on Save to Health.",
+        "MadeGood saves your sessions to Health as workouts, with the route and heart rate, for sports with Save to Health on.",
 ]
 
 let healthKitEntitlements: [String: Plist.Value] = [

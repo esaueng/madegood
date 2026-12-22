@@ -56,7 +56,9 @@ final class PrivacyManifestTests: XCTestCase {
 
     func testPermissionStringsDescribeWhatTheAppDoes() {
         let info = Bundle.main.infoDictionary ?? [:]
-        XCTAssertTrue((info["NSHealthUpdateUsageDescription"] as? String)?.contains("saves your sessions to Health") == true)
+        let saving = info["NSHealthUpdateUsageDescription"] as? String
+        XCTAssertTrue(saving?.contains("saves your sessions to Health") == true)
+        XCTAssertFalse(saving?.contains("turn on") == true, "Save to Health starts on for most sports")
         XCTAssertTrue((info["NSHealthShareUsageDescription"] as? String)?.contains("heart rate") == true)
         let motion = info["NSMotionUsageDescription"] as? String
         XCTAssertTrue(motion?.contains("paddle strokes") == true)
