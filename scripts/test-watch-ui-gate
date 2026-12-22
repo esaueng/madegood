@@ -19,6 +19,7 @@ REPOSITORY = "owner/name"
 WATCH = "apps/apple/Watch/Sources/App.swift"
 SHARDS = "scripts/ui-test-shards"
 JOBS = [f"Watch {shard} of 3 UI tests" for shard in (1, 2, 3)]
+NOT_CREATED = "${{ matrix.suite }} UI tests"
 # Different content for any file, which still sets the shard count.
 CHANGED = "# changed\nWATCH_SHARD_COUNT = 3\n"
 # Answers from responses.json by API path. A path it doesn't hold fails like an API error.
@@ -87,6 +88,7 @@ class WatchUIGateTests(unittest.TestCase):
         run = {
             "id": number, "head_sha": sha, "event": "workflow_dispatch",
             "status": "completed" if all(conclusion for _, conclusion in results) else "in_progress",
+            "conclusion": "success" if all(conclusion for _, conclusion in results) else None,
             "path": ".github/workflows/ci.yml", "head_repository": {"full_name": REPOSITORY},
             "head_branch": "$(touch pwned)", **changes,
         }
@@ -191,12 +193,10 @@ class WatchUIGateTests(unittest.TestCase):
 
     def test_refuses_without_runs_or_without_any_watch_job(self):
         self.assertRefuses("No manual CI run")
-        # The second is how GitHub lists a matrix whose job was skipped.
-        for job in ("iPhone 1 of 5 UI tests", "${{ matrix.suite }} UI tests"):
-            with self.subTest(job=job):
-                self.runs.clear()
-                self.run_of(self.tested, jobs=[job])
-                self.assertRefuses("No manual CI run")
+        self.run_of(self.tested, "skipped", jobs=[NOT_CREATED])
+        self.assertRefuses("No manual CI run")
+        self.run_of(self.tested, jobs=["iPhone 1 of 5 UI tests"])
+        self.assertRefuses("There are no Watch UI tests jobs in")
 
     def test_every_shard_must_pass(self):
         """One shard without a success refuses, whichever it is, even after an older pass."""
@@ -215,6 +215,23 @@ class WatchUIGateTests(unittest.TestCase):
                 self.run_of(self.tested)
                 self.run_of(self.tested, jobs=[job for job in JOBS if job != missing])
                 self.assertRefuses(f"There is no `{missing}` job")
+
+    def test_a_run_without_any_watch_job_does_not_fall_back_to_an_older_pass(self):
+        for jobs in (["iPhone 1 of 5 UI tests"], ["iPhone 1 of 5 UI tests", NOT_CREATED], []):
+            for conclusion in ("success", "cancelled"):
+                if not jobs and conclusion == "cancelled":
+                    continue
+                with self.subTest(jobs=jobs, conclusion=conclusion):
+                    self.runs.clear()
+                    self.run_of(self.tested)
+                    self.run_of(self.tested, jobs=jobs, conclusion=conclusion)
+                    self.assertRefuses("There are no Watch UI tests jobs in")
+
+    def test_a_run_that_ended_before_the_ui_jobs_were_created_has_no_result(self):
+        self.run_of(self.tested)
+        self.run_of(self.tested, "skipped", jobs=[NOT_CREATED]).update(conclusion="failure")
+        self.run_of(self.tested, "cancelled", jobs=["Detect changes"]).update(conclusion="cancelled")
+        self.assertPasses()
 
     def test_a_duplicated_shard_refuses(self):
         self.run_of(self.tested, jobs=[*JOBS, JOBS[1]])

@@ -16,8 +16,8 @@ matching code decides:
 - any of them failed (GitHub also reports a job whose Mac was lost as failed), timed out,
   is still running, is missing or is there twice, or there is a Watch job that isn't one of
   them: refuse, even if an older run passed;
-- otherwise some were skipped or canceled, or none were ever created: no result, so look
-  at the next older run.
+- otherwise some were skipped or canceled, or the run ended before GitHub created any UI
+  tests job: no result, so look at the next older run.
 
 Only `workflow_dispatch` runs of this repository's ci.yml count. Starting one needs write
 access, and ci.yml itself is in RELEVANT, so a branch can't pass with an edited workflow.
@@ -48,6 +48,8 @@ SHARDS = "scripts/ui-test-shards"
 SHARD_COUNT = re.compile(r"^WATCH_SHARD_COUNT = ([1-9][0-9]?)$", re.MULTILINE)
 # Any job that looks like a Watch suite, so that one the count doesn't cover is noticed.
 WATCH_JOB = re.compile(r"^Watch\b.*\bUI tests$")
+# What GitHub lists instead of the UI jobs of every suite if it skips them all.
+NOT_CREATED = "${{ matrix.suite }} UI tests"
 # Everything the Watch jobs read: the apps and packages, the workflow, the scripts they
 # call, the tools mise installs (any config name mise accepts) and how Git checks files
 # out. scripts/test-watch-ui-gate fails if a job calls a script that isn't here.
@@ -142,6 +144,12 @@ def passed(run: dict, jobs: list[dict], expected: list[str], where: str) -> bool
     if not watch:
         if run["status"] != "completed":
             raise Refused(f"The newest CI run of this code has not finished: {where}")
+        # GitHub creates the UI jobs of every suite or of none, so others without a Watch
+        # one means Watch jobs are missing.
+        names = {job["name"] for job in jobs}
+        others = any(name.endswith(" UI tests") for name in names - {NOT_CREATED})
+        if others or (NOT_CREATED not in names and run["conclusion"] != "cancelled"):
+            raise Refused(f"There are no Watch UI tests jobs in {where}")
         return False
     # Names in the answer are only compared, never printed.
     if any(job["name"] not in expected for job in watch):
