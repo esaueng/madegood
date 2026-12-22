@@ -287,7 +287,7 @@ Outside the phase plan, open on `main`:
   after it.
 - #272: spoken cues activate the audio session on the main thread.
 - #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
-- #315: recover an active watch workout after a crash or relaunch.
+- Recover an iPhone-only session after a crash or relaunch, as the watch does since #315.
 - #275: the Voyages availability UI test crashed the app once; not yet reproduced.
 - #320 and #321: iPhone UI tests that fail intermittently or at the test level. Since
   #367 the simulator UI suites run only from Actions > CI > Run workflow.

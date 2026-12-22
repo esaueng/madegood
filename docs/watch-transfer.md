@@ -20,7 +20,10 @@ These never change:
 - The watch deletes a recording only on a live phone acknowledgment that lists every
   recording file at the same size.
 - The phone acknowledges only what it has stored durably.
-- The recording in progress is never sent or deleted.
+- The recording in progress is never sent or deleted. After a crash that includes the one
+  the watch app may go on with (#315): `SessionController.recoverSession` marks it active
+  before the transfer activates at launch. If HealthKit has no workout for it, or it can't go
+  on, it is sent as an interrupted recording, without `endedAt`.
 - Raw format files are never changed. Parts are copies.
 - The watch never calls the API.
 

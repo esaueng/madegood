@@ -52,6 +52,12 @@ final class LiveStrokes: Sendable {
             gravity: Vector3(x: line.gx, y: line.gy, z: line.gz),
             rotationRate: Vector3(x: line.rx, y: line.ry, z: line.rz),
             attitude: Quaternion(x: line.qx, y: line.qy, z: line.qz, w: line.qw))
+        ingest(sample)
+    }
+
+    /// A sample at `t` monotonic seconds since the start: a live one, or a recorded one when a
+    /// session is rebuilt (`RebuiltSession`).
+    func ingest(_ sample: MotionSample) {
         state.withLock { state in
             state.builder.ingest(sample)
             state.lastSample = sample
@@ -61,7 +67,11 @@ final class LiveStrokes: Sendable {
     /// The user's manual pause or resume, now: strokes stop counting while paused, as all
     /// other accounting does. Auto-pause is not passed here; `snapshot(excluding:)` applies it.
     func userEvent(_ type: EventType) {
-        let event = SessionEvent(t: now() - startMono, type: type)
+        ingest(SessionEvent(t: now() - startMono, type: type))
+    }
+
+    /// A manual pause or resume at `t` monotonic seconds since the start.
+    func ingest(_ event: SessionEvent) {
         state.withLock { $0.builder.ingest(event) }
     }
 

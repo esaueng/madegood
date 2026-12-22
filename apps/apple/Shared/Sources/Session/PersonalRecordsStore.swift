@@ -111,6 +111,12 @@ struct SessionRecordAlerts {
         playHaptic = haptic
     }
 
+    /// A session recovered after a crash: the records already beaten count as announced.
+    mutating func catchUp(to metrics: LiveMetrics) {
+        watch.replaceRecords(records())
+        _ = watch.update(metrics)
+    }
+
     /// The alert to show, when `metrics` settled past a record and it may play now; its
     /// haptic has played. The recorder calls it only while its safety latch is clear
     /// (`SessionRecorder.judgeAlerts`).

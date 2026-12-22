@@ -290,6 +290,15 @@ ends still counts, up to the stop time; a reading delivered after it has ended i
 out of the recording too, so the finish summary and session detail read the same
 readings. Changes made to the recording after saving do not update Health.
 
+**After a crash.** When the watch app stops during a session and watchOS relaunches it, the
+session goes on (formats.md, "Continuing a recording"). The time the app was down counts as
+paused: it is in elapsed time, not in distance, moving time or strokes. Live metrics are
+rebuilt by reading the recording through the same engine as session detail, so both agree.
+The turnaround alert keeps its budget, its repeats, a snooze and "Heading back", and nothing
+already announced is announced again. The user's own wind direction is not in the recording:
+the Mark page asks for it again. HealthKit kept its workout running meanwhile, so its
+duration and energy include the gap; the Health route leaves it out.
+
 ## Session replay
 
 The iPhone replay, the saved track and GPX exports show the analyzer's accepted

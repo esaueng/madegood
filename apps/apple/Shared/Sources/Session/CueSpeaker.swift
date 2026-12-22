@@ -407,6 +407,13 @@ struct SessionCues {
         }
     }
 
+    /// A session recovered after a crash: everything up to `metrics` counts as called out, so
+    /// only what comes next speaks or buzzes.
+    mutating func catchUp(to metrics: LiveMetrics, elapsed: Double) {
+        _ = runs?.update(metrics)
+        _ = timer?.update(elapsed: elapsed)
+    }
+
     /// Each new engine snapshot: runs that ended get one haptic (the distinct one when any
     /// of them set a best) and one sentence, which names them all, so two runs ending on
     /// one fix (a stop confirming a turn) never lose the latest to the gate's gap. The

@@ -71,7 +71,8 @@ Every line has `ts`, an absolute time in Unix seconds:
 
 The **monotonic clock** is the device's uptime clock moved onto Unix time at the session
 start. The recorder reads `Date()` and `ProcessInfo.systemUptime` together when the session
-starts, keeps that pair in memory only, and writes every boot-time reading as
+starts (or goes on after a crash, "Continuing a recording" below), keeps that pair in memory
+only, and writes every boot-time reading as
 
 ```
 mono = startedAt + (uptime − uptime at start)
@@ -230,6 +231,34 @@ with the same steps. Converting a version 1 recording changes only its clocks: e
 keeps the precision it was recorded with. Earlier recordings hold every
 value at full double precision. Both are valid version 2; readers must not assume either
 precision. Version 3 uses the same steps.
+
+### Continuing a recording
+
+When the watch app crashes or is terminated during a session and HealthKit still runs its
+workout, the relaunched app goes on with the same recording (#315): the same folder,
+`sessionId`, `meta.json` and version, appended to. No field or version is needed for it, and
+readers do nothing special. `RecordingContinuation` in WaterKit is the reference.
+
+- **Torn writes.** A gzip member cut off by the crash is removed from the end of its stream,
+  and the complete lines it held are written again as a new member. Without that, a reader
+  would stop there and miss everything after it. What was not flushed (up to 5 s) is lost. A
+  stream damaged before its last member is left alone and the recording is not continued.
+- **The clock.** The monotonic clock goes on from the recording's own last pair of times
+  (the latest clock anchor, or the start): `mono` advances by the wall time that passed since,
+  so a reboot, which restarts the uptime clock, does not matter. It never goes back before
+  anything recorded. The recorder then writes a clock anchor. A wall clock corrected while
+  the app was down makes the gap longer or shorter by the correction.
+- **The gap.** The time the app was down is written as a `pause` just after the last thing
+  recorded and a `resume` when recording goes on, both with `"data": {"interrupted": true}`.
+  Every reader leaves paused time out, so the gap adds no distance, moving time or strokes,
+  but it counts in elapsed time. When the session was already paused, no second `pause` is
+  written, and it goes on paused with no `resume`. When HealthKit says the session is paused
+  and the recording does not (a tap lost with the last flush), only the `pause` is written.
+
+While the watch records, its folder also holds `.live-session.json`: the turnaround alert's
+budget and answers, whether a safety alert has fired, and how often the session was
+recovered. It is local bookkeeping, not part of the raw format: it is never sent, and it is
+removed when the recording stops.
 
 ### Which version a device writes
 

@@ -13,6 +13,7 @@ import WaterKit
 final class LocationSource: Sendable {
     private let writer: RawStreamWriter
     private let clock: RecorderClock
+    private let notBefore: Double
     private let onFix: @Sendable (RawFormat.GPSLine) -> Void
     private let onIssue: @Sendable (ManOverboard.LocationIssue?) -> Void
     private let task = Mutex<Task<Void, Never>?>(nil)
@@ -20,12 +21,16 @@ final class LocationSource: Sendable {
     /// `onFix` receives every line written, on a background task, for live analysis.
     /// `onIssue` receives Core Location's diagnostics (denied, restricted, approximate,
     /// unavailable, or nil when fine) whenever they change.
+    /// `notBefore`: a fix measured before this monotonic time is left out. A recovered
+    /// session's gap ends there, and Core Location may start with a fix from inside it.
     init(
-        writer: RawStreamWriter, clock: RecorderClock, onFix: @escaping @Sendable (RawFormat.GPSLine) -> Void = { _ in },
+        writer: RawStreamWriter, clock: RecorderClock, notBefore: Double = -.infinity,
+        onFix: @escaping @Sendable (RawFormat.GPSLine) -> Void = { _ in },
         onIssue: @escaping @Sendable (ManOverboard.LocationIssue?) -> Void = { _ in }
     ) {
         self.writer = writer
         self.clock = clock
+        self.notBefore = notBefore
         self.onFix = onFix
         self.onIssue = onIssue
     }
@@ -33,6 +38,7 @@ final class LocationSource: Sendable {
     func start() {
         let writer = writer
         let clock = clock
+        let notBefore = notBefore
         let onFix = onFix
         let onIssue = onIssue
         let newTask = Task.detached(priority: .userInitiated) {
@@ -46,7 +52,9 @@ final class LocationSource: Sendable {
                         onIssue(issue)
                     }
                     guard let location = update.location, var line = Self.line(for: location) else { continue }
-                    line.mono = clock.sampleTime(unix: line.ts)
+                    let mono = clock.sampleTime(unix: line.ts)
+                    guard mono >= notBefore else { continue }
+                    line.mono = mono
                     writer.append(line)
                     onFix(line)
                 }
@@ -223,6 +231,13 @@ final class RecorderClock: Sendable {
         let unix = startedAt.timeIntervalSince1970
         base = .init(startUnix: unix, startUptime: uptime)
         state = Mutex(State(last: .init(unix: unix, mono: unix)))
+    }
+
+    /// A recovered session's clock, going on from `anchor` (`RecordingContinuation.resumed`)
+    /// with the device uptime read at the same moment.
+    init(resuming anchor: RawFormat.ClockAnchor, uptime: Double) {
+        base = .init(startUnix: anchor.mono, startUptime: uptime)
+        state = Mutex(State(last: anchor))
     }
 
     func readNow() -> RawFormat.ClockAnchor {
