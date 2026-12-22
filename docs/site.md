@@ -47,7 +47,8 @@ else in the pages is written by hand. After changing the script, run it, then:
 
 `scripts/check-site` fails if the generated files don't match the script.
 
-`site/tests/landing-page.js` checks the sport picker and the slider in a browser console.
+`site/tests/landing-page.js` checks the sport picker, the slider and that the boat covers no
+word, at the current window size, in a browser console.
 Check changes to the replay in Safari, Chrome and Firefox: each rounds and measures
 timelines a little differently, and `styles.css` notes where that matters.
 

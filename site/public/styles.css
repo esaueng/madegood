@@ -1676,6 +1676,16 @@ summary::after {
   }
 }
 
+/* A half-screen window: a smaller boat, clear of the lines above and below the course */
+@media (min-width: 39rem) and (max-width: 47.999rem) and (min-height: 30.001rem) and (
+    max-height: 51.999rem
+  ) {
+  .course {
+    --box-bottom: 7.625rem;
+    --boat: 1.6;
+  }
+}
+
 /* A phone on its side, or a short window: the course beside the headline, everything in one
    view */
 @media (max-height: 30rem) and (min-width: 41.5rem), (max-height: 38.5rem) and (min-width: 48rem) {
@@ -1709,8 +1719,9 @@ summary::after {
     --r: 562;
     --u: 187;
     --d: 235;
-    --box-top: 3.75rem;
-    --box-bottom: 6.25rem;
+    /* the boat clears the links above, and the readings, which grow with the width */
+    --box-top: max(3.75rem, 16cqh);
+    --box-bottom: clamp(6.25rem, 4rem + 3.75cqw, 7.25rem);
     --box-width: calc((100cqw - 2 * var(--gutter)) * 0.5);
     --thick: 12;
     --thin: 5;
