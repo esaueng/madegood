@@ -73,14 +73,12 @@
             #endif
             let session = WCSession.default
             guard WCSession.isSupported(), session.activationState == .activated, session.isReachable else { return }
-            session.sendMessage(
-                [RouteGlance.requestKey: true],
-                replyHandler: { reply in
-                    guard let (received, order) = RouteGlance.readOrdered(reply) else { return }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { RouteGlanceModel.shared.receive(received, order: order) }
-                    }
-                }, errorHandler: nil)
+            PhoneMessage.send(
+                [RouteGlance.requestKey: true], over: session, read: { RouteGlance.readOrdered($0) },
+                onReply: { reply in
+                    guard let (received, order) = reply else { return }
+                    RouteGlanceModel.shared.receive(received, order: order)
+                })
         }
     }
 
