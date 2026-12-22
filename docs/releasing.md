@@ -33,7 +33,9 @@ deployment setting (#336).
 The simulator UI suites run on demand and don't gate merges, so the workflow's first job,
 **Require passing Watch UI tests**, checks them before the job that holds the release
 secrets starts ([`scripts/watch-ui-gate`](../scripts/watch-ui-gate)). It exists because
-TestFlight 1.1.0 shipped a watch crash the suite had caught (#418).
+TestFlight 1.1.0 shipped a watch crash the suite had caught (#418). The upload job checks
+again before it uses any secret, because it may start much later: it waits for the release
+approval, and **Re-run failed jobs** keeps the first job's earlier result.
 
 To pass it, run Actions → CI → Run workflow on `main` (`gh workflow run ci.yml --ref main`,
 about 90 minutes), wait for its **Watch UI tests** job, then start TestFlight. The other
@@ -52,6 +54,8 @@ commit:
   unfinished job refuses the upload even if an older one passed. Canceled and skipped jobs
   are no result. **Re-run failed jobs** replaces a failure.
 - An API error or an unexpected answer refuses the upload; run the workflow again.
+- **Not covered:** the suite tests a Debug build with demo data on a simulator, and
+  TestFlight archives Release. A fault only in Release, or only on a real watch, passes.
 
 The Watch job retries a failing test once. A test that passes on its retry counts as a
 pass, unless the app crashed or its process was lost in either try: that fails the job.

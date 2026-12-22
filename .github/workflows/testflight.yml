@@ -97,6 +97,15 @@ jobs:
             exit 1
           fi
 
+      # Again, because this job can start long after watch-ui-gate passed: it waits for the
+      # release approval, and "Re-run failed jobs" keeps that job's earlier result. A newer
+      # failed run in the meantime refuses the upload here, before any secret is used.
+      - name: Check the Watch UI tests still pass for this code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_WATCH_UI_GATE: ${{ inputs.skip_watch_ui_gate || false }}
+        run: scripts/watch-ui-gate
+
       # docs/releasing.md "Versions". The script prints the version, the bump and a commit
       # hash, never commit subjects or labels.
       - name: Choose the version
