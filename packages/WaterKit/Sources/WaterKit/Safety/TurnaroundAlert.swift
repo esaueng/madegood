@@ -199,6 +199,37 @@ public struct TurnaroundAlert: Sendable {
         self.config = config
     }
 
+    /// What the alert has done and what the user answered: the part of it no recording can
+    /// give back. Kept so a session recovered after a crash goes on where it was; the
+    /// estimate comes back by feeding the recorded fixes again (`ingest`).
+    public struct Progress: Sendable, Hashable, Codable {
+        public var alerts = 0
+        public var lastAlertTime: Double?
+        public var snoozedUntil: Double?
+        public var headedBackAt: Double?
+
+        public init() {}
+    }
+
+    /// Setting it restores an alert that had fired: it stays due and repeats from its last
+    /// time, unless it is snoozed or the user is heading back.
+    public var progress: Progress {
+        get {
+            var progress = Progress()
+            progress.alerts = alerts
+            progress.lastAlertTime = lastAlertTime
+            progress.snoozedUntil = snoozedUntil
+            progress.headedBackAt = headedBackAt
+            return progress
+        }
+        set {
+            alerts = max(0, newValue.alerts)
+            lastAlertTime = newValue.lastAlertTime
+            snoozedUntil = newValue.snoozedUntil
+            headedBackAt = newValue.headedBackAt
+        }
+    }
+
     /// The top speed now, m/s: `maxUnseenSpeed`, or `speedHeadroom` × the fastest trusted
     /// reading when that is faster.
     var topSpeed: Double { max(config.maxUnseenSpeed, config.speedHeadroom * fastestReading) }

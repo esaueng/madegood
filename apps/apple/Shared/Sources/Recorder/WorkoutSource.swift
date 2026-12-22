@@ -115,6 +115,61 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         }
     }
 
+    // MARK: Recovery (#315)
+
+    /// Asks HealthKit for the workout it kept running when the app stopped. One that has ended
+    /// counts as none.
+    static func askForActiveSession(store: HKHealthStore, answer: @escaping @Sendable (HKWorkoutSession?) -> Void) {
+        // HealthKit answers on a queue of its own.
+        store.recoverActiveWorkoutSession { @Sendable session, error in
+            if let error { print("WorkoutSource: recovering the workout failed: \(error)") }
+            answer(session.flatMap { $0.state == .ended ? nil : $0 })
+        }
+    }
+
+    /// Takes over a recovered session. Apple asks for the builder's data source and both
+    /// delegates to be set again as soon as it is received. Heart rate is delivered from
+    /// `resume` on.
+    func adopt(_ session: HKWorkoutSession) {
+        let builder = session.associatedWorkoutBuilder()
+        connect(session, builder, configuration: session.workoutConfiguration)
+        install(session, builder)
+    }
+
+    /// Whether the adopted session is the workout of the recording that started at `date`:
+    /// `start` begins both at the same moment. A countdown's early activity (Action button)
+    /// starts the session before that, but not its collection.
+    func isWorkout(startedAt date: Date) -> Bool {
+        let (session, builder) = state.withLock { $0 }
+        return [builder?.startDate, session?.startDate].contains { start in
+            start.map { abs($0.timeIntervalSince(date)) < 1 } ?? false
+        }
+    }
+
+    var isPaused: Bool { state.withLock { $0.session?.state == .paused } }
+
+    /// The workout is under way, paused or not: not only prepared, and not stopped.
+    var isActive: Bool { state.withLock { $0.session?.state == .running || $0.session?.state == .paused } }
+
+    /// Goes on with the adopted session for the recording: `start`'s counterpart. `route` and
+    /// `pause` are what the recording already holds, and `lastHeartRate` the start of its
+    /// latest reading, so HealthKit's latest is not recorded twice.
+    func resume(
+        sessionID: UUID, startedAt: Date, route: [RawFormat.GPSLine], pause: WorkoutPause, lastHeartRate: Date?,
+        writer: RawStreamWriter, clock: RecorderClock, onHeartRate: @escaping @Sendable (RawFormat.HRLine) -> Void
+    ) {
+        lastHeartRateDate.withLock { $0 = lastHeartRate }
+        let canSaveRoute = store.authorizationStatus(for: HKSeriesType.workoutRoute()) == .sharingAuthorized
+        recording.withLock {
+            $0 = Recording(id: sessionID, startedAt: startedAt, pause: pause, route: canSaveRoute ? route : nil)
+        }
+        let gate = DeliveryGate<RawFormat.HRLine> { line in
+            writer.append(line)
+            onHeartRate(line)
+        }
+        heartRateSink.withLock { $0 = (clock, gate) }
+    }
+
     /// Ends a session that was prepared but never started. Nothing is saved.
     func cancel() {
         let session = state.withLock { state in
@@ -160,13 +215,19 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
 
         let session = try HKWorkoutSession(healthStore: store, configuration: configuration)
         let builder = session.associatedWorkoutBuilder()
+        connect(session, builder, configuration: configuration)
+        return (session, builder)
+    }
+
+    private func connect(
+        _ session: HKWorkoutSession, _ builder: HKLiveWorkoutBuilder, configuration: HKWorkoutConfiguration
+    ) {
         builder.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: configuration)
         // A session pause/resume generates a matching event. The builder collects it
         // directly, including while the workout is mirrored.
         builder.shouldCollectWorkoutEvents = true
         session.delegate = self
         builder.delegate = self
-        return (session, builder)
     }
 
     /// Follows the engine's pause state at `time` (the engine's clock): the route's pause

@@ -278,6 +278,20 @@ final class SessionRecorder {
     private var markTracker: WindwardMarkTracker?
     /// Finishes a ping whose window ends without a fix to close it.
     private var pingTimer: Task<Void, Never>?
+    /// What a recovery needs besides the recording (#315), kept in its folder as it changes;
+    /// nil where sessions are not recovered (`recoversSessions`).
+    @ObservationIgnored private var liveState: SessionLiveState?
+    /// Lines in the recording before this launch, for `counts`.
+    @ObservationIgnored private var recoveredCounts = Counts()
+    /// Whether this device goes on with a session after a crash: the watch, whose recordings
+    /// have a HealthKit workout to go on with.
+    nonisolated static var recoversSessions: Bool {
+        #if os(watchOS)
+            true
+        #else
+            false
+        #endif
+    }
 
     var isRecording: Bool {
         if case .recording = state { true } else { false }
@@ -414,6 +428,7 @@ final class SessionRecorder {
         startupInterruption = nil
         lastError = nil
         counts = Counts()
+        recoveredCounts = Counts()
 
         // Ask for location while the app is in use (shows the prompt the first time).
         let demo = DemoFeed.isEnabled
@@ -498,6 +513,11 @@ final class SessionRecorder {
         startAlerts(
             sport: sport, settings: UserSettings.settings(for: sport),
             records: { PersonalRecordsStore.shared.records(for: sport) })
+        if Self.recoversSessions {
+            // Before the workout starts: from then on HealthKit can hand it back.
+            liveState = SessionLiveState(turnaroundBudget: turnaround?.budget)
+            liveState?.save(to: folder)
+        }
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -556,32 +576,7 @@ final class SessionRecorder {
             if !demo { backgroundActivity = CLBackgroundActivitySession() }
         #endif
 
-        if demo {
-            startDemoFeed(session: sessionId, sport: sport, startMono: clock.startUnix)
-        } else if let writer = writers[.gps] {
-            let location = LocationSource(
-                writer: writer, clock: recorderClock,
-                onFix: { [weak self] line in
-                    fixInbox.post(line)
-                    Task { @MainActor in self?.ingestDeliveredFixes(session: sessionId) }
-                },
-                onIssue: { issue in
-                    // MOB surfaces say why fixes stopped (PLAN §5).
-                    Task { @MainActor in ManOverboard.shared.setRecorderLocationIssue(issue) }
-                })
-            location.start()
-            self.location = location
-        }
-        if !demo, let writer = writers[.motion] {
-            let motion = MotionSource(writer: writer, clock: clock) { [liveStrokes] line in liveStrokes?.ingest(line) }
-            motion.start(rate: Self.motionRate)
-            self.motion = motion
-        }
-        if !demo, let writer = writers[.heading] {
-            let heading = HeadingSource(writer: writer, clock: recorderClock)
-            heading.start()
-            self.heading = heading
-        }
+        startSensors(session: sessionId, sport: sport, clock: recorderClock)
 
         writers[.events]?.append(RawFormat.EventLine(ts: clock.startUnix, mono: clock.startUnix, type: .start))
         if sport == .sailing {
@@ -593,11 +588,6 @@ final class SessionRecorder {
             }
         }
         startLoops()
-        clockObserver = NotificationCenter.default.addObserver(
-            forName: .NSSystemClockDidChange, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.writeClockAnchor() }
-        }
         state = .recording(sessionId: sessionId, startedAt: startedAt, sport: sport)
         liveSport = sport
         #if os(iOS)
@@ -607,6 +597,257 @@ final class SessionRecorder {
                 startMirroring(primary, sessionID: sessionId, sport: sport)
             }
         #endif
+    }
+
+    /// Starts the location, motion and heading streams, or the demo feed in their place.
+    /// `resumedAt`: a recovered session's, on the monotonic clock; the demo and the fixes
+    /// taken start there.
+    private func startSensors(session: UUID, sport: Sport, clock: RecorderClock, resumedAt: Double? = nil) {
+        guard !DemoFeed.isEnabled else {
+            startDemoFeed(session: session, sport: sport, resumedAt: resumedAt)
+            return
+        }
+        let fixInbox = fixInbox
+        if let writer = writers[.gps] {
+            let location = LocationSource(
+                writer: writer, clock: clock, notBefore: resumedAt ?? -.infinity,
+                onFix: { [weak self] line in
+                    fixInbox.post(line)
+                    Task { @MainActor in self?.ingestDeliveredFixes(session: session) }
+                },
+                onIssue: { issue in
+                    // MOB surfaces say why fixes stopped (PLAN §5).
+                    Task { @MainActor in ManOverboard.shared.setRecorderLocationIssue(issue) }
+                })
+            location.start()
+            self.location = location
+        }
+        if let writer = writers[.motion] {
+            let motion = MotionSource(writer: writer, clock: clock.base) { [liveStrokes] line in liveStrokes?.ingest(line) }
+            motion.start(rate: Self.motionRate)
+            self.motion = motion
+        }
+        if let writer = writers[.heading] {
+            let heading = HeadingSource(writer: writer, clock: clock)
+            heading.start()
+            self.heading = heading
+        }
+    }
+
+    // MARK: Recovery (#315)
+
+    /// Holds the recorder while HealthKit is asked for the workout of a session the app was
+    /// recording when it stopped, so nothing else starts. `recover` or `endRecovery` follows.
+    func beginRecovery() -> Bool {
+        guard state == .idle else { return false }
+        cancelPrepared()
+        startupInterruption = nil
+        lastError = nil
+        state = .starting
+        return true
+    }
+
+    /// The workout HealthKit kept running. A countdown's prepared one, or one about to be,
+    /// is in use too.
+    @ObservationIgnored private(set) lazy var workoutRecovery = WorkoutRecovery<HKWorkoutSession>(
+        ask: { [healthStore] answer in WorkoutSource.askForActiveSession(store: healthStore, answer: answer) },
+        isInUse: { [weak self] in self?.holdsWorkout ?? false },
+        end: { $0.end() })
+
+    /// Whether a workout session of this recorder's exists or is on its way.
+    var holdsWorkout: Bool { state != .idle || workout != nil || prepared != nil || prepareID != nil }
+
+    func endRecovery() {
+        guard state == .starting else { return }
+        state = .idle
+    }
+
+    /// Goes on with the recording in `folder`, under the same session ID, with the workout
+    /// HealthKit kept running (docs/formats.md, "Continuing a recording"). False when it can't,
+    /// with the recording as any interrupted one and the workout ended and not saved.
+    /// Follows `beginRecovery`; the folder is already marked active.
+    /// Without a workout only for the demo feed and tests, which pass `sensors` false and can
+    /// end it with `checkWorkout`, called just before and just after the gap is written.
+    func recover(
+        _ folder: URL, workout session: HKWorkoutSession?, sensors: Bool = true,
+        checkWorkout: () throws -> Void = {}
+    ) async -> Bool {
+        let workout = session.map { session in
+            let workout = makeWorkout()
+            workout.adopt(session)
+            return workout
+        }
+        do {
+            let meta = try RawSessionReader.readMeta(folder: folder)
+            let startedAt = Date(timeIntervalSince1970: meta.startedAt)
+            if let workout {
+                guard workout.isWorkout(startedAt: startedAt) else { throw RecoveryError.anotherWorkout }
+                try checkRunning(workout)
+            }
+            let settings = UserSettings.settings(for: meta.sport)
+            let saved = SessionLiveState.load(from: folder)
+            // The budget the session started with. A recording with no saved state (from an
+            // earlier version of the app) takes the setting.
+            let budget = saved.map(\.turnaroundBudget) ?? settings.turnaroundSeconds
+            var turnaround = TurnaroundAlert(budget: budget, config: .standard(for: meta.sport))
+            if let saved { turnaround?.progress = saved.turnaround }
+            let alert = turnaround
+            let distanceBests = Self.playsLiveRecordAlerts && settings.recordAlert
+            let read = try await Task.detached(priority: .userInitiated) {
+                try RebuiltSession(folder: folder, turnaround: alert, distanceBests: distanceBests)
+            }.value
+            // HealthKit can end the workout meanwhile. The recording then stays as it was.
+            try checkWorkout()
+            try checkRunning(workout)
+            // The gap is on disk when this returns, before any sensor starts. HealthKit was
+            // told of a pause or resume the moment it took effect, so its state wins over the
+            // recording, which can have lost the last seconds before the app stopped.
+            let rebuilt = try await Task.detached(priority: .userInitiated) {
+                var rebuilt = read
+                try rebuilt.goOn(paused: workout?.isPaused)
+                return rebuilt
+            }.value
+            do {
+                try checkWorkout()
+                try checkRunning(workout)
+            } catch {
+                await Task.detached {
+                    do { try rebuilt.gap?.undo() } catch {
+                        print("SessionRecorder: the recording ends with the gap: \(error)")
+                    }
+                }.value
+                throw error
+            }
+            // Nothing below can fail.
+            var liveState = saved ?? SessionLiveState(turnaroundBudget: turnaround?.budget)
+            liveState.recoveries += 1
+            liveState.save(to: folder)
+            self.liveState = liveState
+            goOn(with: rebuilt, in: folder, workout: workout, settings: settings, sensors: sensors)
+            return true
+        } catch {
+            print("SessionRecorder: recovering the session failed: \(error)")
+            await workout?.stop(at: Date())
+            return false
+        }
+    }
+
+    /// Throws when HealthKit has ended the workout being recovered.
+    private func checkRunning(_ workout: WorkoutSource?) throws {
+        if let interruption = startupInterruption, interruption.source.isCurrent(generation: interruption.generation) {
+            throw RecoveryError.workoutEnded(interruption.message)
+        }
+        if let workout, !workout.isActive { throw RecoveryError.workoutEnded("The workout is not running.") }
+    }
+
+    private enum RecoveryError: Error {
+        /// HealthKit's workout is not this recording's.
+        case anotherWorkout
+        case workoutEnded(String)
+    }
+
+    /// `startRecording` for a session that is already part recorded.
+    private func goOn(
+        with rebuilt: RebuiltSession, in folder: URL, workout: WorkoutSource?, settings: SportSettings,
+        sensors: Bool
+    ) {
+        let meta = rebuilt.meta
+        let (sessionId, sport) = (meta.sessionId, meta.sport)
+        let startedAt = Date(timeIntervalSince1970: meta.startedAt)
+        let clock = rebuilt.clock
+        if sensors, !DemoFeed.isEnabled { serviceSession = CLServiceSession(authorization: .whenInUse) }
+
+        let writers = Dictionary(
+            uniqueKeysWithValues: RawFormat.Stream.allCases.map {
+                ($0, RawStreamWriter(stream: $0, folder: folder, version: meta.version))
+            })
+        let resumed = rebuilt.resumed ?? clock.readNow()
+
+        self.folder = folder
+        self.meta = meta
+        self.writers = writers
+        monotonicClock = clock
+        holdClock = HoldClock()
+        engine = rebuilt.engine
+        liveStrokes = rebuilt.liveStrokes
+        liveSession = sessionId
+        startUnix = meta.startedAt
+        stoppedAt = nil
+        heldFixes = FixHold()
+        fixInbox = DeliveryInbox()
+        let heartRateInbox = DeliveryInbox<RawFormat.HRLine>()
+        self.heartRateInbox = heartRateInbox
+        #if os(watchOS)
+            windsurf = nil
+        #endif
+        trackPoints = []
+        for line in rebuilt.route { appendTrackPoint(TrackPoint(latitude: line.lat, longitude: line.lon)) }
+        recoveredCounts = Counts(
+            gps: rebuilt.continuation.session.gps.count, motion: rebuilt.motionCount,
+            hr: rebuilt.continuation.session.hr.count, heading: rebuilt.continuation.session.heading.count,
+            marks: rebuilt.continuation.session.events.count { $0.type == .mark })
+        counts = recoveredCounts
+        writtenGeneratedEvents = rebuilt.writtenGeneratedEvents
+        writeGeneratedEvents(rebuilt.engine.generatedEvents)
+
+        restoreAlerts(from: rebuilt, settings: settings, elapsed: resumed.mono - startUnix)
+
+        if let workout, let writer = writers[.hr] {
+            workout.resume(
+                sessionID: sessionId, startedAt: startedAt, route: rebuilt.route, pause: rebuilt.workoutPause,
+                lastHeartRate: rebuilt.continuation.session.hr.last.map {
+                    Date(timeIntervalSince1970: rebuilt.continuation.wallTime(at: $0.t))
+                },
+                writer: writer, clock: clock
+            ) { [weak self] line in
+                heartRateInbox.post(line)
+                Task { @MainActor in self?.ingestDeliveredHeartRate(session: sessionId) }
+            }
+            self.workout = workout
+        }
+        if sensors { startSensors(session: sessionId, sport: sport, clock: clock, resumedAt: resumed.mono) }
+        startLoops()
+        state = .recording(sessionId: sessionId, startedAt: startedAt, sport: sport)
+        liveSport = sport
+        #if os(watchOS)
+            if let primary = workout?.sessionForMirroring {
+                startMirroring(primary, sessionID: sessionId, sport: sport)
+            }
+        #endif
+    }
+
+    /// The alerts, cues and aids as they stood: nothing already announced is announced again.
+    private func restoreAlerts(from rebuilt: RebuiltSession, settings: SportSettings, elapsed: Double) {
+        let sport = rebuilt.meta.sport
+        startAlerts(
+            sport: sport, settings: settings, records: { PersonalRecordsStore.shared.records(for: sport) })
+        let metrics = rebuilt.engine.snapshot
+        self.metrics = metrics
+        updateStrokes()
+        _ = distanceAlertTracker?.update(distance: metrics.distance)
+        cues?.catchUp(to: metrics, elapsed: elapsed)
+        recordAlerts?.catchUp(to: metrics)
+        returnToLaunch = rebuilt.returnToLaunch
+        turnaround = rebuilt.turnaround
+        turnaroundAlerts = turnaround?.alerts
+        turnaroundHeadedBack = turnaround?.headedBackAt != nil
+        if liveState?.safetyLatched == true { latchSafety() }
+        if markTracker != nil, let mark = rebuilt.windwardMark {
+            // The user's wind is not recorded: the Mark page asks for it again.
+            markTracker = WindwardMarkTracker(mark: mark)
+            refreshMarkStatus()
+        }
+        refreshBackToLaunch()
+    }
+
+    /// Keeps what a recovery needs besides the recording, when it changed.
+    private func saveLiveState() {
+        guard var state = liveState, let folder else { return }
+        state.turnaround = turnaround?.progress ?? state.turnaround
+        state.safetyLatched = safetyLatched
+        guard state != liveState else { return }
+        liveState = state
+        state.save(to: folder)
     }
 
     #if os(watchOS)
@@ -621,7 +862,7 @@ final class SessionRecorder {
                 }
 
                 let encoder = JSONEncoder()
-                var sequence: UInt64 = 0
+                var sequence = self?.liveState?.firstMirrorSequence ?? 0
                 while !Task.isCancelled {
                     // Stamped before the readings are aged, so both err old, never young.
                     let sentAt = Date()
@@ -662,6 +903,7 @@ final class SessionRecorder {
         writers = [:]
         meta = nil
         self.folder = nil
+        liveState = nil
         try? FileManager.default.removeItem(at: folder)
         RecordingTransfer.shared.markActive(folder, false)
         serviceSession?.invalidate()
@@ -1034,13 +1276,7 @@ final class SessionRecorder {
                 return (engine.generatedEvents, engine.snapshot)
             })
         else { return }
-        for event in generated.dropFirst(writtenGeneratedEvents) {
-            writers[.events]?.append(
-                RawFormat.EventLine(
-                    ts: (monotonicClock?.readNow()).map { $0.unix + (startUnix + event.t - $0.mono) } ?? startUnix + event.t,
-                    mono: startUnix + event.t, type: event.type, data: event.data))
-        }
-        writtenGeneratedEvents = generated.count
+        writeGeneratedEvents(generated)
         metrics = published(snapshot)
         // HealthKit follows the engine's pause state at the sample's time, not the held tap
         // `published` shows: a pause held behind fixes reaches it when the engine reads it,
@@ -1081,6 +1317,17 @@ final class SessionRecorder {
         #endif
     }
 
+    /// Writes the engine's events that are not in events.ndjson yet.
+    private func writeGeneratedEvents(_ generated: [SessionEvent]) {
+        for event in generated.dropFirst(writtenGeneratedEvents) {
+            writers[.events]?.append(
+                RawFormat.EventLine(
+                    ts: (monotonicClock?.readNow()).map { $0.unix + (startUnix + event.t - $0.mono) } ?? startUnix + event.t,
+                    mono: startUnix + event.t, type: event.type, data: event.data))
+        }
+        writtenGeneratedEvents = generated.count
+    }
+
     /// Feeds an accepted fix to back to launch and the turnaround alert, with the pause state
     /// shown (a pause tap still held behind fixes counts as paused) and the engine's moving
     /// time (which says whether it bridged a gap, or how much of the step was paused).
@@ -1118,6 +1365,7 @@ final class SessionRecorder {
         Haptics.play(.turnBack)
         CueSpeaker.shared.speak(BackToLaunchText.turnBack, priority: .safety)
         SafetyEvents.fire()
+        saveLiveState()
     }
 
     /// The user dismissed the turnaround alert's banner: snoozed for 2 min, then it repeats
@@ -1125,6 +1373,7 @@ final class SessionRecorder {
     func dismissTurnaround() {
         guard let now = metrics?.elapsed else { return }
         turnaround?.dismiss(at: now)
+        saveLiveState()
     }
 
     /// The user tapped "Heading back" on the turnaround alert: no more alerts this session
@@ -1136,6 +1385,7 @@ final class SessionRecorder {
         turnaround = alert
         guard alert.headedBackAt != nil else { return }
         turnaroundHeadedBack = true
+        saveLiveState()
         refreshBackToLaunch()
         if confirm { Haptics.play(.headingBack) }
     }
@@ -1185,6 +1435,7 @@ final class SessionRecorder {
     private func latchSafety() {
         guard !safetyLatched else { return }
         safetyLatched = true
+        saveLiveState()
     }
 
     private func checkDistanceAlert() {
@@ -1270,10 +1521,11 @@ final class SessionRecorder {
 
     /// Feeds the synthetic route through the same path as real sensors (see `DemoFeed`),
     /// with synthetic wrist motion for paddling sports.
-    private func startDemoFeed(session: UUID, sport: Sport, startMono: Double) {
+    private func startDemoFeed(session: UUID, sport: Sport, resumedAt: Double?) {
+        let startMono = startUnix
         loops.append(
             Task { [weak self] in
-                var motionUntil = 0.0
+                var motionUntil = resumedAt.map { $0 - startMono } ?? 0
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(1))
                     guard let self, self.isRecording else { return }
@@ -1324,6 +1576,11 @@ final class SessionRecorder {
                     self?.tick()
                 }
             })
+        clockObserver = NotificationCenter.default.addObserver(
+            forName: .NSSystemClockDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.writeClockAnchor() }
+        }
     }
 
     private func writeClockAnchor() {
@@ -1337,10 +1594,10 @@ final class SessionRecorder {
 
     private func refreshCounts() {
         func lines(_ stream: RawFormat.Stream) -> Int { writers[stream]?.status.lines ?? 0 }
-        counts.gps = lines(.gps)
-        counts.motion = lines(.motion)
-        counts.hr = lines(.hr)
-        counts.heading = lines(.heading)
+        counts.gps = recoveredCounts.gps + lines(.gps)
+        counts.motion = recoveredCounts.motion + lines(.motion)
+        counts.hr = recoveredCounts.hr + lines(.hr)
+        counts.heading = recoveredCounts.heading + lines(.heading)
         let statuses = writers.values.map(\.status)
         counts.dropped = statuses.reduce(0) { $0 + $1.dropped }
         if let error = statuses.compactMap(\.lastError).first {
@@ -1446,7 +1703,11 @@ final class SessionRecorder {
                 }.value
             }
         #endif
-        if let folder { RecordingTransfer.shared.markActive(folder, false) }
+        if let folder {
+            SessionLiveState.remove(from: folder)
+            RecordingTransfer.shared.markActive(folder, false)
+        }
+        liveState = nil
         location = nil
         motion = nil
         heading = nil
@@ -1528,7 +1789,7 @@ final class SessionRecorder {
             guard let liveSession else { return }
             ingestFix(
                 RawFormat.GPSLine(
-                    ts: fix.t, mono: fix.t, lat: fix.latitude, lon: fix.longitude, alt: fix.altitude,
+                    ts: startUnix + fix.t, mono: startUnix + fix.t, lat: fix.latitude, lon: fix.longitude, alt: fix.altitude,
                     hacc: fix.horizontalAccuracy, vacc: fix.verticalAccuracy, spd: fix.speed,
                     spdacc: fix.speedAccuracy, crs: fix.course, crsacc: fix.courseAccuracy),
                 session: liveSession)

@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import Observation
 import WaterKit
 
@@ -53,6 +54,10 @@ final class SessionController {
             if let metrics {
                 SettingsStore.shared.recordSession(sport, distance: metrics.distance, date: Date())
             }
+            #if os(watchOS)
+                // A session recovered in the background can end before any screen appears.
+                if self.onFinish == nil { RecordingTransfer.shared.send(folder: folder) }
+            #endif
             self.onFinish?(sport, metrics, folder)
         }
     }
@@ -264,4 +269,60 @@ final class SessionController {
     private func startRecording(_ sport: Sport) {
         recorder.start(sport: sport)
     }
+
+    #if os(watchOS)
+        // MARK: Recovery (#315)
+
+        private var isRecovering = false
+        /// watchOS asked for a recovery while one was running.
+        private var isRequested = false
+
+        /// Goes on with the session the app was recording when it stopped (a crash, or watchOS
+        /// ending it), if HealthKit still runs its workout. Otherwise the recording is sent as
+        /// an interrupted one.
+        ///
+        /// Called at every launch, before `RecordingTransfer` activates: the recording is
+        /// marked active here and now, so it is never sent while this is undecided. watchOS
+        /// also asks for it after a crash (`requested`, `handleActiveWorkoutRecovery`), which
+        /// not every relaunch gets. By then a recording not marked as running may already be on
+        /// its way to the iPhone, so it is not reopened: only its workout is ended.
+        func recoverSession(requested: Bool = false) {
+            if isRecovering, requested { isRequested = true }
+            guard !isRecovering, !isBusyLocally else { return }
+            guard let folder = SessionLiveState.takeInterrupted(in: RecordingStore.root) else {
+                if requested { Task { await recorder.workoutRecovery.endUnused() } }
+                return
+            }
+            guard recorder.beginRecovery() else { return }
+            isRecovering = true
+            isRequested = requested
+            RecordingTransfer.shared.markActive(folder, true)
+            Task {
+                let recovered = await recover(folder)
+                isRecovering = false
+                guard !recovered else { return }
+                recorder.endRecovery()
+                SessionLiveState.remove(from: folder)
+                RecordingTransfer.shared.markActive(folder, false)
+                RecordingTransfer.shared.sendAllPending()
+                // There is a workout, if HealthKit did not hand it over in time.
+                if isRequested { await recorder.workoutRecovery.endUnused() }
+            }
+        }
+
+        private func recover(_ folder: URL) async -> Bool {
+            var workout: HKWorkoutSession?
+            if DemoFeed.isEnabled {
+                guard DemoFeed.recovers else { return false }
+            } else {
+                guard WorkoutSource.isAvailable else { return false }
+                workout = await recorder.workoutRecovery.session()
+                guard workout != nil else { return false }
+            }
+            guard await recorder.recover(folder, workout: workout) else { return false }
+            if case .recording(_, _, let sport) = recorder.state { self.sport = sport }
+            Haptics.play(recorder.isPaused ? .paused : .resumed)
+            return true
+        }
+    #endif
 }

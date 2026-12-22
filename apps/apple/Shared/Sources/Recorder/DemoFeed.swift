@@ -20,6 +20,12 @@ enum DemoFeed {
         #endif
     }
 
+    /// With `-demoRecover`, a demo launch goes on with the demo session the last launch was
+    /// recording, as a real one does with the workout HealthKit kept running (#315).
+    static var recovers: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("-demoRecover")
+    }
+
     // Metrics and trim tests can bypass the simulator's MapKit renderer. Map interaction
     // tests and screenshots still use the basemap.
     static var omitMapKit: Bool {
