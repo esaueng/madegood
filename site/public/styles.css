@@ -305,7 +305,7 @@ footer p {
   --r: 541;
   --u: 229;
   --d: 318;
-  --box-top: 6rem;
+  --box-top: max(6rem, 19rem - 19.2cqh); /* clear of the headline */
   --box-bottom: 4rem; /* above the chart */
   --box-width: calc((100cqw - 2 * var(--gutter)) * 0.75);
   --box-height: calc(100cqh - var(--chart) - var(--box-top) - var(--box-bottom));
@@ -1476,6 +1476,7 @@ summary::after {
 /* Not found: the route runs off the page */
 
 .lost .course {
+  translate: none;
   --box-top: 30cqh;
   --box-bottom: -16rem;
   --box-width: 110cqw;
@@ -1504,11 +1505,22 @@ summary::after {
     --r: 532;
     --u: 237;
     --d: 336;
-    --box-top: 5rem;
+    --box-top: max(5rem, 18rem - 24.6cqh);
     --box-bottom: 3.75rem;
     --box-width: calc(
       min((100cqw - 2 * var(--gutter)) * 0.72, 100cqw - 2 * var(--gutter) - 16.5rem)
     );
+    /* in the middle of the box when the height sets the size: clear of the readings */
+    translate: calc((var(--unit) * (var(--l) + var(--r)) - var(--box-width)) / 2);
+  }
+}
+
+/* Low and narrow: the course lies above the readings */
+@media (max-height: 50rem) and (min-width: 41.5rem) and (max-width: 54rem) and (
+    min-aspect-ratio: 1 / 1
+  ) {
+  .course {
+    --box-bottom: 9rem;
   }
 }
 
@@ -1527,6 +1539,7 @@ summary::after {
     --thick: 7;
     --thin: 2.5;
     --boat: 1.6;
+    translate: none;
   }
 
   .pitch .lead,
@@ -1576,7 +1589,7 @@ summary::after {
   }
 
   .course {
-    --box-top: 17rem;
+    --box-top: calc(11.5rem + 2 * clamp(2.25rem, 11.9cqw, 4rem));
     --box-bottom: 8rem;
     --thick: 12;
     --thin: 5;
@@ -1633,10 +1646,14 @@ summary::after {
 }
 
 /* What a phone's browser leaves of its screen: a flatter course fills the width again. */
-@media (max-width: 41.499rem) and (max-height: 47.999rem),
-  (max-width: 47.999rem) and (min-height: 30.001rem) and (max-height: 47.999rem) {
+@media (max-width: 41.499rem) and (max-height: 51.999rem),
+  (max-width: 47.999rem) and (min-height: 30.001rem) and (max-height: 51.999rem) {
   .stage {
     --chart: 10rem;
+  }
+
+  .pitch h1 {
+    font-size: clamp(2.25rem, 11.9cqw, 3.25rem);
   }
 
   .pitch .lead {
@@ -1650,24 +1667,29 @@ summary::after {
     --r: 563;
     --u: 172;
     --d: 206;
-    --box-top: 17.75rem;
+    --box-top: calc(
+      12.25rem +
+      2 *
+      clamp(2.25rem, 11.9cqw, 3.25rem)
+    ); /* under the headline's two lines */
     --box-bottom: 7.25rem;
   }
 }
 
-/* A phone on its side: the course beside the headline, everything in one view */
-@media (max-height: 30rem) and (min-width: 41.5rem) {
+/* A phone on its side, or a short window: the course beside the headline, everything in one
+   view */
+@media (max-height: 30rem) and (min-width: 41.5rem), (max-height: 38.5rem) and (min-width: 48rem) {
   .stage {
     --chart: 7rem;
     height: max(24rem, 100svh);
   }
 
   .pitch {
-    top: 3.75rem;
+    top: max(3.75rem, 13cqh);
   }
 
   .pitch h1 {
-    font-size: 2.25rem;
+    font-size: max(2.25rem, 8cqh);
   }
 
   .pitch .lead {
@@ -1693,6 +1715,7 @@ summary::after {
     --thick: 12;
     --thin: 5;
     --boat: 2.4;
+    translate: none;
   }
 
   .live {
@@ -1805,6 +1828,19 @@ summary::after {
 }
 
 @media (max-width: 24rem) {
+  /* three readings stay on one line */
+  .panel .readings {
+    column-gap: 0.75rem;
+  }
+
+  .panel dt {
+    font-size: min(0.9375rem, 3.8vw);
+  }
+
+  .panel dd {
+    font-size: min(1.75rem, 7.2vw);
+  }
+
   .figures {
     --h: 14.5rem;
   }
@@ -1845,6 +1881,10 @@ summary::after {
 
   .playhead {
     border-left: 2px solid;
+  }
+
+  .window {
+    forced-color-adjust: none; /* its drawing keeps its own colors, so it needs its sea */
   }
 
   .grip rect:not(.ring) {
