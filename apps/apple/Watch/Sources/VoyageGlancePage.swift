@@ -183,6 +183,28 @@
         }
     }
 
+    /// `VoyageQuickLogList` for the voyage the iPhone last sent.
+    struct VoyageQuickLogPage: View {
+        let model: VoyageGlanceModel
+
+        var body: some View {
+            if let glance = model.glance {
+                VoyageQuickLogList(glance: glance, model: .shared)
+            } else {
+                NoVoyageText()
+            }
+        }
+    }
+
+    private struct NoVoyageText: View {
+        var body: some View {
+            Text("No voyage recording on iPhone.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("voyage.none")
+        }
+    }
+
     /// The one-tap events to log, in large targets for wet hands; a tap logs and goes back.
     struct VoyageQuickLogList: View {
         let glance: VoyageGlance
@@ -245,10 +267,7 @@
                     content(glance, now: context.date)
                 }
             } else {
-                Text("No voyage recording on iPhone.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("voyage.none")
+                NoVoyageText()
             }
         }
 
@@ -321,9 +340,7 @@
                         .foregroundStyle(statusColor(status))
                         .accessibilityIdentifier("voyage.log.status")
                 }
-                NavigationLink {
-                    VoyageQuickLogList(glance: glance, model: log)
-                } label: {
+                NavigationLink(value: WatchPage.voyageLog) {
                     Label("Log Entry", systemImage: "square.and.pencil")
                 }
                 .accessibilityIdentifier("voyage.log")

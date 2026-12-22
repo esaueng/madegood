@@ -61,21 +61,24 @@ struct SportSettingsForm: View {
             }
 
             Section {
-                NavigationLink {
-                    AlertsAndCuesForm(sport: sport)
-                } label: {
-                    #if os(watchOS)
+                #if os(watchOS)
+                    NavigationLink(value: WatchPage.alertsAndCues(sport)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Alerts and cues")
                             Text(AlertsSummary.text(settings, sport: sport))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
-                    #else
+                    }
+                    .accessibilityIdentifier("sportSettings.alertsAndCues")
+                #else
+                    NavigationLink {
+                        AlertsAndCuesForm(sport: sport)
+                    } label: {
                         LabeledContent("Alerts and cues", value: AlertsSummary.text(settings, sport: sport))
-                    #endif
-                }
-                .accessibilityIdentifier("sportSettings.alertsAndCues")
+                    }
+                    .accessibilityIdentifier("sportSettings.alertsAndCues")
+                #endif
             }
 
             #if os(watchOS)
@@ -303,18 +306,7 @@ private struct PaddlingTargetsSection: View {
                     })
             )
             .accessibilityIdentifier("sportSettings.targetStrokeRate")
-            if let range = settings.targetStrokeRate {
-                let grid = SportSettings.targetStrokeRateChoices
-                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
-                    boundPicker(
-                        bound, range: range, grid: grid, toStored: { $0 }, fromStored: { $0 },
-                        symbol: "spm", target: "Stroke rate target", identifier: "sportSettings.targetStrokeRate"
-                    ) { moved in
-                        guard SportSettings.acceptsTargetStrokeRate(moved) else { return }
-                        store.update(sport) { $0.targetStrokeRate = moved }
-                    }
-                }
-            }
+            boundPickers(.strokeRate)
 
             Toggle(
                 "Speed target",
@@ -325,20 +317,7 @@ private struct PaddlingTargetsSection: View {
                     })
             )
             .accessibilityIdentifier("sportSettings.targetSpeed")
-            if let range = settings.targetSpeed {
-                // Choices compare and store in m/s: viewing in another unit never changes a
-                // bound, and no choice can make the bounds meet.
-                let grid = SportSettings.targetSpeedChoices(in: unit)
-                ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
-                    boundPicker(
-                        bound, range: range, grid: grid, toStored: unit.toSI, fromStored: unit.fromSI,
-                        symbol: unit.symbol, target: "Speed target", identifier: "sportSettings.targetSpeed"
-                    ) { moved in
-                        guard SportSettings.acceptsTargetSpeed(moved) else { return }
-                        store.update(sport) { $0.targetSpeed = moved }
-                    }
-                }
-            }
+            boundPickers(.speed)
         } header: {
             Text("Targets")
         } footer: {
@@ -354,52 +333,128 @@ private struct PaddlingTargetsSection: View {
         }
     }
 
-    /// One bound of a range, "From" or "To", picked from `TargetRange.pickerOptions`. Its
-    /// selection is the stored value itself; a pick that would not leave a valid range
-    /// (`moving`) is ignored, so a picker change is never saved as a deletion.
-    private func boundPicker(
-        _ bound: TargetRange.Bound, range: TargetRange, grid: [Double], toStored: (Double) -> Double,
-        fromStored: (Double) -> Double, symbol: String, target: String, identifier: String,
-        save: @escaping @MainActor @Sendable (TargetRange) -> Void
-    ) -> some View {
-        let current = bound == .lower ? range.lower : range.upper
-        let label = { (value: Double) in BoundText.text(value, grid: grid, symbol: symbol) }
-        let options = range.pickerOptions(
-            for: bound, grid: grid, toStored: toStored, fromStored: fromStored, label: label)
-        let title = bound == .lower ? "From" : "To"
-        let select = { (value: Double) in
-            guard value != current, let moved = range.moving(bound, to: value) else { return }
-            save(moved)
+    /// "From" and "To" of a target that is on.
+    private func boundPickers(_ target: TargetBound.Target) -> some View {
+        ForEach([TargetRange.Bound.lower, .upper], id: \.self) { bound in
+            let bound = TargetBound(sport: sport, target: target, bound: bound)
+            if let editor = BoundEditor(bound, store: store) {
+                boundPicker(bound, editor)
+            }
         }
-        let exact = BoundText.value(fromStored(current), grid: grid, symbol: symbol)
-        // Each choice as shown ("≈3.5 kn" between steps) and as VoiceOver reads it: a step as
-        // "3.5 kn", the current bound between steps as "Current, 3.499 kn", never as a step.
-        let choices = options.map { option in
-            BoundChoice(
-                stored: option.stored, label: option.label,
-                exact: BoundText.spoken(fromStored(option.stored), grid: grid, symbol: symbol))
-        }
+    }
+
+    private func boundPicker(_ bound: TargetBound, _ editor: BoundEditor) -> some View {
         #if os(watchOS)
-            return BoundListPicker(
-                title: title, choices: choices, current: current, currentLabel: label(fromStored(current)),
-                select: select
-            )
-            .accessibilityLabel("\(target) \(title.lowercased())")
-            .accessibilityValue(exact)
-            .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
+            // Its list opens on the current value, not at the top of 121 stroke rates, and
+            // goes back once a value is picked (`TargetBoundPage`).
+            return NavigationLink(value: WatchPage.targetBound(bound)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(editor.title)
+                    Text(editor.currentLabel)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityLabel(editor.spokenTitle)
+            .accessibilityValue(editor.exact)
+            .accessibilityIdentifier(editor.identifier)
         #else
-            return Picker(selection: Binding(get: { current }, set: { select($0) })) {
-                ForEach(choices, id: \.stored) { choice in
+            return Picker(selection: Binding(get: { editor.current }, set: { editor.select($0) })) {
+                ForEach(editor.choices, id: \.stored) { choice in
                     Text(choice.label)
                         .accessibilityLabel(choice.exact)
                         .tag(choice.stored)
                 }
             } label: {
-                Text(title).accessibilityLabel("\(target) \(title.lowercased())")
+                Text(editor.title).accessibilityLabel(editor.spokenTitle)
             }
-            .accessibilityValue(exact)
-            .accessibilityIdentifier(identifier + (bound == .lower ? "Low" : "High"))
+            .accessibilityValue(editor.exact)
+            .accessibilityIdentifier(editor.identifier)
         #endif
+    }
+}
+
+/// One bound of one of a sport's paddling targets.
+struct TargetBound: Hashable {
+    enum Target { case strokeRate, speed }
+
+    let sport: Sport
+    let target: Target
+    let bound: TargetRange.Bound
+}
+
+/// What a bound picker shows and saves, from the settings as they are now; nil while the
+/// target is off. Picked from `TargetRange.pickerOptions`: the selection is the stored value
+/// itself, and a pick that would not leave a valid range (`moving`) is ignored, so a picker
+/// change is never saved as a deletion.
+@MainActor
+private struct BoundEditor {
+    let title: String
+    let spokenTitle: String
+    let identifier: String
+    let choices: [BoundChoice]
+    let current: Double
+    let currentLabel: String
+    /// The current bound as VoiceOver reads it.
+    let exact: String
+    let select: (Double) -> Void
+
+    init?(_ target: TargetBound, store: SettingsStore) {
+        let sport = target.sport
+        let settings = store[sport]
+        switch target.target {
+        case .strokeRate:
+            guard let range = settings.targetStrokeRate else { return nil }
+            self.init(
+                target.bound, range: range, grid: SportSettings.targetStrokeRateChoices, toStored: { $0 },
+                fromStored: { $0 }, symbol: "spm", target: "Stroke rate target",
+                identifier: "sportSettings.targetStrokeRate"
+            ) { moved in
+                guard SportSettings.acceptsTargetStrokeRate(moved) else { return }
+                store.update(sport) { $0.targetStrokeRate = moved }
+            }
+        case .speed:
+            guard let range = settings.targetSpeed else { return nil }
+            // Choices compare and store in m/s: viewing in another unit never changes a
+            // bound, and no choice can make the bounds meet.
+            let unit = settings.resolvedSpeedUnit(for: sport)
+            self.init(
+                target.bound, range: range, grid: SportSettings.targetSpeedChoices(in: unit), toStored: unit.toSI,
+                fromStored: unit.fromSI, symbol: unit.symbol, target: "Speed target",
+                identifier: "sportSettings.targetSpeed"
+            ) { moved in
+                guard SportSettings.acceptsTargetSpeed(moved) else { return }
+                store.update(sport) { $0.targetSpeed = moved }
+            }
+        }
+    }
+
+    private init(
+        _ bound: TargetRange.Bound, range: TargetRange, grid: [Double], toStored: (Double) -> Double,
+        fromStored: (Double) -> Double, symbol: String, target: String, identifier: String,
+        save: @escaping (TargetRange) -> Void
+    ) {
+        let current = bound == .lower ? range.lower : range.upper
+        let label = { (value: Double) in BoundText.text(value, grid: grid, symbol: symbol) }
+        let options = range.pickerOptions(
+            for: bound, grid: grid, toStored: toStored, fromStored: fromStored, label: label)
+        title = bound == .lower ? "From" : "To"
+        spokenTitle = "\(target) \(title.lowercased())"
+        self.identifier = identifier + (bound == .lower ? "Low" : "High")
+        self.current = current
+        currentLabel = label(fromStored(current))
+        exact = BoundText.value(fromStored(current), grid: grid, symbol: symbol)
+        // Each choice as shown ("≈3.5 kn" between steps) and as VoiceOver reads it: a step as
+        // "3.5 kn", the current bound between steps as "Current, 3.499 kn", never as a step.
+        choices = options.map { option in
+            BoundChoice(
+                stored: option.stored, label: option.label,
+                exact: BoundText.spoken(fromStored(option.stored), grid: grid, symbol: symbol))
+        }
+        select = { value in
+            guard value != current, let moved = range.moving(bound, to: value) else { return }
+            save(moved)
+        }
     }
 }
 
@@ -457,25 +512,19 @@ enum BoundText {
 }
 
 #if os(watchOS)
-    /// A bound picker for the watch whose list opens on the current value, not at the top
-    /// of 121 stroke rates, and goes back once a value is picked.
-    private struct BoundListPicker: View {
-        let title: String
-        let choices: [BoundChoice]
-        let current: Double
-        let currentLabel: String
-        let select: (Double) -> Void
+    /// The list of values for one bound (`WatchPage.targetBound`). It closes if the target is
+    /// switched off meanwhile, on the iPhone.
+    struct TargetBoundPage: View {
+        let bound: TargetBound
+        @State private var store = SettingsStore.shared
+        @Environment(\.dismiss) private var dismiss
 
         var body: some View {
-            NavigationLink {
-                BoundList(title: title, choices: choices, current: current, select: select)
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                    Text(currentLabel)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
+            if let editor = BoundEditor(bound, store: store) {
+                BoundList(
+                    title: editor.title, choices: editor.choices, current: editor.current, select: editor.select)
+            } else {
+                Color.clear.onAppear { dismiss() }
             }
         }
     }
