@@ -224,7 +224,7 @@ class WatchUIGateTests(unittest.TestCase):
                 with self.subTest(jobs=jobs, conclusion=conclusion):
                     self.runs.clear()
                     self.run_of(self.tested)
-                    self.run_of(self.tested, jobs=jobs, conclusion=conclusion)
+                    self.run_of(self.tested, jobs=jobs).update(conclusion=conclusion)
                     self.assertRefuses("There are no Watch UI tests jobs in")
 
     def test_a_run_that_ended_before_the_ui_jobs_were_created_has_no_result(self):
