@@ -52,5 +52,61 @@
   } finally {
     slider.value = start;
   }
+
+  // The boat never covers a word at any of the slider's steps (this takes about 12 s). Dots on
+  // the outlines of its hull and sail show where they are: Safari's getScreenCTM leaves out the
+  // turn of the drawing.
+  const words = (element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return [...range.getClientRects()];
+  };
+  const hull = document.querySelector(".hull");
+  const dots = [...hull.querySelectorAll(".deck, .sail")].flatMap((path) =>
+    Array.from({ length: 24 }, (_, index) => {
+      const point = path.getPointAtLength((path.getTotalLength() * index) / 24);
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      dot.setAttribute("cx", point.x);
+      dot.setAttribute("cy", point.y);
+      dot.setAttribute("r", 0.01);
+      return hull.appendChild(dot);
+    }),
+  );
+  const moment = document.querySelector(".moment");
+  moment.style.width = "max-content"; // its text is generated, so a range can't measure it
+  try {
+    for (let step = 0; step <= 360; step++) {
+      slider.value = step / 20;
+      await frame();
+      const boat = dots.map((dot) => dot.getBoundingClientRect());
+      const text = [
+        ...[...document.querySelectorAll(".masthead a, .pitch > *, .live dt, .example")].map(
+          (element) => [element.textContent.trim(), words(element)],
+        ),
+        ...[moment, ...document.querySelectorAll(".live dd")].map((element) => [
+          element.className,
+          [element.getBoundingClientRect()],
+        ]),
+      ];
+      for (const [name, boxes] of text) {
+        for (const box of boxes) {
+          const edge = box.height * 0.15; // the empty strip above and below the letters
+          const hit = boat.some(
+            ({ x, y }) =>
+              x > box.left && x < box.right && y > box.top + edge && y < box.bottom - edge,
+          );
+          if (hit) {
+            throw new Error(`The boat covers "${name}" at ${slider.value} min`);
+          }
+        }
+      }
+    }
+  } finally {
+    slider.value = start;
+    moment.style.width = "";
+    for (const dot of dots) {
+      dot.remove();
+    }
+  }
   console.log("OK");
 })();
