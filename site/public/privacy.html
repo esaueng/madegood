@@ -9,65 +9,48 @@
       content="MadeGood keeps your sessions on your own devices: no accounts, no MadeGood server, no analytics."
     >
     <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#faf8f0">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f2">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#031723">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header>
-      <div class="wrap mast">
-        <a class="brand" href="/"
-          ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
-            <path
-              fill="currentColor"
-              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
-            />
-          </svg
-          >MadeGood</a
-        >
-        <nav aria-label="Site">
-          <a href="/#sports">Sports</a><a href="/#how">How it works</a
-          ><a href="/privacy" aria-current="page">Privacy</a><a href="/support">Support</a>
-        </nav>
-        <a class="button code" href="https://github.com/esaueng/madegood"
-          >GitHub
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            width="20"
-            height="20"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M6 18 18 6M6 6h12v12" />
-          </svg></a
-        >
-      </div>
+    <header class="masthead">
+      <a class="brand" href="/">
+        <svg aria-hidden="true" width="46" height="31" viewBox="0 14 100 66">
+          <path
+            fill="currentColor"
+            d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+          />
+        </svg>
+        MadeGood
+      </a>
+      <nav class="links" aria-label="Site">
+        <a href="/#sports">Sports</a>
+        <a href="/privacy" aria-current="page">Privacy</a>
+        <a href="/support">Support</a>
+        <a href="https://github.com/esaueng/madegood">Source code</a>
+      </nav>
     </header>
     <main id="main">
-      <div class="page-heading">
-        <div class="wrap">
-          <h1>Privacy policy</h1>
-          <p class="lead">
-            MadeGood records your time on the water for you, on your own devices. There are no
-            MadeGood accounts and no MadeGood server, no ads, no analytics and no tracking, and
-            MadeGood never sells or shares your data.
-          </p>
-          <p class="store-note">
-            Last updated 17 December 2026 ·
-            <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
-              >history of this policy</a
-            >
-          </p>
-        </div>
+      <div class="heading wrap">
+        <h1>Privacy policy</h1>
+        <p class="lead">
+          MadeGood records your time on the water for you, on your own devices. There are no
+          MadeGood accounts and no MadeGood server, no ads, no analytics and no tracking, and
+          MadeGood never sells or shares your data.
+        </p>
+        <p class="fine">
+          Last updated 17 December 2026 ·
+          <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
+            >history of this policy</a
+          >
+        </p>
       </div>
-      <div class="wrap policy">
-        <nav class="toc card" aria-labelledby="toc">
+      <div class="policy wrap">
+        <nav class="toc" aria-labelledby="toc">
           <h2 id="toc">On this page</h2>
           <ol>
             <li><a href="#summary">In short</a></li>
@@ -83,7 +66,7 @@
           </ol>
         </nav>
         <article class="prose">
-          <p class="muted">
+          <p class="fine">
             This policy covers the MadeGood iPhone and Apple Watch apps and this website, made by
             the MadeGood maintainers. MadeGood is open source; a copy of the app that someone else
             builds and distributes is covered by their policy.
@@ -146,7 +129,7 @@
             Recordings are stored in the app on your devices; the watch hands each finished
             recording to your iPhone directly. Settings are stored on each device and kept in step
             between your watch and iPhone. Sessions can appear in Spotlight and Shortcuts on your
-            iPhone, from an index kept on the device. Where your iPhone supports Apple's on-device
+            iPhone, from an index kept on the device. Where your iPhone supports Apple’s on-device
             language model, the optional Ask Your Logbook and Session Debrief features run on the
             iPhone and send nothing anywhere. Spoken cues are generated on the device.
           </p>
@@ -155,15 +138,15 @@
           <p>MadeGood sends nothing to its maintainers. Only these leave your devices:</p>
           <ul>
             <li>
-              <strong>Apple Weather</strong> (Apple's WeatherKit), for local conditions if you turn
-              them on, and for a sailing session's wind when you tap Compare with Apple Weather. The
+              <strong>Apple Weather</strong> (Apple’s WeatherKit), for local conditions if you turn
+              them on, and for a sailing session’s wind when you tap Compare with Apple Weather. The
               iPhone rounds your position to a 0.1° grid cell (about 11 km across at the equator)
-              and sends Apple only that cell, plus the session's hours for a comparison, never your
+              and sends Apple only that cell, plus the session’s hours for a comparison, never your
               exact position. Answers are kept only on the iPhone, in a cache iOS can clear at any
               time. Apple says this location is used only to provide weather forecasts, is not
               associated with personally identifiable information and is not tracked between
               requests; see
-              <a href="https://developer.apple.com/weatherkit/">WeatherKit</a> and Apple's privacy
+              <a href="https://developer.apple.com/weatherkit/">WeatherKit</a> and Apple’s privacy
               policy.
             </li>
             <li>
@@ -183,9 +166,9 @@
             </li>
             <li>
               <strong>Your device backups</strong>: if iCloud Backup is on, or you back up your
-              iPhone to a computer, the backup includes MadeGood's data by default, including
+              iPhone to a computer, the backup includes MadeGood’s data by default, including
               recordings with their precise positions and times. iOS makes these backups, not
-              MadeGood, under your iPhone's backup settings, where you can leave MadeGood out of
+              MadeGood, under your iPhone’s backup settings, where you can leave MadeGood out of
               iCloud Backup. An iCloud Backup is stored and protected by Apple under its own terms
               and is end-to-end encrypted only with Advanced Data Protection on.
             </li>
@@ -196,7 +179,7 @@
             </li>
             <li>
               <strong>Crash reports</strong>, only if you turned on sharing with app developers in
-              your iPhone's or watch's settings: Apple then shares crash reports and usage
+              your iPhone’s or watch’s settings: Apple then shares crash reports and usage
               statistics for MadeGood with its maintainers. They help fix crashes and contain no
               recordings.
             </li>
@@ -232,7 +215,7 @@
               kept in your iCloud Keychain, which is end-to-end encrypted, so it reaches your other
               devices without Apple being able to read it. A device without iCloud Keychain is
               paired by scanning a code shown on a device that has the key; the code works once, for
-              two minutes, and doesn't contain the key. MadeGood uses the camera only to scan that
+              two minutes, and doesn’t contain the key. MadeGood uses the camera only to scan that
               code and records nothing.
             </li>
             <li>
@@ -258,18 +241,18 @@
           <p>
             madegood.app is a set of static pages. It has no sign-in, no scripts, no cookies, no
             analytics and no forms, and it loads nothing from other sites. It is served by
-            Cloudflare, MadeGood's hosting provider, which processes your IP address and the address
+            Cloudflare, MadeGood’s hosting provider, which processes your IP address and the address
             you request in order to deliver the pages and protect the site from abuse. Cloudflare
             may keep a sample of requests for security analysis for up to 31 days (<a
               href="https://developers.cloudflare.com/waf/analytics/security-analytics/"
-              >Cloudflare's documentation</a
+              >Cloudflare’s documentation</a
             >). MadeGood keeps no logs of its own.
           </p>
 
           <h2 id="control">Your control</h2>
           <ul>
             <li>
-              Export a session as GPX or as its raw recording from the session's Share menu, or
+              Export a session as GPX or as its raw recording from the session’s Share menu, or
               every recording on the iPhone from Settings → Your Data → Export All Recordings.
             </li>
             <li>
@@ -278,7 +261,7 @@
               to Apple Health stay in Health until you delete them there.
             </li>
             <li>
-              Permissions can be changed at any time in the iPhone's Settings app (Privacy &amp;
+              Permissions can be changed at any time in the iPhone’s Settings app (Privacy &amp;
               Security) and in the Health app.
             </li>
           </ul>
@@ -286,7 +269,7 @@
           <h2 id="earlier">Earlier test builds</h2>
           <p>
             Some earlier test builds of MadeGood offered an optional account that uploaded sessions
-            to a MadeGood server and a website to view them. The current apps don't use that server
+            to a MadeGood server and a website to view them. The current apps don’t use that server
             and send nothing to it. If you uploaded sessions with such an account and want to ask
             about or delete that data, contact us as below.
           </p>
@@ -304,7 +287,7 @@
             <a href="mailto:support@madegood.app">support@madegood.app</a>, see
             <a href="/support">Support</a>, or open an issue on
             <a href="https://github.com/esaueng/madegood/issues">GitHub</a> (issues are public, so
-            leave out personal details). For a security problem, follow the project's
+            leave out personal details). For a security problem, follow the project’s
             <a href="https://github.com/esaueng/madegood/security/policy">security policy</a>
             instead.
           </p>
@@ -313,39 +296,23 @@
     </main>
     <footer>
       <div class="wrap">
-        <div class="mast">
-          <a class="brand" href="/"
-            ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
-              <path
-                fill="currentColor"
-                d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
-              />
-            </svg
-            >MadeGood</a
-          >
-          <nav aria-label="Footer">
-            <a href="/privacy">Privacy policy</a><a href="/support">Support</a
-            ><a href="https://github.com/esaueng/madegood"
-              >Source code
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M6 18 18 6M6 6h12v12" />
-              </svg></a
-            >
-          </nav>
-        </div>
+        <a class="brand" href="/">
+          <svg aria-hidden="true" width="46" height="31" viewBox="0 14 100 66">
+            <path
+              fill="currentColor"
+              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+            />
+          </svg>
+          MadeGood
+        </a>
+        <nav class="links" aria-label="Footer">
+          <a href="/privacy">Privacy policy</a>
+          <a href="/support">Support</a>
+          <a href="https://github.com/esaueng/madegood">Source code</a>
+        </nav>
         <p>
-          Open source under the Apache License 2.0. Apple Watch and iPhone are trademarks of Apple
-          Inc.
+          Free and open source under the Apache License 2.0. Apple Watch and iPhone are trademarks
+          of Apple Inc.
         </p>
       </div>
     </footer>

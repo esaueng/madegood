@@ -133,8 +133,8 @@ stay on disk.
 > approves a version** and it is live. Until then the page says "Coming soon to the App
 > Store" and has no download button.
 
-In `site/public/index.html`, replace the comment that marks the App Store link with the
-`https://apps.apple.com` product link, and update the note under the buttons. The
+In `site/public/index.html`, replace the "Coming soon to the App Store" line under the
+comment that marks the App Store link with the `https://apps.apple.com` product link. The
 **Deploy** workflow publishes it when the change merges ([site.md](site.md)). For a public
 beta before launch, a `https://testflight.apple.com` invite works the same way, labeled
 **Join the TestFlight beta**.

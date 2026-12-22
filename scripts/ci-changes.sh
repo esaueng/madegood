@@ -39,4 +39,4 @@ echo "waterkit=$(matches '^(packages/WaterKit/|fixtures/|scripts/(anonymize-trac
 echo "synckit=$(matches '^packages/SyncKit/')"
 # Package tests and fixtures don't affect the apps; the manifests and sources do.
 echo "apple=$(matches '^(apps/apple/|packages/(WaterKit|SyncKit)/(Package\.(swift|resolved)$|Sources/)|\.mise\.toml$|scripts/(pick-simulator|ui-test-shards|ci-simulator\.sh|test-ci-simulator)$)')"
-echo "site=$(matches '^(site/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|biome\.json$|\.nvmrc$|scripts/(check-site|check-site-config|prepare-preview\.py)$)')"
+echo "site=$(matches '^(site/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|biome\.json$|\.nvmrc$|scripts/(check-site|check-site-config|generate-site-replay|prepare-preview\.py)$)')"

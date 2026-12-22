@@ -7,7 +7,15 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["**", "!**/*.md", "!**/*.svg", "!apps/apple", "!packages", "!fixtures"]
+    "includes": [
+      "**",
+      "!**/*.md",
+      "!**/*.svg",
+      "!site/public/replay.css",
+      "!apps/apple",
+      "!packages",
+      "!fixtures"
+    ]
   },
   "formatter": {
     "enabled": true,

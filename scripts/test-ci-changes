@@ -37,6 +37,7 @@ check push before..after site/public/styles.css "$(areas false false false true)
 # Neither stdout nor the runner log should contain repository filenames.
 check push before..after $'docs/guide.md\n::notice::example\napps/apple/App/App.swift' "$(areas false false true false)"
 check push before..after docs/PLAN.md "$(areas false false false false)"
+check push before..after scripts/generate-site-replay "$(areas false false false true)"
 check push before..after apps/apple/Watch/App.swift "$(areas false false true false)"
 check push before..after packages/SyncKit/Sources/SyncKit/Sync.swift "$(areas false true true false)"
 check push before..after packages/WaterKit/Tests/Example.swift "$(areas true false false false)"
