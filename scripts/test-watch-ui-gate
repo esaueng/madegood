@@ -13,9 +13,14 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / "watch-ui-gate"
-CI = SCRIPT.parent.parent / ".github" / "workflows" / "ci.yml"
+ROOT = SCRIPT.parent.parent
+CI = ROOT / ".github" / "workflows" / "ci.yml"
 REPOSITORY = "owner/name"
 WATCH = "apps/apple/Watch/Sources/App.swift"
+SHARDS = "scripts/ui-test-shards"
+JOBS = [f"Watch {shard} of 3 UI tests" for shard in (1, 2, 3)]
+# Different content for any file, which still sets the shard count.
+CHANGED = "# changed\nWATCH_SHARD_COUNT = 3\n"
 # Answers from responses.json by API path. A path it doesn't hold fails like an API error.
 GH = """#!/usr/bin/env python3
 import json, sys
@@ -47,7 +52,7 @@ class WatchUIGateTests(unittest.TestCase):
         self.git("config", "commit.gpgSign", "false")
         self.tested = self.commit({
             WATCH: "app\n", "packages/WaterKit/Package.swift": "package\n", ".github/workflows/ci.yml": "ci\n",
-            "scripts/pick-simulator": "pick\n", ".mise.toml": "tools\n", "docs/PLAN.md": "plan\n",
+            "scripts/pick-simulator": "pick\n", SHARDS: "SHARD_COUNT = 5\nWATCH_SHARD_COUNT = 3\n", ".mise.toml": "tools\n", "docs/PLAN.md": "plan\n",
         })
         self.runs: list[dict] = []
         self.answers: dict[str, object] = {}
@@ -70,19 +75,28 @@ class WatchUIGateTests(unittest.TestCase):
         self.git("commit", "-q", "-m", "Secret subject")
         return self.git("rev-parse", "HEAD")
 
-    def run_of(self, sha: str, conclusion: str | None = "success", job: str = "Watch UI tests", **changes) -> dict:
-        """Add a CI run, newer than those added before, with one job besides `CI`."""
+    def run_of(
+        self, sha: str, conclusion: str | None = "success", jobs: list[str] = JOBS, **changes
+    ) -> dict:
+        """Add a CI run, newer than those added before, whose `jobs` all end the same way."""
+        return self.run_with(sha, [(name, conclusion) for name in jobs], **changes)
+
+    def run_with(self, sha: str, results: list[tuple[str, str | None]], **changes) -> dict:
+        """Add a CI run with these jobs besides `CI`; a job without a conclusion is running."""
         number = 100 + len(self.runs)
-        status = "completed" if conclusion else "in_progress"
         run = {
-            "id": number, "head_sha": sha, "event": "workflow_dispatch", "status": status,
+            "id": number, "head_sha": sha, "event": "workflow_dispatch",
+            "status": "completed" if all(conclusion for _, conclusion in results) else "in_progress",
             "path": ".github/workflows/ci.yml", "head_repository": {"full_name": REPOSITORY},
             "head_branch": "$(touch pwned)", **changes,
         }
         self.runs.append(run)
         jobs = [
             {"name": "CI", "status": "completed", "conclusion": "success"},
-            {"name": job, "status": status, "conclusion": conclusion},
+            *(
+                {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion}
+                for name, conclusion in results
+            ),
         ]
         self.answers[self.jobs_path(number)] = {"total_count": len(jobs), "jobs": jobs}
         entries = []
@@ -145,11 +159,11 @@ class WatchUIGateTests(unittest.TestCase):
         self.run_of(self.tested)
         for path in (
             WATCH, "apps/apple/New.swift", "packages/WaterKit/Package.swift", ".github/workflows/ci.yml",
-            "scripts/pick-simulator", "scripts/ci-simulator.sh", ".mise.toml", "mise.toml", ".tool-versions",
+            "scripts/pick-simulator", "scripts/ci-simulator.sh", SHARDS, ".mise.toml", "mise.toml", ".tool-versions",
             ".config/mise/config.toml", ".gitattributes",
         ):
             with self.subTest(path=path):
-                self.commit({path: "changed\n"})
+                self.commit({path: CHANGED})
                 self.assertRefuses("No manual CI run")
                 self.git("reset", "-q", "--hard", self.tested)
 
@@ -175,10 +189,97 @@ class WatchUIGateTests(unittest.TestCase):
                 self.run_of(self.tested, conclusion)
                 self.assertRefuses("No manual CI run")
 
-    def test_refuses_without_runs_or_without_the_job(self):
+    def test_refuses_without_runs_or_without_any_watch_job(self):
         self.assertRefuses("No manual CI run")
-        self.run_of(self.tested, job="iPhone 1 of 5 UI tests")
+        # The second is how GitHub lists a matrix whose job was skipped.
+        for job in ("iPhone 1 of 5 UI tests", "${{ matrix.suite }} UI tests"):
+            with self.subTest(job=job):
+                self.runs.clear()
+                self.run_of(self.tested, jobs=[job])
+                self.assertRefuses("No manual CI run")
+
+    def test_every_shard_must_pass(self):
+        """One shard without a success refuses, whichever it is, even after an older pass."""
+        for conclusion, reason in (("failure", "did not pass"), ("timed_out", "did not pass"), (None, "has not finished")):
+            for bad in JOBS:
+                with self.subTest(conclusion=conclusion, bad=bad):
+                    self.runs.clear()
+                    self.run_of(self.tested)
+                    self.run_with(self.tested, [(job, conclusion if job == bad else "success") for job in JOBS])
+                    self.assertRefuses(f"`{bad}` {reason}")
+
+    def test_a_missing_shard_refuses(self):
+        for missing in JOBS:
+            with self.subTest(missing=missing):
+                self.runs.clear()
+                self.run_of(self.tested)
+                self.run_of(self.tested, jobs=[job for job in JOBS if job != missing])
+                self.assertRefuses(f"There is no `{missing}` job")
+
+    def test_a_duplicated_shard_refuses(self):
+        self.run_of(self.tested, jobs=[*JOBS, JOBS[1]])
+        self.assertRefuses(f"More than one `{JOBS[1]}` job")
+        # In place of another shard too, though there are three jobs.
+        self.runs.clear()
+        self.run_of(self.tested, jobs=[JOBS[0], JOBS[1], JOBS[1]])
+        self.assertRefuses("More than one")
+
+    def test_an_unexpected_watch_job_refuses(self):
+        two = [f"Watch {shard} of 2 UI tests" for shard in (1, 2)]
+        for jobs in (
+            [*JOBS, "Watch 4 of 3 UI tests"], [*JOBS, "Watch UI tests"], ["Watch UI tests"], two,
+            [*JOBS, "Watch pwned UI tests"],
+        ):
+            with self.subTest(jobs=jobs):
+                self.runs.clear()
+                self.run_of(self.tested, jobs=jobs)
+                self.assertRefuses("besides the 3 expected")
+
+    def test_a_partly_canceled_run_has_no_result(self):
+        partly = [(JOBS[0], "success"), (JOBS[1], "cancelled"), (JOBS[2], "skipped")]
+        self.run_with(self.tested, partly)
         self.assertRefuses("No manual CI run")
+        # Shards of different runs don't add up to a pass.
+        self.run_with(self.tested, [(JOBS[0], "cancelled"), (JOBS[1], "success"), (JOBS[2], "success")])
+        self.assertRefuses("No manual CI run")
+        self.runs.clear()
+        self.run_of(self.tested)
+        self.run_with(self.tested, partly)
+        self.assertPasses()
+        # A failure counts even if the rest of its run was canceled.
+        self.run_with(self.tested, [(JOBS[0], "cancelled"), (JOBS[1], "failure"), (JOBS[2], "cancelled")])
+        self.assertRefuses("did not pass")
+
+    def test_the_commit_says_how_many_shards_there_must_be(self):
+        four = self.commit({SHARDS: "WATCH_SHARD_COUNT = 4\n"})
+        self.run_of(four)
+        self.assertRefuses("besides the 4 expected")
+        self.run_of(four, jobs=[f"Watch {shard} of 4 UI tests" for shard in (1, 2, 3, 4)])
+        self.assertPasses()
+
+    def test_refuses_an_unreadable_shard_count(self):
+        for text in (
+            "", "WATCH_SHARD_COUNT = 0\n", "WATCH_SHARD_COUNT = 1 + 2\n", "# WATCH_SHARD_COUNT = 3\n",
+            "WATCH_SHARD_COUNT = 3\nWATCH_SHARD_COUNT = 1\n",
+        ):
+            with self.subTest(text=text):
+                self.run_of(self.commit({SHARDS: text, "docs/PLAN.md": text + "x"}))
+                self.assertRefuses("does not set WATCH_SHARD_COUNT")
+        self.git("rm", "-q", SHARDS)
+        self.git("commit", "-q", "-m", "removed")
+        self.assertRefuses(f"{SHARDS} is not in this commit")
+
+    def test_the_latest_attempt_of_every_shard_counts(self):
+        """Re-running a lost shard replaces its result; GitHub lists the others with it."""
+        self.run_with(self.tested, [(JOBS[0], "success"), (JOBS[1], "failure"), (JOBS[2], "success")])
+        self.assertRefuses("did not pass")
+        jobs = self.answers[self.jobs_path(100)]["jobs"]
+        jobs[2].update(status="queued", conclusion=None)
+        self.runs[0]["status"] = "queued"
+        self.assertRefuses("has not finished")
+        jobs[2].update(status="completed", conclusion="success")
+        self.assertPasses()
+        self.assertIn(self.jobs_path(100), (self.bin / "calls").read_text())
 
     def test_the_newest_result_decides(self):
         self.run_of(self.tested, "failure")
@@ -193,7 +294,7 @@ class WatchUIGateTests(unittest.TestCase):
         self.run_of(self.tested, None)
         self.assertRefuses("has not finished")
         self.runs.pop()
-        self.run_of(self.tested, None, job="Detect changes")
+        self.run_of(self.tested, None, jobs=["Detect changes"])
         self.assertRefuses("has not finished")
 
     def test_ignores_runs_that_need_no_write_access(self):
@@ -234,13 +335,6 @@ class WatchUIGateTests(unittest.TestCase):
                 self.assertRefuses("GitHub API request failed")
                 self.answers = saved
 
-    def test_refuses_two_jobs_with_the_name(self):
-        self.run_of(self.tested)
-        answer = self.answers[self.jobs_path(100)]
-        answer["jobs"].append(answer["jobs"][-1])
-        answer["total_count"] += 1
-        self.assertRefuses("More than one")
-
     def test_refuses_a_bad_repository_name(self):
         self.run_of(self.tested)
         for name in ("", "owner/name/../../other", "owner/name?x"):
@@ -258,11 +352,21 @@ class WatchUIGateTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertRefuses("No manual CI run", SKIP_WATCH_UI_GATE=value)
 
-    def test_follows_the_watch_job_in_ci_yml(self):
-        """The job keeps its name, and every script it calls is compared."""
+    def test_follows_the_watch_jobs_in_ci_yml(self):
+        """The real jobs and shard count pass together, and every script they call is compared."""
         text = CI.read_text()
         self.assertIn("name: ${{ matrix.suite }} UI tests\n", text)
-        self.assertIn("- suite: Watch\n", text)
+        suites = re.findall(r"(?m)^ +- suite: (Watch.*)$", text)
+        names = [f"{suite} UI tests" for suite in suites]
+        self.assertGreater(len(names), 1)
+        real = self.commit({SHARDS: (ROOT / SHARDS).read_text()})
+        self.run_of(real, jobs=names)
+        self.assertPasses()
+        self.run_of(real, jobs=names[:-1])
+        self.assertRefuses(f"There is no `{names[-1]}` job")
+        self.runs.clear()
+        self.git("reset", "-q", "--hard", self.tested)
+
         job = text.split("\n  apple-ui-tests:\n", 1)[1].split("\n  ui-test-shards:\n", 1)[0]
         steps = re.split(r"(?m)^      - ", job.split("\n    steps:\n", 1)[1])
         called = set()
@@ -270,11 +374,11 @@ class WatchUIGateTests(unittest.TestCase):
             if "if: matrix.platform == 'iOS'" not in step:
                 code = "\n".join(line for line in step.splitlines() if not line.lstrip().startswith("#"))
                 called.update(re.findall(r"scripts/[\w.-]+", code))
-        self.assertIn("scripts/ci-simulator.sh", called)
+        self.assertLessEqual({"scripts/ci-simulator.sh", SHARDS}, called)
         self.run_of(self.tested)
         for path in called:
             with self.subTest(path=path):
-                self.commit({path: "changed\n"})
+                self.commit({path: CHANGED})
                 self.assertRefuses("No manual CI run")
                 self.git("reset", "-q", "--hard", self.tested)
 

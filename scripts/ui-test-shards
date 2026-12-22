@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Split the iPhone UI test classes into CI shards of about equal run time.
+"""Split the iPhone and Watch UI test classes into CI shards of about equal run time.
 
 CI runs each shard as its own job (`apple-ui-tests` in .github/workflows/ci.yml), so
 each one stays well under the job's timeout. The plan is deterministic: classes are
@@ -7,18 +7,22 @@ weighed by their measured run time on the hosted runner and placed, heaviest fir
 into the lightest shard. A class that is not in TIMINGS yet (a new suite) is weighed
 by its number of test methods, so it lands in a shard automatically.
 
-The classes come from exactly the source globs Project.swift gives the
-MadeGoodUITests target, and CI also checks the plan against the classes the built
+The classes come from exactly the source globs Project.swift gives the platform's UI
+test target (MadeGoodUITests, MadeGoodWatchUITests), and CI also checks the plan against the classes the built
 test bundle contains (`verify-enumerated`), so a class the source scan misses still
 fails the job instead of being skipped.
 
-Usage:
+scripts/watch-ui-gate reads WATCH_SHARD_COUNT from this file to know which Watch jobs
+must pass before a TestFlight upload.
+
+Usage (`--platform watchOS` before `classes` or `verify-enumerated` selects the Watch
+suite; they default to iOS):
   scripts/ui-test-shards plan            Print every shard, its classes and estimate.
   scripts/ui-test-shards classes <n>     Print shard n's classes (1-based), one per line.
   scripts/ui-test-shards check           Fail unless every class is in exactly one shard
-                                         and the iPhone entries of ci.yml's UI test
-                                         matrix run shards 1...SHARD_COUNT. Reads
-                                         ci.yml with Ruby's standard YAML library.
+                                         and each platform's entries of ci.yml's UI
+                                         test matrix run shards 1 to its shard count.
+                                         Reads ci.yml with Ruby's standard YAML library.
   scripts/ui-test-shards verify-enumerated <tests.json>
                                          Also fail unless every class in the built bundle
                                          (xcodebuild -enumerate-tests JSON) is in a shard.
@@ -40,20 +44,29 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
 APPLE = ROOT / "apps/apple"
 PROJECT = APPLE / "Project.swift"
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 TARGET = "MadeGoodUITests"
+WATCH_TARGET = "MadeGoodWatchUITests"
 JOB = "apple-ui-tests"
 
 # Shards the iPhone entries of the UI test matrix run (`shard: 1` ... `shard: N`).
 # About 34 minutes of tests each.
 SHARD_COUNT = 5
 
+# The same for the Watch entries, about 22 minutes of tests each. Two shards would take
+# about 34, plus retries: closer to the 53 to 74 minutes after which GitHub's Mac was lost
+# in the unsplit job (#426). scripts/watch-ui-gate reads this line and requires that many
+# Watch jobs, so keep it a plain number.
+WATCH_SHARD_COUNT = 3
+
 # Classes CI never runs: the App Store tours run from scripts/app-store-screenshots.
 EXCLUDED = {"PhoneAppStoreScreenshots"}
+WATCH_EXCLUDED = {"WatchAppStoreScreenshots"}
 
 # Seconds each class took on the hosted xcode-27 runner: the slowest of recent runs,
 # summed from the "Test Case ... passed/failed (N seconds)" lines in the job logs.
@@ -97,9 +110,45 @@ TIMINGS = {
     "PhoneWindsurfUITests": 221,
 }
 
+# The same for the Watch classes, from runs in which the class passed without a retry.
+WATCH_TIMINGS = {
+    "WatchConfirmationUITests": 357,
+    "WatchCueFeedbackUITests": 664,
+    "WatchLargeTextUITests": 253,
+    "WatchPageLayoutUITests": 194,
+    "WatchRouteGlanceUITests": 69,
+    "WatchSailingUITests": 129,
+    # Skips itself on CI.
+    "WatchSessionRecoveryUITests": 1,
+    "WatchSessionUITests": 103,
+    "WatchStartLineUITests": 556,
+    "WatchStartUITests": 714,
+    "WatchTargetsUITests": 434,
+    "WatchVoyageGlanceUITests": 76,
+    "WatchWindsurfUITests": 61,
+    "WatchWindwardMarkUITests": 409,
+}
+
 # Weight per test method for a class without a measured time: about the mean of the
 # measured tests.
 SECONDS_PER_UNTIMED_TEST = 90
+
+
+class Suite(NamedTuple):
+    """One platform's UI tests: its target, how CI splits it and what CI leaves out."""
+
+    platform: str
+    target: str
+    shard_count: int
+    excluded: set
+    timings: dict
+    # What ci.yml must call the entry of a shard, if anything finds the job by that name.
+    entry_name: str = ""
+
+
+IOS = Suite("iOS", TARGET, SHARD_COUNT, EXCLUDED, TIMINGS)
+WATCH = Suite("watchOS", WATCH_TARGET, WATCH_SHARD_COUNT, WATCH_EXCLUDED, WATCH_TIMINGS, "Watch {shard} of {count}")
+SUITES = {suite.platform: suite for suite in (IOS, WATCH)}
 
 
 class ConfigError(Exception):
@@ -201,27 +250,27 @@ def discover_in(files):
     return {name: tests.get(name, 0) for name in supers if is_test_case(name)}
 
 
-def discover(project=PROJECT):
-    globs = target_globs(project.read_text(encoding="utf-8"))
+def discover(project=PROJECT, target=TARGET):
+    globs = target_globs(project.read_text(encoding="utf-8"), target)
     return discover_in(swift_files(project.parent, globs))
 
 
 # --- The plan ----------------------------------------------------------------------
 
 
-def weight(name, test_count):
-    return TIMINGS.get(name, test_count * SECONDS_PER_UNTIMED_TEST)
+def weight(name, test_count, suite=IOS):
+    return suite.timings.get(name, test_count * SECONDS_PER_UNTIMED_TEST)
 
 
-def plan(classes, shard_count=SHARD_COUNT):
+def plan(classes, suite=IOS):
     """Place classes, heaviest first, into the lightest shard (lowest index on ties)."""
-    shards = [[] for _ in range(shard_count)]
-    loads = [0] * shard_count
-    runnable = {name: count for name, count in classes.items() if name not in EXCLUDED}
-    for name in sorted(runnable, key=lambda name: (-weight(name, runnable[name]), name)):
-        index = min(range(shard_count), key=lambda i: (loads[i], i))
+    shards = [[] for _ in range(suite.shard_count)]
+    loads = [0] * suite.shard_count
+    runnable = {name: count for name, count in classes.items() if name not in suite.excluded}
+    for name in sorted(runnable, key=lambda name: (-weight(name, runnable[name], suite), name)):
+        index = min(range(suite.shard_count), key=lambda i: (loads[i], i))
         shards[index].append(name)
-        loads[index] += weight(name, runnable[name])
+        loads[index] += weight(name, runnable[name], suite)
     return [sorted(shard) for shard in shards], loads
 
 
@@ -416,28 +465,31 @@ def matrix_entries(workflow_text, job=JOB):
     return parsed["entries"]
 
 
-def matrix_problems(entries, shard_count=SHARD_COUNT):
+def matrix_problems(entries, suite=IOS):
     found, numbers = [], []
+    platform, shard_count = suite.platform, suite.shard_count
     for entry in entries:
-        label = entry.get("suite", "?")
-        if entry.get("platform") != "iOS":
-            if "shard" in entry:
-                found.append(f"matrix entry {label} ({entry.get('platform')}) sets shard {entry['shard']}; only iOS entries run shards")
+        if entry.get("platform") != platform:
             continue
+        label = entry.get("suite", "?")
         number = entry.get("shard")
         if not isinstance(number, int) or isinstance(number, bool):
-            found.append(f"iOS matrix entry {label} has no numeric shard")
+            found.append(f"{platform} matrix entry {label} has no numeric shard")
             continue
         numbers.append(number)
+        if suite.entry_name:
+            wanted = suite.entry_name.format(shard=number, count=shard_count)
+            if label != wanted:
+                found.append(f'{platform} matrix entry {label} runs shard {number}; its suite must be "{wanted}"')
     repeated = sorted({n for n in numbers if numbers.count(n) > 1})
     missing = sorted(set(range(1, shard_count + 1)) - set(numbers))
     extra = sorted(set(numbers) - set(range(1, shard_count + 1)))
     if repeated:
-        found.append(f"iOS matrix entries run shard(s) {repeated} more than once")
+        found.append(f"{platform} matrix entries run shard(s) {repeated} more than once")
     if missing:
-        found.append(f"no iOS matrix entry runs shard(s) {missing}, so their classes would be skipped")
+        found.append(f"no {platform} matrix entry runs shard(s) {missing}, so their classes would be skipped")
     if extra:
-        found.append(f"iOS matrix entries run shard(s) {extra}, outside 1...{shard_count}")
+        found.append(f"{platform} matrix entries run shard(s) {extra}, outside 1...{shard_count}")
     return found
 
 
@@ -452,12 +504,12 @@ def placements(shards):
     return placed
 
 
-def problems(classes, shards, entries=None, timings=TIMINGS):
+def problems(classes, shards, entries=None, suite=IOS):
     """Every way the plan could skip or repeat a class, as messages."""
     found = []
     placed = placements(shards)
     for name in sorted(classes):
-        if name in EXCLUDED:
+        if name in suite.excluded:
             if name in placed:
                 found.append(f"{name} is excluded but placed in shard(s) {placed[name]}")
             continue
@@ -468,15 +520,15 @@ def problems(classes, shards, entries=None, timings=TIMINGS):
             found.append(f"{name} is in {len(where)} shards: {where}")
     for name in sorted(set(placed) - set(classes)):
         found.append(f"{name} is placed in a shard but is not a UI test class")
-    for name in sorted(EXCLUDED - set(classes)):
+    for name in sorted(suite.excluded - set(classes)):
         found.append(f"EXCLUDED names {name}, which is not a UI test class")
-    for name in sorted(set(timings) - set(classes)):
+    for name in sorted(set(suite.timings) - set(classes)):
         found.append(f"TIMINGS names {name}, which is not a UI test class; remove it")
     for index, shard in enumerate(shards, start=1):
         if not shard:
             found.append(f"shard {index} has no classes")
     if entries is not None:
-        found += matrix_problems(entries, len(shards))
+        found += matrix_problems(entries, suite)
     return found
 
 
@@ -567,10 +619,10 @@ def launch_failures(tree, expected):
     return failures
 
 
-def enumerated_problems(enumerated, classes, shards):
+def enumerated_problems(enumerated, classes, shards, suite=IOS):
     found = []
     placed = placements(shards)
-    for name in sorted(enumerated - EXCLUDED):
+    for name in sorted(enumerated - suite.excluded):
         where = placed.get(name, [])
         if not where:
             found.append(f"{name} is in the built test bundle but in no shard; the source scan missed it")
@@ -588,13 +640,16 @@ def report(found):
     return not found
 
 
-def check(matrix=True):
-    """The plan's checks; with matrix, also ci.yml's matrix (needs ruby, so the
+def check(suites=tuple(SUITES.values()), matrix=True):
+    """The plans' checks; with matrix, also ci.yml's matrix (needs ruby, so the
     ubuntu UI test shards job runs it and the macOS UI jobs leave it out)."""
-    classes = discover()
-    shards, _ = plan(classes)
     entries = matrix_entries(WORKFLOW.read_text(encoding="utf-8")) if matrix else None
-    return report(problems(classes, shards, entries))
+    found = []
+    for suite in suites:
+        classes = discover(target=suite.target)
+        shards, _ = plan(classes, suite)
+        found += problems(classes, shards, entries, suite)
+    return report(found)
 
 
 # --- Self-test ----------------------------------------------------------------------
@@ -713,9 +768,11 @@ def self_test():
             return str(error)
         return None
 
-    two = matrix_entries(matrix_yaml(("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("Watch", "watchOS", None)))
+    two = matrix_entries(matrix_yaml(("iPhone 1", "iOS", 1), ("iPhone 2", "iOS", 2), ("Watch 1 of 1", "watchOS", 1)))
     classes = {"A": 2, "B": 1, "C": 1, "PhoneAppStoreScreenshots": 6}
-    shards, _ = plan(classes, 2)
+    ios = IOS._replace(shard_count=2, timings={})
+    watch = WATCH._replace(shard_count=2, timings={})
+    shards, _ = plan(classes, ios)
     plan_cases = {
         "a valid plan": (shards, []),
         "a missing class": ([["A"], ["B"]], ["C is in no shard"]),
@@ -723,17 +780,15 @@ def self_test():
         "an excluded class placed": ([["A", "PhoneAppStoreScreenshots"], ["B", "C"]], ["excluded"]),
     }
     for label, (candidate, expected) in plan_cases.items():
-        found = problems(classes, candidate, two, timings={})
+        found = problems(classes, candidate, two, ios)
         expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
     placed = sorted(name for shard in shards for name in shard)
     expect("the plan places every runnable class once", placed == ["A", "B", "C"], placed)
 
     matrix_cases = {
         "a valid matrix": (two, []),
-        "a shard moved to the watch entry": (
-            [("iPhone 1", "iOS", 1), ("Watch", "watchOS", 2)],
-            ["Watch (watchOS) sets shard 2", "no iOS matrix entry runs shard(s) [2]"],
-        ),
+        "a shard moved to a watch entry": (
+            [("iPhone 1", "iOS", 1), ("Watch 2 of 2", "watchOS", 2)], ["no iOS matrix entry runs shard(s) [2]"]),
         "a shard removed": ([("iPhone 1", "iOS", 1), ("Watch", "watchOS", None)], ["no iOS matrix entry runs shard(s) [2]"]),
         "a shard duplicated": (
             [("iPhone 1", "iOS", 1), ("iPhone 1 again", "iOS", 1), ("iPhone 2", "iOS", 2)],
@@ -744,8 +799,35 @@ def self_test():
     }
     for label, (entries, expected) in matrix_cases.items():
         parsed = entries if entries is two else matrix_entries(matrix_yaml(*entries))
-        found = matrix_problems(parsed, 2)
+        found = matrix_problems(parsed, ios)
         expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
+    one, second = ("Watch 1 of 2", "watchOS", 1), ("Watch 2 of 2", "watchOS", 2)
+    # An iOS entry never counts as a watch shard.
+    phone = ("iPhone 2", "iOS", 2)
+    watch_cases = {
+        "a valid watch matrix": ([one, second], []),
+        "a watch shard removed": ([one, phone], ["no watchOS matrix entry runs shard(s) [2]"]),
+        "every watch shard removed": ([phone], ["no watchOS matrix entry runs shard(s) [1, 2]"]),
+        "a watch shard duplicated": ([one, one, second], ["shard(s) [1] more than once"]),
+        "an extra watch shard": (
+            [one, second, ("Watch 3 of 2", "watchOS", 3)], ["shard(s) [3], outside"]),
+        "a watch entry without a shard": (
+            [one, second, ("Watch", "watchOS", None)], ["has no numeric shard"]),
+        # The TestFlight gate finds the jobs by these names.
+        "a watch entry named for another shard": (
+            [one, ("Watch 1 of 2", "watchOS", 2)], ['its suite must be "Watch 2 of 2"']),
+        "a watch entry with an old shard count": (
+            [one, ("Watch 2 of 3", "watchOS", 2)], ['its suite must be "Watch 2 of 2"']),
+    }
+    for label, (entries, expected) in watch_cases.items():
+        found = matrix_problems(matrix_entries(matrix_yaml(*entries)), watch)
+        expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
+    watch_classes = {"A": 2, "B": 1, "C": 1, "WatchAppStoreScreenshots": 1}
+    watch_shards, _ = plan(watch_classes, watch)
+    placed = sorted(name for shard in watch_shards for name in shard)
+    expect("the watch plan places every runnable class once, new ones included", placed == ["A", "B", "C"], placed)
+    found = problems(watch_classes, [["A"], ["B"]], None, watch)
+    expect("a watch class in no shard", found == ["C is in no shard"], found)
     yaml_cases = {
         # Text in a block scalar that looks like the strategy must not be read as it.
         "a strategy copied into a block scalar": (BLOCK_SCALAR, ["no iOS matrix entry runs shard(s) [2]"]),
@@ -754,7 +836,7 @@ def self_test():
             FLOW.replace(", shard: 2,", ","), ["has no numeric shard", "no iOS matrix entry runs shard(s) [2]"]),
     }
     for label, (text, expected) in yaml_cases.items():
-        found = matrix_problems(matrix_entries(text), 2)
+        found = matrix_problems(matrix_entries(text), ios)
         expect(label, len(found) == len(expected) and all(any(e in m for m in found) for e in expected), found)
 
     # The schema: anything GitHub could read differently from this checker is an error.
@@ -824,6 +906,12 @@ def self_test():
         {"identifier": f"{TARGET}/{name}/testOne()"} for name in ("A", "B", "C", "D", "PhoneAppStoreScreenshots")]}]}
     found = enumerated_problems(enumerated_classes(bundle), classes, shards)
     expect("a built class the source scan missed is caught", any("D is in the built test bundle but in no shard" in m for m in found), found)
+    watch_bundle = {"values": [{"enabledTests": [
+        {"identifier": f"{WATCH_TARGET}/{name}/testOne"} for name in ("A", "B", "C", "D", "WatchAppStoreScreenshots")]}]}
+    found = enumerated_problems(enumerated_classes(watch_bundle, WATCH_TARGET), watch_classes, watch_shards, watch)
+    expect("a built watch class the source scan missed is caught",
+           found == ["D is in the built test bundle but in no shard; the source scan missed it"], found)
+    expect("another target's enumeration is an error", raises(enumerated_classes, bundle, WATCH_TARGET) is not None)
     expect("enumeration errors are an error", raises(enumerated_classes, {"errors": ["Tests must be run on a concrete device"]}) is not None)
     expect("a target-level enumeration is an error",
            raises(enumerated_classes, {"values": [{"enabledTests": [{"identifier": TARGET}]}]}) is not None)
@@ -862,32 +950,39 @@ def self_test():
 
 
 def main(argv):
+    suite = IOS
+    if len(argv) > 3 and argv[1] == "--platform" and argv[2] in SUITES and argv[3] in ("classes", "verify-enumerated"):
+        suite = SUITES[argv[2]]
+        argv = argv[:1] + argv[3:]
     command = argv[1] if len(argv) > 1 else ""
     try:
         if command == "check":
             if not check():
                 return 1
-            print(f"UI test shards: every class is in exactly one of {SHARD_COUNT} shards.")
+            counts = " and ".join(f"{suite.shard_count} {suite.platform}" for suite in SUITES.values())
+            print(f"UI test shards: every class is in exactly one of its platform's shards ({counts}).")
             return 0
         if command == "self-test":
             return 0 if self_test() else 1
         if command == "plan":
-            classes = discover()
-            shards, loads = plan(classes)
-            for index, (shard, load) in enumerate(zip(shards, loads), start=1):
-                print(f"Shard {index}: ~{load / 60:.0f} min, {len(shard)} classes")
-                for name in shard:
-                    note = "" if name in TIMINGS else " (untimed, estimated)"
-                    print(f"  {name} ~{weight(name, classes[name])} s{note}")
+            for suite in SUITES.values():
+                classes = discover(target=suite.target)
+                shards, loads = plan(classes, suite)
+                title = "Shard" if suite is IOS else "Watch shard"
+                for index, (shard, load) in enumerate(zip(shards, loads), start=1):
+                    print(f"{title} {index}: ~{load / 60:.0f} min, {len(shard)} classes")
+                    for name in shard:
+                        note = "" if name in suite.timings else " (untimed, estimated)"
+                        print(f"  {name} ~{weight(name, classes[name], suite)} s{note}")
             return 0 if check() else 1
         if command == "classes" and len(argv) == 3 and argv[2].isdigit():
             index = int(argv[2])
-            if not 1 <= index <= SHARD_COUNT:
-                print(f"Shard {index} is outside 1...{SHARD_COUNT}", file=sys.stderr)
+            if not 1 <= index <= suite.shard_count:
+                print(f"Shard {index} is outside 1...{suite.shard_count}", file=sys.stderr)
                 return 2
-            if not check(matrix=False):
+            if not check((suite,), matrix=False):
                 return 1
-            shards, _ = plan(discover())
+            shards, _ = plan(discover(target=suite.target), suite)
             print("\n".join(shards[index - 1]))
             return 0
         if command == "retry-launches" and len(argv) >= 5:
@@ -907,13 +1002,13 @@ def main(argv):
                 raise ConfigError("app launch failed again")
             return 0
         if command == "verify-enumerated" and len(argv) == 3:
-            if not check(matrix=False):
+            if not check((suite,), matrix=False):
                 return 1
-            classes = discover()
-            shards, _ = plan(classes)
+            classes = discover(target=suite.target)
+            shards, _ = plan(classes, suite)
             data = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
-            enumerated = enumerated_classes(data)
-            if not report(enumerated_problems(enumerated, classes, shards)):
+            enumerated = enumerated_classes(data, suite.target)
+            if not report(enumerated_problems(enumerated, classes, shards, suite)):
                 return 1
             print(f"UI test shards: all {len(enumerated)} classes in the built bundle are planned.")
             return 0

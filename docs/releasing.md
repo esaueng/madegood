@@ -38,26 +38,33 @@ again before it uses any secret, because it may start much later: it waits for t
 approval, and **Re-run failed jobs** keeps the first job's earlier result.
 
 To pass it, run Actions → CI → Run workflow on `main` (`gh workflow run ci.yml --ref main`,
-about 90 minutes), wait for its **Watch UI tests** job, then start TestFlight. The other
-jobs of that run don't matter to the check. A run on a pull request's branch works too if
-the branch is up to date with `main`, because what must match is the content, not the
-commit:
+about 2 hours, because GitHub runs only a few Macs at once), wait for all its Watch jobs
+(**Watch 1 of 3 UI tests** and so on, each 50 to 70 minutes), then start TestFlight. The
+other jobs of that run don't matter to the check. A run on a pull request's branch works
+too if the branch is up to date with `main`, because what must match is the content, not
+the commit:
 
 - **Compared:** the path, mode and blob hash of every file in `apps/apple/` and
   `packages/`, `.github/workflows/ci.yml`, `scripts/ci-simulator.sh`,
-  `scripts/pick-simulator`, the mise configuration and `.gitattributes`. A later merge
-  that changes only docs, the site or other scripts keeps the pass; one that changes any
-  of these, iPhone code included, needs a new run.
+  `scripts/pick-simulator`, `scripts/ui-test-shards`, the mise configuration and
+  `.gitattributes`. A later merge that changes only docs, the site or other scripts keeps
+  the pass; one that changes any of these, iPhone code included, needs a new run.
 - **Which runs count:** manual (`workflow_dispatch`) runs of this repository's `ci.yml`
   among its 100 newest. Starting one needs write access. Pull request runs never count.
-- **What passes:** the newest result for matching code must be a success. A newer failed or
-  unfinished job refuses the upload even if an older one passed. Canceled and skipped jobs
-  are no result. **Re-run failed jobs** replaces a failure.
+- **What passes:** every Watch job of the newest run with a result for matching code must be
+  a success. How many there must be comes from `WATCH_SHARD_COUNT` in
+  [`scripts/ui-test-shards`](../scripts/ui-test-shards), not from the run. A newer run with
+  a failed, unfinished, missing, repeated or unexpected Watch job refuses the upload even if
+  an older run passed. A run whose Watch jobs were canceled or skipped, even some of them,
+  has no result unless another of them failed or is unfinished.
+- **A lost Mac:** GitHub sometimes loses the Mac during a job ("The hosted runner lost
+  communication with the server", #426) and reports the job as failed. **Re-run failed jobs**
+  repeats the failed jobs, and their new results replace the old ones.
 - An API error or an unexpected answer refuses the upload; run the workflow again.
 - **Not covered:** the suite tests a Debug build with demo data on a simulator, and
   TestFlight archives Release. A fault only in Release, or only on a real watch, passes.
 
-The Watch job retries a failing test once. A test that passes on its retry counts as a
+Each Watch job retries a failing test once. A test that passes on its retry counts as a
 pass, unless the app crashed or its process was lost in either try: that fails the job.
 
 **Override:** if a known flaky test blocks an urgent build, tick **Override: upload even

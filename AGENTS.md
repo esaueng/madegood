@@ -39,7 +39,7 @@ Run the checks for every area you touch before you push.
 | Site checks | `scripts/check-site` (assets-only config, links, preview packaging) |
 | Site dev server | `pnpm -C site dev` (local only, no Cloudflare account) |
 | TestFlight version choice | `scripts/test-next-version` (after changing `scripts/next-version`) |
-| TestFlight's Watch UI check | `scripts/test-watch-ui-gate` (after changing `scripts/watch-ui-gate` or the UI jobs in `ci.yml`); `GITHUB_REPOSITORY=esaueng/madegood scripts/watch-ui-gate origin/main` shows whether main could upload (read-only, needs `gh`) |
+| TestFlight's Watch UI check | `scripts/test-watch-ui-gate` (after changing `scripts/watch-ui-gate`, `scripts/ui-test-shards` or the UI jobs in `ci.yml`); `GITHUB_REPOSITORY=esaueng/madegood scripts/watch-ui-gate origin/main` shows whether main could upload (read-only, needs `gh`) |
 | Privacy tests | `python3 -m unittest discover -s .github/privacy -p 'test_*.py'` (after changing workflows or `site/wrangler.jsonc`) |
 
 Each row works once the Phase 0 task that adds it has merged. If a command fails
@@ -91,16 +91,17 @@ the app build and iPhone unit tests. CI routing changes select every area.
 Run the full simulator UI suites with Actions > CI > Run workflow on your branch
 for UI changes and before releases. Manual runs select all areas. Check the UI
 jobs separately because they do not gate `CI`.
-A TestFlight upload does need them: `scripts/watch-ui-gate` refuses it unless the newest
-`Watch UI tests` result for the same app, package and CI content is a pass
-(docs/releasing.md "Watch UI tests before an upload"). A watch app crash fails that job even
-if the test passes on its retry; don't file one as flaky.
-If the Watch job starts to read another file, add it to `RELEVANT` in that script.
+A TestFlight upload does need the Watch ones: `scripts/watch-ui-gate` refuses it unless every
+Watch job (`Watch 1 of 3 UI tests` and so on) passed in the newest run with a result for the
+same app, package and CI content (docs/releasing.md "Watch UI tests before an upload"). A
+watch app crash fails its job even if the test passes on its retry; don't file one as flaky.
+If the Watch jobs start to read another file, add it to `RELEVANT` in that script.
 A new push to a pull request cancels its older run; runs on `main` are never cancelled.
-The iPhone UI tests run in shards of about equal run time: `scripts/ui-test-shards plan`
-shows them, new test classes join one automatically, and the `UI test shards` job fails
-if a class is in no shard or in two; each iPhone UI job also checks the classes in the
-built test bundle against the plan. Refresh the script's timings from the job logs when
+The iPhone and Watch UI tests run in shards of about equal run time: `scripts/ui-test-shards
+plan` shows them, new test classes join one automatically, and the `UI test shards` job
+fails if a class is in no shard or in two; each UI job also checks the classes in the
+built test bundle against the plan. To change the number of Watch shards, change
+`WATCH_SHARD_COUNT` and the Watch entries in `ci.yml` together. Refresh the script's timings from the job logs when
 a shard nears its timeout. The UI jobs' simulator helpers (`scripts/ci-simulator.sh`)
 have their own test: `scripts/test-ci-simulator`.
 

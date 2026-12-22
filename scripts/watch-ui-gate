@@ -7,11 +7,17 @@ The TestFlight workflow runs this before the job that holds the release secrets
 rarely the one uploaded. What must match is the content: every file that can change the
 watch app or how it is tested (RELEVANT) has the same path, mode and blob hash in both.
 
-The newest manual CI run of matching code decides:
+The suite runs in several jobs, `Watch 1 of 3 UI tests` and so on. How many there must be
+comes from WATCH_SHARD_COUNT in the commit's scripts/ui-test-shards, which also decides
+what each one tests, never from what a run happens to list. The newest manual CI run of
+matching code decides:
 
-- its `Watch UI tests` job succeeded: pass;
-- the job failed, timed out or is still running: refuse, even if an older run passed;
-- the job was skipped, canceled or never created: no result, so look at the next older run.
+- every one of those jobs succeeded: pass;
+- any of them failed (GitHub also reports a job whose Mac was lost as failed), timed out,
+  is still running, is missing or is there twice, or there is a Watch job that isn't one of
+  them: refuse, even if an older run passed;
+- otherwise some were skipped or canceled, or none were ever created: no result, so look
+  at the next older run.
 
 Only `workflow_dispatch` runs of this repository's ci.yml count. Starting one needs write
 access, and ci.yml itself is in RELEVANT, so a branch can't pass with an edited workflow.
@@ -38,14 +44,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ".github/workflows/ci.yml"
 EVENT = "workflow_dispatch"
-JOB = "Watch UI tests"
-# Everything the Watch job reads: the apps and packages, the workflow, the scripts it
-# calls, the tools mise installs (any config name mise accepts) and how Git checks files
-# out. scripts/test-watch-ui-gate fails if the job calls a script that isn't here.
+SHARDS = "scripts/ui-test-shards"
+SHARD_COUNT = re.compile(r"^WATCH_SHARD_COUNT = ([1-9][0-9]?)$", re.MULTILINE)
+# Any job that looks like a Watch suite, so that one the count doesn't cover is noticed.
+WATCH_JOB = re.compile(r"^Watch\b.*\bUI tests$")
+# Everything the Watch jobs read: the apps and packages, the workflow, the scripts they
+# call, the tools mise installs (any config name mise accepts) and how Git checks files
+# out. scripts/test-watch-ui-gate fails if a job calls a script that isn't here.
 RELEVANT = re.compile(
     r"^(apps/apple/|packages/"
     r"|\.github/workflows/ci\.yml$"
-    r"|scripts/(ci-simulator\.sh|pick-simulator)$"
+    r"|scripts/(ci-simulator\.sh|pick-simulator|ui-test-shards)$"
     r"|\.?mise[./]|\.config/mise|\.tool-versions$"
     r"|\.gitattributes$)"
 )
@@ -54,9 +63,9 @@ REPOSITORY = re.compile(r"^[\w.-]+/[\w.-]+$")
 # One page of runs, newest first. Older ones than that are not worth matching.
 RUNS = 100
 HOW_TO_PASS = (
-    "Run Actions > CI > Run workflow on main (`gh workflow run ci.yml --ref main`, about 90 minutes), "
-    f"wait for its `{JOB}` job to pass, then run TestFlight again. If a known flaky test blocks an "
-    "urgent build, see docs/releasing.md for the override."
+    "Run Actions > CI > Run workflow on main (`gh workflow run ci.yml --ref main`, about 2 hours), "
+    "wait for all its Watch UI tests jobs to pass, then run TestFlight again. If a known flaky "
+    "test blocks an urgent build, see docs/releasing.md for the override."
 )
 
 
@@ -115,11 +124,53 @@ def trusted(run: dict, repository: str) -> bool:
     )
 
 
+def expected_jobs(commit: str) -> list[str]:
+    """The names of the Watch jobs a run of this commit must have."""
+    script = subprocess.run(
+        ["git", "show", f"{commit}:{SHARDS}"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    counts = SHARD_COUNT.findall(script)
+    if len(counts) != 1:
+        raise Refused(f"{SHARDS} does not set WATCH_SHARD_COUNT to one plain number")
+    count = int(counts[0])
+    return [f"Watch {shard} of {count} UI tests" for shard in range(1, count + 1)]
+
+
+def passed(run: dict, jobs: list[dict], expected: list[str], where: str) -> bool:
+    """True if every Watch job passed, False if the run has no result; else raise Refused."""
+    watch = [job for job in jobs if WATCH_JOB.match(job["name"])]
+    if not watch:
+        if run["status"] != "completed":
+            raise Refused(f"The newest CI run of this code has not finished: {where}")
+        return False
+    # Names in the answer are only compared, never printed.
+    if any(job["name"] not in expected for job in watch):
+        raise Refused(f"There is a Watch UI tests job besides the {len(expected)} expected in {where}")
+    conclusions = {}
+    for name in expected:
+        found = [job for job in watch if job["name"] == name]
+        if len(found) > 1:
+            raise Refused(f"More than one `{name}` job in {where}")
+        if not found:
+            raise Refused(f"There is no `{name}` job in {where}")
+        done = found[0]["status"] == "completed"
+        conclusions[name] = found[0]["conclusion"] if done else None
+    for name, conclusion in conclusions.items():
+        if conclusion not in (None, "success", "cancelled", "skipped"):
+            raise Refused(f"`{name}` did not pass for this code: {where}")
+    for name, conclusion in conclusions.items():
+        if conclusion is None:
+            raise Refused(f"`{name}` has not finished for this code: {where}")
+    return all(conclusion == "success" for conclusion in conclusions.values())
+
+
 def check(repository: str, commit: str) -> str:
     """Return what passed, or raise Refused."""
     wanted = local_content(commit)
-    if WORKFLOW not in wanted:
-        raise Refused(f"{WORKFLOW} is not in this commit")
+    for path in (WORKFLOW, SHARDS):
+        if path not in wanted:
+            raise Refused(f"{path} is not in this commit")
+    expected = expected_jobs(commit)
     runs = api(f"repos/{repository}/actions/workflows/ci.yml/runs?event={EVENT}&per_page={RUNS}")["workflow_runs"]
     contents: dict[str, dict] = {}
     without_result = 0
@@ -137,21 +188,11 @@ def check(repository: str, commit: str) -> str:
         listing = api(f"repos/{repository}/actions/runs/{number}/jobs?filter=latest&per_page=100")
         if listing["total_count"] != len(listing["jobs"]):
             raise Refused(f"GitHub did not list every job of {where}")
-        jobs = [job for job in listing["jobs"] if job["name"] == JOB]
-        if len(jobs) > 1:
-            raise Refused(f"More than one `{JOB}` job in {where}")
-        if not jobs:
-            if run["status"] != "completed":
-                raise Refused(f"The newest CI run of this code has not finished: {where}")
-        elif jobs[0]["status"] != "completed":
-            raise Refused(f"`{JOB}` has not finished for this code: {where}")
-        elif jobs[0]["conclusion"] == "success":
-            return f"`{JOB}` passed for this code in {where}"
-        elif jobs[0]["conclusion"] not in ("cancelled", "skipped"):
-            raise Refused(f"`{JOB}` did not pass for this code: {where}")
+        if passed(run, listing["jobs"], expected, where):
+            return f"All {len(expected)} Watch UI tests jobs passed for this code in {where}"
         without_result += 1
-    note = f" ({without_result} matching runs were canceled or skipped it)" if without_result else ""
-    raise Refused(f"No manual CI run has a `{JOB}` result for this code{note}")
+    note = f" ({without_result} matching runs were canceled or skipped them)" if without_result else ""
+    raise Refused(f"No manual CI run has a result of every Watch UI tests job for this code{note}")
 
 
 def report(level: str, title: str, text: str) -> None:
@@ -176,14 +217,14 @@ def main() -> int:
         repository = os.environ.get("GITHUB_REPOSITORY", "")
         if not REPOSITORY.match(repository):
             raise Refused("GITHUB_REPOSITORY is not set to owner/name")
-        passed = check(repository, sys.argv[1] if len(sys.argv) > 1 else "HEAD")
+        result = check(repository, sys.argv[1] if len(sys.argv) > 1 else "HEAD")
     except Refused as reason:
         report("error", "Upload refused", f"{reason}. {HOW_TO_PASS}")
         return 1
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.CalledProcessError) as error:
         report("error", "Upload refused", f"The check itself failed ({type(error).__name__}). {HOW_TO_PASS}")
         return 1
-    report("notice", "Watch UI tests", passed)
+    report("notice", "Watch UI tests", result)
     return 0
 
 
