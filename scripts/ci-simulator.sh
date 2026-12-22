@@ -168,3 +168,24 @@ sim_wait_for_app() {
   done
   return 1
 }
+
+# Fail if app $2 died during any test in the xcodebuild log $1. `-retry-tests-on-failure`
+# reports success when a test crashes the app and then passes, which would hide a crash
+# that depends on timing. XCTest names the app when it finds a crash, and reports a lost
+# connection when the process is gone. Other failures that pass on retry still pass.
+sim_check_no_crash() {
+  local log=$1 bundle=$2 found status=0
+  found=$(grep -E "error: -\[[^]]+\] : (${bundle//./\\.} crashed|.*Lost connection to the application)" "$log") || status=$?
+  case "$status" in
+    0)
+      echo "::error::$bundle crashed during these tests, even if they passed on retry:"
+      sed -E 's/.*error: -\[([^]]+)\].*/  \1/' <<<"$found" | sort -u
+      return 1
+      ;;
+    1) return 0 ;;
+    *)
+      echo "::error::Could not read the test log to look for crashes"
+      return 1
+      ;;
+  esac
+}

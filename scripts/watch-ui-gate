@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Refuse a TestFlight upload unless the Watch UI tests passed for this code.
+
+The TestFlight workflow runs this before the job that holds the release secrets
+(docs/releasing.md "Watch UI tests before an upload"). The UI suites only run on demand
+(Actions > CI > Run workflow) and pull requests are squash-merged, so the tested commit is
+rarely the one uploaded. What must match is the content: every file that can change the
+watch app or how it is tested (RELEVANT) has the same path, mode and blob hash in both.
+
+The newest manual CI run of matching code decides:
+
+- its `Watch UI tests` job succeeded: pass;
+- the job failed, timed out or is still running: refuse, even if an older run passed;
+- the job was skipped, canceled or never created: no result, so look at the next older run.
+
+Only `workflow_dispatch` runs of this repository's ci.yml count. Starting one needs write
+access, and ci.yml itself is in RELEVANT, so a branch can't pass with an edited workflow.
+Anything unexpected, such as an API error or a truncated answer, refuses.
+
+Usage: scripts/watch-ui-gate [COMMIT]     (default HEAD; reads GitHub, changes nothing)
+
+Environment:
+  GITHUB_REPOSITORY    owner/name
+  GH_TOKEN             for gh; needs contents: read and actions: read
+  SKIP_WATCH_UI_GATE   exactly "true" skips the check and warns in the run summary
+  GITHUB_STEP_SUMMARY  file the result is appended to, if set
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = ".github/workflows/ci.yml"
+EVENT = "workflow_dispatch"
+JOB = "Watch UI tests"
+# Everything the Watch job reads: the apps and packages, the workflow, the scripts it
+# calls, the tools mise installs (any config name mise accepts) and how Git checks files
+# out. scripts/test-watch-ui-gate fails if the job calls a script that isn't here.
+RELEVANT = re.compile(
+    r"^(apps/apple/|packages/"
+    r"|\.github/workflows/ci\.yml$"
+    r"|scripts/(ci-simulator\.sh|pick-simulator)$"
+    r"|\.?mise[./]|\.config/mise|\.tool-versions$"
+    r"|\.gitattributes$)"
+)
+SHA = re.compile(r"^[0-9a-f]{40}$")
+REPOSITORY = re.compile(r"^[\w.-]+/[\w.-]+$")
+# One page of runs, newest first. Older ones than that are not worth matching.
+RUNS = 100
+HOW_TO_PASS = (
+    "Run Actions > CI > Run workflow on main (`gh workflow run ci.yml --ref main`, about 90 minutes), "
+    f"wait for its `{JOB}` job to pass, then run TestFlight again. If a known flaky test blocks an "
+    "urgent build, see docs/releasing.md for the override."
+)
+
+
+class Refused(Exception):
+    """Why the upload may not go ahead. Only fixed text, numbers and hashes."""
+
+
+def api(path: str) -> dict:
+    result = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise Refused(f"GitHub API request failed: {path}")
+    try:
+        answer = json.loads(result.stdout)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise Refused(f"Unexpected GitHub API answer: {path}")
+    return answer
+
+
+def local_content(commit: str) -> dict[str, tuple[str, str]]:
+    """Path -> (mode, blob hash) of the relevant files of a commit in this checkout."""
+    listing = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--full-tree", commit], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout
+    content = {}
+    for entry in listing.split("\0"):
+        if entry:
+            details, path = entry.split("\t", 1)
+            mode, _, sha = details.split(" ")
+            if RELEVANT.match(path):
+                content[path] = (mode, sha)
+    return content
+
+
+def remote_content(repository: str, commit: str) -> dict[str, tuple[str, str]]:
+    """The same for a tested commit, whose branch may be gone from every checkout."""
+    path = f"repos/{repository}/git/trees/{commit}?recursive=1"
+    tree = api(path)
+    if tree["truncated"] is not False:
+        raise Refused(f"GitHub truncated the file list: {path}")
+    return {
+        entry["path"]: (entry["mode"], entry["sha"])
+        for entry in tree["tree"]
+        if entry["type"] != "tree" and RELEVANT.match(entry["path"])
+    }
+
+
+def trusted(run: dict, repository: str) -> bool:
+    """The query asks for these already; don't rely on the filter alone."""
+    return (
+        run["event"] == EVENT
+        and run["path"].split("@")[0] == WORKFLOW
+        and (run["head_repository"] or {}).get("full_name") == repository
+        and bool(SHA.match(run["head_sha"]))
+    )
+
+
+def check(repository: str, commit: str) -> str:
+    """Return what passed, or raise Refused."""
+    wanted = local_content(commit)
+    if WORKFLOW not in wanted:
+        raise Refused(f"{WORKFLOW} is not in this commit")
+    runs = api(f"repos/{repository}/actions/workflows/ci.yml/runs?event={EVENT}&per_page={RUNS}")["workflow_runs"]
+    contents: dict[str, dict] = {}
+    without_result = 0
+    for run in sorted(runs, key=lambda run: run["id"], reverse=True):
+        if not trusted(run, repository):
+            continue
+        sha = run["head_sha"]
+        if sha not in contents:
+            contents[sha] = remote_content(repository, sha)
+        if contents[sha] != wanted:
+            continue
+        number = int(run["id"])
+        where = f"https://github.com/{repository}/actions/runs/{number} (commit {sha[:12]})"
+        # The latest attempt of each job, so "Re-run failed jobs" replaces a failure.
+        listing = api(f"repos/{repository}/actions/runs/{number}/jobs?filter=latest&per_page=100")
+        if listing["total_count"] != len(listing["jobs"]):
+            raise Refused(f"GitHub did not list every job of {where}")
+        jobs = [job for job in listing["jobs"] if job["name"] == JOB]
+        if len(jobs) > 1:
+            raise Refused(f"More than one `{JOB}` job in {where}")
+        if not jobs:
+            if run["status"] != "completed":
+                raise Refused(f"The newest CI run of this code has not finished: {where}")
+        elif jobs[0]["status"] != "completed":
+            raise Refused(f"`{JOB}` has not finished for this code: {where}")
+        elif jobs[0]["conclusion"] == "success":
+            return f"`{JOB}` passed for this code in {where}"
+        elif jobs[0]["conclusion"] not in ("cancelled", "skipped"):
+            raise Refused(f"`{JOB}` did not pass for this code: {where}")
+        without_result += 1
+    note = f" ({without_result} matching runs were canceled or skipped it)" if without_result else ""
+    raise Refused(f"No manual CI run has a `{JOB}` result for this code{note}")
+
+
+def report(level: str, title: str, text: str) -> None:
+    print(f"::{level}::{title}: {text}" if level != "notice" else f"{title}: {text}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        kind = {"error": "CAUTION", "warning": "WARNING", "notice": "NOTE"}[level]
+        with open(summary, "a", encoding="utf-8") as file:
+            file.write(f"> [!{kind}]\n> **{title}.** {text}\n")
+
+
+def main() -> int:
+    if os.environ.get("SKIP_WATCH_UI_GATE") == "true":
+        report(
+            "warning",
+            "Watch UI tests NOT checked",
+            "This run was started with the override, so the build may contain a watch app that fails or "
+            "crashes in its UI tests. Don't approve the release unless that is intended.",
+        )
+        return 0
+    try:
+        repository = os.environ.get("GITHUB_REPOSITORY", "")
+        if not REPOSITORY.match(repository):
+            raise Refused("GITHUB_REPOSITORY is not set to owner/name")
+        passed = check(repository, sys.argv[1] if len(sys.argv) > 1 else "HEAD")
+    except Refused as reason:
+        report("error", "Upload refused", f"{reason}. {HOW_TO_PASS}")
+        return 1
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.CalledProcessError) as error:
+        report("error", "Upload refused", f"The check itself failed ({type(error).__name__}). {HOW_TO_PASS}")
+        return 1
+    report("notice", "Watch UI tests", passed)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
