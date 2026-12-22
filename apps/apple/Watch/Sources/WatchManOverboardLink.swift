@@ -62,14 +62,12 @@
                 session.transferUserInfo(message)
                 return
             }
-            session.sendMessage(
-                message, replyHandler: { _ in },
-                errorHandler: { _ in
+            PhoneMessage.send(
+                message, over: session, read: { _ in }, onReply: {},
+                onFailure: {
                     // Not delivered, or the reply was lost: queued too. The iPhone takes each
                     // mark once, and an older snapshot never undoes a newer one.
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { _ = WCSession.default.transferUserInfo(message) }
-                    }
+                    WCSession.default.transferUserInfo(snapshot.message)
                 })
         }
     }
