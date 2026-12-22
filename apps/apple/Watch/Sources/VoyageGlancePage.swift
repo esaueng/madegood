@@ -75,14 +75,12 @@
             #endif
             let session = WCSession.default
             guard WCSession.isSupported(), session.activationState == .activated, session.isReachable else { return }
-            session.sendMessage(
-                [VoyageGlance.requestKey: true],
-                replyHandler: { reply in
-                    guard let (received, order) = VoyageGlance.readOrdered(reply) else { return }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { VoyageGlanceModel.shared.receive(received, order: order) }
-                    }
-                }, errorHandler: nil)
+            PhoneMessage.send(
+                [VoyageGlance.requestKey: true], over: session, read: { VoyageGlance.readOrdered($0) },
+                onReply: { reply in
+                    guard let (received, order) = reply else { return }
+                    VoyageGlanceModel.shared.receive(received, order: order)
+                })
         }
     }
 
@@ -141,27 +139,20 @@
                 queue(entry, session: session)
                 return
             }
-            session.sendMessage(
-                entry.message,
-                replyHandler: { reply in
-                    let outcome = VoyageQuickEntry.outcome(of: reply)
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            let model = VoyageQuickLogModel.shared
-                            switch outcome {
-                            case .saved: model.finish(entry, .saved(kind))
-                            case .refused(let why): model.finish(entry, .failed(kind, why))
-                            // An iPhone build that doesn't take entries yet.
-                            case nil: model.finish(entry, .failed(kind, "Update MadeGood on iPhone."))
-                            }
-                        }
+            PhoneMessage.send(
+                entry.message, over: session, read: { VoyageQuickEntry.outcome(of: $0) },
+                onReply: { outcome in
+                    let model = VoyageQuickLogModel.shared
+                    switch outcome {
+                    case .saved: model.finish(entry, .saved(kind))
+                    case .refused(let why): model.finish(entry, .failed(kind, why))
+                    // An iPhone build that doesn't take entries yet.
+                    case nil: model.finish(entry, .failed(kind, "Update MadeGood on iPhone."))
                     }
                 },
-                errorHandler: { _ in
+                onFailure: {
                     // Not delivered, or delivered with the reply lost: queued, and saved once.
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated { VoyageQuickLogModel.shared.queue(entry, session: .default) }
-                    }
+                    VoyageQuickLogModel.shared.queue(entry, session: .default)
                 })
         }
 
