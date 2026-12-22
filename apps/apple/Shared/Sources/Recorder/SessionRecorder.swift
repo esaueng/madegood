@@ -666,8 +666,12 @@ final class SessionRecorder {
     /// HealthKit kept running (docs/formats.md, "Continuing a recording"). False when it can't,
     /// with the recording as any interrupted one and the workout ended and not saved.
     /// Follows `beginRecovery`; the folder is already marked active.
-    /// Without a workout only for the demo feed and tests, which pass `sensors` false.
-    func recover(_ folder: URL, workout session: HKWorkoutSession?, sensors: Bool = true) async -> Bool {
+    /// Without a workout only for the demo feed and tests, which pass `sensors` false and can
+    /// end it with `checkWorkout`, called just before and just after the gap is written.
+    func recover(
+        _ folder: URL, workout session: HKWorkoutSession?, sensors: Bool = true,
+        checkWorkout: () throws -> Void = {}
+    ) async -> Bool {
         let workout = session.map { session in
             let workout = makeWorkout()
             workout.adopt(session)
@@ -678,7 +682,7 @@ final class SessionRecorder {
             let startedAt = Date(timeIntervalSince1970: meta.startedAt)
             if let workout {
                 guard workout.isWorkout(startedAt: startedAt) else { throw RecoveryError.anotherWorkout }
-                guard workout.isActive else { throw RecoveryError.workoutEnded("The workout is not running.") }
+                try checkRunning(workout)
             }
             let settings = UserSettings.settings(for: meta.sport)
             let saved = SessionLiveState.load(from: folder)
@@ -689,19 +693,32 @@ final class SessionRecorder {
             if let saved { turnaround?.progress = saved.turnaround }
             let alert = turnaround
             let distanceBests = Self.playsLiveRecordAlerts && settings.recordAlert
+            let read = try await Task.detached(priority: .userInitiated) {
+                try RebuiltSession(folder: folder, turnaround: alert, distanceBests: distanceBests)
+            }.value
+            // HealthKit can end the workout meanwhile. The recording then stays as it was.
+            try checkWorkout()
+            try checkRunning(workout)
             // The gap is on disk when this returns, before any sensor starts. HealthKit was
             // told of a pause or resume the moment it took effect, so its state wins over the
             // recording, which can have lost the last seconds before the app stopped.
             let rebuilt = try await Task.detached(priority: .userInitiated) {
-                var rebuilt = try RebuiltSession(folder: folder, turnaround: alert, distanceBests: distanceBests)
+                var rebuilt = read
                 try rebuilt.goOn(paused: workout?.isPaused)
                 return rebuilt
             }.value
-            if let interruption = startupInterruption,
-                interruption.source.isCurrent(generation: interruption.generation)
-            {
-                throw RecoveryError.workoutEnded(interruption.message)
+            do {
+                try checkWorkout()
+                try checkRunning(workout)
+            } catch {
+                await Task.detached {
+                    do { try rebuilt.gap?.undo() } catch {
+                        print("SessionRecorder: the recording ends with the gap: \(error)")
+                    }
+                }.value
+                throw error
             }
+            // Nothing below can fail.
             var liveState = saved ?? SessionLiveState(turnaroundBudget: turnaround?.budget)
             liveState.recoveries += 1
             liveState.save(to: folder)
@@ -713,6 +730,14 @@ final class SessionRecorder {
             await workout?.stop(at: Date())
             return false
         }
+    }
+
+    /// Throws when HealthKit has ended the workout being recovered.
+    private func checkRunning(_ workout: WorkoutSource?) throws {
+        if let interruption = startupInterruption, interruption.source.isCurrent(generation: interruption.generation) {
+            throw RecoveryError.workoutEnded(interruption.message)
+        }
+        if let workout, !workout.isActive { throw RecoveryError.workoutEnded("The workout is not running.") }
     }
 
     private enum RecoveryError: Error {

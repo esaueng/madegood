@@ -78,6 +78,8 @@ struct RebuiltSession: Sendable {
     private(set) var motionCount = 0
     /// Where recording goes on, once `goOn` has written the gap.
     private(set) var resumed: RawFormat.ClockAnchor?
+    /// The gap `goOn` wrote.
+    private(set) var gap: RecordingContinuation.Gap?
 
     var meta: RawFormat.Meta { continuation.meta }
     /// The windward mark in use when the app stopped.
@@ -156,7 +158,9 @@ struct RebuiltSession: Sendable {
     /// except in tests.
     mutating func goOn(at resumed: RawFormat.ClockAnchor? = nil, paused: Bool?) throws {
         let resumed = resumed ?? clock.readNow()
-        for line in try continuation.writeGap(until: resumed, paused: paused) {
+        let gap = try continuation.writeGap(until: resumed, paused: paused)
+        self.gap = gap
+        for line in gap.events {
             let event = SessionEvent(
                 t: (line.mono ?? line.ts) - meta.startedAt, type: EventType(line.type), data: line.data)
             ingest(.event(event))

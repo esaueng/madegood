@@ -323,6 +323,75 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertNil(session.meta.endedAt)
     }
 
+    private struct WorkoutEnded: Error {}
+
+    /// Runs a recovery whose workout HealthKit ends at the `call`th check (1: after the rebuild,
+    /// before the gap is written; 2: once it is). `atEnd` runs just before it ends.
+    private func recover(_ folder: URL, endingAt call: Int, atEnd: () throws -> Void = {}) async -> Bool {
+        let recorder = SessionRecorder()
+        XCTAssertTrue(recorder.beginRecovery())
+        var calls = 0
+        let recovered = await recorder.recover(folder, workout: nil, sensors: false) {
+            calls += 1
+            guard calls == call else { return }
+            try atEnd()
+            throw WorkoutEnded()
+        }
+        XCTAssertEqual(calls, call)
+        XCTAssertFalse(recorder.isRecording)
+        return recovered
+    }
+
+    private func files(in folder: URL) throws -> [String: Data] {
+        try Dictionary(
+            uniqueKeysWithValues: FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                .map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    }
+
+    /// Re-check of #421: HealthKit ended the workout during the rebuild, and the failed
+    /// recovery left a resume and a clock anchor in the recording.
+    func testAWorkoutEndedDuringTheRebuildLeavesTheRecordingAlone() async throws {
+        let recording = try interrupted()
+        let before = try files(in: recording.folder)
+        let recovered = await recover(recording.folder, endingAt: 1) {
+            XCTAssertEqual(try self.files(in: recording.folder), before, "nothing is written before the check")
+        }
+        XCTAssertFalse(recovered)
+        XCTAssertEqual(try files(in: recording.folder), before)
+    }
+
+    func testAWorkoutEndedWhileTheGapIsWrittenUndoesTheGap() async throws {
+        let recording = try interrupted()
+        let before = try files(in: recording.folder)
+        let recovered = await recover(recording.folder, endingAt: 2) {
+            XCTAssertNotEqual(try self.files(in: recording.folder), before)
+        }
+        XCTAssertFalse(recovered)
+        XCTAssertEqual(try files(in: recording.folder), before)
+    }
+
+    /// When the gap can't be taken back either, the recording opens and ends with it: elapsed
+    /// time runs to the relaunch, and nothing else changes.
+    func testAGapThatCannotBeUndoneStaysReadable() async throws {
+        let recording = try interrupted()
+        let before = try SessionSelection(session: RawSessionReader.read(folder: recording.folder)).replay.metrics
+        let recovered = await recover(recording.folder, endingAt: 2) {
+            for name in ["events.ndjson.gz", "clock.ndjson.gz"] {
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: 0o444], ofItemAtPath: recording.folder.appendingPathComponent(name).path)
+            }
+        }
+        XCTAssertFalse(recovered)
+        let session = try RawSessionReader.read(folder: recording.folder)
+        XCTAssertTrue(session.issues.isEmpty)
+        XCTAssertEqual(session.events.map(\.type), [.start, .pause, .resume])
+        let after = try SessionSelection(session: session).replay.metrics
+        XCTAssertEqual(after.distance, before.distance)
+        XCTAssertEqual(after.movingTime, before.movingTime)
+        XCTAssertEqual(before.elapsed, 100, accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(after.elapsed, 119)
+    }
+
     // MARK: The live state file
 
     /// Review of #421: when watchOS asked for a recovery, an unfinished recording without the

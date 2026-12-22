@@ -128,28 +128,70 @@ public struct RecordingContinuation: Sendable {
         return lines
     }
 
-    /// Writes the gap (`gapEvents`) and the clock anchor for `resumed`, and returns the events
-    /// once they are on disk. Nothing else may be appended before that.
+    /// A gap on disk (`writeGap`), which can be taken back while nothing is appended after it.
+    public struct Gap: Sendable {
+        public let events: [RawFormat.EventLine]
+        /// The streams in the order written, with their sizes before; nil: it did not exist.
+        fileprivate let streams: [(url: URL, size: UInt64?)]
+
+        /// Puts the recording back as it was before the gap. Stops at the first stream it can't
+        /// put back, which leaves the events, or the events and the anchor: the recording then
+        /// still opens and ends with the gap, in elapsed time only.
+        public func undo() throws {
+            for stream in streams.reversed() { try Self.restore(stream.url, to: stream.size) }
+        }
+
+        fileprivate static func restore(_ url: URL, to size: UInt64?) throws {
+            guard let size else {
+                if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+                return
+            }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            guard try handle.seekToEnd() > size else { return }
+            try handle.truncate(atOffset: size)
+            try handle.synchronize()
+        }
+    }
+
+    /// Writes the gap (`gapEvents`) and the clock anchor for `resumed`, and returns once they
+    /// are on disk. Nothing else may be appended before that.
     ///
     /// The events are one write, and go first: they alone keep the gap out of the totals, so a
     /// crash before the anchor leaves a recording that reads the same and can go on again. On
     /// failure the streams are put back as they were, as far as the disk allows.
-    public func writeGap(until resumed: RawFormat.ClockAnchor, paused: Bool? = nil) throws -> [RawFormat.EventLine] {
-        let lines = gapEvents(until: resumed, paused: paused)
+    public func writeGap(until resumed: RawFormat.ClockAnchor, paused: Bool? = nil) throws -> Gap {
+        try writeGap(until: resumed, paused: paused, size: Self.size(of:))
+    }
+
+    /// `size`: a file's size, nil when it does not exist; tests make it fail.
+    func writeGap(
+        until resumed: RawFormat.ClockAnchor, paused: Bool? = nil, size: (URL) throws -> UInt64?
+    ) throws -> Gap {
         let events = RawStreamWriter(stream: .events, folder: folder, version: meta.version)
         let clock = RawStreamWriter(stream: .clock, folder: folder, version: meta.version)
-        let written = (try? FileManager.default.attributesOfItem(atPath: events.url.path))?[.size] as? NSNumber
-        for line in lines { events.append(line) }
-        guard events.flushAndWait() else { throw Error.gapNotSaved(events.url.lastPathComponent) }
-        clock.append(resumed)
-        guard clock.flushAndWait() else {
-            if !lines.isEmpty, let handle = try? FileHandle(forWritingTo: events.url) {
-                try? handle.truncate(atOffset: written?.uint64Value ?? 0)
-                try? handle.close()
-            }
-            throw Error.gapNotSaved(clock.url.lastPathComponent)
+        // Known before anything is written: a file is never cut back to a guess.
+        let streams = try [events.url, clock.url].map { url in
+            do { return (url: url, size: try size(url)) } catch { throw Error.gapNotSaved(url.lastPathComponent) }
         }
-        return lines
+        let gap = Gap(events: gapEvents(until: resumed, paused: paused), streams: streams)
+        for line in gap.events { events.append(line) }
+        clock.append(resumed)
+        for writer in [events, clock] where !writer.flushAndWait() {
+            for stream in streams.reversed() { try? Gap.restore(stream.url, to: stream.size) }
+            throw Error.gapNotSaved(writer.url.lastPathComponent)
+        }
+        return gap
+    }
+
+    private static func size(of url: URL) throws -> UInt64? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let size = attributes[.size] as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+            return size.uint64Value
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
     }
 }
 

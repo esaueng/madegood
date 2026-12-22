@@ -3,8 +3,8 @@ import Foundation
 /// Gets the workout HealthKit kept running back after the app stopped (#315).
 ///
 /// HealthKit may answer late or not at all, and every answer is a handle on the same workout:
-/// ending one ends it for good. So there is never more than one request waiting, a retry waits
-/// for the one already made, and an answer nobody waits for any more ends the workout only if
+/// ending one ends it for good. So a retry waits for the request already made, only a call after
+/// that one was given up asks anew, and an answer nobody waits for any more ends the workout only if
 /// the app has none of its own (`isInUse`), decided and done in one step on the main actor.
 @MainActor
 final class WorkoutRecovery<Session: Sendable> {
@@ -44,7 +44,11 @@ final class WorkoutRecovery<Session: Sendable> {
     ) async -> Session? {
         guard !isWaiting else { return nil }
         isWaiting = true
-        defer { isWaiting = false }
+        defer {
+            isWaiting = false
+            // Another handle on the workout returned.
+            early = nil
+        }
         for attempt in 1...attempts {
             switch await answer(within: timeout) {
             case .session(let session?): return session
@@ -53,9 +57,11 @@ final class WorkoutRecovery<Session: Sendable> {
             }
         }
         // It came just as the last wait ended.
-        guard case .session(let session)? = early else { return nil }
-        early = nil
-        return session
+        if case .session(let session?)? = early { return session }
+        // The request may never be answered: a later call makes its own. An answer to this one
+        // that still comes goes to whoever waits then, or ends the workout if it is unused.
+        isAsking = false
+        return nil
     }
 
     /// Ends a workout nothing records (the app stopped during a countdown, or its recording
@@ -95,7 +101,8 @@ final class WorkoutRecovery<Session: Sendable> {
         if waiter != nil {
             resume(.session(session))
         } else if isWaiting {
-            early = .session(session)
+            // Two requests can be out: none does not take back a workout.
+            if session != nil || early == nil { early = .session(session) }
         } else if let session {
             endIfUnused(session)
         }

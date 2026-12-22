@@ -15,11 +15,13 @@ final class WorkoutRecoveryTests: XCTestCase {
 
         func ask(_ answer: @escaping @Sendable (String?) -> Void) { requests.withLock { $0.append(answer) } }
 
-        func answer(_ request: Int, _ workout: String?) async {
-            let answer = requests.withLock { $0[request] }
+        func answer(_ request: Int, _ workout: String?) async { await answer([request], workout) }
+
+        func answer(_ numbers: [Int], _ workout: String?) async {
+            let answers = requests.withLock { requests in numbers.map { requests[$0] } }
             await withCheckedContinuation { done in
                 DispatchQueue.global().async {
-                    answer(workout)
+                    for answer in answers { answer(workout) }
                     done.resume()
                 }
             }
@@ -91,6 +93,61 @@ final class WorkoutRecoveryTests: XCTestCase {
             await ending.value
             XCTAssertEqual(ended, started ? [] : ["workout"])
         }
+    }
+
+    /// Re-check of #421: a request HealthKit never answers blocked every later one, so the
+    /// workout went on with nothing recording it.
+    func testARequestNeverAnsweredDoesNotBlockTheNext() async {
+        let recovery = makeRecovery()
+        let first = await recovery.session(attempts: 2, timeout: .milliseconds(20), pause: .milliseconds(1))
+        XCTAssertNil(first)
+        XCTAssertEqual(health.asked, 1)
+        let ending = Task { await recovery.endUnused() }
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return ending.cancel() }
+        await health.answer(1, "workout")
+        await ending.value
+        XCTAssertEqual(ended, ["workout"])
+    }
+
+    /// The given-up request is answered after all, while the next call waits: that call takes
+    /// the workout, and the answer to its own request must not end it.
+    func testTheLateFirstAnswerServesTheNextCall() async {
+        let recovery = makeRecovery()
+        _ = await recovery.session(attempts: 1, timeout: .milliseconds(20))
+        let next = Task {
+            let workout = await recovery.session()
+            // Taken without a pause, as the recorder is `.starting` all along.
+            inUse = true
+            return workout
+        }
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return next.cancel() }
+        await health.answer(0, "workout")
+        let workout = await next.value
+        XCTAssertEqual(workout, "workout")
+        await health.answer(1, "workout")
+        XCTAssertEqual(ended, [])
+    }
+
+    /// Both answers at once: the second arrives before the caller has the workout from the
+    /// first. It neither ends it nor is handed to a later call.
+    func testAnAnswerBeforeTheWorkoutIsTakenIsDropped() async {
+        let recovery = makeRecovery()
+        _ = await recovery.session(attempts: 1, timeout: .milliseconds(20))
+        // A recovering recorder is `.starting`, so in use, from before the call.
+        inUse = true
+        let next = Task { await recovery.session() }
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return next.cancel() }
+        await health.answer([0, 1], "workout")
+        let workout = await next.value
+        XCTAssertEqual(workout, "workout")
+        XCTAssertEqual(ended, [])
+        let later = Task { await recovery.session(attempts: 1, timeout: .milliseconds(20)) }
+        await wait { health.asked == 3 }
+        let stale = await later.value
+        XCTAssertNil(stale)
     }
 
     func testNoWorkoutIsAskedForAgain() async {

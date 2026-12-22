@@ -259,7 +259,9 @@ readers do nothing special. `RecordingContinuation` in WaterKit is the reference
   written, and it goes on paused with no `resume`. When HealthKit says the session is paused
   and the recording does not (a tap lost with the last flush), only the `pause` is written.
   The events are saved first and the clock anchor after them, before anything else is
-  recorded. If they can't be, the recording is not continued.
+  recorded. If they can't be, or HealthKit ends the workout meanwhile, they are taken back
+  and the recording is not continued. If even that fails, the recording still opens: it ends
+  with the gap, so its elapsed time runs to the relaunch, and nothing else changes.
 
 While the watch records, its folder also holds `.live-session.json`: the turnaround alert's
 budget and answers, whether a safety alert has fired, and how often the session was

@@ -302,7 +302,7 @@ import Testing
         try Self.interrupted(in: folder)
         let continued = try RecordingContinuation(folder: folder.url)
         let resumed = continued.resumed(at: Self.start + 360)
-        let events = try continued.writeGap(until: resumed)
+        let events = try continued.writeGap(until: resumed).events
         let session = try RawSessionReader.read(folder: folder.url)
         #expect(session.events.map(\.type) == [.start, .pause, .resume])
         #expect(events.map(\.type) == ["pause", "resume"])
@@ -323,6 +323,41 @@ import Testing
             try continued.writeGap(until: continued.resumed(at: Self.start + 360))
         }
         try FileManager.default.removeItem(at: blocked)
+        #expect(try Self.bytes(in: folder) == before)
+    }
+
+    /// Re-check of #421: with the size of the events unknown, a failed clock write cut the
+    /// whole stream off. Now nothing is written.
+    @Test func anUnknownSizeFailsBeforeAnythingIsWritten() throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder, events: [Self.event(.lap, 30)])
+        let continued = try RecordingContinuation(folder: folder.url)
+        let before = try Self.bytes(in: folder)
+        // The clock can't be written.
+        let clock = folder.url.appendingPathComponent(RawFormat.Stream.clock.gzippedFileName)
+        try FileManager.default.createDirectory(at: clock, withIntermediateDirectories: false)
+        #expect(throws: RecordingContinuation.Error.gapNotSaved("events.ndjson.gz")) {
+            try continued.writeGap(until: continued.resumed(at: Self.start + 360)) { url in
+                if url.lastPathComponent == "events.ndjson.gz" { throw CocoaError(.fileReadUnknown) }
+                return nil
+            }
+        }
+        try FileManager.default.removeItem(at: clock)
+        #expect(try Self.bytes(in: folder) == before)
+    }
+
+    /// The recording is put back byte for byte, with and without a clock stream before.
+    @Test(arguments: [false, true]) func aGapCanBeUndone(_ hasClock: Bool) throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder)
+        if hasClock { Self.append([RawFormat.ClockAnchor(unix: Self.start + 50, mono: Self.start + 50)], to: .clock, in: folder) }
+        let continued = try RecordingContinuation(folder: folder.url)
+        let before = try Self.bytes(in: folder)
+        let gap = try continued.writeGap(until: continued.resumed(at: Self.start + 360))
+        #expect(try Self.bytes(in: folder) != before)
+        try gap.undo()
+        #expect(try Self.bytes(in: folder) == before)
+        try gap.undo()
         #expect(try Self.bytes(in: folder) == before)
     }
 
