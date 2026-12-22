@@ -54,3 +54,6 @@ fixtures/**/raw-original/
 
 # App Store screenshots (scripts/app-store-screenshots)
 /build/
+
+# Python
+__pycache__/
