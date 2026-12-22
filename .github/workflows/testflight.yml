@@ -6,7 +6,8 @@ name: TestFlight
 #
 # Runs when someone with write access starts it (Actions > TestFlight > Run workflow) or
 # pushes a version tag (v1.0.0, ...). scripts/next-version chooses the version from the
-# changes since the last upload, and a separate job records it as a testflight/<version>
+# changes since the last upload. scripts/watch-ui-gate first refuses code whose Watch UI
+# tests have not passed, and a separate job records it as a testflight/<version>
 # tag once the upload succeeds. Release credentials live only in the protected release
 # environment. The workflow maps its RELEASE_* environment secrets to the names expected
 # by the build. See docs/releasing.md.
@@ -19,6 +20,10 @@ on:
         type: choice
         options: [auto, patch, minor, major]
         default: auto
+      skip_watch_ui_gate:
+        description: "Override: upload even though the Watch UI tests have not passed for this code"
+        type: boolean
+        default: false
   push:
     tags: ["v*"]
 
@@ -30,8 +35,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The UI suites don't gate merges, so check here that the watch suite passed for this code
+  # (docs/releasing.md "Watch UI tests before an upload"). Its own job, before the release
+  # environment: no secrets, read-only. A tag push has no inputs, so it can't be overridden.
+  watch-ui-gate:
+    name: Require passing Watch UI tests
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Watch UI tests passed for this code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SKIP_WATCH_UI_GATE: ${{ inputs.skip_watch_ui_gate || false }}
+        run: scripts/watch-ui-gate
+
   upload:
     name: Archive and upload
+    needs: watch-ui-gate
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: xcode-27
     timeout-minutes: 45

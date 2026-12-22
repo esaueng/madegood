@@ -143,6 +143,22 @@ class DeploymentCredentialTests(unittest.TestCase):
         ):
             self.assertNotIn(legacy, text)
 
+    def test_testflight_checks_the_watch_ui_tests_before_any_secret(self):
+        text = (WORKFLOWS / "testflight.yml").read_text()
+        gate, upload = text.split("\n  watch-ui-gate:\n", 1)[1].split("\n  upload:\n", 1)
+
+        self.assertIn("run: scripts/watch-ui-gate", gate)
+        self.assertIn("    permissions:\n      contents: read\n      actions: read\n", gate)
+        for forbidden in ("secrets.", "environment:", "write", "continue-on-error"):
+            self.assertNotIn(forbidden, gate)
+        # A failed or skipped gate skips the upload, unless its `if` ignores that.
+        self.assertIn("    needs: watch-ui-gate\n", upload)
+        condition = upload.split("    if: ", 1)[1].splitlines()[0]
+        self.assertNotRegex(condition, r"always|failure|cancelled")
+        # The override is off unless someone chooses it.
+        override = text.split("      skip_watch_ui_gate:\n", 1)[1].split("\n  push:", 1)[0]
+        self.assertIn("default: false", override)
+
     def test_testflight_writes_only_its_version_tag_without_secrets(self):
         text = (WORKFLOWS / "testflight.yml").read_text()
         upload, record = text.split("\n  record:\n", 1)
