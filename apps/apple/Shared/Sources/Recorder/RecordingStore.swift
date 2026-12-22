@@ -129,7 +129,8 @@ enum RecordingStore {
     static let stagingPrefix = ".incoming-"
 
     /// Deletes staging copies left by a transfer that was interrupted (for example by the app
-    /// being stopped). Call at launch, before transfers start. They are never part of a
+    /// being stopped), or by a stream repair (`RawStreamRepair`). Call at launch, before
+    /// transfers and recovery start. They are never part of a
     /// recording, and one from before raw format 2 may hold device uptime.
     static func removeStaleStagingFiles(in root: URL = recordingsRoot) {
         let fm = FileManager.default
@@ -137,6 +138,7 @@ enum RecordingStore {
             for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(stagingPrefix) {
                 try? fm.removeItem(at: folder.appendingPathComponent(name))
             }
+            RawStreamRepair.removeLeftovers(in: folder)
         }
     }
 

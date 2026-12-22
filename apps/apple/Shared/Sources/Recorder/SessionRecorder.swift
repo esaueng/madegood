@@ -647,15 +647,15 @@ final class SessionRecorder {
         return true
     }
 
-    /// The workout HealthKit kept running, if any. Asked more than once: right after a launch
-    /// it can still be on its way.
-    func recoverWorkout(attempts: Int = 3) async -> HKWorkoutSession? {
-        for attempt in 1...attempts {
-            if let session = await WorkoutSource.recoverSession(store: healthStore) { return session }
-            if attempt < attempts { try? await Task.sleep(for: .seconds(1)) }
-        }
-        return nil
-    }
+    /// The workout HealthKit kept running. A countdown's prepared one, or one about to be,
+    /// is in use too.
+    @ObservationIgnored private(set) lazy var workoutRecovery = WorkoutRecovery<HKWorkoutSession>(
+        ask: { [healthStore] answer in WorkoutSource.askForActiveSession(store: healthStore, answer: answer) },
+        isInUse: { [weak self] in self?.holdsWorkout ?? false },
+        end: { $0.end() })
+
+    /// Whether a workout session of this recorder's exists or is on its way.
+    var holdsWorkout: Bool { state != .idle || workout != nil || prepared != nil || prepareID != nil }
 
     func endRecovery() {
         guard state == .starting else { return }
@@ -676,7 +676,10 @@ final class SessionRecorder {
         do {
             let meta = try RawSessionReader.readMeta(folder: folder)
             let startedAt = Date(timeIntervalSince1970: meta.startedAt)
-            if let workout, !workout.isWorkout(startedAt: startedAt) { throw RecoveryError.anotherWorkout }
+            if let workout {
+                guard workout.isWorkout(startedAt: startedAt) else { throw RecoveryError.anotherWorkout }
+                guard workout.isActive else { throw RecoveryError.workoutEnded("The workout is not running.") }
+            }
             let settings = UserSettings.settings(for: meta.sport)
             let saved = SessionLiveState.load(from: folder)
             // The budget the session started with. A recording with no saved state (from an
@@ -686,8 +689,13 @@ final class SessionRecorder {
             if let saved { turnaround?.progress = saved.turnaround }
             let alert = turnaround
             let distanceBests = Self.playsLiveRecordAlerts && settings.recordAlert
-            var rebuilt = try await Task.detached(priority: .userInitiated) {
-                try RebuiltSession(folder: folder, turnaround: alert, distanceBests: distanceBests)
+            // The gap is on disk when this returns, before any sensor starts. HealthKit was
+            // told of a pause or resume the moment it took effect, so its state wins over the
+            // recording, which can have lost the last seconds before the app stopped.
+            let rebuilt = try await Task.detached(priority: .userInitiated) {
+                var rebuilt = try RebuiltSession(folder: folder, turnaround: alert, distanceBests: distanceBests)
+                try rebuilt.goOn(paused: workout?.isPaused)
+                return rebuilt
             }.value
             if let interruption = startupInterruption,
                 interruption.source.isCurrent(generation: interruption.generation)
@@ -698,7 +706,7 @@ final class SessionRecorder {
             liveState.recoveries += 1
             liveState.save(to: folder)
             self.liveState = liveState
-            goOn(with: &rebuilt, in: folder, workout: workout, settings: settings, sensors: sensors)
+            goOn(with: rebuilt, in: folder, workout: workout, settings: settings, sensors: sensors)
             return true
         } catch {
             print("SessionRecorder: recovering the session failed: \(error)")
@@ -715,7 +723,7 @@ final class SessionRecorder {
 
     /// `startRecording` for a session that is already part recorded.
     private func goOn(
-        with rebuilt: inout RebuiltSession, in folder: URL, workout: WorkoutSource?, settings: SportSettings,
+        with rebuilt: RebuiltSession, in folder: URL, workout: WorkoutSource?, settings: SportSettings,
         sensors: Bool
     ) {
         let meta = rebuilt.meta
@@ -728,16 +736,7 @@ final class SessionRecorder {
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
                 ($0, RawStreamWriter(stream: $0, folder: folder, version: meta.version))
             })
-        // The gap, before anything else is written. HealthKit was told of a pause or resume the
-        // moment it took effect, so its state wins over the recording, which can have lost
-        // the last seconds before the app stopped.
-        let resumed = clock.readNow()
-        let gap = rebuilt.continuation.gapEvents(until: resumed, paused: workout?.isPaused)
-        rebuilt.ingest(gap: gap)
-        writers[.clock]?.append(resumed)
-        for line in gap { writers[.events]?.append(line) }
-        writers[.clock]?.flush()
-        writers[.events]?.flush()
+        let resumed = rebuilt.resumed ?? clock.readNow()
 
         self.folder = folder
         self.meta = meta

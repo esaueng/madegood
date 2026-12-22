@@ -109,14 +109,11 @@ final class SessionRecoveryTests: XCTestCase {
         func recover(at seconds: Double, paused: Bool? = nil) throws -> RebuiltSession {
             var rebuilt = try RebuiltSession(folder: folder, turnaround: nil, distanceBests: false)
             let resumed = rebuilt.continuation.resumed(at: start + seconds)
-            let gap = rebuilt.continuation.gapEvents(until: resumed, paused: paused)
-            rebuilt.ingest(gap: gap)
+            try rebuilt.goOn(at: resumed, paused: paused)
             engine = rebuilt.engine
             strokes = rebuilt.liveStrokes
             writtenGenerated = rebuilt.writtenGeneratedEvents
             open()
-            writers[.clock]?.append(resumed)
-            for line in gap { writers[.events]?.append(line) }
             return rebuilt
         }
 
@@ -306,23 +303,51 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertNil(try RawSessionReader.read(folder: recording.folder).meta.endedAt)
     }
 
+    /// Review of #421: recording went on, sensors and all, with the gap only on its way to
+    /// the disk. Here the disk does not take it.
+    func testRecordingDoesNotGoOnUntilTheGapIsSaved() async throws {
+        let recording = try interrupted()
+        let events = recording.folder.appendingPathComponent("events.ndjson.gz")
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: events.path)
+        let recorder = SessionRecorder()
+        XCTAssertTrue(recorder.beginRecovery())
+        let recovered = await recorder.recover(recording.folder, workout: nil, sensors: false)
+        XCTAssertFalse(recovered)
+        XCTAssertFalse(recorder.isRecording)
+        recorder.endRecovery()
+        XCTAssertEqual(recorder.state, .idle)
+        let session = try RawSessionReader.read(folder: recording.folder)
+        XCTAssertTrue(session.issues.isEmpty)
+        XCTAssertEqual(session.gps.count, 101)
+        XCTAssertEqual(session.events.map(\.type), [.start])
+        XCTAssertNil(session.meta.endedAt)
+    }
+
     // MARK: The live state file
 
-    func testOnlyRecordingsMarkedAsRunningAreInterrupted() throws {
+    /// Review of #421: when watchOS asked for a recovery, an unfinished recording without the
+    /// mark was reopened, though the transfer had started and could be sending it.
+    func testAnUnmarkedRecordingIsNotReopened() throws {
+        let unmarked = try Recording(in: root)
+        unmarked.run(0...10)
+        XCTAssertTrue(RecordingContinuation.isUnfinished(unmarked.folder))
+        XCTAssertNil(SessionLiveState.takeInterrupted(in: root))
+    }
+
+    func testOnlyTheNewestMarkedRecordingIsRecovered() throws {
         let older = try Recording(in: root, start: 1_800_000_000)
         let newer = try Recording(in: root, start: 1_800_010_000)
-        let unmarked = try Recording(in: root, start: 1_800_020_000)
+        _ = try Recording(in: root, start: 1_800_020_000)
         let stopped = try Recording(in: root, start: 1_800_030_000)
         var meta = try RawSessionReader.readMeta(folder: stopped.folder)
         meta.endedAt = meta.startedAt + 10
         try RawFormat.encodeMeta(meta).write(to: stopped.folder.appendingPathComponent("meta.json"))
         for recording in [older, newer, stopped] { SessionLiveState().save(to: recording.folder) }
 
-        XCTAssertEqual(
-            SessionLiveState.interrupted(in: root).map(\.lastPathComponent),
-            [newer, older].map(\.folder.lastPathComponent))
+        XCTAssertEqual(SessionLiveState.takeInterrupted(in: root)?.lastPathComponent, newer.folder.lastPathComponent)
+        XCTAssertNotNil(SessionLiveState.load(from: newer.folder))
+        XCTAssertNil(SessionLiveState.load(from: older.folder), "only the newest can have been running")
         XCTAssertNil(SessionLiveState.load(from: stopped.folder), "a mark left behind is removed")
-        XCTAssertEqual(SessionLiveState.unfinished(in: root).first?.lastPathComponent, unmarked.folder.lastPathComponent)
     }
 
     func testLiveStateIsNotPartOfTheRecording() throws {
@@ -332,6 +357,12 @@ final class SessionRecoveryTests: XCTestCase {
         let files = try XCTUnwrap(RecordingTransfer.recordingFiles(in: recording.folder))
         XCTAssertNotNil(files["gps.ndjson.gz"])
         XCTAssertNil(files[SessionLiveState.fileName])
+        // Nor is the copy a stream repair works in, which the next launch removes.
+        let copy = recording.folder.appendingPathComponent(".repair-gps.ndjson.gz")
+        try Data([1]).write(to: copy)
+        XCTAssertEqual(RecordingTransfer.recordingFiles(in: recording.folder), files)
+        RecordingStore.removeStaleStagingFiles(in: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
         XCTAssertEqual(SessionLiveState.load(from: recording.folder), SessionLiveState(turnaroundBudget: 3600))
     }
 

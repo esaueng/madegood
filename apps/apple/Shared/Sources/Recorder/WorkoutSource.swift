@@ -117,32 +117,14 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
 
     // MARK: Recovery (#315)
 
-    /// The workout session HealthKit kept running when the app stopped; nil when there is none
-    /// to go on with, it had ended, or HealthKit does not answer within `timeout` (it is then
-    /// ended if it still comes, so no workout runs with nothing recording it).
-    static func recoverSession(store: HKHealthStore, timeout: Duration = .seconds(10)) async -> HKWorkoutSession? {
-        let answer = Mutex<CheckedContinuation<HKWorkoutSession?, Never>?>(nil)
-        @Sendable func resume(_ session: HKWorkoutSession?) -> Bool {
-            let waiting = answer.withLock { waiting in
-                defer { waiting = nil }
-                return waiting
-            }
-            waiting?.resume(returning: session)
-            return waiting != nil
+    /// Asks HealthKit for the workout it kept running when the app stopped. One that has ended
+    /// counts as none.
+    static func askForActiveSession(store: HKHealthStore, answer: @escaping @Sendable (HKWorkoutSession?) -> Void) {
+        // HealthKit answers on a queue of its own.
+        store.recoverActiveWorkoutSession { @Sendable session, error in
+            if let error { print("WorkoutSource: recovering the workout failed: \(error)") }
+            answer(session.flatMap { $0.state == .ended ? nil : $0 })
         }
-        let session = await withCheckedContinuation { continuation in
-            answer.withLock { $0 = continuation }
-            store.recoverActiveWorkoutSession { session, error in
-                if let error { print("WorkoutSource: recovering the workout failed: \(error)") }
-                if !resume(session) { session?.end() }
-            }
-            Task {
-                try? await Task.sleep(for: timeout)
-                _ = resume(nil)
-            }
-        }
-        guard let session, session.state == .running || session.state == .paused else { return nil }
-        return session
     }
 
     /// Takes over a recovered session. Apple asks for the builder's data source and both
@@ -165,6 +147,9 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     }
 
     var isPaused: Bool { state.withLock { $0.session?.state == .paused } }
+
+    /// The workout is under way, paused or not: not only prepared, and not stopped.
+    var isActive: Bool { state.withLock { $0.session?.state == .running || $0.session?.state == .paused } }
 
     /// Goes on with the adopted session for the recording: `start`'s counterpart. `route` and
     /// `pause` are what the recording already holds, and `lastHeartRate` the start of its

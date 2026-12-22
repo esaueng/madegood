@@ -86,6 +86,83 @@ import Testing
         #expect(try Data(contentsOf: url) == intact)
     }
 
+    /// A recording whose last fixes are in a torn member; returns its bytes.
+    static func torn(in folder: TempFolder) throws -> Data {
+        try interrupted(in: folder)
+        let url = folder.url.appendingPathComponent("gps.ndjson.gz")
+        let lines = try (61...300).map { try RawFormat.line(fix(Double($0))) }
+        let member = try Gzip.compress(lines.reduce(Data(), +))
+        let bytes = try Data(contentsOf: url) + member.prefix(member.count * 2 / 3)
+        try bytes.write(to: url)
+        return bytes
+    }
+
+    static func names(in folder: TempFolder) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.url.path).sorted()
+    }
+
+    /// Review of #421: the torn member was cut off and its lines written back, so a kill in
+    /// between lost rows that were readable. The original is never written to: a second name
+    /// for it still has every byte after the repair.
+    @Test func aRepairNeverWritesToTheOriginal() throws {
+        let folder = try TempFolder()
+        let bytes = try Self.torn(in: folder)
+        let url = folder.url.appendingPathComponent("gps.ndjson.gz")
+        let original = folder.url.appendingPathComponent("original")
+        try FileManager.default.linkItem(at: url, to: original)
+        #expect(try RawStreamRepair.repair(url) != nil)
+        #expect(try Data(contentsOf: url) != bytes)
+        #expect(try Data(contentsOf: original) == bytes)
+    }
+
+    /// Review of #421: so did a full disk.
+    @Test func aFailedRepairLeavesTheOriginal() throws {
+        let folder = try TempFolder()
+        let bytes = try Self.torn(in: folder)
+        let url = folder.url.appendingPathComponent("gps.ndjson.gz")
+        let before = try Self.names(in: folder)
+        #expect(throws: CocoaError.self) {
+            try RawStreamRepair.repair(url) { handle, data in
+                try handle.write(contentsOf: data.prefix(10))
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try Self.names(in: folder) == before)
+    }
+
+    /// Killed while the copy was being made: no reader takes it, and it is cleaned up.
+    @Test func aLeftoverCopyIsIgnoredAndRemoved() throws {
+        let folder = try TempFolder()
+        _ = try Self.torn(in: folder)
+        let readable = try RawSessionReader.read(folder: folder.url).gps
+        let copy = RawStreamRepair.temporaryURL(for: folder.url.appendingPathComponent("gps.ndjson.gz"))
+        #expect(!RawSessionReader.isRecordingFileName(copy.lastPathComponent))
+        try Data("half a copy".utf8).write(to: copy)
+        #expect(try RawSessionReader.read(folder: folder.url).gps == readable)
+        #expect(try !RawFormatConversion.recordingFiles(in: folder.url).contains(copy.lastPathComponent))
+        #expect(try RecordingContinuation(folder: folder.url).session.gps == readable)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+
+        try Data("half a copy".utf8).write(to: copy)
+        RawStreamRepair.removeLeftovers(in: folder.url)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    /// A repair keeps every row a reader took from the torn member: those after one that does
+    /// not parse, and a whole last one whose newline was cut off.
+    @Test func aRepairKeepsEveryReadableRow() throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder)
+        let url = folder.url.appendingPathComponent("gps.ndjson.gz")
+        let last = try RawFormat.line(Self.fix(63)).dropLast()
+        let rows = try RawFormat.line(Self.fix(61)) + Data("{\"ts\":\n".utf8) + RawFormat.line(Self.fix(62)) + last
+        // Whole but for its checksum, so all of it inflates.
+        try (Data(contentsOf: url) + Gzip.compress(rows).dropLast(8)).write(to: url)
+        #expect(try RawSessionReader.read(folder: folder.url).gps.last?.t == 63)
+        #expect(try RecordingContinuation(folder: folder.url).session.gps.map(\.t) == (0...63).map(Double.init))
+    }
+
     @Test func leavesUndamagedStreamsAlone() throws {
         let folder = try TempFolder()
         try Self.interrupted(in: folder)
@@ -211,6 +288,67 @@ import Testing
         let continued = try RecordingContinuation(folder: folder.url)
         let resumed = continued.resumed(at: Self.start + 360)
         #expect(continued.gapEvents(until: resumed, paused: true).map(\.type) == ["pause"])
+    }
+
+    static func bytes(in folder: TempFolder) throws -> [String: Data] {
+        try Dictionary(uniqueKeysWithValues: names(in: folder).map {
+            ($0, try Data(contentsOf: folder.url.appendingPathComponent($0)))
+        })
+    }
+
+    /// Review of #421: recording went on before the gap was known to be saved.
+    @Test func theGapIsOnDiskWhenItReturns() throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder)
+        let continued = try RecordingContinuation(folder: folder.url)
+        let resumed = continued.resumed(at: Self.start + 360)
+        let events = try continued.writeGap(until: resumed)
+        let session = try RawSessionReader.read(folder: folder.url)
+        #expect(session.events.map(\.type) == [.start, .pause, .resume])
+        #expect(events.map(\.type) == ["pause", "resume"])
+        #expect(session.clockAnchors.last == resumed)
+    }
+
+    /// A gap that can't be saved throws, with every stream as it was. A directory in a
+    /// stream's place stands in for a disk that takes no more.
+    @Test(arguments: [RawFormat.Stream.clock, .events]) func anUnsavedGapThrows(_ stream: RawFormat.Stream) throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder)
+        let continued = try RecordingContinuation(folder: folder.url)
+        let blocked = folder.url.appendingPathComponent(stream.gzippedFileName)
+        try? FileManager.default.removeItem(at: blocked)
+        let before = try Self.bytes(in: folder)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        #expect(throws: RecordingContinuation.Error.gapNotSaved(stream.gzippedFileName)) {
+            try continued.writeGap(until: continued.resumed(at: Self.start + 360))
+        }
+        try FileManager.default.removeItem(at: blocked)
+        #expect(try Self.bytes(in: folder) == before)
+    }
+
+    /// The app is killed again while the gap is written: after the pause alone (the write was
+    /// torn), or after both events but before the clock anchor. The recording still opens, and
+    /// goes on again with none of the time down counted.
+    @Test(arguments: [2, 3, 4], [1, 2]) func aCrashWhileTheGapIsWritten(_ version: Int, _ written: Int) throws {
+        let folder = try TempFolder()
+        try Self.interrupted(in: folder, version: version)
+        let first = try RecordingContinuation(folder: folder.url)
+        let lines = first.gapEvents(until: first.resumed(at: Self.start + 200))
+        let writer = RawStreamWriter(stream: .events, folder: folder.url, version: version)
+        for line in lines.prefix(written) { writer.append(line) }
+        #expect(writer.flushAndWait())
+        #expect(try RawSessionReader.read(folder: folder.url).issues.isEmpty)
+
+        let second = try RecordingContinuation(folder: folder.url)
+        // HealthKit says it is running.
+        _ = try second.writeGap(until: second.resumed(at: Self.start + 360), paused: false)
+        let gps = RawStreamWriter(stream: .gps, folder: folder.url, version: version)
+        for t in 361...420 { gps.append(Self.fix(Double(t))) }
+        #expect(gps.flushAndWait())
+        let metrics = SessionReplay(track: try RawSessionReader.read(folder: folder.url).track()).metrics
+        #expect(abs(metrics.movingTime - (60 + 59)) < 0.01)
+        #expect(abs(metrics.distance - 2 * (60 + 59)) < 1)
+        #expect(metrics.elapsed == 420)
     }
 
     /// A second crash goes on from the first recovery.

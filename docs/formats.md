@@ -241,8 +241,12 @@ readers do nothing special. `RecordingContinuation` in WaterKit is the reference
 
 - **Torn writes.** A gzip member cut off by the crash is removed from the end of its stream,
   and the complete lines it held are written again as a new member. Without that, a reader
-  would stop there and miss everything after it. What was not flushed (up to 5 s) is lost. A
-  stream damaged before its last member is left alone and the recording is not continued.
+  would stop there and miss everything after it. The repaired stream is made in a copy
+  beside the original (`.repair-<stream file>`) that then takes its place in one step, so a
+  second crash or a full disk leaves the original whole. The copy is never part of the
+  recording, and one left behind is removed at the next launch. What was not flushed (up to
+  5 s) is lost. A stream damaged before its last member is left alone and the recording is
+  not continued.
 - **The clock.** The monotonic clock goes on from the recording's own last pair of times
   (the latest clock anchor, or the start): `mono` advances by the wall time that passed since,
   so a reboot, which restarts the uptime clock, does not matter. It never goes back before
@@ -254,6 +258,8 @@ readers do nothing special. `RecordingContinuation` in WaterKit is the reference
   but it counts in elapsed time. When the session was already paused, no second `pause` is
   written, and it goes on paused with no `resume`. When HealthKit says the session is paused
   and the recording does not (a tap lost with the last flush), only the `pause` is written.
+  The events are saved first and the clock anchor after them, before anything else is
+  recorded. If they can't be, the recording is not continued.
 
 While the watch records, its folder also holds `.live-session.json`: the turnaround alert's
 budget and answers, whether a safety alert has fired, and how often the session was

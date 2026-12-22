@@ -17,6 +17,7 @@ struct MadeGoodWatchApp: App {
     init() {
         UserSettings.resetIfRequested()
         UserSettings.migrate()
+        RecordingStore.removeStaleStagingFiles()
         // Before the transfer starts: a session still running is not an interrupted recording.
         SessionController.shared.recoverSession()
         // Activating also re-sends recordings the phone has not received yet. Runs for

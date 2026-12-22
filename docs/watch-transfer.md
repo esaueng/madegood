@@ -23,7 +23,9 @@ These never change:
 - The recording in progress is never sent or deleted. After a crash that includes the one
   the watch app may go on with (#315): `SessionController.recoverSession` marks it active
   before the transfer activates at launch. If HealthKit has no workout for it, or it can't go
-  on, it is sent as an interrupted recording, without `endedAt`.
+  on, it is sent as an interrupted recording, without `endedAt`. Only a recording marked as
+  running (`.live-session.json`) is held back: any other unfinished one may already be on its
+  way, so it is never reopened.
 - Raw format files are never changed. Parts are copies.
 - The watch never calls the API.
 

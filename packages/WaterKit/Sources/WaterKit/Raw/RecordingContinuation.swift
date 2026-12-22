@@ -21,6 +21,8 @@ public struct RecordingContinuation: Sendable {
         /// A stream has damage before its last flush, or is not one the recorder writes:
         /// lines appended to it would not be read.
         case damagedStream(String)
+        /// The gap could not be written.
+        case gapNotSaved(String)
     }
 
     /// The `data` of the events that mark the gap.
@@ -123,6 +125,30 @@ public struct RecordingContinuation: Sendable {
         var lines: [RawFormat.EventLine] = []
         if !isPaused { lines.append(line(.pause, at: interruptedAt)) }
         if !(paused ?? isPaused) { lines.append(line(.resume, at: resumed)) }
+        return lines
+    }
+
+    /// Writes the gap (`gapEvents`) and the clock anchor for `resumed`, and returns the events
+    /// once they are on disk. Nothing else may be appended before that.
+    ///
+    /// The events are one write, and go first: they alone keep the gap out of the totals, so a
+    /// crash before the anchor leaves a recording that reads the same and can go on again. On
+    /// failure the streams are put back as they were, as far as the disk allows.
+    public func writeGap(until resumed: RawFormat.ClockAnchor, paused: Bool? = nil) throws -> [RawFormat.EventLine] {
+        let lines = gapEvents(until: resumed, paused: paused)
+        let events = RawStreamWriter(stream: .events, folder: folder, version: meta.version)
+        let clock = RawStreamWriter(stream: .clock, folder: folder, version: meta.version)
+        let written = (try? FileManager.default.attributesOfItem(atPath: events.url.path))?[.size] as? NSNumber
+        for line in lines { events.append(line) }
+        guard events.flushAndWait() else { throw Error.gapNotSaved(events.url.lastPathComponent) }
+        clock.append(resumed)
+        guard clock.flushAndWait() else {
+            if !lines.isEmpty, let handle = try? FileHandle(forWritingTo: events.url) {
+                try? handle.truncate(atOffset: written?.uint64Value ?? 0)
+                try? handle.close()
+            }
+            throw Error.gapNotSaved(clock.url.lastPathComponent)
+        }
         return lines
     }
 }

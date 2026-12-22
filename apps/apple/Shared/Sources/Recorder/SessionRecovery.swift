@@ -39,27 +39,21 @@ struct SessionLiveState: Codable, Equatable, Sendable {
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(fileName))
     }
 
-    /// The recordings in `root` that were running when the app stopped, newest first: marked
-    /// by this file and never stopped cleanly. A mark left on any other recording is removed.
-    static func interrupted(in root: URL) -> [URL] {
+    /// The recording in `root` that was running when the app stopped: the newest one marked by
+    /// this file and never stopped cleanly. A mark left on any other recording is removed.
+    ///
+    /// Only a marked recording: one without the mark (from an earlier version of the app, or
+    /// whose mark could not be saved) may already be on its way to the iPhone.
+    static func takeInterrupted(in root: URL) -> URL? {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         let marked = folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(fileName).path) }
-        let (running, stopped) = marked.reduce(into: ([URL](), [URL]())) { result, folder in
-            if RecordingContinuation.isUnfinished(folder) { result.0.append(folder) } else { result.1.append(folder) }
-        }
-        for folder in stopped { remove(from: folder) }
-        return newestFirst(running)
+        let newest = marked.filter(RecordingContinuation.isUnfinished).max { startedAt($0) < startedAt($1) }
+        for folder in marked where folder != newest { remove(from: folder) }
+        return newest
     }
 
-    /// Every recording in `root` that did not stop cleanly, newest first.
-    static func unfinished(in root: URL) -> [URL] {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        return newestFirst(folders.filter(RecordingContinuation.isUnfinished))
-    }
-
-    private static func newestFirst(_ folders: [URL]) -> [URL] {
-        func startedAt(_ folder: URL) -> Double { (try? RawSessionReader.readMeta(folder: folder))?.startedAt ?? 0 }
-        return folders.map { ($0, startedAt($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    private static func startedAt(_ folder: URL) -> Double {
+        (try? RawSessionReader.readMeta(folder: folder))?.startedAt ?? 0
     }
 }
 
@@ -82,6 +76,8 @@ struct RebuiltSession: Sendable {
     /// The accepted fixes, for the Health route and the map.
     private(set) var route: [RawFormat.GPSLine] = []
     private(set) var motionCount = 0
+    /// Where recording goes on, once `goOn` has written the gap.
+    private(set) var resumed: RawFormat.ClockAnchor?
 
     var meta: RawFormat.Meta { continuation.meta }
     /// The windward mark in use when the app stopped.
@@ -154,13 +150,18 @@ struct RebuiltSession: Sendable {
                 spd: fix.speed, spdacc: fix.speedAccuracy, crs: fix.course, crsacc: fix.courseAccuracy))
     }
 
-    /// The gap's events (`RecordingContinuation.gapEvents`), as they are written.
-    mutating func ingest(gap lines: [RawFormat.EventLine]) {
-        for line in lines {
+    /// Writes the time the app was down and takes it into the live state. Nothing may record
+    /// before this returns: only then is the gap sure to be on disk
+    /// (`RecordingContinuation.writeGap`). `paused`: what HealthKit says. `resumed`: now,
+    /// except in tests.
+    mutating func goOn(at resumed: RawFormat.ClockAnchor? = nil, paused: Bool?) throws {
+        let resumed = resumed ?? clock.readNow()
+        for line in try continuation.writeGap(until: resumed, paused: paused) {
             let event = SessionEvent(
                 t: (line.mono ?? line.ts) - meta.startedAt, type: EventType(line.type), data: line.data)
             ingest(.event(event))
             liveStrokes?.ingest(event)
         }
+        self.resumed = resumed
     }
 }
