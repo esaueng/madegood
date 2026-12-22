@@ -6,286 +6,725 @@
     <title>MadeGood: sailing, paddling and boating tracker for Apple Watch and iPhone</title>
     <meta
       name="description"
-      content="MadeGood records sailing, windsurfing, paddling and motorboating on Apple Watch and iPhone. Free, open source, and your sessions stay on your own devices."
+      content="MadeGood records sailing, windsurfing, paddling and motorboating on Apple Watch and iPhone, and lets you go back to any second of it. Free and open source, with no account and no MadeGood server."
     >
     <meta name="color-scheme" content="light dark">
-    <meta name="theme-color" content="#faf8f0">
+    <meta name="theme-color" content="#04243a">
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/replay.css">
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <header>
-      <div class="wrap mast">
-        <a class="brand" href="/"
-          ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
-            <path
-              fill="currentColor"
-              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
-            />
-          </svg
-          >MadeGood</a
-        >
-        <nav aria-label="Site">
-          <a href="/#sports">Sports</a><a href="/#how">How it works</a><a href="/privacy">Privacy</a
-          ><a href="/support">Support</a>
-        </nav>
-        <a class="button code" href="https://github.com/esaueng/madegood"
-          >GitHub
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 24 24"
-            width="20"
-            height="20"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M6 18 18 6M6 6h12v12" />
-          </svg></a
-        >
-      </div>
+    <header class="masthead on-water">
+      <a class="brand" href="/">
+        <svg aria-hidden="true" width="46" height="31" viewBox="0 14 100 66">
+          <path
+            fill="currentColor"
+            d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+          />
+        </svg>
+        MadeGood
+      </a>
+      <nav class="links" aria-label="Site">
+        <a href="/#sports">Sports</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/support">Support</a>
+        <a href="https://github.com/esaueng/madegood">Source code</a>
+      </nav>
     </header>
+
     <main id="main">
-      <section class="sea" aria-labelledby="headline">
-        <div class="wrap">
-          <div class="intro">
-            <h1 id="headline">Track your time<br>on the water.</h1>
-            <p class="lead">
-              Record on iPhone or Apple Watch, even offline. Replay a tack, check your fastest ten
-              seconds or count paddle strokes.
-            </p>
-            <div class="actions">
-              <a class="button" href="#how"
-                >Explore the app
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 24 24"
-                  width="20"
-                  height="20"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d="M12 4v16m-6-6 6 6 6-6" />
-                </svg></a
-              >
-              <!-- App Store link: add the product link here when live and update the note (docs/releasing.md). -->
-              <span class="availability">Coming soon to the App Store</span>
+      <!-- One slider plays the example session: replay.css holds the session as keyframes, and
+           the slider's thumb is their timeline (docs/site.md). -->
+      <section class="stage" aria-labelledby="headline">
+        <div class="pitch">
+          <h1 id="headline">Track your time <br>on the water.</h1>
+          <p class="lead">
+            Record sailing, paddling and motorboating on Apple Watch and iPhone, then go back to any
+            second of it.
+          </p>
+          <!-- App Store link: when the app is live, put the product link inside the line below (docs/releasing.md). -->
+          <p class="soon">Coming soon to the App Store</p>
+        </div>
+
+        <svg
+          class="course"
+          viewBox="0 0 1200 460"
+          role="img"
+          aria-label="Route of the example session, colored by speed: six tacks upwind, around a mark, then three gybes back. Not for navigation."
+        >
+          <defs>
+            <path
+              id="route"
+              pathLength="100"
+              d="M40 301.6L46.4 307.6L54 314.8L61.7 322L69.7 329L78 335.7L86.4 342.5L94.8 349.2L103.5 355.9L112.3 362.8L121.3 369.6L130 376.5L138.6 383.3L147.2 389.8L155.9 396.3L164.8 402.6L172.7 406.5L178.9 404.2L184.7 397.7L190.8 390.5L196.8 383L202.7 375.1L208.6 367L214.7 358.9L220.9 350.7L227.2 342.4L233.4 334.1L239.3 326.1L245.2 318.4L250.8 310.6L256.6 302.6L262.7 294.5L268.8 286.4L275 278.5L281.4 270.9L287.8 263.1L294 255.3L300.5 247.5L307.1 239.8L313.6 231.8L319.9 223.7L326.4 216.1L332.1 212L337.7 213.2L344.5 217.8L352 223.1L360.2 228.7L368.9 234.1L378 239.6L387.4 245.3L397.1 250.9L406.7 256.7L416.1 262.3L424.9 267.8L433.5 272.9L441.9 278L450 283L457.9 287.9L465.6 292.8L473 297.7L480.1 302.9L487.4 308.2L494.9 313.6L502.8 319.2L510.6 324.8L518.4 330.5L525.9 336.2L532.9 341.2L539.4 345.9L546 350.5L552.8 355.2L559.9 359.9L566.8 364.7L573.2 369L578.5 369.3L583.1 365.1L588 359.5L593.5 353.3L599.4 346.5L605.6 339.2L612.1 331.6L618.8 323.8L625.4 315.7L632.1 307.7L638.5 299.6L644.8 292L650.8 285L657 277.9L663.1 270.6L669.3 263.1L675.8 255.7L682.3 248.6L688.9 241.8L695.6 235L702.4 228.2L709.1 221.2L715.5 215.4L721.1 214.3L727.1 217.8L734 223.2L741.4 229L749 235.1L756.8 241.4L764.5 247.9L772.3 254.6L779.9 261.3L787.2 268L794.4 274.8L801.6 281.9L808.8 289.3L816 296.7L823 304.1L830 311.3L837.2 318.3L844.5 324.9L851.3 331.1L857.5 336.8L863.1 338.5L868.5 335.2L874.2 330L880.3 324.3L886.5 318.3L892.8 312.3L899.4 306.3L905.9 300.2L912.5 294L919 287.8L925.4 281.6L931.6 275.7L937.5 269.9L943.8 264.3L950 258.7L956.3 253L962.5 247L968.6 241L974.7 235.2L980.7 229.2L986.3 223.3L991.6 217.3L997 211.3L1002.8 205.3L1009.1 199.1L1015.4 192.7L1021.8 186.3L1028.2 179.8L1034.7 173.4L1040.7 169.1L1046.1 170.2L1052 174.8L1058.3 180.2L1065 185.9L1072 191.7L1079.1 197.5L1086.1 203.7L1093.1 210.3L1100.3 217.4L1107.8 224.6L1115.6 232L1123.7 239.5L1132 247.1L1140.2 254.6L1148 262L1155.5 269.4L1160 278.8L1156 288.1L1145.1 290.1L1133.7 284.6L1123.2 276.8L1112.9 269.2L1102.9 262L1093.1 255.2L1083.7 248.5L1075.1 242.1L1066.7 236L1057.9 230.1L1048.7 223.9L1039.6 217.3L1030.7 210.5L1021.8 203.8L1012.5 197.3L1002.7 190.7L992.4 184.1L981.8 177L970.8 169.7L959.6 162.4L948.4 155L937.2 147.4L926 139.8L915.4 132.3L905.1 125.1L894.9 117.7L884.9 110.2L875 102.7L865 95.6L854.5 88.2L843.6 80.4L833 74.7L822.8 75.3L812.4 80.6L801.8 87L791.3 93.6L780.8 100L770 106.1L759.1 112L747.6 118.5L735.1 125.1L722.4 132.1L710 139.1L698.1 146.2L686.7 153.5L676.1 160.6L666 167.6L656.3 174.6L646.9 181.5L638.1 188.1L629.6 194.2L621.8 199.6L614.3 204.7L606.5 209.9L597.6 215.8L587.9 222.2L577.9 229L568.4 234.5L559.8 234.8L550.5 230.1L540.6 224.3L530.7 218.2L520.9 211.7L510.9 205.1L500.9 198.3L490.9 191.2L480.6 183.8L469.5 176.6L458.2 169.5L446.6 161.8L434.6 153.6L422.5 145.6L410.4 137.9L398.8 130.3L387.8 123.4L377.2 117L366.8 110.9L356.7 104.8L346.9 98.3L336.9 91.8L327 85.4L317.4 78.8L307.6 72.1L297.8 65.6L287.7 59.6L277.7 54.7L268.4 53.7L259.3 57.4L250 63.3L240.4 69.3L231 75.3L221.6 81.2L212.4 87.1L203.5 93.2L194.4 99.4L185.1 105.9L175.9 112.8L166.6 119.9L157.1 127L147.5 133.9L137.9 140.7L127.8 147L118 153.2L108.3 159.7L98.5 166.6L95.1 169"
+            />
+            <mask id="sailed" maskUnits="userSpaceOnUse" x="-20" y="-20" width="1240" height="500">
+              <use class="trail" href="#route" />
+            </mask>
+          </defs>
+          <use class="ahead" href="#route" />
+          <use class="colors" href="/track.svg#speed" mask="url(#sailed)" />
+          <g class="boat">
+            <g class="hull">
+              <path class="deck" d="M21 0C15-5.5 5-8-5-7.8L-17-6V6L-5 7.8C5 8 15 5.5 21 0Z" />
+              <path class="sail" d="M8 0C0-8-13-9.5-24-3.5C-14-5-2-3.5 8 0Z" />
+              <circle class="mast" cx="8" r="1.8" />
+            </g>
+          </g>
+        </svg>
+
+        <div class="live" aria-hidden="true">
+          <p class="moment"></p>
+          <dl class="readings">
+            <div class="time">
+              <dt>Elapsed</dt>
+              <dd class="n-time"></dd>
             </div>
+            <div class="speed">
+              <dt>GPS speed</dt>
+              <dd class="n-speed"><small>kn</small></dd>
+            </div>
+            <div class="distance">
+              <dt>Route distance</dt>
+              <dd class="n-distance"><small>nm</small></dd>
+            </div>
+          </dl>
+        </div>
+
+        <div class="scrubber">
+          <div class="plot" aria-hidden="true">
+            <span class="kn kn8">8 kn</span><span class="kn kn6">6</span
+            ><span class="kn kn4">4</span>
+            <svg aria-hidden="true" class="chart" viewBox="0 0 1080 100" preserveAspectRatio="none">
+              <defs>
+                <linearGradient
+                  id="by-speed"
+                  gradientUnits="userSpaceOnUse"
+                  x1="0"
+                  x2="0"
+                  y1="90.3"
+                  y2="6.5"
+                >
+                  <stop offset="0" stop-color="#2973b3" />
+                  <stop offset="0.25" stop-color="#1a9e9e" />
+                  <stop offset="0.5" stop-color="#8cbd4d" />
+                  <stop offset="0.75" stop-color="#f5b833" />
+                  <stop offset="1" stop-color="#ee7b57" />
+                </linearGradient>
+                <path
+                  id="trace"
+                  vector-effect="non-scaling-stroke"
+                  d="M0 47.9L9 44.9L18 43.3L27 42.3L36 38.5L45 41.5L54 42.2L56 41.9L58 40.8L60 40.7L62 50.9L63 63.6L64 74.1L66 82L68 72.3L70 58.3L72 56L74 54.6L76 53.6L78 53.2L81 51.8L90 48.7L99 45.2L108 50.6L117 52L126 48.1L135 49.6L144 49L153 47.5L159 46.9L161 46.8L162 47.8L163 48L165 58.3L167 81.9L169 93L171 86.7L173 71.4L175 62L177 58.3L179 54.9L180 53.4L181 52L189 46.1L198 38.9L207 41.6L216 50.7L225 54.9L234 59.5L243 58.1L252 52.1L261 52.7L270 67.5L279 64.8L285 63.1L287 62.9L288 63.1L289 64.1L291 66.5L293 83.6L295 93.8L297 89.4L299 78.7L301 74.5L303 71.2L305 67.4L306 65.8L307 63.9L315 52.5L324 46.2L333 45.3L342 56.1L351 53.4L360 51.2L369 54.4L377 53.3L378 52.7L379 52.2L381 51.8L383 59.9L385 81.1L387 91.2L389 86L391 72.8L393 63.2L395 59.2L396 57.8L397 56.5L399 54.2L405 50.3L414 47.4L423 50.9L432 47L441 47.5L450 49L458 55.8L459 57.3L460 58.2L462 59.2L464 67.1L466 85.1L468 91.3L470 84.1L472 73L474 69.7L476 66.8L477 65.6L478 64.5L480 63L486 61L495 58.7L504 58.3L513 64.1L522 64.2L531 61.6L540 63.5L549 67L558 64.8L567 58.3L576 57.8L578 56.5L580 55.6L582 64.6L584 85.3L585 90.9L586 92.1L588 83.2L590 70.1L592 67.5L594 65.1L596 62.6L598 60.4L603 58L612 55.2L621 48.5L630 40.3L639 39.6L646 44.4L648 43.1L650 42.2L652 41.3L654 39.8L656 37.3L657 35.7L658 33.8L660 29.2L662 24.1L664 20L666 21.7L668 23.1L675 29L684 38.3L693 46.1L702 37.6L711 40.3L720 32.2L729 21.3L738 20.2L747 17.8L756 26.6L765 28.4L774 27.2L776 21.8L778 17.3L780 17.8L782 25.1L783 33.4L784 40.9L786 48.6L788 44.1L790 32.4L792 28.6L794 28.5L796 28.2L798 28.8L801 29.3L810 29.4L819 11.7L828 13.6L837 23.3L846 31.4L855 40.9L864 57.5L873 49.2L881 31.8L882 30.8L883 30.6L885 30.8L887 39.8L889 57.9L891 63.5L893 53.6L895 39.1L897 37.2L899 36.3L900 35.7L901 35.5L903 34.9L909 32.7L918 29.4L926 21.2L927 20.5L929 19.7L932 17.8L935 14.1L936 12.1L938 9L941 9.3L944 9.5L945 10.4L947 11.3L950 13.7L953 20.5L954 22.7L956 25.2L959 28.7L963 31.8L972 33L981 35.5L990 33.6L994 34.4L996 34.3L998 33.1L999 37.9L1000 44L1002 54.3L1004 57.7L1006 53.1L1008 44.6L1010 39.7L1012 38.8L1014 38.4L1016 38.8L1017 38.8L1026 40.8L1035 40.3L1044 35.5L1053 33.3L1062 32.2L1071 33.6L1078 30.3"
+                />
+              </defs>
+              <use class="ahead" href="#trace" />
+            </svg>
+            <svg
+              aria-hidden="true"
+              class="chart played"
+              viewBox="0 0 1080 100"
+              preserveAspectRatio="none"
+            >
+              <use class="by-speed" href="#trace" />
+            </svg>
+            <span class="tick m5">5 min</span><span class="tick m10">10 min</span
+            ><span class="tick m15">15 min</span>
+            <span class="playhead">
+              <span class="hint">Drag to replay</span>
+              <svg aria-hidden="true" class="grip" viewBox="-8 -8 60 44" width="60" height="44">
+                <rect class="ring" x="-4.5" y="-4.5" width="53" height="37" rx="18.5" />
+                <rect width="44" height="28" rx="14" />
+                <path d="M16 9l-5 5 5 5M28 9l5 5-5 5" />
+              </svg>
+            </span>
+            <span class="dot"></span>
+          </div>
+          <div class="slider">
+            <input
+              type="range"
+              min="0"
+              max="18"
+              step="0.05"
+              value="15.7"
+              autocomplete="off"
+              aria-label="Minutes into the example session"
+              aria-describedby="session"
+            >
           </div>
         </div>
+        <p class="example">Example session. Not for navigation.</p>
+        <p class="sr" id="session">
+          The example lasts 17 minutes 58 seconds and covers 1.73 nautical miles at an average of
+          5.8 knots. Its best 10 seconds average 8.0 knots. It has six tacks and three gybes.
+        </p>
       </section>
-      <section class="wrap sports" id="sports">
-        <h2>Choose your sport</h2>
+
+      <section class="name wrap split" aria-labelledby="name-title">
+        <div>
+          <h2 id="name-title">Where you went, not where you pointed.</h2>
+          <p>
+            Wind and current push a boat sideways. Course made good is the direction you really
+            traveled over the ground. MadeGood records your track, colors it by speed and lets you
+            replay any moment of it.
+          </p>
+        </div>
+        <svg
+          class="drift"
+          viewBox="0 0 560 330"
+          role="img"
+          aria-label="A boat points up and to the right, but drifts sideways: the line it travels runs well below the line it points along."
+        >
+          <path class="axis" d="M52 286L268 29" />
+          <linearGradient id="by-leg" gradientUnits="userSpaceOnUse" x1="52" x2="484" y1="0" y2="0">
+            <stop offset="0" stop-color="#1a9e9e" />
+            <stop offset="0.4" stop-color="#8cbd4d" />
+            <stop offset="0.7" stop-color="#f5b833" />
+            <stop offset="1" stop-color="#ee7b57" />
+          </linearGradient>
+          <path class="went" d="M52 286L484 113" />
+          <path
+            class="hull-mark past"
+            transform="translate(52 286) rotate(-50) scale(1.5)"
+            d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+          />
+          <path
+            class="hull-mark past"
+            transform="translate(196 228) rotate(-50) scale(1.5)"
+            d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+          />
+          <path
+            class="hull-mark past"
+            transform="translate(340 171) rotate(-50) scale(1.5)"
+            d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+          />
+          <path
+            class="hull-mark"
+            transform="translate(484 113) rotate(-50) scale(1.5)"
+            d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+          />
+          <text class="cap" x="284" y="34">Where you pointed</text>
+          <text x="350" y="222">Where you went</text>
+        </svg>
+      </section>
+
+      <section class="sports" id="sports" aria-labelledby="sports-title">
+        <h2 class="wrap" id="sports-title">Six sports, each read its own way.</h2>
         <fieldset>
-          <legend class="sr">Choose a sport to see its features</legend>
-          <div class="options">
-            <input type="radio" name="sport" id="sailing" class="choice" checked><label
-              for="sailing"
-              ><img src="/sports/sailing.svg" width="160" height="108" alt="">Sailing</label
-            ><input type="radio" name="sport" id="windsurfing" class="choice"><label
-              for="windsurfing"
-              ><img src="/sports/windsurfing.svg" width="160" height="108" alt="">Windsurfing</label
-            ><input type="radio" name="sport" id="kayaking" class="choice"><label for="kayaking"
-              ><img src="/sports/kayaking.svg" width="160" height="108" alt="">Kayaking</label
-            ><input type="radio" name="sport" id="canoeing" class="choice"><label for="canoeing"
-              ><img src="/sports/canoeing.svg" width="160" height="108" alt="">Canoeing</label
-            ><input type="radio" name="sport" id="sup" class="choice"><label for="sup"
-              ><img src="/sports/sup.svg" width="160" height="108" alt="">SUP</label
-            ><input type="radio" name="sport" id="motorboating" class="choice"><label
-              for="motorboating"
-              ><img
-                src="/sports/motorboating.svg"
-                width="160"
-                height="108"
-                alt=""
+          <legend class="sr">Choose a sport to see what MadeGood measures</legend>
+          <div class="names wrap">
+            <input type="radio" name="sport" id="sailing" checked><label for="sailing"
+              >Sailing</label
+            >
+            <input type="radio" name="sport" id="windsurfing"><label for="windsurfing"
+              >Windsurfing</label
+            >
+            <input type="radio" name="sport" id="kayak"><label for="kayak">Kayak</label>
+            <input type="radio" name="sport" id="canoe"><label for="canoe">Canoe</label>
+            <input type="radio" name="sport" id="sup"><label for="sup">SUP</label>
+            <input type="radio" name="sport" id="motorboating"><label for="motorboating"
               >Motorboating</label
             >
-            <div class="panels" aria-live="polite">
-              <article class="panel sailing">
-                <div>
-                  <h3>Read the wind</h3>
-                  <p>
-                    See where you tacked and gybed. Check your estimated wind direction and velocity
-                    made good, or use the countdown to time a race start.
-                  </p>
+          </div>
+
+          <div class="figures">
+            <svg
+              class="figure sailing"
+              viewBox="0 40 1200 360"
+              role="img"
+              aria-label="A zigzag track along an estimated wind axis. The boat sails at 5.8 knots; 4.1 knots of that is along the axis."
+            >
+              <path class="axis" d="M-670.3 451.7L1890.3 0.3" />
+              <path
+                class="ink"
+                d="M60.6 288.9L162.3 360.1L237.5 252.7L361.9 339.8L444.2 222.2L557.2 301.4L610 226"
+              />
+              <g class="rings">
+                <circle cx="557.2" cy="301.4" r="6" />
+                <circle cx="444.2" cy="222.2" r="6" />
+                <circle cx="361.9" cy="339.8" r="6" />
+                <circle cx="237.5" cy="252.7" r="6" />
+                <circle cx="162.3" cy="360.1" r="6" />
+                <circle class="start" cx="60.6" cy="288.9" r="6" />
+              </g>
+              <path class="thin" d="M710 83L731 205" />
+              <path class="ink" d="M610 226L710 83" />
+              <path class="hot" d="M610 226L731 205" />
+              <path
+                class="hull-mark"
+                transform="translate(610 226) rotate(-55)"
+                d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+              />
+              <text x="724" y="92">Speed 5.8 kn</text>
+              <text class="hot-text" x="664" y="256">VMG 4.1 kn</text>
+              <text class="cap" transform="translate(830 174.8) rotate(-10)">Wind axis (est.)</text>
+            </svg>
+
+            <svg
+              class="figure close windsurfing"
+              viewBox="200 107 800 240"
+              role="img"
+              aria-label="A speed run drawn as one dot per second. The dots spread out as the board speeds up; brackets mark the best 10 seconds, 24.8 knots, and the best 2 seconds, 26.1 knots."
+            >
+              <path
+                class="thin"
+                d="M-480 190.3L-450 187.7L-420 185.2L-390 182.9L-360 180.8L-330 178.8L-300 177L-270 175.4L-240 174L-210 172.8L-180 171.8L-150 171L-120 170.5L-90 170.1L-60 170L-30 170.1L0 170.4L30 171L60 171.8L90 172.8L120 174L150 175.4L180 177L210 178.8L240 180.7L270 182.9L300 185.2L330 187.6L360 190.2L390 192.9L420 195.7L450 198.6L480 201.6L510 204.6L540 207.7L570 210.9L600 214L630 217.1L660 220.3L690 223.4L720 226.4L750 229.4L780 232.3L810 235.1L840 237.8L870 240.4L900 242.8L930 245.1L960 247.3L990 249.2L1020 251L1050 252.6L1080 254L1110 255.2L1140 256.2L1170 257L1200 257.6L1230 257.9L1260 258L1290 257.9L1320 257.5L1350 257L1380 256.2L1410 255.2L1440 254L1470 252.6L1500 251L1530 249.2L1560 247.2L1590 245.1L1620 242.8L1650 240.3L1680 237.7"
+              />
+              <g class="seconds">
+                <path
+                  stroke="#277ab0"
+                  d="M-391 183h0M-378.3 182.1h0M-365.9 181.2h0M-353.3 180.3h0M-327.2 178.6h0M-314.5 177.9h0M-302.2 177.1h0M-276.4 175.7h0M-263.3 175.1h0M-250.8 174.5h0M-238.4 173.9h0M-212.5 172.9h0M-199.6 172.4h0M-187.1 172h0M-174.7 171.6h0M-148.7 171h0M-135.8 170.7h0M-123.4 170.5h0M-110.9 170.3h0M-84.8 170.1h0M-72 170h0M-59.6 170h0M-47.1 170h0M-21 170.2h0M-8.3 170.3h0M4.1 170.5h0M16.7 170.7h0M42.9 171.3h0M55.5 171.6h0M67.9 172h0M106.9 173.4h0M119.6 173.9h0M132.1 174.5h0M171.7 176.5h0M184.5 177.2h0M995.7 249.6h0M1049 252.6h0M1061.8 253.2h0M1074.4 253.8h0M1100.7 254.9h0M1113.7 255.4h0M1126.3 255.8h0M1138.7 256.2h0M1164.8 256.9h0M1177.7 257.2h0M1190.2 257.4h0M1202.6 257.6h0M1228.7 257.9h0M1241.5 258h0M1253.9 258h0M1266.4 258h0M1292.6 257.9h0M1305.3 257.7h0M1317.7 257.6h0M1330.2 257.4h0M1356.4 256.8h0M1369 256.5h0M1381.4 256.2h0M1407.2 255.3h0M1420.2 254.8h0M1432.8 254.3h0M1445.1 253.8h0M1471 252.5h0M1484 251.9h0M1496.5 251.2h0M1508.9 250.5h0M1534.9 248.9h0M1547.8 248.1h0M1560.2 247.2h0M1572.6 246.3h0M1598.7 244.4h0"
+                />
+                <path
+                  stroke="#2288a9"
+                  d="M-340.3 179.5h0M-289.5 176.4h0M-225.7 173.4h0M-161.8 171.3h0M-98 170.2h0M-34.1 170.1h0M29.8 171h0M80.6 172.4h0M93.8 172.9h0M145 175.1h0M158.4 175.8h0M197.4 178h0M224.7 179.7h0M238.4 180.6h0M251.9 181.6h0M982.2 248.7h0M1008.7 250.4h0M1022 251.1h0M1035.6 251.9h0M1087.4 254.3h0M1151.6 256.6h0M1215.6 257.8h0M1279.4 258h0M1343.3 257.1h0M1394.1 255.8h0M1457.9 253.2h0M1521.7 249.7h0M1585.6 245.4h0"
+                />
+                <path
+                  stroke="#1d97a2"
+                  d="M210.8 178.8h0M265.6 182.6h0M925.5 244.8h0M939.6 245.8h0M953.7 246.8h0M968 247.8h0"
+                />
+                <path
+                  stroke="#2ca391"
+                  d="M280.1 183.6h0M295 184.8h0M309.9 186h0M324.7 187.2h0M910.7 243.7h0"
+                />
+                <path
+                  stroke="#77b75c"
+                  d="M339.9 188.5h0M356.1 189.9h0M372.7 191.3h0M389.4 192.9h0M831.1 237h0"
+                />
+                <path stroke="#9cbc49" d="M406.1 194.4h0M813.5 235.4h0" />
+                <path
+                  stroke="#bebb41"
+                  d="M423.5 196.1h0M760.1 230.4h0M778.1 232.1h0M795.8 233.8h0"
+                />
+                <path
+                  stroke="#e1b938"
+                  d="M441.8 197.8h0M460.6 199.7h0M479.2 201.5h0M741.2 228.5h0"
+                />
+                <path
+                  stroke="#f4af38"
+                  d="M497.9 203.4h0M682.5 222.6h0M702.1 224.6h0M721.6 226.6h0"
+                />
+                <path
+                  stroke="#f29b44"
+                  d="M517.5 205.4h0M537.8 207.5h0M558.2 209.6h0M642.1 218.4h0M662.6 220.5h0"
+                />
+                <path stroke="#ef8750" d="M578.3 211.7h0M621.3 216.2h0" />
+                <path stroke="#ee7b57" d="M599.7 214h0" />
+                <path
+                  stroke="#52ad77"
+                  d="M847.8 238.5h0M863.7 239.8h0M879.4 241.2h0M895.1 242.4h0"
+                />
+              </g>
+              <path class="hot" d="M498 264v24M702 264v24M498 276H702" />
+              <path class="hot" d="M578 162v20M621 162v20M578 172H621" />
+              <text class="hot-text mid" x="600" y="310">10 s: 24.8 kn</text>
+              <text class="hot-text mid" x="600" y="148">2 s: 26.1 kn</text>
+            </svg>
+
+            <svg
+              class="figure close kayak"
+              viewBox="200 65 800 240"
+              role="img"
+              aria-label="Wrist motion over time. Each estimated stroke is one marked peak, 62 a minute."
+            >
+              <path
+                class="ink"
+                d="M-480 262.3L-476 270.4L-472 275.3L-468 275.1L-464 264.3L-460 239.9L-456 205.2L-452 168.9L-448 141.9L-444 132.6L-440 143.5L-436 170.1L-432 203.1L-428 233.3L-424 254.6L-420 266.7L-416 273.1L-412 276.3L-408 272.2L-404 256.5L-400 229.2L-396 195.8L-392 165.6L-388 147.8L-384 147.9L-380 164.9L-376 192.6L-372 222.1L-368 246.2L-364 261.7L-360 270.2L-356 275.2L-352 275.3L-348 265.1L-344 241.5L-340 207.6L-336 171.8L-332 144.7L-328 134.9L-324 144.9L-320 170.5L-316 203L-312 232.8L-308 254.2L-304 266.4L-300 273L-296 276.3L-292 272.5L-288 257.2L-284 230.2L-280 196.8L-276 166.3L-272 148.1L-268 147.5L-264 164.1L-260 191.6L-256 221.2L-252 245.5L-248 261.3L-244 270L-240 275.1L-236 274.9L-232 262.6L-228 234.5L-224 193.8L-220 150.5L-216 117.8L-212 106.1L-208 118.7L-204 150.4L-200 190.3L-196 226.6L-192 252.1L-188 266L-184 272.8L-180 276.3L-176 273.3L-172 259.9L-168 235.6L-164 205.1L-160 176.9L-156 159.5L-152 158L-148 172.2L-144 196.6L-140 223.6L-136 246.1L-132 261.2L-128 269.8L-124 275L-120 275.5L-116 265.7L-112 242.2L-108 207.8L-104 170.6L-100 141.9L-96 130.6L-92 139.8L-88 165.6L-84 199.1L-80 230.3L-76 252.9L-72 265.8L-68 272.6L-64 276.2L-60 273.1L-56 258.8L-52 232.6L-48 199.7L-44 168.9L-40 149.8L-36 148L-32 163.5L-28 190.3L-24 219.7L-20 244.3L-16 260.6L-12 269.6L-8 274.8L-4 275.7L0 266.9L4 245.2L8 212.7L12 177.4L16 149.6L20 138L24 145.9L28 169.7L32 201.1L36 230.9L40 252.7L44 265.6L48 272.5L52 276.2L56 273.4L60 259.5L64 233.7L68 200.9L72 170L76 150.4L80 148.1L84 163L88 189.5L92 218.9L96 243.7L100 260.2L104 269.4L108 274.7L112 275.3L116 264.5L120 237.8L124 197.9L128 154.2L132 119.9L136 105.9L140 116.2L144 146.6L148 186.2L152 223.4L156 250.1L160 265L164 272.3L168 276.2L172 274L176 261.4L180 237.6L184 206.9L188 177.7L192 158.6L196 155.5L200 168.7L204 193L208 220.5L212 244L216 260L220 269.2L224 274.6L228 275.8L232 267L236 244.4L240 210L244 171.9L248 141.3L252 127.9L256 135.5L260 160.7L264 194.6L268 227L272 250.9L276 264.9L280 272.1L284 276.1L288 273.9L292 260.7L296 235.6L300 203L304 171.6L308 151L312 147.5L316 161.5L320 187.5L324 217L328 242.3L332 259.4L336 269L340 274.5L344 276L348 268.5L352 248.4L356 217.4L360 182.6L364 154.1L368 140.9L372 146.7L376 168.7L380 199.2L384 228.8L388 251.2L392 264.7L396 271.9L400 276L404 274.2L408 261.6L412 237.3L416 205.3L420 174.2L424 153.4L428 149.2L432 162.4L436 187.7L440 216.8L444 241.9L448 259L452 268.7L456 274.3L460 275.7L464 266.3L468 241.3L472 202.5L476 158.8L480 123.2L484 106.9L488 114.9L492 143.6L496 182.7L500 220.4L504 248.2L508 264L512 271.8L516 276L520 274.5L524 262.9L528 239.8L532 209.1L536 179L540 158.4L544 153.6L548 165.6L552 189.5L556 217.4L560 241.8L564 258.8L568 268.5L572 274.2L576 276L580 268.2L584 246.4L588 212.2L592 173.1L596 140.7L600 125L604 130.9L608 155.3L612 189.7L616 223.4L620 248.8L624 263.9L628 271.6L632 275.9L636 274.5L640 262.4L644 238.2L648 205.8L652 173.7L656 151.6L660 146.3L664 158.8L668 184.2L672 214L676 240.1L680 258.1L684 268.3L688 274L692 276.2L696 269.9L700 251.3L704 221.5L708 187.1L712 158L716 143.2L720 147L724 167.4L728 197L732 226.6L736 249.6L740 263.8L744 271.4L748 275.8L752 274.8L756 263.6L760 240.7L764 209.6L768 178.5L772 156.6L776 150.8L780 162.1L784 186.1L788 214.7L792 240.1L796 257.8L800 268L804 273.9L808 275.9L812 267.9L816 244.8L820 207.4L824 164.2L828 127.6L832 109.3L836 114.8L840 141.5L844 179.7L848 217.5L852 246.2L856 263L860 271.2L864 275.7L868 275L872 264.4L876 242.2L880 211.8L884 181L888 159L892 152.6L896 163.2L900 186.4L904 214.5L908 239.7L912 257.4L916 267.8L920 273.7L924 276.1L928 269.3L932 248.5L936 214.4L940 174.5L944 140.2L948 122.4L952 126.4L956 150L960 184.6L964 219.6L968 246.5L972 262.8L976 271L980 275.6L984 275L988 264L992 240.6L996 208.3L1000 175.4L1004 151.7L1008 144.6L1012 155.7L1016 180.5L1020 210.7L1024 237.7L1028 256.6L1032 267.5L1036 273.6L1040 276.3L1044 271.1L1048 253.9L1052 225.1L1056 190.9L1060 161L1064 144.6L1068 146.6L1072 165.5L1076 194.4L1080 224.2L1084 247.8L1088 262.7L1092 270.8L1096 275.5L1100 275.3L1104 265.5L1108 243.9L1112 213.8L1116 182.7L1120 159.9L1124 152.4L1128 161.9L1132 184.6L1136 212.6L1140 238.2L1144 256.5L1148 267.3L1152 273.4L1156 276.1L1160 269.5L1164 248.2L1168 212.6L1172 170.1L1176 132.8L1180 112.6L1184 115.7L1188 140.2L1192 177.1L1196 214.8L1200 244.2L1204 261.8L1208 270.6L1212 275.4L1216 275.5L1220 266L1224 244.9L1228 215L1232 183.8L1236 160.7L1240 152.6L1244 161.6L1248 183.9L1252 211.8L1256 237.5L1260 256.1L1264 267.1L1268 273.3L1272 276.1L1276 270.3L1280 250.6L1284 217L1288 176.4L1292 140.5L1296 120.4L1300 122.3L1304 144.8L1308 179.7L1312 215.7L1316 244.1L1320 261.6L1324 270.4L1328 275.3L1332 275.4L1336 265.4L1340 242.8L1344 210.6L1348 176.8L1352 151.5L1356 142.5L1360 152.2L1364 176.5L1368 207L1372 235L1376 255.1L1380 266.7L1384 273.1L1388 276.3L1392 272.1L1396 256L1400 228.1L1404 194L1408 163.1L1412 145.1L1416 145.3L1420 162.8L1424 191.2L1428 221.4L1432 245.9L1436 261.7L1440 270.2L1444 275.2L1448 275.7L1452 267.1L1456 246.9L1460 217.6L1464 186.5L1468 162.8L1472 153.6L1476 161.5L1480 182.9L1484 210.4L1488 236.2L1492 255.2L1496 266.5L1500 273L1504 276.1L1508 270.9L1512 251.5L1516 217.7L1520 176.2L1524 138.5L1528 116.7L1532 117.3L1536 139.5L1540 174.9L1544 212.3L1548 242.2L1552 260.7L1556 270L1560 275.1L1564 275.8L1568 267.5L1572 247.7L1576 218.6L1580 187.4L1584 163.3L1588 153.6L1592 160.9L1596 182L1600 209.5L1604 235.5L1608 254.7L1612 266.3L1616 272.8L1620 276.1L1624 271.3L1628 252.8L1632 219.9L1636 179L1640 141.6L1644 119.3L1648 119.2L1652 140.3L1656 174.9L1660 211.8L1664 241.6L1668 260.3L1672 269.8L1676 275L1680 275.7L1684 266.7L1688 244.9"
+              />
+              <path
+                class="hot dots"
+                d="M-444.2 132.6h0M-386.1 145.5h0M-328 134.9h0M-270 145.5h0M-211.9 106.2h0M-153.8 156.6h0M-95.8 130.5h0M-37.7 146.5h0M20.4 137.9h0M78.4 146.8h0M136.5 105.8h0M194.5 154.6h0M252.6 127.7h0M310.7 146.6h0M368.7 140.5h0M426.8 148.6h0M484.9 106.6h0M542.9 153.2h0M601 124.5h0M659.1 145.9h0M717.1 142.3h0M775.2 150.5h0M833.3 108.4h0M891.3 152.5h0M949.4 121.2h0M1007.5 144.5h0M1065.5 143.1h0M1123.6 152.3h0M1181.6 111h0M1239.7 152.6h0M1297.8 118.4h0M1355.8 142.5h0M1413.9 142.8h0M1472 153.6h0M1530 114.1h0M1588.1 153.6h0M1646.2 116.3h0"
+              />
+              <path class="hot" d="M601 92v20M659 92v20M601 102H659" />
+              <text class="hot-text mid" x="630" y="82">1 stroke</text>
+            </svg>
+
+            <svg
+              class="figure canoe"
+              viewBox="120 66 960 288"
+              role="img"
+              aria-label="Fifty strokes along the boat’s track: 26 on the first side, 24 on the other, with five switches between them."
+            >
+              <path class="thin" d="M-480 210H1680" />
+              <path
+                class="ink stroke"
+                d="M7 186l10-62M31 186l10-62M55 186l10-62M79 186l10-62M103 186l10-62M127 186l10-62M151 186l10-62M175 186l10-62M199 186l10-62M223 186l10-62M439 186l10-62M463 186l10-62M487 186l10-62M511 186l10-62M535 186l10-62M559 186l10-62M583 186l10-62M607 186l10-62M631 186l10-62M847 186l10-62M871 186l10-62M895 186l10-62M919 186l10-62M943 186l10-62M967 186l10-62M991 186l10-62"
+              />
+              <path
+                class="other stroke"
+                d="M247 234l10 62M271 234l10 62M295 234l10 62M319 234l10 62M343 234l10 62M367 234l10 62M391 234l10 62M415 234l10 62M655 234l10 62M679 234l10 62M703 234l10 62M727 234l10 62M751 234l10 62M775 234l10 62M799 234l10 62M823 234l10 62M1015 234l10 62M1039 234l10 62M1063 234l10 62M1087 234l10 62M1111 234l10 62M1135 234l10 62M1159 234l10 62M1183 234l10 62"
+              />
+              <path class="hot dots" d="M240 210h0M432 210h0M648 210h0M840 210h0M1008 210h0" />
+              <text class="hot-text" x="664" y="194">Switch</text>
+              <text class="mid" x="540" y="104">First side</text>
+              <text class="cap mid" x="744" y="328">Other side</text>
+            </svg>
+
+            <svg
+              class="figure close sup"
+              viewBox="260 130 800 240"
+              role="img"
+              aria-label="A paddle board seen from above at each stroke, 2.8 meters apart, with the ripples the paddle left behind."
+            >
+              <path
+                class="ghost g7"
+                d="M-372 200C-403.9 178.3 -451.8 177.2 -486 177.2S-577.2 179.5 -600 188.6V211.4C-577.2 220.5 -531.6 222.8 -486 222.8S-403.9 221.7 -372 200Z"
+              />
+              <path
+                class="ghost g6"
+                d="M-204 200C-235.9 178.3 -283.8 177.2 -318 177.2S-409.2 179.5 -432 188.6V211.4C-409.2 220.5 -363.6 222.8 -318 222.8S-235.9 221.7 -204 200Z"
+              />
+              <path
+                class="ghost g5"
+                d="M-36 200C-67.9 178.3 -115.8 177.2 -150 177.2S-241.2 179.5 -264 188.6V211.4C-241.2 220.5 -195.6 222.8 -150 222.8S-67.9 221.7 -36 200Z"
+              />
+              <path
+                class="ghost g4"
+                d="M132 200C100.1 178.3 52.2 177.2 18 177.2S-73.2 179.5 -96 188.6V211.4C-73.2 220.5 -27.6 222.8 18 222.8S100.1 221.7 132 200Z"
+              />
+              <path
+                class="ghost g3"
+                d="M300 200C268.1 178.3 220.2 177.2 186 177.2S94.8 179.5 72 188.6V211.4C94.8 220.5 140.4 222.8 186 222.8S268.1 221.7 300 200Z"
+              />
+              <path
+                class="ghost g2"
+                d="M468 200C436.1 178.3 388.2 177.2 354 177.2S262.8 179.5 240 188.6V211.4C262.8 220.5 308.4 222.8 354 222.8S436.1 221.7 468 200Z"
+              />
+              <path
+                class="ghost g1"
+                d="M636 200C604.1 178.3 556.2 177.2 522 177.2S430.8 179.5 408 188.6V211.4C430.8 220.5 476.4 222.8 522 222.8S604.1 221.7 636 200Z"
+              />
+              <path
+                class="ink"
+                d="M804 200C772.1 178.3 724.2 177.2 690 177.2S598.8 179.5 576 188.6V211.4C598.8 220.5 644.4 222.8 690 222.8S772.1 221.7 804 200Z"
+              />
+              <g class="ripples">
+                <circle cx="752" cy="256" r="9" />
+                <circle cx="752" cy="256" r="3" />
+                <circle cx="584" cy="256" class="r1" r="14" />
+                <circle cx="584" cy="256" class="r1" r="6" />
+                <circle cx="416" cy="256" class="r2" r="19" />
+                <circle cx="416" cy="256" class="r2" r="9" />
+                <circle cx="248" cy="256" class="r3" r="24" />
+                <circle cx="248" cy="256" class="r3" r="12" />
+                <circle cx="80" cy="256" class="r4" r="29" />
+                <circle cx="80" cy="256" class="r4" r="15" />
+                <circle cx="-88" cy="256" class="r5" r="34" />
+                <circle cx="-256" cy="256" class="r6" r="39" />
+                <circle cx="-424" cy="256" class="r7" r="44" />
+              </g>
+              <path class="hot" d="M584 308v20M752 308v20M584 318H752" />
+              <text class="hot-text mid" x="668" y="356">2.8 m</text>
+            </svg>
+
+            <svg
+              class="figure motorboating"
+              viewBox="0 30 1200 360"
+              role="img"
+              aria-label="A boat swinging around its anchor, 25 meters from it, inside a circle with a radius of 40 meters."
+            >
+              <path class="ink" d="M-480 344C-200 330-40 372 130 330S420 236 600 210" />
+              <circle class="hot" cx="600" cy="210" r="160" />
+              <path
+                class="thin"
+                d="M696.6 261.4L695.5 266.8L693.9 272.1L691.8 277.1L689.4 281.8L686.8 286L683.9 289.7L680.9 292.9L678 295.6L675.1 297.7L672.5 299.3L670.1 300.5L667.9 301.3L666.2 301.7L664.7 301.9L663.7 301.9L663 301.7L662.7 301.4L662.7 301L663 300.6L663.5 300.2L664.3 299.8L665.2 299.4L666.3 299L667.4 298.7L668.6 298.4L669.8 298.2L670.8 297.9L671.7 297.6L672.5 297.4L673.1 297L673.4 296.6L673.5 296.2L673.3 295.6L672.9 294.9L672.2 294L671.4 293L670.4 291.8L669.3 290.5L668.2 288.9L667 287.2L665.9 285.3L664.9 283.3L664 281.1L663.4 278.9L663 276.6L662.9 274.2L663.1 271.8L663.6 269.3L664.5 266.9L665.7 264.4L667.3 261.9L669.3 259.3L671.6 256.6L674.1 253.8L677 250.8L680 247.5L683.1 244.1L686.3 240.4L689.4 236.5L692.4 232.5L695.3 228.2L697.9 223.9L700.2 219.6L702.1 215.4L703.8 211.4L705.1 207.6L706 204.1L706.7 201.1L707.2 198.5L707.4 196.5L707.5 194.9L707.4 193.9L707.4 193.4L707.2 193.4L707.1 193.8L707 194.7L707 196L707.1 197.6L707.2 199.4L707.5 201.5L707.9 203.8L708.4 206.3L708.9 208.8L709.6 211.4L710.4 214.1L711.2 216.8L712.1 219.4L713 222L713.8 224.5L714.6 226.9L715.3 229.2L715.9 231.3L716.3 233.3L716.5 235.2L716.5 236.9L716.1 238.5L715.5 240L714.6 241.4L713.3 242.7L711.7 244L709.8 245.3L707.6 246.7L705 248L702.2 249.5L699.1 251L695.9 252.6L692.4 254.3L688.9 256.1L685.3 258L681.6 260L677.9 262.1L674.3 264.3L670.7 266.6L667.2 269L663.7 271.5L660.4 274L657.1 276.6L654 279.3L650.9 282L648 284.7L645.2 287.4L642.6 290L640.1 292.6L637.9 294.9L635.9 297.1L634.2 299.1L632.9 300.9L631.9 302.3L631.4 303.5L631.3 304.4L631.7 304.9L632.5 305.2L633.7 305.1L635.3 304.7L637.3 303.9L639.7 302.9L642.3 301.6L645.1 300.1L648.1 298.3L651.3 296.4L654.5 294.3L657.8 292.2L661.2 290L664.6 287.8L668.1 285.7L671.5 283.5L675 281.5L678.5 279.6L681.9 277.7L685.3 275.9L688.7 274.2L692 272.6L695.2 271L698.3 269.5L701.2 267.9L703.9 266.3L706.4 264.7L708.6 262.9L710.6 261L712.3 258.9L713.6 256.5L714.6 254L715.3 251.2L715.6 248.1L715.6 244.8L715.3 241.2L714.6 237.5L713.6 233.5L712.3 229.4L710.8 225.2L709.1 221L707.2 216.9L705.2 212.7L703.1 208.7L701 204.9L698.9 201.2L696.9 197.8L695.1 194.6L693.5 191.6L692 188.9L690.9 186.5L690 184.4L689.3 182.6L689 181.2L689 180.1L689.2 179.5L689.7 179.3L690.4 179.6L691.2 180.4L692.2 181.7L693.2 183.6L694.3 186L695.2 189L696 192.5L696.6 196.4L696.9 200.7L696.9 205.3L696.6 210.2L695.9 215.2L694.9 220.3L693.6 225.3L692.1 230.3L690.3 235.2L688.5 239.8L686.5 244.3L684.6 248.6L682.7 252.8L681 256.7L679.4 260.6L678 264.3L676.8 267.9L675.9 271.5L675.1 275L674.5 278.5L674 281.9L673.7 285.3L673.4 288.7L673.2 292L672.9 295.1L672.6 298.2L672.1 301.1L671.5 303.9L670.6 306.5L669.5 308.8L668.1 311L666.4 312.8L664.4 314.5L662.1 315.8L659.5 316.8L656.7 317.5L653.7 317.9L650.6 318L647.5 317.9L644.4 317.5L641.4 316.8L638.5 316L635.9 315.1L633.6 314.1L631.7 313L630.1 311.9L629 310.8L628.3 309.8L628.2 308.9L628.5 308L629.5 307.1L630.9 306.3L632.9 305.5L635.4 304.5L638.5 303.4L642 302L645.9 300.3L650.1 298.1L654.6 295.6L659.2 292.4L663.9 288.8L668.4 284.6L672.7 279.8L676.6 274.6L680.1 269"
+              />
+              <path class="axis" d="M600 210L680 269" />
+              <circle class="anchor" cx="600" cy="210" r="5" />
+              <path
+                class="hull-mark"
+                transform="translate(680 269) rotate(-144) translate(-20 0)"
+                d="M20 0C13-6.5 3-8.5-7-8.2L-16-6.4V6.4L-7 8.2C3 8.5 13 6.5 20 0Z"
+              />
+              <text class="hot-text mid" x="600" y="92">40 m radius</text>
+              <text class="mid" x="600" y="190">Anchor</text>
+            </svg>
+          </div>
+
+          <div class="panels wrap" aria-live="polite">
+            <article class="panel split sailing">
+              <h3>Your speed, and the part of it that counts.</h3>
+              <p>
+                VMG, velocity made good, is the part of your speed that takes you straight up or
+                down the wind. Sail on both tacks and MadeGood estimates the wind axis, the line the
+                wind blows along. Afterwards, the tacks and gybes it finds are listed with angle,
+                duration and speed loss, and told apart once you enter the wind direction.
+              </p>
+              <dl class="readings">
+                <div class="speed">
+                  <dt>VMG</dt>
+                  <dd>4.1<small>kn</small></dd>
                 </div>
-                <ul>
-                  <li>Tacks &amp; gybes</li>
-                  <li>VMG</li>
-                  <li>Start line</li>
-                </ul>
-              </article>
-              <article class="panel windsurfing">
                 <div>
-                  <h3>Find your fastest run</h3>
-                  <p>
-                    Compare your best sustained speeds across two seconds, ten seconds and a
-                    nautical mile. MadeGood averages GPS Doppler speed over each interval to reduce
-                    the effect of a single spike.
-                  </p>
+                  <dt>Wind axis (est.)</dt>
+                  <dd>080°/260°</dd>
                 </div>
-                <ul>
-                  <li>2 s &amp; 10 s bests</li>
-                  <li>5 × 10 s</li>
-                  <li>Alpha 500</li>
-                </ul>
-              </article>
-              <article class="panel kayaking">
                 <div>
-                  <h3>Find your rhythm</h3>
-                  <p>
-                    Let Apple Watch count your paddle strokes. Compare your cadence with the
-                    distance you cover on each stroke.
-                  </p>
+                  <dt>Tacks/gybes</dt>
+                  <dd>5</dd>
                 </div>
-                <ul>
-                  <li>Stroke rate</li>
-                  <li>Distance per stroke</li>
-                  <li>Splits</li>
-                </ul>
-              </article>
-              <article class="panel canoeing">
+              </dl>
+            </article>
+            <article class="panel split windsurfing">
+              <h3>Your fastest stretch, not your luckiest spike.</h3>
+              <p>
+                Each dot is one second: the wider the gaps, the faster the run. Bests average your
+                GPS speed over the whole stretch, so no single reading sets one. They are personal
+                bests, not certified ones.
+              </p>
+              <dl class="readings">
+                <div class="speed">
+                  <dt>2 s</dt>
+                  <dd>26.1<small>kn</small></dd>
+                </div>
+                <div class="speed">
+                  <dt>10 s</dt>
+                  <dd>24.8<small>kn</small></dd>
+                </div>
+                <div class="speed">
+                  <dt>Mean of 5 × 10 s</dt>
+                  <dd>23.9<small>kn</small></dd>
+                </div>
+              </dl>
+            </article>
+            <article class="panel split kayak">
+              <h3>Your rhythm, read from your wrist.</h3>
+              <p>
+                From motion, Apple Watch estimates your strokes, their rate in strokes a minute, and
+                how far one carries you on average. On iPhone, compare kilometer splits and your
+                fastest 500 m, 1 km and 5 km.
+              </p>
+              <dl class="readings">
                 <div>
-                  <h3>Follow each stroke</h3>
-                  <p>
-                    See how your stroke count and pace change along the route. Replay the track to
-                    find where the boat picked up speed.
-                  </p>
+                  <dt>Stroke rate</dt>
+                  <dd>62<small>spm</small></dd>
                 </div>
-                <ul>
-                  <li>Stroke count</li>
-                  <li>Stroke rate</li>
-                  <li>Distance</li>
-                </ul>
-              </article>
-              <article class="panel sup">
+                <div class="distance">
+                  <dt>Per stroke</dt>
+                  <dd>2.1<small>m</small></dd>
+                </div>
+                <div class="speed">
+                  <dt>Speed</dt>
+                  <dd>7.8<small>km/h</small></dd>
+                </div>
+              </dl>
+            </article>
+            <article class="panel split canoe">
+              <h3>How often you switch, and how evenly you paddle.</h3>
+              <p>
+                Apple Watch counts your side switches while you paddle. After the session you see
+                how the strokes split between the side you started on and the other.
+              </p>
+              <dl class="readings">
                 <div>
-                  <h3>See how far you glide</h3>
-                  <p>
-                    Record a stand-up paddle session from your wrist. Review your distance per
-                    stroke alongside your speed and time on the water.
-                  </p>
+                  <dt>Side switches</dt>
+                  <dd>5</dd>
                 </div>
-                <ul>
-                  <li>Distance per stroke</li>
-                  <li>Speed</li>
-                  <li>Time</li>
-                </ul>
-              </article>
-              <article class="panel motorboating">
                 <div>
-                  <h3>Keep a trip log</h3>
-                  <p>
-                    Log distance in nautical miles and estimate fuel use. When you stop, you can set
-                    an anchor alarm on your iPhone to help you watch for drift.
-                  </p>
+                  <dt>Side balance</dt>
+                  <dd>52 / 48<small>%</small></dd>
                 </div>
-                <ul>
-                  <li>Trip distance</li>
-                  <li>Fuel estimate</li>
-                  <li>Anchor alarm</li>
-                </ul>
-              </article>
-            </div>
+                <div>
+                  <dt>Stroke rate</dt>
+                  <dd>54<small>spm</small></dd>
+                </div>
+              </dl>
+            </article>
+            <article class="panel split sup">
+              <h3>How far each stroke carries you.</h3>
+              <p>
+                On a stand-up paddleboard, Apple Watch shows your average distance per stroke beside
+                stroke rate and speed. Afterwards, iPhone shows how far each 100 strokes took you.
+              </p>
+              <dl class="readings">
+                <div class="distance">
+                  <dt>Per stroke</dt>
+                  <dd>2.8<small>m</small></dd>
+                </div>
+                <div>
+                  <dt>Stroke rate</dt>
+                  <dd>38<small>spm</small></dd>
+                </div>
+                <div class="speed">
+                  <dt>Speed</dt>
+                  <dd>6.4<small>km/h</small></dd>
+                </div>
+              </dl>
+            </article>
+            <article class="panel split motorboating">
+              <h3>The trip there, and the circle you stay in.</h3>
+              <p>
+                Log distance and engine time from GPS, with a fuel estimate once you enter your burn
+                rate. At anchor, iPhone can sound an alarm when you drift out of the circle you set.
+                It is an aid, not an anchor watch.
+              </p>
+              <dl class="readings">
+                <div class="distance">
+                  <dt>Trip</dt>
+                  <dd>12.4<small>nm</small></dd>
+                </div>
+                <div>
+                  <dt>Fuel (estimate)</dt>
+                  <dd>18<small>L</small></dd>
+                </div>
+                <div>
+                  <dt>Swing radius</dt>
+                  <dd>40<small>m</small></dd>
+                </div>
+              </dl>
+            </article>
           </div>
         </fieldset>
+        <p class="fine wrap">The drawings and numbers are examples.</p>
       </section>
-      <section class="tour" id="how">
-        <div class="wrap pair">
-          <div class="devices">
-            <picture
-              ><source
+
+      <section class="devices" id="how" aria-labelledby="how-title">
+        <div class="wrap split">
+          <div class="hardware">
+            <picture class="phone">
+              <source
                 srcset="/screenshots/iphone-record-dark.webp"
                 media="(prefers-color-scheme: dark)"
               >
               <img
-                class="phone"
                 src="/screenshots/iphone-record-light.webp"
                 width="880"
                 height="1912"
                 loading="lazy"
-                alt="MadeGood on iPhone showing sailing conditions, six sports and recent sessions."
-              ></picture
-            >
-            <img
-              class="watch"
-              src="/screenshots/watch-speed.webp"
-              width="422"
-              height="514"
-              loading="lazy"
-              alt="Apple Watch showing sailing speed, distance and heart rate."
-            >
+                alt="MadeGood on iPhone: sailing conditions, the six sports and recent sessions."
+              >
+            </picture>
+            <div class="watch">
+              <img
+                src="/screenshots/watch-speed.webp"
+                width="422"
+                height="514"
+                loading="lazy"
+                alt="MadeGood on Apple Watch: speed 4.9 knots, distance 0.02 nautical miles, heart rate 122."
+              >
+            </div>
           </div>
-          <div>
-            <h2>Leave the phone ashore.</h2>
-            <ol>
-              <li>
-                <h3>Start on either device</h3>
-                <p>
-                  Tap your sport on Apple Watch to record on your wrist. Prefer a bigger display at
-                  the helm? Start on iPhone instead.
-                </p>
-              </li>
-              <li>
-                <h3>Replay the session</h3>
-                <p>
-                  Your watch transfers the recording when it reconnects. On iPhone, follow the speed
-                  colors on the map and review splits, charts and personal bests.
-                </p>
-              </li>
-              <li>
-                <h3>Take your data with you</h3>
-                <p>
-                  Save a workout to Apple Health, share a GPX file or export all your recordings in
-                  one ZIP.
-                </p>
-              </li>
-            </ol>
-            <p class="requirements">
-              Requires iOS 26 or later and, for the watch app, watchOS 26 or later.
+          <div class="facts">
+            <h2 id="how-title">Record on either. Replay on iPhone.</h2>
+            <h3>Leave the phone ashore</h3>
+            <p>
+              Tap a sport on Apple Watch and go. Or start on iPhone for a bigger display at the
+              helm. Recording needs no cell signal.
+            </p>
+            <h3>Back together, the watch hands it over</h3>
+            <p>
+              Once the two are connected again, the watch sends its recording in the background. A
+              long session can take a while. Then map, chart and readings move as one.
+            </p>
+            <h3>Take it with you</h3>
+            <p>
+              Choose per sport whether to save to Apple Health, export one session as a GPX file, or
+              put every recording in one ZIP.
+            </p>
+            <p class="fine">
+              Requires iOS 26 and, for the watch, watchOS 26 with the iPhone app installed.
             </p>
           </div>
         </div>
       </section>
-      <section class="wrap pair private" id="private">
-        <div>
-          <h2>Who can see<br>my route?</h2>
-        </div>
-        <div>
-          <p>
-            Your route is private by default. MadeGood has no accounts or public session pages. If
-            you share a GPX file, remember it shows exactly where and when you launched.
-          </p>
-          <p>
-            Want the same history on another device? Turn on end-to-end encrypted sync through your
-            private iCloud database or directly between nearby devices.
-          </p>
-          <a class="link" href="/privacy"
-            >Read the privacy policy
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M5 12h14m-6-6 6 6-6 6" />
-            </svg></a
+
+      <section class="private" id="private" aria-labelledby="private-title">
+        <fieldset class="wrap split">
+          <legend class="sr">Who is looking</legend>
+          <div>
+            <h2 id="private-title">Who can see my route?</h2>
+            <p class="fine">Choose who is looking.</p>
+            <div class="viewers">
+              <input type="radio" name="viewer" id="you" checked><label for="you"
+                ><span>You</span></label
+              >
+              <input type="radio" name="viewer" id="icloud"><label for="icloud"
+                ><span>Apple, through iCloud Sync</span></label
+              >
+              <input type="radio" name="viewer" id="weather"><label for="weather"
+                ><span>Apple Weather</span></label
+              >
+              <input type="radio" name="viewer" id="madegood"><label for="madegood"
+                ><span>MadeGood</span></label
+              >
+              <input type="radio" name="viewer" id="friend"><label for="friend"
+                ><span>Someone you send a GPX file</span></label
+              >
+            </div>
+          </div>
+          <svg
+            class="window"
+            viewBox="0 0 600 520"
+            role="img"
+            aria-label="What the chosen viewer gets of the route. Not for navigation."
           >
-        </div>
+            <image href="/contours.svg" x="-300" y="-20" width="1500" height="600" />
+            <path class="squares" d="M110-20V540M490-20V540M-20 70H620M-20 450H620" />
+            <rect class="cell" x="110" y="70" width="380" height="380" />
+            <g class="mini">
+              <use class="colors" href="/track.svg#speed" />
+              <use class="points" href="#route" />
+              <circle class="launch" cx="41" cy="301" r="34" />
+            </g>
+            <g class="records">
+              <rect x="40" y="86" width="93" height="26" rx="5" />
+              <text x="40" y="76">eee6…5f53</text>
+              <text class="cap" x="147" y="104">212 KB, 14:02</text>
+              <rect x="40" y="160" width="300" height="26" rx="5" />
+              <text x="40" y="150">e942…1ce5</text>
+              <text class="cap" x="354" y="178">1040 KB, 14:02</text>
+              <rect x="40" y="234" width="137" height="26" rx="5" />
+              <text x="40" y="224">0211…670e</text>
+              <text class="cap" x="191" y="252">388 KB, 14:03</text>
+              <rect x="40" y="308" width="64" height="26" rx="5" />
+              <text x="40" y="298">ae67…9f02</text>
+              <text class="cap" x="118" y="326">96 KB, 14:05</text>
+              <rect x="40" y="382" width="230" height="26" rx="5" />
+              <text x="40" y="372">e8d2…8a79</text>
+              <text class="cap" x="284" y="400">760 KB, 14:05</text>
+            </g>
+            <text class="tag for-you" x="40" y="484">17:58, 1.73 nm, best 10 s 8.0 kn</text>
+            <text class="tag for-icloud" x="40" y="484">Coded name, size, time of change</text>
+            <text class="tag for-weather" x="40" y="484">One 0.1° square, no route</text>
+            <text class="tag for-madegood" x="40" y="484">No server, nothing to receive</text>
+            <text class="tag for-friend" x="40" y="484">Launch point and time included</text>
+          </svg>
+          <div class="answers" aria-live="polite">
+            <p class="you">
+              <strong>All of it.</strong> Route, speed, times, heart rate, strokes and notes, in the
+              app on your iPhone.
+            </p>
+            <p class="icloud">
+              <strong>Sealed records.</strong> How many, how big, when they changed and a coded name
+              for each. Not the sport, the date, the place or the line. Sync is off until you turn
+              it on.
+            </p>
+            <p class="weather">
+              <strong>One square, about 11 km across.</strong> Only if you turn on local conditions
+              or ask for a wind comparison, which also sends the hours. Never where you were in it.
+            </p>
+            <p class="madegood">
+              <strong>Nothing.</strong> There is no MadeGood server and no account. If you share
+              analytics with app developers, Apple passes on crash reports and usage statistics.
+            </p>
+            <p class="friend">
+              <strong>Every point, with its time.</strong> That includes where and when you
+              launched, unless you trim the start first. The sport and the session’s name go along.
+              Your heart rate, strokes, notes and other sessions don’t.
+            </p>
+          </div>
+          <p class="fine">
+            Three more to know about: device backups include your recordings by default, Apple
+            Health gets sessions for sports with Save to Health on, and Apple Maps is asked for
+            images of the area on screen.
+            <a href="/privacy">The privacy policy lists all of it</a>.
+          </p>
+        </fieldset>
       </section>
-      <aside class="wrap notice" aria-labelledby="navigation">
+
+      <aside class="notice wrap split" aria-labelledby="navigation">
         <h2 id="navigation">Not for navigation</h2>
         <p>
           MadeGood is a recording tool. Its maps and routes aren’t charts, and its measurements are
@@ -295,41 +734,26 @@
         </p>
       </aside>
     </main>
+
     <footer>
       <div class="wrap">
-        <div class="mast">
-          <a class="brand" href="/"
-            ><svg aria-hidden="true" width="46" height="34" viewBox="0 14 100 66">
-              <path
-                fill="currentColor"
-                d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
-              />
-            </svg
-            >MadeGood</a
-          >
-          <nav aria-label="Footer">
-            <a href="/privacy">Privacy policy</a><a href="/support">Support</a
-            ><a href="https://github.com/esaueng/madegood"
-              >Source code
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                width="20"
-                height="20"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M6 18 18 6M6 6h12v12" />
-              </svg></a
-            >
-          </nav>
-        </div>
+        <a class="brand" href="/">
+          <svg aria-hidden="true" width="46" height="31" viewBox="0 14 100 66">
+            <path
+              fill="currentColor"
+              d="M5 71 C22 58 18 22 39 22 C53 22 49 43 43 48 C46 35 34 33 31 47 C28 61 20 72 5 71Z M35 45 C37 55 44 58 50 48 C57 37 62 28 74 28 C82 28 86 34 85 40 C77 34 72 59 96 65 C75 71 67 57 68 44 C62 47 57 72 43 72 C33 72 31 56 35 45Z"
+            />
+          </svg>
+          MadeGood
+        </a>
+        <nav class="links" aria-label="Footer">
+          <a href="/privacy">Privacy policy</a>
+          <a href="/support">Support</a>
+          <a href="https://github.com/esaueng/madegood">Source code</a>
+        </nav>
         <p>
-          MadeGood is free and open source under the Apache License 2.0. Apple Watch and iPhone are
-          trademarks of Apple Inc.
+          Free and open source under the Apache License 2.0. Apple Watch and iPhone are trademarks
+          of Apple Inc.
         </p>
       </div>
     </footer>

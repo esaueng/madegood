@@ -1,864 +1,1899 @@
+/* MadeGood's pages: system font, the app's colors, no scripts (docs/site.md).
+   The example session the landing page replays is in replay.css. */
+
 :root {
   color-scheme: light dark;
-  --paper: #fbf9f1;
-  --ink: #092f41;
-  --muted: #395767;
-  --teal: #006d70;
-  --line: #c6d5cf;
-  --wash: #e2efeb;
-  --accent: #ec6637;
-  --cream: #fbf9f1;
-  --wide: 76rem;
+  /* the app's brand colors */
+  --deep-sea: #04243a;
+  --pearl: #f4f5f2;
+  --bright-petrol: #4aaed4;
+  --coral: #ee7b57;
+
+  --canvas: #f4f5f2;
+  --ink: #04243a;
+  --caption: #456171;
+  --rule: #cfd8d8;
+  --accent: #0b5470;
+  /* one color per kind of number, on its label only */
+  --distance: #0b5470;
+  --time: #0e7a70;
+  --speed: #b5482a; /* also marks the current choice: coral is too faint on the canvas */
+  --other: #4a91aa; /* the canoe's second side */
+  --bezel: #0a1a24;
+
+  --gutter: max(clamp(1.375rem, 4.6vw, 5.5rem), (100vw - 100rem) / 2);
+  --quiet: clamp(4.5rem, 9vw, 9rem); /* the space between sections */
 }
+
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #071f2b;
-    --ink: #fbf9f1;
-    --muted: #c1d7da;
-    --teal: #7bdfd1;
-    --line: #355361;
-    --wash: #103241;
-    --accent: #ff9060;
+    --canvas: #031723;
+    --ink: #f4f5f2;
+    --caption: #a4c1ce;
+    --rule: #1c3a4a;
+    --accent: #4aaed4;
+    --distance: #4aaed4;
+    --time: #3cc2b1;
+    --speed: #ee7b57;
+    --other: #2f86a3;
+    --bezel: #264656;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+}
+
 *,
-*::before,
-*::after {
+::before,
+::after {
   box-sizing: border-box;
 }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
+  color: var(--ink);
+  background: var(--canvas);
   font:
-    1.0625rem / 1.6 -apple-system,
+    1.0625rem / 1.5 -apple-system,
     BlinkMacSystemFont,
     "Helvetica Neue",
     Arial,
     sans-serif;
-  color: var(--ink);
-  background: var(--paper);
-  overflow-wrap: anywhere;
+  -webkit-font-smoothing: antialiased;
 }
-a {
-  color: var(--teal);
-  text-underline-offset: 0.21em;
-  text-decoration-thickness: 0.08em;
-}
-a:hover {
-  text-decoration-thickness: 0.15em;
-}
-:focus-visible,
-:where(.choice:focus-visible) + label {
-  outline: 3px solid currentColor;
-  outline-offset: 5px;
-}
-.skip,
-.sr,
-.choice {
-  position: absolute;
-  clip-path: inset(50%);
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.skip:focus {
-  clip-path: none;
-  z-index: 5;
-  inset: 1rem auto auto 1rem;
-  background: var(--paper);
-  width: auto;
-  height: auto;
-  padding: 0.65em 1em;
-}
-.wrap {
-  width: min(var(--wide), 88%);
-  margin-inline: auto;
-}
+
 h1,
 h2,
 h3,
 p,
+dl,
+dd,
 ul,
 ol,
 fieldset {
   margin: 0;
+  padding: 0;
+  border: 0;
 }
+
 h1,
-h2,
-h3 {
-  line-height: 1.08;
-  letter-spacing: -0.036em;
+h2 {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  line-height: 1.02;
   text-wrap: balance;
 }
+
 h1 {
-  font-size: clamp(3rem, 6.2vw, 5.8rem);
-  line-height: 1.03;
-  letter-spacing: -0.038em;
-  word-spacing: 0.045em;
+  font-size: clamp(2.75rem, 7vw, 6rem);
+  letter-spacing: -0.04em;
+  line-height: 0.96;
 }
+
 h2 {
-  font-size: clamp(2.3rem, 4.6vw, 4.2rem);
+  font-size: clamp(2.125rem, 4.2vw, 3.5rem);
 }
+
 h3 {
-  font-size: 1.35rem;
-  letter-spacing: -0.03em;
-}
-em {
-  font-family: Georgia, "Times New Roman", serif;
-  font-weight: normal;
-  letter-spacing: -0.045em;
-  font-size: 1.09em;
-  color: var(--teal);
-}
-header {
-  background: var(--paper);
-}
-.mast,
-.brand,
-.mast nav,
-.mast :where(nav) a,
-.button,
-.link,
-.actions,
-.label {
-  display: flex;
-  align-items: center;
-}
-.mast {
-  justify-content: space-between;
-  gap: 1rem;
-  min-height: 5.25rem;
-}
-.mast nav {
-  gap: clamp(1.2rem, 3vw, 3rem);
-}
-.mast a,
-.button {
-  text-decoration: none;
-}
-.brand {
-  gap: 0.4rem;
-  font-weight: 750;
-  font-size: 1.65rem;
-  letter-spacing: -0.035em;
-  color: inherit;
-}
-.brand svg {
-  color: var(--teal);
-}
-.mast :where(nav) a {
-  font-weight: 550;
-  font-size: 0.98rem;
-  color: inherit;
-  gap: 0.25rem;
-  min-height: 2.75rem;
-}
-.mast :where(nav) a:where(:hover, [aria-current]) {
-  text-decoration: underline;
-  text-decoration-color: var(--accent);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 0.42em;
-}
-.button,
-.link {
-  display: inline-flex;
-  justify-content: center;
-  gap: 0.75rem;
-  font-size: 1rem;
-  font-weight: 650;
-}
-.button {
-  border-radius: 2rem;
-  background: var(--ink);
-  color: var(--paper);
-  min-height: 3.4rem;
-  padding: 0.7rem 1.45rem;
-  text-align: center;
-}
-.button svg,
-.link svg {
-  flex: none;
-}
-.button:hover {
-  background: var(--teal);
-}
-.button:focus-visible {
-  outline-color: var(--ink);
-}
-.code {
-  min-height: 2.7rem;
-  padding: 0.45rem 1.1rem;
-  font-size: 0.94rem;
-  gap: 0.45rem;
-}
-.code svg {
-  width: 1rem;
-}
-/* The text sits in the light sky in both color schemes. */
-.sea,
-.page-heading {
-  --ink: #082f42;
-  --teal: #006164;
-  --paper: var(--cream);
-  background-color: #ffe5b7;
-  color: var(--ink);
-  background-image: linear-gradient(180deg, #fff4db66, transparent 50%), url(/under-sail.jpg);
-  background-position: center bottom;
-  background-repeat: no-repeat;
-  background-size: cover;
-}
-.sea {
-  display: flex;
-  align-items: flex-start;
-  min-height: max(36rem, 43vw);
-  padding-block: clamp(4.8rem, 7vw, 8rem) max(13rem, 15.8vw);
-}
-.intro {
-  width: 54%;
-}
-.label,
-.sports h2,
-.toc h2 {
-  font-size: 0.81rem;
-  line-height: 1.4;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 1.375rem;
   font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  text-wrap: balance;
 }
-.label {
-  gap: 0.75rem;
-  margin-bottom: 1.25rem;
-}
-.label::before {
-  content: "";
-  display: block;
-  width: 2.4rem;
-  height: 3px;
-  background: var(--accent);
-}
-.lead {
-  font-size: clamp(1.1rem, 1.42vw, 1.36rem);
-  line-height: 1.5;
-  letter-spacing: -0.012em;
-  margin-top: 1.35rem;
-  max-width: 42ch;
+
+p,
+li {
   text-wrap: pretty;
 }
-.actions {
-  gap: 1.4rem;
-  flex-wrap: wrap;
+
+a {
+  color: var(--accent);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
 }
-.intro :is(.actions, .lead + .button) {
-  margin-top: 1.8rem;
+
+a:hover {
+  text-decoration-thickness: 2px;
 }
-.availability {
-  font-size: 0.93rem;
-  font-weight: 550;
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 4px;
 }
-.sports {
-  padding-block: 3.6rem 5.5rem;
-  text-align: center;
+
+.wrap {
+  padding-inline: var(--gutter);
 }
-.sports h2 {
-  display: flex;
-  align-items: center;
-  gap: 2rem;
-  color: var(--muted);
-  margin-bottom: 1.6rem;
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 6fr);
+  column-gap: clamp(2rem, 6vw, 6rem);
 }
-.sports h2::before,
-.sports h2::after {
-  content: "";
-  flex: 1;
+
+.fine {
+  color: var(--caption);
+  font-size: 0.9375rem;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
   height: 1px;
-  background: var(--line);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-fieldset {
-  min-width: 0;
-  border: 0;
-  padding: 0;
+
+.skip {
+  position: absolute;
+  z-index: 3;
+  top: 0.75rem;
+  left: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  color: var(--deep-sea);
+  background: var(--pearl);
 }
-/* The radio group handles keyboard navigation. Only the selected description is exposed. */
-.options {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 0 1rem;
+
+.skip:not(:focus) {
+  translate: 0 -200%;
 }
-.options label {
-  display: grid;
-  justify-items: center;
-  align-content: start;
-  gap: 0.7rem;
-  cursor: pointer;
-  font-weight: 650;
-  padding: 0.7rem 0.3rem 0.9rem;
-  border-bottom: 3px solid transparent;
-}
-.options label img {
-  width: min(100%, 9.5rem);
-  height: auto;
-}
-.options label:hover {
-  color: var(--teal);
-}
-.choice:checked + label {
-  border-color: var(--accent);
-  color: var(--teal);
-}
-.panels {
-  display: grid;
-  grid-column: 1 / -1;
-  text-align: left;
-}
-/* Share one grid cell so the longest description sets the height at each width. */
-.panel {
-  grid-area: 1 / 1;
-  visibility: hidden;
+
+/* Masthead and footer --------------------------------------------------------- */
+
+.masthead {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 2rem;
-  padding: 2.25rem 0 0;
-  border-top: 1px solid var(--line);
+  padding: 0.875rem var(--gutter);
 }
-.panel > div {
-  align-self: start;
+
+/* over a deep-sea stage */
+.on-water {
+  position: absolute;
+  z-index: 2;
+  inset: 0 0 auto;
+  color: var(--pearl);
 }
-#sailing:checked ~ .panels .sailing,
-#windsurfing:checked ~ .panels .windsurfing,
-#kayaking:checked ~ .panels .kayaking,
-#canoeing:checked ~ .panels .canoeing,
-#sup:checked ~ .panels .sup,
-#motorboating:checked ~ .panels .motorboating {
-  visibility: visible;
+
+.on-water,
+.stage {
+  --accent: var(--pearl);
 }
-.panel p,
-.tour :where(li) p,
-.private div + div :where(p),
-.notice p,
-.muted,
-.prose p,
-.prose li {
-  color: var(--muted);
-}
-.panel p,
-.tour :where(li) p,
-.notice p,
-.prose p,
-.prose ul {
-  margin-top: 0.6em;
-}
-.panel p {
-  max-width: 57ch;
-}
-.panel ul {
-  list-style: none;
-  padding: 0;
-  display: flex;
-  gap: 1rem;
-  font-size: 0.94rem;
-  font-weight: 600;
-}
-.panel li {
-  color: var(--teal);
-  display: flex;
-  align-items: baseline;
-  gap: 0.45rem;
-}
-.panel li::before {
-  content: "";
-  flex: none;
-  width: 0.46rem;
-  height: 0.46rem;
-  border-radius: 50%;
-  background: var(--accent);
-  align-self: center;
-}
-.pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+
+.brand {
+  display: inline-flex;
   align-items: center;
-  gap: 7%;
-  padding-block: 6rem;
+  gap: 0.5rem;
+  min-height: 44px;
+  color: inherit;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-decoration: none;
 }
-.tour {
-  background: var(--wash);
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.75rem;
 }
-.devices {
-  display: grid;
-  place-items: center;
-  isolation: isolate;
+
+.links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: inherit;
+  font-size: 0.9375rem;
+  text-decoration: none;
+}
+
+.links a:where(:hover) {
+  text-decoration: underline;
+}
+
+.links a:where([aria-current]) {
+  text-decoration-line: underline; /* Safari before 26.2 has no shorthand for all three */
+  text-decoration-thickness: 2px;
+  text-decoration-color: var(--speed);
+}
+
+footer {
+  border-top: 1px solid var(--rule);
+}
+
+footer .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+  padding-block: 2rem 3rem;
+}
+
+footer p {
+  flex-basis: 100%;
+  color: var(--caption);
+  font-size: 0.875rem;
+}
+
+/* The stage: the replay on the landing page, and the 404 page ------------------ */
+
+.stage {
+  --chart: 11rem; /* the speed chart along the bottom edge */
   position: relative;
-  padding-right: 14%;
+  height: clamp(40rem, 100svh, 76rem);
+  container-type: size;
+  overflow: clip;
+  color: var(--pearl);
+  background: var(--deep-sea);
 }
-.devices::before {
+
+.stage::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: url(/soundings.svg) center / contain no-repeat;
-  z-index: -1;
+  background: url("/contours.svg") 50% 40% / cover;
+  opacity: 0.6;
 }
-.phone,
-.watch {
-  display: block;
-  width: 100%;
-  height: auto;
-  box-shadow: 0 1.8rem 2.3rem -1rem #062c3d66;
-  outline: 2px solid #698081;
-  background: #12191f;
-}
-.devices picture {
-  width: min(65%, 17.5rem);
-}
-.phone {
-  border: 7px solid #111b22;
-  border-radius: 14% / 6.6%;
-}
-.watch {
+
+.pitch {
   position: absolute;
-  bottom: 12%;
-  right: 0;
-  width: min(34%, 11.5rem);
-  border: 9px solid #101419;
-  border-radius: 24% / 20%;
+  top: 6.25rem;
+  right: var(--gutter);
+  left: var(--gutter);
 }
-.tour ol {
-  list-style: none;
-  padding: 0;
-  margin-top: 2.2rem;
-  counter-reset: step;
+
+.pitch h1 {
+  font-size: clamp(3rem, min(7cqw, 11cqh), 7rem);
 }
-.tour li {
-  position: relative;
-  padding-left: 3.1rem;
-  margin-top: 1.7rem;
-  counter-increment: step;
+
+.pitch .lead,
+.soon {
+  max-width: clamp(15rem, 25cqw, 25rem);
 }
-.tour li::before {
-  position: absolute;
-  left: 0;
-  top: 0;
-  content: counter(step, decimal-leading-zero);
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--teal);
+
+.pitch .lead {
+  margin-top: 1.5rem;
+  font-size: clamp(1.125rem, 1.3cqw, 1.375rem);
+  line-height: 1.4;
+  text-wrap: balance;
 }
-.requirements {
-  margin-top: 2rem;
-  border-top: 1px solid var(--line);
-  padding-top: 1rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-.private p + p,
-.private .link {
-  margin-top: 1rem;
-}
-.private div + div :where(p) {
-  font-size: 1.2rem;
-}
-.notice {
-  padding-block: 2rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.95rem;
-}
-.notice h2 {
-  font-size: 1.25rem;
-  letter-spacing: -0.02em;
-}
-footer {
-  background: #082f42;
-  color: var(--cream);
-  --teal: #81d9cd;
-  padding: 1rem 0 2.5rem;
-}
-footer :where(p) {
-  font-size: 0.86rem;
-  color: #c2d9da;
-}
-footer nav :where(svg) {
-  width: 1rem;
-}
-/* Support and privacy */
-.page-heading {
-  padding-block: 4.5rem 5.5rem;
-  background-image:
-    linear-gradient(90deg, #ffe7bc 0%, #ffe7bcfa 48%, transparent 67%), url(/under-sail.jpg);
-  background-position: center 45%;
-  background-size: cover;
-}
-.page-heading h1 {
-  font-size: clamp(3rem, 5vw, 5rem);
-}
-.page-heading .lead {
-  max-width: min(48%, 46ch);
-  font-size: 1.12rem;
-}
-.store-note {
-  margin-top: 1.3rem;
-  font-size: 0.95rem;
-}
-.policy,
-.help {
-  padding-block: 4.5rem;
-}
-.policy {
-  display: grid;
-  grid-template-columns: 17rem minmax(0, 46rem);
-  gap: 7%;
-  align-items: start;
-}
-.prose {
-  line-height: 1.72;
-}
-.prose h2 {
-  font-size: clamp(1.65rem, 2.6vw, 2.2rem);
-  margin-top: 2.2em;
-  scroll-margin-top: 2rem;
-}
-.prose li + li {
-  margin-top: 0.6em;
-}
-.prose ul {
-  padding-left: 1.25rem;
-}
-.prose .path,
-.prose strong {
-  font-weight: 650;
-  color: var(--ink);
-}
-.toc {
-  position: sticky;
-  top: 2rem;
-  max-height: calc(100vh - 4rem);
-  overflow: auto;
-}
-.toc h2 {
-  margin-bottom: 1rem;
-}
-.toc ol {
-  padding: 0;
-  list-style: none;
-  line-height: 1.38;
-}
-.toc a {
-  display: block;
-  border-top: 1px solid var(--line);
-  padding: 0.65em 0;
-  text-decoration: none;
-  font-size: 0.96rem;
-}
-.toc a:hover {
-  text-decoration: underline;
-}
-.toc a:focus-visible {
-  outline-offset: -2px;
-}
-.help {
-  max-width: 54rem;
-}
-.prose :first-child:is(h2, p) {
-  margin-top: 0;
-}
-.help .grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-  list-style: none;
-  padding: 0;
-  margin: 1.8rem 0 1.3rem;
-}
-.help .card {
-  padding: 1.6rem;
-  margin: 0;
-  background: var(--wash);
-  border-radius: 1rem;
-}
-.help .card a {
+
+.soon {
+  margin-top: 0.75rem;
   font-weight: 600;
 }
-.help .muted {
-  font-size: 0.96rem;
+
+/* The course lies at an angle, so the headline has the corner above it and the readings the
+   corner below. --lay is that angle. --l --r --u --d are how far the turned route reaches from
+   the middle of its drawing, in its own units; --unit is the largest scale that fits the box. */
+.course {
+  --lay: 21deg;
+  --l: 498;
+  --r: 541;
+  --u: 229;
+  --d: 318;
+  --box-top: max(6rem, 19rem - 19.2cqh); /* clear of the headline */
+  --box-bottom: 4rem; /* above the chart */
+  --box-width: calc((100cqw - 2 * var(--gutter)) * 0.75);
+  --box-height: calc(100cqh - var(--chart) - var(--box-top) - var(--box-bottom));
+  --unit: min(var(--box-width) / (var(--l) + var(--r)), var(--box-height) / (var(--u) + var(--d)));
+  position: absolute;
+  top: calc(100cqh - var(--chart) - var(--box-bottom) - var(--unit) * (var(--d) + 230));
+  left: calc(100cqw - var(--gutter) - var(--unit) * (var(--r) + 600));
+  width: calc(1200 * var(--unit));
+  height: calc(460 * var(--unit));
+  overflow: visible;
+  rotate: calc(-1 * var(--lay));
 }
-.help .notice {
-  margin-top: 4rem;
-  padding-bottom: 0;
+
+:is(.course, .chart, .mini) use {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
-.help #questions {
-  margin: 3.5rem 0 1.5rem;
+
+.course .ahead {
+  stroke: var(--pearl);
+  stroke-opacity: 0.35;
+  stroke-width: var(--thin, 2);
 }
-details {
-  border-top: 1px solid var(--line);
-  padding-bottom: 1rem;
+
+.course .colors {
+  stroke-width: var(--thick, 6);
 }
-details:last-of-type {
-  border-bottom: 1px solid var(--line);
+
+/* Firefox drops unitless calc() in both of these. */
+.course .trail {
+  stroke: #fff;
+  stroke-width: calc(var(--thick, 6) * 1px + 1px);
+  stroke-linecap: butt;
+  stroke-dasharray: 100;
+  stroke-dashoffset: calc((100 - var(--along) * var(--drawn)) * 1px);
 }
-summary {
+
+/* The boat from above. Its sail sets to leeward, so it swings across on every turn. */
+.boat {
+  offset-distance: calc(var(--along) * 1%);
+  offset-rotate: auto;
+}
+
+.hull {
+  scale: var(--boat, 1.35);
+}
+
+.deck {
+  fill: var(--pearl);
+  stroke: var(--deep-sea);
+  stroke-width: 4;
+  paint-order: stroke;
+}
+
+.sail {
+  fill: var(--coral);
+  stroke: var(--deep-sea);
+  stroke-width: 1;
+  transform-origin: 8px 0;
+  rotate: calc(var(--boom) * 1deg);
+  scale: 1 clamp(-1, var(--boom) / 8, 1);
+}
+
+.mast {
+  fill: var(--deep-sea);
+}
+
+/* Readings: colored label, plain number, quiet unit, as in the app */
+
+.readings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem clamp(1rem, 3vw, 3rem);
+}
+
+dt {
+  color: var(--caption);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.speed dt {
+  color: var(--speed);
+}
+
+.time dt {
+  color: var(--time);
+}
+
+.distance dt {
+  color: var(--distance);
+}
+
+dd {
+  font-size: clamp(1.875rem, 3.2vw, 2.75rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+dd small {
+  margin-left: 0.2em;
+  color: var(--caption);
+  font-size: 0.5em;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.live {
+  --caption: #a4c1ce;
+  --distance: #4aaed4;
+  --time: #3cc2b1;
+  --speed: #ee7b57;
+  position: absolute;
+  right: var(--gutter);
+  bottom: calc(var(--chart) + 1.75rem);
+}
+
+.live .readings {
+  flex-wrap: nowrap;
+  gap: 2.5rem;
+}
+
+/* Room for the widest number, so nothing shifts while the boat moves */
+.n-time {
+  min-width: 2.8em;
+}
+
+.n-speed {
+  min-width: 2.35em;
+}
+
+.n-distance {
+  min-width: 3.1em;
+}
+
+.moment {
+  margin-bottom: 0.625rem;
+  font-size: min(1.0625rem, 4.6cqw);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Counters print the numbers. WebKit reads a counter that is not whole as 0, hence round(). */
+.moment::before {
+  counter-reset: m var(--moment);
+  content: counter(m, moments);
+}
+
+.n-time::before {
+  --n: round(var(--s), 1);
+  counter-reset: a round(down, var(--n) / 60, 1) b mod(var(--n), 60);
+  content: counter(a) ":" counter(b, decimal-leading-zero);
+}
+
+.n-speed::before {
+  --n: round(var(--kn) * 10, 1);
+  counter-reset: a round(down, var(--n) / 10, 1) b mod(var(--n), 10);
+  content: counter(a) "." counter(b);
+}
+
+.n-distance::before {
+  --n: round(var(--nm), 1);
+  counter-reset: a round(down, var(--n) / 100, 1) b mod(var(--n), 100);
+  content: counter(a) "." counter(b, decimal-leading-zero);
+}
+
+/* The chart. Its height is speed and so is its color, which makes it the route's legend. */
+
+.scrubber {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--chart);
+}
+
+.plot {
+  --x: calc(var(--s) / 1080 * 100%); /* the slider covers 18 minutes */
+  position: absolute;
+  inset: 0 var(--gutter) 4rem;
+}
+
+.chart {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.chart .ahead {
+  stroke: var(--pearl);
+  stroke-opacity: 0.35;
+  stroke-width: 1.5;
+}
+
+.by-speed {
+  stroke: url("#by-speed");
+  stroke-width: 2.5;
+}
+
+.played {
+  clip-path: inset(-10px calc(100% - var(--x) * var(--drawn)) -10px -10px);
+}
+
+.kn,
+.tick,
+.hint,
+.example {
+  position: absolute;
+  color: #a4c1ce;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* knot lines, edge to edge; the chart runs from 8.6 kn at the top to 2.4 kn */
+.kn {
+  right: calc(-1 * var(--gutter));
+  left: calc(-1 * var(--gutter));
+  padding: 0.375rem 0 0 max(0.625rem, var(--gutter) - 2.75rem);
+  border-top: 1px solid rgb(74 174 212 / 0.24);
+}
+
+.kn8 {
+  top: 9.7%;
+}
+
+.kn6 {
+  top: 41.9%;
+}
+
+.kn4 {
+  top: 74.2%;
+}
+
+.tick {
+  top: calc(100% + 0.5rem);
+  translate: -50%;
+}
+
+.m5 {
+  left: 27.78%;
+}
+
+.m10 {
+  left: 55.56%;
+}
+
+.m15 {
+  left: 83.33%;
+}
+
+.playhead {
+  position: absolute;
+  top: -1.25rem;
+  bottom: -1.75rem;
+  left: var(--x);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--pearl);
+}
+
+.grip {
+  position: absolute;
+  top: calc(100% - 8px); /* the drawing has 8px around the handle for its focus ring */
+  left: 50%;
+  translate: -50%;
+}
+
+.grip rect {
+  fill: var(--pearl);
+}
+
+.grip .ring {
+  fill: none;
+  stroke: var(--bright-petrol);
+  stroke-width: 3;
+  opacity: 0;
+}
+
+.scrubber:has(:focus-visible) .ring {
+  opacity: 1;
+}
+
+.grip path {
+  fill: none;
+  stroke: var(--deep-sea);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* gone once the handle has moved away from where it starts, at 942 s */
+.hint {
+  top: calc(100% + 0.4rem);
+  right: 2.25rem;
+  color: var(--pearl);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  opacity: calc(2 - max(var(--s) - 942, 942 - var(--s)) / 10);
+}
+
+.dot {
+  position: absolute;
+  top: calc((8.6 - var(--kn)) / 6.2 * 100%);
+  left: var(--x);
+  width: 18px;
+  height: 18px;
+  margin: -9px;
+  border: 3px solid var(--deep-sea);
+  border-radius: 50%;
+  background: var(--pearl);
+}
+
+.example {
+  bottom: calc(var(--chart) + 1.75rem);
+  left: var(--gutter);
+}
+
+.slider,
+.playhead,
+.dot {
+  display: none;
+}
+
+/* How much of the played route is drawn, 0 to 1. Only the moment after loading changes it. */
+@property --drawn {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
+@keyframes draw {
+  from {
+    --drawn: 0;
+  }
+}
+
+/* Browsers without scroll timelines show the finished route, chart and totals. */
+@supports (animation-timeline: scroll()) and (timeline-scope: --a) {
+  .stage {
+    timeline-scope: --scrub;
+    animation: replay linear both reverse;
+    animation-timeline: --scrub;
+    animation-range: contain;
+  }
+
+  .slider,
+  .playhead,
+  .dot {
+    display: block;
+  }
+
+  /* Clipping makes Firefox measure the thumb against the slider, not the window. */
+  .slider {
+    position: absolute;
+    inset: -1rem calc(var(--gutter) - 22px) 0; /* half a thumb wider than the plot */
+    overflow: hidden;
+  }
+
+  .slider input {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    background: none;
+    cursor: ew-resize;
+    touch-action: pan-y;
+  }
+
+  .slider input:focus-visible {
+    outline: none;
+  }
+
+  .slider input::-webkit-slider-runnable-track {
+    height: 100%;
+  }
+
+  .slider input::-webkit-slider-thumb {
+    appearance: none;
+    width: 44px;
+    height: 100%;
+    opacity: 0;
+    view-timeline: --scrub inline;
+  }
+
+  .slider input::-moz-range-track {
+    height: 100%;
+    background: none;
+  }
+
+  .slider input::-moz-range-thumb {
+    width: 44px;
+    height: 100%;
+    border: 0;
+    opacity: 0;
+    view-timeline: --scrub inline;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .stage {
+      animation:
+        replay linear both reverse,
+        draw 1.8s cubic-bezier(0.4, 0, 0.1, 1) 0.2s backwards;
+      animation-timeline: --scrub, auto;
+      animation-range: contain, normal;
+    }
+  }
+}
+
+/* What the name means --------------------------------------------------------- */
+
+.name {
+  align-items: center;
+  padding-block: var(--quiet);
+}
+
+.name p {
+  max-width: 31em;
+  margin-top: 1.5rem;
+  color: var(--caption);
+  font-size: clamp(1.125rem, 1.5vw, 1.375rem);
+}
+
+.drift {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.drift .went {
+  stroke: url("#by-leg");
+  stroke-width: 5;
+}
+
+/* Six sports --------------------------------------------------------------------- */
+
+.sports {
+  scroll-margin-top: 1.5rem;
+}
+
+.names {
+  --size: clamp(1.25rem, 2vw, 1.75rem);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 clamp(1.25rem, 2.6vw, 2.5rem);
+  margin-top: 1.5rem;
+}
+
+:is(.names, .viewers) input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:is(.names, .viewers) label {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  min-height: 48px;
+  color: var(--caption);
+  font-size: var(--size);
+  font-weight: 700;
+  letter-spacing: -0.02em;
   cursor: pointer;
+}
+
+:is(.names, .viewers) label:hover {
+  color: var(--ink);
+}
+
+:is(.names, .viewers) :checked + label {
+  color: var(--ink);
+}
+
+.names :checked + label {
+  background: linear-gradient(var(--speed) 0 0) 0 100% / 100% 3px no-repeat;
+}
+
+/* the viewers are a column, which reads as an answer until it looks like a choice */
+.viewers label::before {
+  content: "";
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-right: 0.75rem;
+  border: 2px solid;
+  border-radius: 50%;
+}
+
+.viewers :checked + label::before {
+  border: 0.375rem solid var(--speed);
+}
+
+:is(.names, .viewers) :focus-visible + label {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+/* WebKit, the only engine with hanging punctuation, ends :focus-visible at the first arrow key. */
+@supports (hanging-punctuation: first) {
+  :is(.names, .viewers) :focus + label {
+    outline: 3px solid var(--accent);
+    outline-offset: 4px;
+    border-radius: 4px;
+  }
+}
+
+.figures {
+  --h: clamp(17rem, 31vw, 31rem);
+  position: relative;
+  height: var(--h);
+  margin-block: 1.25rem 1.75rem;
+  overflow: clip;
+}
+
+/* Every figure runs on past both edges; the middle is what a phone shows. */
+.figure {
+  --zoom: 1;
+  position: absolute;
+  top: 0;
+  left: calc(50% - var(--h) * 5 / 3);
+  width: calc(var(--h) * 10 / 3);
+  height: 100%;
+  overflow: visible;
+  clip-path: inset(0 160% 0 -60%);
+}
+
+.figure.sailing {
+  translate: 9%;
+}
+
+.canoe {
+  --zoom: 1.25;
+}
+
+.close {
+  --zoom: 1.5;
+}
+
+.figure,
+.panel,
+.answers > p {
+  visibility: hidden;
+}
+
+:is(.figure, .drift) :is(path, circle) {
+  fill: none;
+  stroke-width: calc(3px / var(--zoom, 1));
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:is(.figure, .drift) text,
+.window text {
+  fill: var(--ink);
+  font-size: calc(var(--label, 15px) / var(--zoom, 1));
+  font-weight: 600;
+}
+
+:is(.figure, .drift) .cap {
+  fill: var(--caption);
+}
+
+.mid {
+  text-anchor: middle;
+}
+
+.ink {
+  stroke: var(--accent);
+}
+
+.other {
+  stroke: var(--other);
+}
+
+.hot {
+  stroke: var(--speed);
+}
+
+.figure .hot-text {
+  fill: var(--speed);
+  font-weight: 700;
+}
+
+.figure .thin {
+  stroke: var(--caption);
+  stroke-opacity: 0.5;
+  stroke-width: calc(1.5px / var(--zoom));
+}
+
+:is(.figure, .drift) .axis {
+  stroke: var(--caption);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 8;
+}
+
+.figure .stroke {
+  stroke-width: 5;
+}
+
+.figure .rings circle {
+  fill: var(--canvas);
+  stroke: var(--accent);
+}
+
+.figure .rings .start {
+  fill: var(--accent);
+}
+
+/* the paddle's ripples and the board's earlier places */
+.figure .ripples circle,
+.figure .ghost {
+  stroke: var(--accent);
+  stroke-width: 1.25;
+}
+
+.figure .ripples circle {
+  stroke: var(--caption);
+}
+
+/* ... fade with age */
+.g1,
+.r1 {
+  opacity: 0.6;
+}
+
+.g2,
+.r2 {
+  opacity: 0.42;
+}
+
+.g3,
+.r3 {
+  opacity: 0.28;
+}
+
+:is(.g4, .g5, .g6, .g7, .r4, .r5, .r6, .r7) {
+  opacity: 0.16;
+}
+
+/* zero-length strokes with round caps: one path, many dots */
+.figure .dots {
+  stroke-width: 12;
+}
+
+.figure .seconds path {
+  stroke-width: 10.5;
+}
+
+.figure .anchor {
+  fill: var(--coral);
+}
+
+:is(.figure, .drift) .hull-mark {
+  fill: var(--ink);
+  stroke: var(--canvas);
+}
+
+.drift .past {
+  fill: color-mix(in srgb, var(--ink) 40%, var(--canvas));
+}
+
+.panels,
+.answers {
+  display: grid;
+}
+
+.panel {
+  grid-area: 1 / 1;
+  grid-template-rows: auto 1fr;
+}
+
+.panel p {
+  max-width: 34em;
+  margin-top: 0.5rem;
+  color: var(--caption);
+}
+
+.panel .readings {
+  grid-area: 1 / 2 / span 2;
+  justify-content: space-between;
+}
+
+.sports > .fine {
+  margin-top: 1.5rem;
+}
+
+.sports:has(#sailing:checked) .sailing,
+.sports:has(#windsurfing:checked) .windsurfing,
+.sports:has(#kayak:checked) .kayak,
+.sports:has(#canoe:checked) .canoe,
+.sports:has(#sup:checked) .sup,
+.sports:has(#motorboating:checked) .motorboating,
+.private:has(#you:checked) .you,
+.private:has(#icloud:checked) .icloud,
+.private:has(#weather:checked) .weather,
+.private:has(#madegood:checked) .madegood,
+.private:has(#friend:checked) .friend {
+  visibility: visible;
+  clip-path: inset(0 -60%);
+}
+
+/* A chosen sport draws its figure from left to right, the way a session is recorded. */
+@media (prefers-reduced-motion: no-preference) {
+  .sports:has(#sailing:checked) .figure.sailing,
+  .sports:has(#windsurfing:checked) .figure.windsurfing,
+  .sports:has(#kayak:checked) .figure.kayak,
+  .sports:has(#canoe:checked) .figure.canoe,
+  .sports:has(#sup:checked) .figure.sup,
+  .sports:has(#motorboating:checked) .figure.motorboating {
+    transition: clip-path 1.1s cubic-bezier(0.3, 0.1, 0.2, 1);
+  }
+}
+
+/* Watch and iPhone ---------------------------------------------------------------- */
+
+.devices {
+  margin-top: var(--quiet);
+  border-bottom: 1px solid var(--rule);
+}
+
+.devices > .split {
+  align-items: end;
+}
+
+/* Drawn to one scale: an iPhone 71.9 mm wide with an Apple Watch 39 mm wide in front of it */
+.hardware {
+  /* as wide as its column, which is 100 mm */
+  --mm: min(5.8px, (100vw - 2 * var(--gutter) - clamp(2rem, 6vw, 6rem)) * 7 / 13 / 100);
+  display: flex;
+  height: calc(var(--mm) * 134); /* cut through a row of pictures, not of words */
+  overflow: clip;
+}
+
+.phone img,
+.watch img {
+  display: block;
+  height: auto;
+  border: calc(var(--mm) * 1.6) solid var(--bezel);
+}
+
+.phone img {
+  width: calc(var(--mm) * 71.9);
+  border-radius: calc(var(--mm) * 11);
+}
+
+.watch {
+  position: relative;
+  align-self: end;
+  margin: 0 0 calc(var(--mm) * 19) calc(var(--mm) * -13);
+}
+
+.watch img {
+  position: relative;
+  width: calc(var(--mm) * 39);
+  border-radius: calc(var(--mm) * 10);
+  outline: calc(var(--mm) * 1.4) solid var(--canvas);
+}
+
+/* the crown and the side button */
+.watch::before,
+.watch::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 24%;
+  left: 100%;
+  width: calc(var(--mm) * 1.7);
+  height: calc(var(--mm) * 7.5);
+  border-radius: 0 calc(var(--mm) * 0.9) calc(var(--mm) * 0.9) 0;
+  background: var(--bezel);
+}
+
+.watch::after {
+  top: 52%;
+  width: calc(var(--mm) * 0.6);
+  height: calc(var(--mm) * 11);
+}
+
+.facts {
+  padding-bottom: calc(var(--quiet) / 2);
+}
+
+.facts h3 {
+  margin-top: 1.75rem;
+}
+
+.facts p {
+  max-width: 32em;
+  margin-top: 0.25rem;
+  color: var(--caption);
+}
+
+.facts .fine {
+  margin-top: 2rem;
+}
+
+/* Who can see my route? ---------------------------------------------------------------- */
+
+.private .split {
+  grid-template-rows: auto 1fr auto;
+  padding-top: var(--quiet);
+}
+
+.viewers {
+  --size: clamp(1.1875rem, 1.7vw, 1.5rem);
+  margin-top: 0.75rem;
+}
+
+.window {
+  --label: max(15px, 40px - 2vw); /* in the drawing's units: it shrinks with the window */
+  grid-area: 1 / 2 / span 3;
+  width: 100%;
+  height: auto;
+  border-radius: 20px;
+  background: var(--deep-sea);
+}
+
+.answers {
+  align-content: start;
+  margin-top: 1.5rem;
+}
+
+.answers > p {
+  grid-area: 1 / 1;
+  max-width: 30em;
+}
+
+.private .fine {
+  max-width: 34em;
+  margin-top: 1rem;
+}
+
+@media (min-width: 90rem) {
+  .answers > p {
+    font-size: 1.1875rem;
+  }
+}
+
+.window text {
+  fill: var(--pearl);
+}
+
+.window .cap {
+  fill: #a4c1ce;
+}
+
+.window :where(path, rect, circle) {
+  fill: none;
+}
+
+/* The route, for the viewers who get it. For the weather square it shrinks to its true size, and
+   is gone. */
+.mini {
+  transform: translate(300px, 236px) scale(0.46) rotate(-21deg) translate(-600px, -230px);
+}
+
+.mini .colors {
+  stroke-width: 11;
+}
+
+.mini .points {
+  stroke: var(--pearl);
+  stroke-width: 9;
+  stroke-dasharray: 0 0.66;
+}
+
+.mini .launch {
+  stroke: var(--coral);
+  stroke-width: 8;
+}
+
+.squares {
+  stroke: var(--bright-petrol);
+  stroke-opacity: 0.4;
+}
+
+.cell {
+  fill: var(--bright-petrol);
+  fill-opacity: 0.25;
+  stroke: var(--bright-petrol);
+  stroke-width: 2;
+}
+
+.window .records rect {
+  fill: #2387a6;
+}
+
+.mini > *,
+.squares,
+.cell,
+.records,
+.tag {
+  opacity: 0;
+}
+
+.private:has(#you:checked) :is(.colors, .for-you),
+.private:has(#icloud:checked) :is(.records, .for-icloud),
+.private:has(#weather:checked) :is(.squares, .cell, .for-weather),
+.private:has(#madegood:checked) .for-madegood,
+.private:has(#friend:checked) :is(.points, .launch, .for-friend) {
+  opacity: 1;
+}
+
+.private:has(#weather:checked) .mini {
+  transform: translate(300px, 236px) scale(0.039) rotate(-21deg) translate(-600px, -230px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mini {
+    transition: transform 0.9s cubic-bezier(0.5, 0, 0.1, 1);
+  }
+
+  .mini > *,
+  .squares,
+  .cell,
+  .records {
+    transition: opacity 0.5s;
+  }
+
+  .private:has(#weather:checked) .colors {
+    transition-delay: 0.8s;
+  }
+}
+
+/* Safety note ------------------------------------------------------------------------------ */
+
+.notice {
+  row-gap: 1rem;
+  padding-block: var(--quiet);
+}
+
+.notice h2 {
+  font-size: 1.375rem;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+}
+
+.notice p {
+  max-width: 40em;
+  color: var(--caption);
+}
+
+/* Privacy policy and support ------------------------------------------------------------------ */
+
+.heading {
+  padding-block: clamp(2.5rem, 7vw, 6.5rem) clamp(2.5rem, 5vw, 5rem);
+}
+
+.heading .lead {
+  max-width: 34em;
+  margin-top: 1.5rem;
+  font-size: clamp(1.125rem, 1.5vw, 1.375rem);
+}
+
+.heading .fine {
+  margin-top: 1rem;
+}
+
+.policy {
+  display: grid;
+  grid-template-columns: minmax(0, 17rem) minmax(0, 42rem);
+  gap: clamp(2rem, 6vw, 6rem);
+  align-items: start;
+  padding-bottom: var(--quiet);
+}
+
+.toc {
+  position: sticky;
+  top: 1.5rem;
+}
+
+.toc h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.toc ol {
+  scroll-target-group: auto;
+  border-left: 1px solid var(--rule);
+  list-style: none;
+}
+
+.toc a {
+  display: block;
+  margin-left: -2px;
+  padding: 0.4375rem 0 0.4375rem 1rem;
+  border-left: 3px solid transparent;
+  color: var(--caption);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.toc a:hover {
+  color: var(--ink);
+}
+
+/* the section being read, in browsers that can tell */
+.toc a:target-current {
+  border-color: var(--speed);
+  color: var(--ink);
+}
+
+.prose h2 {
+  margin: 3.5rem 0 1rem;
+  font-size: clamp(1.625rem, 2.4vw, 2rem);
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  scroll-margin-top: 1.5rem;
+}
+
+.prose p + p,
+.prose ul,
+.prose :is(ul, ol) + p {
+  margin-top: 1rem;
+}
+
+.prose ul:not(.ways) {
+  padding-left: 1.25rem;
+}
+
+.prose > :first-child {
+  margin-top: 0;
+}
+
+.prose li + li {
+  margin-top: 0.75rem;
+}
+
+.prose li::marker {
+  color: var(--caption);
+}
+
+.help > section {
+  padding-block: 0 var(--quiet);
+}
+
+.help h2 {
+  font-size: clamp(1.75rem, 3vw, 2.5rem);
+  scroll-margin-top: 1.5rem;
+}
+
+.ways {
+  display: grid;
+  gap: 1.75rem;
+  list-style: none;
+}
+
+.ways li + li {
+  margin: 0;
+}
+
+.ways p + p {
+  margin-top: 0.25rem;
+}
+
+.path {
+  font-weight: 600;
+}
+
+details {
+  border-bottom: 1px solid var(--rule);
+  scroll-margin-top: 1.5rem;
+}
+
+summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.1rem;
-  list-style: none;
-  font-weight: 650;
-  font-size: 1.15rem;
-  padding: 1rem 0 0;
-  line-height: 1.45;
+  gap: 1rem;
+  padding-block: 1rem;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  cursor: pointer;
 }
+
+summary:hover {
+  color: var(--accent);
+}
+
+/* the answer starts right below */
+summary:focus-visible {
+  outline-offset: 0;
+}
+
+.questions details:first-child summary {
+  padding-top: 0;
+}
+
 summary::-webkit-details-marker {
   display: none;
 }
+
+/* a chevron that turns over */
 summary::after {
-  content: "+";
-  color: var(--teal);
-  font-size: 1.7rem;
-  line-height: 1;
+  content: "";
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-right: 0.25rem;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  translate: 0 -25%;
+  rotate: 45deg;
 }
-details[open] summary::after {
-  content: "−";
+
+[open] > summary::after {
+  translate: 0 25%;
+  rotate: 225deg;
 }
-details[open] {
-  padding-bottom: 1.6rem;
+
+.answer {
+  padding-bottom: 1.5rem;
+  color: var(--caption);
 }
-@media (prefers-color-scheme: dark) {
-  .options label img {
-    background:
-      radial-gradient(ellipse 49% 100% at 50% 100%, #ffeac5 98%, transparent 100%) top / 100% 71%
-      no-repeat;
+
+.answer strong,
+.answer .path {
+  color: var(--ink);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  summary::after {
+    transition:
+      rotate 0.3s,
+      translate 0.3s;
   }
-  .sea,
-  .page-heading {
-    --accent: #e55825;
+
+  /* The answer slides open: a grid row can grow from 0fr where a height can't grow to auto. */
+  details::details-content {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition:
+      grid-template-rows 0.3s,
+      content-visibility 0.3s allow-discrete;
+  }
+
+  details[open]::details-content {
+    grid-template-rows: 1fr;
+  }
+
+  .answer {
+    min-height: 0;
+    overflow: clip;
+  }
+
+  details:not([open]) .answer {
+    padding-bottom: 0;
   }
 }
+
+/* Not found: the route runs off the page */
+
+.lost .course {
+  translate: none;
+  --box-top: 30cqh;
+  --box-bottom: -16rem;
+  --box-width: 110cqw;
+  left: 20cqw;
+}
+
+/* Smaller windows --------------------------------------------------------------------------
+
+   Below 41.5rem there is no room beside the headline, whatever the window's shape: a laptop
+   zoomed to 200% gets the phone layout, and scrolls. */
+
+/* Low windows: a lower chart and a steeper course, clear of the headline */
+@media (max-height: 50rem) and (min-width: 41.5rem) and (min-aspect-ratio: 1 / 1) {
+  .stage {
+    --chart: 9.5rem;
+    height: clamp(36rem, 100svh, 50rem);
+  }
+
+  .pitch {
+    top: 5.25rem;
+  }
+
+  .course {
+    --lay: 24deg;
+    --l: 487;
+    --r: 532;
+    --u: 237;
+    --d: 336;
+    --box-top: max(5rem, 18rem - 24.6cqh);
+    --box-bottom: 3.75rem;
+    --box-width: calc(
+      min((100cqw - 2 * var(--gutter)) * 0.72, 100cqw - 2 * var(--gutter) - 16.5rem)
+    );
+    /* in the middle of the box when the height sets the size: clear of the readings */
+    translate: calc((var(--unit) * (var(--l) + var(--r)) - var(--box-width)) / 2);
+  }
+}
+
+/* Low and narrow: the course lies above the readings */
+@media (max-height: 50rem) and (min-width: 41.5rem) and (max-width: 54rem) and (
+    min-aspect-ratio: 1 / 1
+  ) {
+  .course {
+    --box-bottom: 9rem;
+  }
+}
+
+/* Upright windows: tablets, then phones */
+@media (max-aspect-ratio: 1 / 1), (max-width: 41.499rem),
+  (max-width: 47.999rem) and (min-height: 30.001rem) {
+  .course {
+    --lay: 30deg;
+    --l: 468;
+    --r: 511;
+    --u: 275;
+    --d: 368;
+    --box-top: 16rem;
+    --box-bottom: 9rem;
+    --box-width: calc(100cqw - 2 * var(--gutter));
+    --thick: 7;
+    --thin: 2.5;
+    --boat: 1.6;
+    translate: none;
+  }
+
+  .pitch .lead,
+  .soon {
+    max-width: 24em;
+  }
+}
+
 @media (max-width: 68rem) {
-  .wrap {
-    width: 90%;
-  }
-  .actions {
-    flex-direction: column;
-    align-items: start;
-    gap: 0.65rem;
-  }
-  .sea {
-    background-position: 64% bottom;
-    padding-block: 3rem 13rem;
-  }
-  .intro {
-    width: 53%;
-  }
-  .lead {
-    max-width: 37ch;
-  }
-  .panel {
-    flex-direction: column;
-    align-items: start;
-    gap: 1.5rem;
-    padding: 2rem 0 0;
-  }
-  .panel p {
-    max-width: none;
-  }
-  .panel ul {
-    flex-wrap: wrap;
-  }
-  .pair {
-    gap: 4%;
-    padding-block: 4rem;
-  }
-  .policy {
-    grid-template-columns: 14rem minmax(0, 1fr);
-  }
-  .page-heading {
-    padding-block: 3rem 5rem;
-  }
-}
-@media (max-width: 54rem) {
-  .mast {
-    flex-wrap: wrap;
-    padding-block: 1rem 0.4rem;
-    gap: 0.5rem;
-  }
-  header .mast nav {
-    order: 3;
-    width: 100%;
-    justify-content: space-between;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-  }
-  .brand {
-    font-size: 1.45rem;
-  }
-  .brand svg {
-    width: 2.5rem;
-  }
-  .mast :where(nav) a {
-    font-size: 0.94rem;
-  }
-  .wrap {
-    width: 89%;
-  }
-  .intro {
-    width: 100%;
-  }
-  .sea,
-  .page-heading {
-    background: #ffe7bc;
-    position: relative;
-    isolation: isolate;
-    padding-block: 2.8rem calc(67vw + 1rem);
-  }
-  .sea::before,
-  .page-heading::before {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    height: 72vw;
-    background: url(/under-sail.jpg) 95% bottom / auto 100% no-repeat;
-    mask-image: linear-gradient(transparent, #000 12%);
-    z-index: -1;
-  }
-  h1 {
-    font-size: clamp(2.55rem, 11vw, 4.4rem);
-  }
-  .lead,
-  .page-heading .lead {
-    max-width: 44ch;
-  }
-  .actions {
-    flex-direction: row;
-    align-items: center;
-    gap: 1.2rem;
-  }
-  .page-heading {
-    padding-block: 2.5rem 3rem;
-  }
-  .page-heading::before {
+  .m15 {
     display: none;
   }
-  .options {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 47.999rem) {
+  .masthead .links a:is([href*="#"], [href^="https"]) {
+    display: none;
   }
-  .options label {
-    font-size: 0.95rem;
+
+  .masthead .links {
+    flex-wrap: nowrap;
+    column-gap: 1.125rem;
   }
-  .pair,
+}
+
+@media (max-width: 41.499rem), (max-width: 47.999rem) and (min-height: 30.001rem) {
+  .stage {
+    --chart: 10.5rem;
+    height: clamp(40rem, 100svh, 54rem);
+  }
+
+  .pitch {
+    top: 4.5rem;
+  }
+
+  .pitch h1 {
+    font-size: clamp(2.25rem, 11.9cqw, 4rem);
+  }
+
+  .pitch .lead {
+    margin-top: 0.75rem;
+    font-size: 1.0625rem;
+  }
+
+  .soon {
+    margin-top: 0.375rem;
+  }
+
+  .course {
+    --box-top: calc(11.5rem + 2 * clamp(2.25rem, 11.9cqw, 4rem));
+    --box-bottom: 8rem;
+    --thick: 12;
+    --thin: 5;
+    --boat: 2.5;
+  }
+
+  .live {
+    left: var(--gutter);
+    bottom: calc(var(--chart) + 1.375rem);
+  }
+
+  .live .readings {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 0;
+  }
+
+  .live dd {
+    min-width: 0;
+  }
+
+  .moment {
+    margin-bottom: 0.25rem;
+  }
+
+  .readings dd {
+    font-size: min(1.875rem, 8cqw);
+  }
+
+  .readings dt {
+    font-size: min(0.9375rem, 4cqw);
+  }
+
+  .plot {
+    bottom: 5.625rem;
+  }
+
+  .slider {
+    bottom: 2rem;
+  }
+
+  .example {
+    bottom: 0.875rem;
+  }
+
+  .kn {
+    padding: 0.1875rem 0 0 0.375rem;
+    font-size: 0.75rem;
+  }
+
+  .lost .course {
+    --box-bottom: -4rem;
+  }
+}
+
+/* What a phone's browser leaves of its screen: a flatter course fills the width again. */
+@media (max-width: 41.499rem) and (max-height: 51.999rem),
+  (max-width: 47.999rem) and (min-height: 30.001rem) and (max-height: 51.999rem) {
+  .stage {
+    --chart: 10rem;
+  }
+
+  .pitch h1 {
+    font-size: clamp(2.25rem, 11.9cqw, 3.25rem);
+  }
+
+  .pitch .lead {
+    font-size: 1rem;
+    line-height: 1.35;
+  }
+
+  .course {
+    --lay: 4deg;
+    --l: 554;
+    --r: 563;
+    --u: 172;
+    --d: 206;
+    --box-top: calc(
+      12.25rem +
+      2 *
+      clamp(2.25rem, 11.9cqw, 3.25rem)
+    ); /* under the headline's two lines */
+    --box-bottom: 7.25rem;
+  }
+}
+
+/* A phone on its side, or a short window: the course beside the headline, everything in one
+   view */
+@media (max-height: 30rem) and (min-width: 41.5rem), (max-height: 38.5rem) and (min-width: 48rem) {
+  .stage {
+    --chart: 7rem;
+    height: max(24rem, 100svh);
+  }
+
+  .pitch {
+    top: max(3.75rem, 13cqh);
+  }
+
+  .pitch h1 {
+    font-size: max(2.25rem, 8cqh);
+  }
+
+  .pitch .lead {
+    max-width: 44cqw;
+    margin-top: 0.5rem;
+    font-size: 0.9375rem;
+  }
+
+  .soon {
+    margin-top: 0.25rem;
+    font-size: 0.9375rem;
+  }
+
+  .course {
+    --lay: 8deg;
+    --l: 545;
+    --r: 562;
+    --u: 187;
+    --d: 235;
+    --box-top: 3.75rem;
+    --box-bottom: 6.25rem;
+    --box-width: calc((100cqw - 2 * var(--gutter)) * 0.5);
+    --thick: 12;
+    --thin: 5;
+    --boat: 2.4;
+    translate: none;
+  }
+
+  .live {
+    bottom: calc(var(--chart) + 0.5rem);
+  }
+
+  .live .readings {
+    gap: 1rem;
+  }
+
+  .moment {
+    margin-bottom: 0;
+    font-size: 0.9375rem;
+  }
+
+  .playhead {
+    top: 0;
+  }
+
+  .kn {
+    padding-top: 0.125rem;
+    font-size: 0.6875rem;
+  }
+
+  .example {
+    bottom: calc(var(--chart) + 0.875rem);
+    font-size: 0.75rem;
+  }
+}
+
+/* Below the stage: one column */
+@media (max-width: 63.999rem) {
+  .figure,
+  .drift {
+    --label: 19px;
+  }
+
+  .panel {
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .panel .readings {
+    grid-area: auto;
+    order: -1;
+    justify-content: start;
+    column-gap: 3.5rem;
+    margin-bottom: 1.5rem;
+  }
+}
+
+@media (max-width: 47.999rem) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .figure,
+  .drift {
+    --label: 21px;
+  }
+
+  .figure.sailing {
+    translate: -4%;
+  }
+
+  /* cut off here; the reading below names it */
+  .figure.sailing > .cap {
+    display: none;
+  }
+
+  .window {
+    --label: 25px;
+    grid-area: auto;
+    margin-top: 1rem;
+  }
+
+  .name {
+    row-gap: 2.5rem;
+  }
+
+  .help > section {
+    row-gap: 1.5rem;
+  }
+
   .policy {
-    grid-template-columns: 1fr;
-    gap: 3rem;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .pair {
-    max-width: 36rem;
-  }
-  .devices {
-    width: min(100%, 30rem);
-    justify-self: center;
-  }
-  .policy,
-  .help {
-    padding-block: 3rem;
-  }
+
   .toc {
     position: static;
-    max-height: none;
   }
-  .toc ol {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 0 1.6rem;
+
+  .panel .readings {
+    justify-content: space-between;
+    column-gap: 1rem;
   }
-  footer .mast {
-    margin-bottom: 1rem;
+
+  .hardware {
+    --mm: min(4.4px, (100vw - 2 * var(--gutter)) / 99);
+    border-bottom: 1px solid var(--rule);
   }
-}
-@media (max-width: 35rem) {
-  .label,
-  .sports h2 {
-    font-size: 0.72rem;
+
+  .devices {
+    border-bottom: 0;
   }
-  .label {
-    margin-bottom: 1rem;
-  }
-  .lead,
-  .page-heading .lead {
-    margin-top: 1rem;
-    font-size: 1.05rem;
-  }
-  .intro .actions {
-    margin-top: 1.3rem;
-    flex-direction: column;
-    align-items: start;
-    gap: 0.7rem;
-  }
-  .availability {
-    font-size: 0.88rem;
-  }
-  .sports {
-    padding-block: 2.5rem;
-  }
-  .sports h2 {
-    gap: 1rem;
-  }
-  .options {
-    gap: 0.5rem 0.3rem;
-  }
-  .options label {
-    font-size: clamp(0.78rem, 3.45vw, 0.96rem);
-    gap: 0.4rem;
-    padding: 0.2rem 0 0.6rem;
-  }
-  .panel {
-    padding: 1.4rem 0 0;
-    gap: 1rem;
-    font-size: 1rem;
-  }
-  .panel ul {
-    gap: 0.6rem 1rem;
-  }
-  .pair {
-    padding-block: 3rem;
-    gap: 2rem;
-  }
-  .private {
-    gap: 1.5rem;
-  }
-  .private div + div :where(p) {
-    font-size: 1.07rem;
-  }
-  .help .grid,
-  .toc ol {
-    grid-template-columns: 1fr;
-  }
-  .mast nav {
-    flex-wrap: wrap;
-    gap: 0.4rem 1rem;
-  }
-  header .mast nav a {
-    font-size: 0.88rem;
-  }
-  .code {
-    padding: 0.38rem 0.85rem;
-    font-size: 0.88rem;
-  }
-  .phone,
-  .watch {
-    border-width: 5px;
+
+  .facts {
+    padding-block: 2.5rem 0;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  html {
-    scroll-behavior: smooth;
+
+@media (max-width: 24rem) {
+  /* three readings stay on one line */
+  .panel .readings {
+    column-gap: 0.75rem;
   }
-  .options img {
-    transition: transform 0.2s ease;
+
+  .panel dt {
+    font-size: min(0.9375rem, 3.8vw);
   }
-  .options label:hover img {
-    transform: translateY(-4px);
+
+  .panel dd {
+    font-size: min(1.75rem, 7.2vw);
+  }
+
+  .figures {
+    --h: 14.5rem;
+  }
+
+  .figure {
+    --label: 23px;
   }
 }
+
+@media (max-width: 22rem) {
+  .course {
+    --box-top: 17.5rem;
+  }
+
+  .example {
+    font-size: 0.75rem;
+  }
+
+  .masthead .brand svg {
+    width: 34px;
+  }
+
+  .masthead .links {
+    column-gap: 0.75rem;
+  }
+
+  .masthead .links a {
+    font-size: 0.875rem;
+  }
+}
+
+/* High contrast replaces backgrounds and SVG colors: draw the choice and the handle with lines. */
 @media (forced-colors: active) {
-  .choice:checked + label {
-    border-color: Highlight;
+  .names :checked + label {
+    text-decoration: underline 3px;
+    text-underline-offset: 0.3em;
+  }
+
+  .playhead {
+    border-left: 2px solid;
+  }
+
+  .window {
+    forced-color-adjust: none; /* its drawing keeps its own colors, so it needs its sea */
+  }
+
+  .grip rect:not(.ring) {
+    fill: ButtonFace;
+    stroke: ButtonText;
+    stroke-width: 2;
+  }
+
+  .grip path {
+    stroke: ButtonText;
   }
 }

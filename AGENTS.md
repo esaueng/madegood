@@ -13,7 +13,7 @@ packages/WaterKit/ Pure-Swift package: models, filters, analyzers, track codec, 
 packages/SyncKit/  Pure-Swift device sync core: records, stamps, merge, sealed envelope, keys
 site/              Static website: public/ (HTML, CSS, images) + an assets-only wrangler.jsonc
 fixtures/          Small anonymized sessions + ground-truth labels
-scripts/           anonymize-track, fetch-fixtures, site checks, CI helpers
+scripts/           anonymize-track, fetch-fixtures, site checks and replay, CI helpers
 docs/              Plan, formats, metric definitions, website, own builds
 ```
 
@@ -37,6 +37,7 @@ Run the checks for every area you touch before you push.
 | Site install | `pnpm install` |
 | Site lint/format | `pnpm check` (Biome: HTML, CSS, JSON) |
 | Site checks | `scripts/check-site` (assets-only config, links, preview packaging) |
+| Site replay | `scripts/generate-site-replay` writes `replay.css`, `track.svg` and two paths in `index.html`; never edit those by hand (docs/site.md) |
 | Site dev server | `pnpm -C site dev` (local only, no Cloudflare account) |
 | TestFlight version choice | `scripts/test-next-version` (after changing `scripts/next-version`) |
 | TestFlight's Watch UI check | `scripts/test-watch-ui-gate` (after changing `scripts/watch-ui-gate` or the UI jobs in `ci.yml`); `GITHUB_REPOSITORY=esaueng/madegood scripts/watch-ui-gate origin/main` shows whether main could upload (read-only, needs `gh`) |

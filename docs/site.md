@@ -20,8 +20,36 @@ pnpm -C site dev          # local server on workerd, no Cloudflare account neede
 scripts/check-site-config # the config is still assets-only and named madegood-site
 ```
 
-You can also open the HTML files directly; links between pages use root paths such as
-`/privacy`, so they work only when served.
+You can also open the HTML files directly, but links, styles and images use root paths
+such as `/privacy`, so they work only when served.
+
+### The landing page's replay
+
+The slider at the top of the landing page plays an example session without scripts: its
+thumb is a CSS [view timeline](https://developer.mozilla.org/docs/Web/CSS/view-timeline),
+and `.stage` runs the session's keyframes along it. Browsers without scroll-driven
+animations show the finished route, chart and totals instead of the slider.
+
+The session is made up. `scripts/generate-site-replay` simulates it and writes
+`replay.css` (keyframes), `track.svg` (the route in the app's speed colors) and the two
+paths `#route` and `#trace` in `index.html`; edit the script, never those. Everything
+else in the pages is written by hand. After changing the script, run it, then:
+
+- run `pnpm format`;
+- if the totals or maneuvers it prints changed, update the figures in `index.html` (the
+  slider's description, the course's label and the "Who can see my route?" drawing);
+- if the best 10 s moved, set the slider's `value` in `index.html` to its middle in
+  minutes, and the 942 in `.hint` (`styles.css`) to the same moment in seconds;
+- if the route's shape changed, update the extents (`--l --r --u --d`) of `.course` in
+  `styles.css`, which it also prints;
+- if `SLIDER_SECONDS`, `CHART_LOW`, `CHART_HIGH` or `SCALE` changed, update the slider and
+  the chart in `index.html` and the chart's rules in `styles.css`.
+
+`scripts/check-site` fails if the generated files don't match the script.
+
+`site/tests/landing-page.js` checks the sport picker and the slider in a browser console.
+Check changes to the replay in Safari, Chrome and Firefox: each rounds and measures
+timelines a little differently, and `styles.css` notes where that matters.
 
 Keep the privacy policy (`site/public/privacy.html`) in step with what the apps do, and
 with the App Store privacy answers in [app-store.md](app-store.md). Its page history on

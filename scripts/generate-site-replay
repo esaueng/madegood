@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Write the example session that visitors replay on the landing page (docs/site.md).
+
+The session is made up: a beat of six tacks, a windward mark, and a run with three gybes,
+simulated here at 1 Hz on open water with no real place, date or device. The boat, its
+trail, the speed chart and the readings all come from this one simulation, so they cannot
+disagree. It writes:
+
+- site/public/replay.css   the session as keyframes, played by the page's slider
+- site/public/track.svg    the route in the app's speed colors
+- site/public/index.html   only the `d` of the paths with id="route" and id="trace"
+
+Speeds follow docs/metrics.md: the best 10 s is a time-weighted mean over a window, and a
+turn's speed loss compares its lowest speed with the mean of the 3 s before it.
+
+Usage: scripts/generate-site-replay, then `pnpm format`
+"""
+import math
+from pathlib import Path
+import random
+import re
+
+PUBLIC = Path(__file__).resolve().parents[1] / "site" / "public"
+KNOT = 1852 / 3600  # m/s
+
+BEAT_ANGLE, RUN_ANGLE = 43, 148  # degrees off the wind
+# Each leg: side of the wind (+1 or -1) and length in seconds.
+BEAT = [(1, 62), (-1, 95), (1, 118), (-1, 84), (1, 72), (-1, 110), (1, 58)]
+RUN = [(-1, 118), (1, 96), (-1, 104), (1, 70)]
+# Each turn: seconds, and the share of speed it costs at its slowest.
+TACKS = [(8, 0.36), (9, 0.44), (7, 0.31), (9, 0.40), (8, 0.34), (8, 0.38)]
+GYBES = [(9, 0.22), (8, 0.27), (10, 0.20)]
+
+VIEW_WIDTH, VIEW_HEIGHT, MARGIN = 1200, 460, 40  # the route's drawing, in SVG units
+SLIDER_SECONDS = 1080  # the slider covers 18 minutes; the session is 2 s shorter
+# Knots and color, slow to fast: the app's speed scale (Theme.speedScale).
+SCALE = [(3.0, 0x2973B3), (4.3, 0x1A9E9E), (5.6, 0x8CBD4D), (6.9, 0xF5B833), (8.2, 0xEE7B57)]
+CHART_LOW, CHART_HIGH = 2.4, 8.6  # knots at the bottom and top of the speed chart
+
+
+def number(value: float, digits: int) -> str:
+    text = f"{value:.{digits}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+class Session:
+    """The simulated boat. x points into the wind; angles are degrees off it."""
+
+    def __init__(self):
+        noise = random.Random(20261)
+        self.shift = self._drift(noise, 4.0, 150)  # wind shifts, degrees
+        self.gust = self._drift(noise, 0.55, 45)  # knots
+        self.helm = self._drift(noise, 1.6, 9)  # degrees
+        self.x, self.y = 0.0, 0.0
+        self.points, self.knots, self.angles = [], [], []
+        self.turns = []  # (kind, first second, last second)
+        self._sail()
+
+    @staticmethod
+    def _drift(noise: random.Random, sigma: float, seconds: float) -> list[float]:
+        keep = math.exp(-1 / seconds)
+        value, values = 0.0, []
+        for _ in range(4000):
+            value = keep * value + noise.gauss(0, sigma * math.sqrt(1 - keep * keep))
+            values.append(value)
+        return values
+
+    @property
+    def now(self) -> int:
+        return len(self.knots)
+
+    def _step(self, angle: float, knots: float) -> None:
+        self.x += knots * KNOT * math.cos(math.radians(angle))
+        self.y += knots * KNOT * math.sin(math.radians(angle))
+        self.points.append((self.x, self.y))
+        self.knots.append(knots)
+        self.angles.append(angle)
+
+    def _turn(self, kind: str, to: float, seconds: int, knots_after: float, dip: float) -> None:
+        start, before, knots = self.angles[-1], self.now, self.knots[-1]
+        for second in range(1, seconds + 1):
+            part = second / (seconds + 1)
+            eased = part * part * (3 - 2 * part)
+            slowed = 1 - dip * math.sin(math.pi * part) ** 1.3
+            self._step(start + (to - start) * eased, (knots + (knots_after - knots) * part) * slowed)
+        self.turns.append((kind, before, self.now))
+
+    def _sail(self) -> None:
+        knots = 5.6
+        for leg, (side, seconds) in enumerate(BEAT):
+            for second in range(seconds):
+                target = 5.75 + self.gust[self.now]
+                knots += (target - knots) * (0.10 if second < 25 else 0.3)
+                self._step(side * BEAT_ANGLE + self.shift[self.now] * 0.8 + self.helm[self.now], knots)
+            if leg < len(TACKS):
+                turn_seconds, dip = TACKS[leg]
+                after = -side * BEAT_ANGLE + self.shift[self.now] * 0.8 + self.helm[self.now]
+                self._turn("Tack", after, turn_seconds, knots * 0.8, dip)
+                knots *= 0.8
+
+        self._turn("Mark", 360 - RUN_ANGLE, 16, 7.4, 0.06)
+        knots = 7.4
+        for leg, (side, seconds) in enumerate(RUN):
+            base = side * RUN_ANGLE % 360
+            for second in range(seconds):
+                puff = 1.2 if leg == 1 and 20 < second < 70 else 0
+                target = 7.0 + 1.75 * self.gust[self.now] + puff
+                knots += (target - knots) * (0.08 if second < 20 else 0.22)
+                self._step(base + self.shift[self.now] * 0.8 + self.helm[self.now] * 1.3, knots)
+            if leg < len(GYBES):
+                turn_seconds, dip = GYBES[leg]
+                self._turn("Gybe", -side * RUN_ANGLE % 360, turn_seconds, knots * 0.92, dip)
+                knots *= 0.92
+
+    def distances(self) -> list[float]:
+        """Meters sailed at each second, from the speeds."""
+        total, totals = 0.0, [0.0]
+        for a, b in zip(self.knots, self.knots[1:]):
+            total += (a + b) / 2 * KNOT
+            totals.append(total)
+        return totals
+
+    def best(self, window: int) -> tuple[float, int]:
+        """The best mean speed over `window` seconds, in knots, and when it starts."""
+        def mean(start: int) -> float:
+            run = self.knots[start : start + window + 1]
+            return (sum(run) - (run[0] + run[-1]) / 2) / window
+
+        start = max(range(self.now - window), key=mean)
+        return mean(start), start
+
+    def describe(self, turn: tuple[str, int, int]) -> str:
+        """'83° in 7 s, 39% speed lost', as the app lists a maneuver."""
+        _, start, end = turn
+        before, after = sum(self.angles[start - 3 : start]) / 3, sum(self.angles[end : end + 3]) / 3
+        approach = sum(self.knots[start - 3 : start]) / 3
+        loss = 1 - min(self.knots[start:end]) / approach
+        return f"{abs(after - before):.0f}° in {end - start} s, {loss:.0%} speed lost"
+
+
+def smooth(values: list[float]) -> list[float]:
+    last = len(values) - 1
+    return [sum(values[min(last, max(0, i + k))] for k in range(-2, 3)) / 5 for i in range(last + 1)]
+
+
+def color(knots: float) -> str:
+    knots = min(SCALE[-1][0], max(SCALE[0][0], knots))
+    for (low, a), (high, b) in zip(SCALE, SCALE[1:]):
+        if knots <= high:
+            part = (knots - low) / (high - low)
+            mixed = [round((a >> s & 255) * (1 - part) + (b >> s & 255) * part) for s in (16, 8, 0)]
+            return "#" + "".join(f"{channel:02x}" for channel in mixed)
+    raise AssertionError
+
+
+def main() -> None:
+    session = Session()
+    end = session.now - 1
+    miles = [meters / 1852 for meters in session.distances()]
+    best10, best10_start = session.best(10)
+
+    # The route as drawn: smoothed, scaled to the view, one point every 4 s.
+    xs, ys = smooth([p[0] for p in session.points]), smooth([p[1] for p in session.points])
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    scale = min((VIEW_WIDTH - 2 * MARGIN) / width, (VIEW_HEIGHT - 2 * MARGIN) / height)
+    left = (VIEW_WIDTH - width * scale) / 2 - min(xs) * scale
+    top = (VIEW_HEIGHT - height * scale) / 2 - min(ys) * scale
+    seconds = [*range(0, end, 4), end]
+    route = [(round(xs[t] * scale + left, 1), round(ys[t] * scale + top, 1)) for t in seconds]
+    line = lambda points: "M" + "L".join(f"{number(x, 1)} {number(y, 1)}" for x, y in points)
+
+    # How far along the drawn route the boat is at each second, in percent.
+    drawn = [0.0]
+    for a, b in zip(route, route[1:]):
+        drawn.append(drawn[-1] + math.dist(a, b))
+
+    def along(t: int) -> float:
+        i = min(t // 4, len(seconds) - 2)
+        part = (t - seconds[i]) / (seconds[i + 1] - seconds[i])
+        return 100 * (drawn[i] + (drawn[i + 1] - drawn[i]) * part) / drawn[-1]
+
+    def boom(t: int) -> float:
+        """The sail's angle off the centerline: always to leeward, and eased when bearing away."""
+        off = (180 - session.angles[t] + 180) % 360 - 180  # downwind in the boat's frame
+        astern = (off - 180 + 180) % 360 - 180
+        return math.copysign(14 + max(0, abs(astern) - 45) / 3, astern)
+
+    # The line above the readings: an index into the @counter-style "moments".
+    names = ["Upwind", "Downwind", "Rounding the mark", f"Best 10 s: {best10:.1f} kn"]
+    spans = [(best10_start - 2, best10_start + 12, 4)]
+    mark = next(start for kind, start, _ in session.turns if kind == "Mark")
+    counts = {"Tack": 0, "Gybe": 0}
+    for turn in session.turns:
+        kind, start, stop = turn
+        if kind == "Mark":
+            spans.append((start, stop + 4, 3))
+            continue
+        counts[kind] += 1
+        names.append(f"{kind} {counts[kind]}: {session.describe(turn)}")
+        spans.append((start - 1, stop + 6, len(names)))
+
+    def moment(t: int) -> int:
+        return next((i for first, last, i in spans if first <= t <= last), 1 if t < mark else 2)
+
+    # A keyframe every 9 s, and closer together where the speed changes fast.
+    times = {*range(0, end, 9), end, *range(best10_start - 11, best10_start + 24, 3)}
+    for _, start, stop in session.turns:
+        middle = (start + stop) // 2
+        times |= set(range(middle - 10, middle + 13, 2))
+    times = sorted(times)
+
+    def values(t: int) -> str:
+        return (
+            f"--along: {number(along(t), 2)}; --s: {t}; --kn: {number(session.knots[t], 2)}; "
+            f"--nm: {number(miles[t] * 100, 1)}; --boom: {number(boom(t), 0)}; --moment: {moment(t)};"
+        )
+
+    frames = [f"  {number(100 * t / SLIDER_SECONDS, 2)}% {{ {values(t)} }}" for t in times]
+    frames.append(f"  100% {{ {values(end)} }}")
+    symbols = "".join(f'\n    "{name}"' for name in names)
+
+    def register(name: str, initial: str, meaning: str) -> str:
+        return f'/* {meaning} */\n@property {name} {{ syntax: "<number>"; inherits: true; initial-value: {initial}; }}\n'
+
+    css = (
+        "/* The example session on the landing page, as numbers.\n"
+        "   Generated by scripts/generate-site-replay: do not edit by hand. */\n\n"
+        + register("--along", "100", "How much of the route is behind the boat, percent.")
+        + register("--s", str(end), "Seconds since the start.")
+        + register("--kn", number(session.knots[end], 2), "GPS speed, knots.")
+        + register("--nm", number(miles[end] * 100, 1), "Route distance, hundredths of a nautical mile.")
+        + register("--boom", number(boom(end), 0), "The sail's angle, degrees.")
+        # Not registered, so it flips between keyframes. As a number it would slide past other names.
+        + f"/* Which of the moments below the boat is in. */\n.stage {{ --moment: {moment(end)}; }}\n"
+        + f"\n@counter-style moments {{\n  system: fixed;\n  symbols:{symbols};\n}}\n"
+        + f'\n.boat {{ offset-path: path("{line(route)}"); }}\n'
+        + "\n@keyframes replay {\n" + "\n".join(frames) + "\n}\n"
+    )
+    (PUBLIC / "replay.css").write_text(css, encoding="utf-8")
+
+    # The route in speed colors: neighbors of (nearly) the same speed share a path.
+    runs: list[tuple[str, list]] = []
+    for i, (a, b) in enumerate(zip(route, route[1:])):
+        shade = color(round(session.knots[min(end, seconds[i] + 2)] / 0.26) * 0.26)
+        if runs and runs[-1][0] == shade:
+            runs[-1][1].append(b)
+        else:
+            runs.append((shade, [a, b]))
+    paths = "\n".join(f'    <path stroke="{shade}" d="{line(points)}"/>' for shade, points in runs)
+    (PUBLIC / "track.svg").write_text(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {VIEW_WIDTH} {VIEW_HEIGHT}" fill="none" '
+        f'stroke-linecap="round" stroke-linejoin="round">\n  <g id="speed">\n{paths}\n  </g>\n</svg>\n',
+        encoding="utf-8",
+    )
+
+    # The speed chart: x is seconds, y is 0 at CHART_HIGH and 100 at CHART_LOW.
+    height_of = lambda knots: 100 * (CHART_HIGH - knots) / (CHART_HIGH - CHART_LOW)
+    trace = "M" + "L".join(f"{t} {number(height_of(session.knots[t]), 1)}" for t in times)
+    page = PUBLIC / "index.html"
+    html = page.read_text(encoding="utf-8")
+    for name, data in (("route", line(route)), ("trace", trace)):
+        html, found = re.subn(rf'(<path\s+id="{name}"[^>]*?\sd=")[^"]*', rf"\g<1>{data}", html)
+        if found != 1:
+            raise SystemExit(f'index.html must have exactly one <path id="{name}" ... d="...">')
+    page.write_text(html, encoding="utf-8")
+
+    minutes, rest = divmod(end, 60)
+    print(
+        f"{minutes}:{rest:02}, {miles[end]:.2f} nm, average {miles[end] / end * 3600:.1f} kn, "
+        f"best 10 s {best10:.1f} kn from {best10_start} s, {counts['Tack']} tacks, {counts['Gybe']} gybes"
+    )
+    print("\n".join(names[4:]))
+
+    print("How far the turned route reaches from the middle of its drawing (.course, styles.css):")
+    for lay in (4, 8, 21, 24, 30):
+        turn = math.radians(-lay)
+        turned = [
+            (dx * math.cos(turn) - dy * math.sin(turn), dx * math.sin(turn) + dy * math.cos(turn))
+            for dx, dy in ((x - VIEW_WIDTH / 2, y - VIEW_HEIGHT / 2) for x, y in route)
+        ]
+        across, down = zip(*turned)
+        reach = (-min(across), max(across), -min(down), max(down))
+        print(f"--lay: {lay}deg; " + " ".join(f"--{s}: {math.ceil(r)};" for s, r in zip("lrud", reach)))
+
+
+if __name__ == "__main__":
+    main()
