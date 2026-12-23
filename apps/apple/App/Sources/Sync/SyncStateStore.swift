@@ -94,6 +94,9 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         var envelope: Data
         /// It came from a nearby device: once written, it is also sent to iCloud.
         var relay = false
+        /// A crash cut its write short (#397), so its content may be on disk already: applied
+        /// before this device starts over, where one that was never written is dropped.
+        var wasCutShort = false
 
         init(id: SyncRecordID, stamp: SyncStamp, envelope: Data, relay: Bool = false) {
             self.id = id
@@ -108,6 +111,7 @@ struct SyncLocalState: Codable, Sendable, Equatable {
             stamp = try container.decode(SyncStamp.self, forKey: .stamp)
             envelope = try container.decode(Data.self, forKey: .envelope)
             relay = try container.decodeIfPresent(Bool.self, forKey: .relay) ?? false
+            wasCutShort = try container.decodeIfPresent(Bool.self, forKey: .wasCutShort) ?? false
         }
     }
 
@@ -148,8 +152,11 @@ struct SyncLocalState: Codable, Sendable, Equatable {
 
     /// Keeps a received version to apply later, unless a newer one is kept already.
     mutating func keepUnapplied(_ waiting: WaitingRecord, named name: String) {
-        if let kept = unapplied[name], kept.stamp > waiting.stamp { return }
+        let kept = unapplied[name]
+        if let kept, kept.stamp > waiting.stamp { return }
         unapplied[name] = waiting
+        // Its write failed again: what the crash left on disk is still there.
+        if kept?.wasCutShort == true { unapplied[name]?.wasCutShort = true }
     }
 
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
@@ -327,10 +334,11 @@ final class SyncStateStore: @unchecked Sendable {
     /// The state couldn't be saved, so an edit that must be written down first isn't made.
     struct JournalUnsaved: Error {}
 
-    /// Writes down, before a local edit's write, that it is about to change `id`, if sync
-    /// was ever set up here (`intents`): when (`at`), for a trim or details the body it has
-    /// before the edit, and for a recording whether it is deleted or restored. Returns whether it did. Throws, leaving nothing written down,
-    /// when the state can't be saved: the edit isn't to be made then.
+    /// Writes down, before a local edit's write, that it is about to change `id`, if sync was
+    /// ever set up here (`intents`): when (`at`), for a trim or details the body it has before
+    /// the edit, and for a recording whether it is deleted or restored. Returns whether it
+    /// did. Throws, leaving nothing written down, when the state can't be saved: the edit
+    /// isn't to be made then.
     @discardableResult
     func intend(_ id: SyncRecordID, at date: Date, bodyBefore: Data?, deletes: Bool? = nil) throws -> Bool {
         guard exists else { return false }
@@ -479,10 +487,11 @@ final class SyncStateStore: @unchecked Sendable {
             received[name] = ReceivedNote(byteCount: data.count, isSettled: true)
             // Anything else is a file a stop left half written, or another version's.
             guard SyncKey.isOpaqueName(name),
-                let waiting = try? PropertyListDecoder().decode(SyncLocalState.WaitingRecord.self, from: data),
+                var waiting = try? PropertyListDecoder().decode(SyncLocalState.WaitingRecord.self, from: data),
                 state.ledger.decide(incoming: waiting.stamp, for: waiting.id, now: Date.now.timeIntervalSince1970)
                     == .apply
             else { continue }
+            waiting.wasCutShort = true
             state.keepUnapplied(waiting, named: name)
         }
     }

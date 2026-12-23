@@ -141,10 +141,7 @@ actor SessionSync: SyncTransportDelegate {
     func start() async {
         storage.removeStaging()
         publish()
-        guard store.exists else { return }
-        // Also with only nearby sync on: nothing is left waiting when its key changes.
-        await retryWaiting()
-        guard store.state.isEnabled else { return }
+        guard store.exists, store.state.isEnabled else { return }
         await connect()
     }
 
@@ -185,6 +182,7 @@ actor SessionSync: SyncTransportDelegate {
             if wasEnabled { Task { await self.connect() } }
             throw error
         }
+        await retryWaiting(startingOver: true)
         store.update { state in
             state.isEnabled = false
             state.startOver()
@@ -198,6 +196,9 @@ actor SessionSync: SyncTransportDelegate {
     /// The person confirmed the zone's new key: pin it and start over with it.
     func acceptKeyChange() async {
         guard case .keyChanged(let to) = phase else { return }
+        await retryWaiting(startingOver: true)
+        // Turned off or restarted meanwhile.
+        guard phase == .keyChanged(to: to) else { return }
         store.update { state in
             state.startOver()
             state.pinnedKey = to
@@ -285,11 +286,6 @@ actor SessionSync: SyncTransportDelegate {
         let mine = attempt
         phase = .connecting
         publish()
-        // Before anything here can start over (`SyncLocalState.startOver` drops what waits):
-        // a version a crash cut short may be on disk already, which only applying it tells
-        // the ledger (#397).
-        await retryWaiting()
-        guard isCurrent(mine) else { return }
         do {
             let hasAccount = try await transport.accountIsAvailable()
             guard isCurrent(mine) else { return }
@@ -429,6 +425,7 @@ actor SessionSync: SyncTransportDelegate {
         attempt += 1
         await stopTransport()
         phase = .idle
+        await retryWaiting(startingOver: true)
         store.update { state in
             state.isEnabled = false
             state.startOver()
@@ -781,33 +778,54 @@ actor SessionSync: SyncTransportDelegate {
         await finish(process(records, retrying: false, key: key, relay: false))
     }
 
+    /// The key records travel under now: iCloud sync's when it runs, else nearby sync's.
+    private var keyInUse: SyncKey? { phase == .running ? key : nearbyKeyInUse }
+
     /// Writes what couldn't be written before: versions whose write failed, or was cut short
-    /// by a crash. With iCloud or nearby sync on, connected or not: each is opened with
-    /// whichever key held here it was sealed with. One no key here opens stays, sealed, until
-    /// a key is in use; it is dropped then, as nothing more can come of it.
-    private func retryWaiting() async {
-        guard store.state.isEnabled || store.state.nearbyEnabled, !store.state.unapplied.isEmpty else { return }
+    /// by a crash. Each is opened with whichever key held here it was sealed with, so another
+    /// key taking over loses none. One no key here opens is dropped, as nothing more can come
+    /// of it.
+    ///
+    /// Only once a key is in use, and on connecting to iCloud only after the fetch: a newer
+    /// version there replaces the one waiting, which may no longer be what to apply first (a
+    /// route version that drops a waypoint the newer one keeps). `startingOver`: right before
+    /// `SyncLocalState.startOver`, which drops what waits; only what a crash cut short, whose
+    /// content may be on disk already (#397). The transport is stopped then, so nothing is
+    /// sent and nothing here suspends.
+    private func retryWaiting(startingOver: Bool = false) async {
+        let inUse = keyInUse
+        guard inUse != nil || startingOver,
+            store.state.unapplied.values.contains(where: { $0.wasCutShort || !startingOver })
+        else { return }
+        // Queueing what a batch changed can suspend: sync may be turned off or restarted by
+        // the time it returns.
+        func isStillOn() -> Bool {
+            keyInUse == inUse && (store.state.isEnabled || store.state.nearbyEnabled)
+        }
+        guard isStillOn() else { return }
         // An edit the app stopped in was made after them.
         recoverInterruptedEdits()
-        let state = store.state
-        let inUse = phase == .running ? key : nearbyKeyInUse
-        let held = try? keyStore.keys(preferring: inUse?.id ?? state.pinnedKey ?? state.nearbyKey)
+        let held = try? keyStore.keys(preferring: inUse?.id)
         var keys = held ?? []
         if let inUse, !keys.contains(inUse) { keys.insert(inUse, at: 0) }
-        var unopened = state.unapplied
         for key in keys {
-            let sealed = unopened.filter { $0.key == key.opaqueName(for: $0.value.id) }
-            for name in sealed.keys { unopened[name] = nil }
             for relay in [false, true] {
-                let waiting = sealed.filter { $0.value.relay == relay }
+                guard isStillOn() else { return }
+                let waiting = store.state.unapplied
+                    .filter { $0.value.relay == relay && ($0.value.wasCutShort || !startingOver) }
+                    .filter { $0.key == key.opaqueName(for: $0.value.id) }
                     .map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
                 guard !waiting.isEmpty else { continue }
                 await finish(process(waiting, retrying: true, key: key, relay: relay))
             }
         }
         // Not while the keychain can't be read: the key may be there.
-        guard held != nil, inUse != nil, !unopened.isEmpty else { return }
-        store.update { state in for name in unopened.keys { state.unapplied[name] = nil } }
+        guard held != nil, inUse != nil, !startingOver, isStillOn() else { return }
+        store.update { state in
+            state.unapplied = state.unapplied.filter { name, waiting in
+                keys.contains { $0.opaqueName(for: waiting.id) == name }
+            }
+        }
     }
 
     /// Fetches the trim and details of sessions that became live again here (`toPull`) from

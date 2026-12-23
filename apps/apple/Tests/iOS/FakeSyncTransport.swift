@@ -156,6 +156,9 @@ actor FakeTransport: SyncTransport {
     private var holdNextSave = false
     private var heldSave: CheckedContinuation<Void, Never>?
     private var saveHeldWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdNextQueueing = false
+    private var heldQueueing: CheckedContinuation<Void, Never>?
+    private var queueingHeldWaiters: [CheckedContinuation<Void, Never>] = []
     /// Zone creations this device asked for.
     private(set) var zoneCreations = 0
     private var lastReported: Data?
@@ -243,6 +246,19 @@ actor FakeTransport: SyncTransport {
         heldSave = nil
     }
 
+    /// Holds the next `enqueue` of any record until `releaseEnqueue`.
+    func holdNextEnqueue() { holdNextQueueing = true }
+
+    func waitUntilEnqueueHeld() async {
+        if heldQueueing != nil { return }
+        await withCheckedContinuation { queueingHeldWaiters.append($0) }
+    }
+
+    func releaseEnqueue() {
+        heldQueueing?.resume()
+        heldQueueing = nil
+    }
+
     private struct State: Codable {
         var token: Int
         var generation: Int?
@@ -294,6 +310,14 @@ actor FakeTransport: SyncTransport {
     }
 
     func enqueue(_ names: [String]) async {
+        if holdNextQueueing {
+            holdNextQueueing = false
+            await withCheckedContinuation { continuation in
+                heldQueueing = continuation
+                queueingHeldWaiters.forEach { $0.resume() }
+                queueingHeldWaiters = []
+            }
+        }
         for name in names where !queue.contains(name) { queue.append(name) }
     }
 

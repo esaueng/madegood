@@ -599,8 +599,33 @@ final class SyncInterruptedMergeTests: XCTestCase {
         for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
     }
 
+    /// The same when its write fails again after the relaunch, before the zone goes.
+    func testAZoneRemovedAfterAFailedRetryDoesNotForgetTheVersionCutShort() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let (relaunched, key) = try await stoppedWithICloud(session, [kind])
+        try await relaunched.withReadOnly(relaunched.detailsDirectory) { await relaunched.sync.start() }
+        XCTAssertEqual(relaunched.store.state.unapplied.count, 1, "its write failed again")
+        await relaunched.sync.zoneWasRemoved()
+        XCTAssertFalse(relaunched.store.state.isEnabled)
+        await connect(relaunched, key: key)
+        await relaunched.sync.receivedFromPeer([try sealed(kind, 2, key: key)], key: key)
+        try assertSettled(relaunched, kind, at: 3)
+    }
+
+    /// The person removes sync from iCloud before the version was applied again.
+    func testRemovingFromICloudDoesNotForgetTheVersionCutShort() async throws {
+        let session = UUID()
+        let kinds = everyKind(session)
+        let (relaunched, key) = try await stoppedWithICloud(session, kinds)
+        try await relaunched.sync.removeFromICloud()
+        await connect(relaunched, key: key)
+        await relaunched.sync.receivedFromPeer(try kinds.map { try sealed($0, 2, key: key) }, key: key)
+        for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
+    }
+
     /// Only nearby sync is on, and the person pairs with another key before any phone
-    /// connects.
+    /// connects: the version is still opened with the key it was sealed with.
     func testPairingWithAnotherKeyDoesNotForgetTheVersionCutShort() async throws {
         let session = UUID()
         let kinds = everyKind(session)
@@ -609,7 +634,6 @@ final class SyncInterruptedMergeTests: XCTestCase {
             await phone.sync.receivedFromPeer(try kinds.map { try sealed($0, 3, key: key) }, key: key)
         }
         await relaunched.sync.start()
-        for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
         let paired = SyncKey.generate()
         try keychain.save(paired)
         await relaunched.sync.adoptPairedKey(paired)
@@ -634,7 +658,7 @@ final class SyncInterruptedMergeTests: XCTestCase {
         XCTAssertEqual(relaunched.store.state.unapplied.count, 1, "kept")
         relaunched.store.flush()
         try empty.save(key)
-        await relaunched.sync.start()
+        await connect(relaunched, key: key)
         try assertSettled(relaunched, kind, at: 3)
 
         _ = try await crashing(relaunched) {
@@ -669,6 +693,97 @@ final class SyncInterruptedMergeTests: XCTestCase {
         XCTAssertEqual(relaunched.store.state.unapplied.count, 1)
         await relaunched.sync.turnOn()
         try assertSettled(relaunched, kind, at: 3)
+    }
+
+    // MARK: Order and stopping
+
+    /// A route version that drops a waypoint waits here (its write failed) while a newer one
+    /// that keeps the waypoint, with an older copy of it, reaches iCloud. After a relaunch the
+    /// newer version is fetched before the waiting one is tried again: the waypoint isn't
+    /// collected, and keeps its own newer content here and in iCloud.
+    func testAWaitingVersionIsRetriedOnlyAfterTheFetch() async throws {
+        let phone = self.phone()
+        await phone.sync.turnOn()
+        let key = try XCTUnwrap(keychain.keys(preferring: phone.store.state.pinnedKey).first)
+        let other = Waypoint(id: UUID(), name: "Pier", latitude: 10.1, longitude: -30, arrivalRadius: 100)
+        let mark = waypoint()
+        let old = Waypoint(
+            id: try XCTUnwrap(mark.id.entity), name: "Version 1", latitude: 10, longitude: -30, arrivalRadius: 100)
+        let route = SyncRecordID(.route, UUID())
+        let created = clock.now
+        func send(_ number: Int, _ waypoints: [Waypoint]) async throws {
+            let body = try RouteRecordBodies.encode(
+                Route(
+                    id: route.entity!, name: "Version \(number)", waypointIDs: waypoints.map(\.id), created: created,
+                    modified: created),
+                waypoints: waypoints)
+            let record = try sealed(route, number, .data(body), key: key)
+            await cloud.inject(name: record.name, envelope: record.envelope)
+        }
+        try await send(1, [old, other])
+        let newer = try sealed(mark, 2, key: key)
+        await cloud.inject(name: newer.name, envelope: newer.envelope)
+        await phone.syncNow()
+        XCTAssertEqual(try mark.held(phone), 2)
+
+        try await send(3, [other])
+        try await phone.withReadOnly(phone.storage.routes.root) { await phone.syncNow() }
+        XCTAssertEqual(phone.store.state.unapplied.values.map(\.stamp), [stamp(3)], "its write failed")
+        try await send(4, [old, other])
+
+        let relaunched = self.phone()
+        await relaunched.sync.start()
+        XCTAssertEqual(relaunched.store.state.ledger.entry(for: route)?.stamp, stamp(4))
+        try assertSettled(relaunched, mark, at: 2)
+        XCTAssertFalse(relaunched.store.state.pending.contains(mark.id), "nothing of it to send")
+        await relaunched.syncNow()
+        let stored = await cloud.records[newer.name]?.envelope
+        XCTAssertEqual(stored, newer.envelope, "iCloud keeps its newer content")
+    }
+
+    /// iCloud sync is turned off, with nearby sync off, while the first waiting versions
+    /// applied again wait to queue what they changed: the rest aren't applied, and are kept.
+    func testTurningOffStopsApplyingWhatWaits() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let phone = self.phone()
+        try phone.addRecording(session, track: "turned off")
+        await phone.sync.turnOn()
+        let key = try XCTUnwrap(keychain.keys(preferring: phone.store.state.pinnedKey).first)
+        // A waypoint deleted elsewhere that a newer route here uses is kept and sent again.
+        let mark = waypoint()
+        let route = Route(
+            id: UUID(), name: "Passage", waypointIDs: [try XCTUnwrap(mark.id.entity)], created: clock.now,
+            modified: clock.now)
+        let used = Waypoint(
+            id: route.waypointIDs[0], name: "Version 1", latitude: 10, longitude: -30, arrivalRadius: 100)
+        let body = SyncRecord.Body.data(try RouteRecordBodies.encode(route, waypoints: [used]))
+        for record in [
+            try sealed(mark, 1, key: key), try sealed(.init(.route, route.id), 3, body, key: key),
+            try sealed(kind, 1, key: key),
+        ] {
+            await cloud.inject(name: record.name, envelope: record.envelope)
+        }
+        await phone.syncNow()
+        let deletion = try sealed(mark.id, 2, .tombstone, key: key)
+        let edit = try sealed(kind, 3, key: key)
+        phone.store.update { state in
+            state.unapplied[deletion.name] = .init(id: mark.id, stamp: stamp(2), envelope: deletion.envelope)
+            state.unapplied[edit.name] = .init(id: kind.id, stamp: stamp(3), envelope: edit.envelope, relay: true)
+        }
+
+        await phone.transport.holdNextEnqueue()
+        let syncing = Task { await phone.syncNow() }
+        await phone.transport.waitUntilEnqueueHeld()
+        XCTAssertNil(phone.store.state.unapplied[deletion.name], "the first was dealt with")
+        await phone.sync.turnOff()
+        await phone.transport.releaseEnqueue()
+        await syncing.value
+
+        XCTAssertEqual(try kind.held(phone), 1, "not applied once sync is off")
+        XCTAssertEqual(phone.store.state.unapplied[edit.name]?.stamp, stamp(3), "kept")
+        await phone.sync.turnOn()
+        XCTAssertEqual(try kind.held(phone), 3)
     }
 
     // MARK: Edits cut short over a version cut short
@@ -723,20 +838,19 @@ final class SyncInterruptedMergeTests: XCTestCase {
         XCTAssertTrue(relaunched.store.state.unapplied.isEmpty)
     }
 
-    /// The same with the launch's own retry done first: the ledger holds the deletion before
+    /// The same with the version applied again first: the ledger holds the deletion before
     /// the person undoes it.
-    func testAnUndoCutShortAfterTheLaunchAppliedTheDeletionStays() async throws {
+    func testAnUndoCutShortAfterTheDeletionWasAppliedAgainStays() async throws {
         let session = UUID()
         let recording = SyncRecordID(.sessionRecording, session)
-        let (phone, _) = try await stoppedAfterVersion3(of: session, deleted: true)
-        await phone.sync.start()
+        let (phone, key) = try await stoppedAfterVersion3(of: session, deleted: true)
+        await connect(phone, key: key)
         XCTAssertEqual(phone.store.state.ledger.entry(for: recording), .init(stamp: stamp(3), isTombstone: true))
         clock.advance(10)
         try phone.intend(recording, deletes: false)
         try moveBackToHistory(session, on: phone)
         let relaunched = self.phone()
-        await relaunched.sync.start()
-        await relaunched.sync.recoverInterruptedEdits()
+        await connect(relaunched, key: key)
         XCTAssertNotNil(relaunched.storage.historyFolder(for: session))
         XCTAssertEqual(relaunched.store.state.ledger.entry(for: recording)?.isTombstone, false)
     }

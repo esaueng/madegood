@@ -145,22 +145,26 @@ iPhone app links `packages/SyncKit`.
   saved state says what became of it: committed, kept in `unapplied`, or skipped. At launch
   `SyncStateStore` takes a file left there over as a version whose write failed: into
   `unapplied`, with its stamp pending in the ledger. From there nothing is special. It is
-  applied again at launch and before every connection (applying a version twice changes
-  nothing), a
-  local edit made meanwhile orders after it and wins, and this device's older version isn't
-  sent. The retry records edits cut short (#386) first, as they were made after it.
+  applied again on the next pass (applying a version twice changes nothing): after the
+  fetch when connecting to iCloud, as a newer version there replaces it, and before the
+  first exchange with a nearby device. A local edit made meanwhile orders after it and
+  wins, and this device's older version isn't sent. The retry records edits cut short
+  (#386) first, as they were made after it.
   - The whole version is written down, not only its stamp. A stamp alone would hold back a
     record this device doesn't have, and the only nearby device that has it may be gone.
   - If it can't be written down (storage full), it isn't applied: it is kept as after any
     failed write, in the same update of the state that notes its stamp.
-  - It is applied again before the zone's key is resolved, with whichever key in the
-    keychain opens it. So starting over (a changed key, a removed zone), which drops what
-    waits, and pairing with another key find nothing waiting. What starting over can still
-    drop is a version whose write fails again at that moment. With no key here that opens it, it stays,
-    sealed, until its key arrives; once sync runs with another key it is dropped: the
-    record isn't sent from here until it is edited or a newer version replaces it, and an
-    older version from elsewhere can be taken meanwhile. While iCloud and nearby sync are
-    both off it waits.
+  - Starting over (a changed key, a removed zone, "Remove from iCloud") drops what waits.
+    A version a crash cut short (`WaitingRecord.wasCutShort`) is applied right before that,
+    as its content may be on disk already; only if that write fails is it dropped. One
+    whose write merely failed is dropped with its zone, as before.
+  - A waiting version is opened with whichever key in the keychain it was sealed with, so
+    pairing with another key loses none. With no key here that opens it, it stays, sealed,
+    until its key arrives; once sync runs with another key it is dropped: the record isn't
+    sent from here until it is edited or a newer version replaces it, and an older version
+    from elsewhere can be taken meanwhile.
+  - Nothing that waits is applied while iCloud and nearby sync are both off, also when they
+    are turned off during a pass.
   - It costs one small file per applied version, not a rewrite of `state.json`. Within a
     batch the state is saved after every 8 MB written down
     (`SyncStateStore.receivedByteLimit`), so a first sync doesn't hold a second copy of
