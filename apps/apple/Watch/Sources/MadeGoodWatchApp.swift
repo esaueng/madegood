@@ -37,6 +37,7 @@ struct MadeGoodWatchApp: App {
                 // go by message while the iPhone is reachable; in the background, as files.
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     RecordingTransfer.shared.setForeground(phase != .background)
+                    if phase == .active { SessionController.shared.appBecameActive() }
                     #if MADEGOOD_VOYAGES
                         // The route the iPhone is following (#381) and the voyage it records
                         // (#126), if any.

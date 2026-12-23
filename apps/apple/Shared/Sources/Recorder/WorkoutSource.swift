@@ -119,12 +119,23 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
 
     /// Asks HealthKit for the workout it kept running when the app stopped. One that has ended
     /// counts as none.
-    static func askForActiveSession(store: HKHealthStore, answer: @escaping @Sendable (HKWorkoutSession?) -> Void) {
+    static func askForActiveSession(
+        store: HKHealthStore, answer: @escaping @Sendable (Result<HKWorkoutSession?, any Error>) -> Void
+    ) {
         // HealthKit answers on a queue of its own.
         store.recoverActiveWorkoutSession { @Sendable session, error in
             if let error { print("WorkoutSource: recovering the workout failed: \(error)") }
-            answer(session.flatMap { $0.state == .ended ? nil : $0 })
+            answer(activeSession(session, error))
         }
+    }
+
+    /// HealthKit gives neither a session nor an error when there is no workout. An error says
+    /// nothing about whether there is one.
+    static func activeSession(
+        _ session: HKWorkoutSession?, _ error: (any Error)?
+    ) -> Result<HKWorkoutSession?, any Error> {
+        if session == nil, let error { return .failure(error) }
+        return .success(session?.state == .ended ? nil : session)
     }
 
     /// Takes over a recovered session. Apple asks for the builder's data source and both

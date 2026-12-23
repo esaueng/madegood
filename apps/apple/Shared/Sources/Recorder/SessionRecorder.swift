@@ -652,7 +652,13 @@ final class SessionRecorder {
     @ObservationIgnored private(set) lazy var workoutRecovery = WorkoutRecovery<HKWorkoutSession>(
         ask: { [healthStore] answer in WorkoutSource.askForActiveSession(store: healthStore, answer: answer) },
         isInUse: { [weak self] in self?.holdsWorkout ?? false },
-        end: { $0.end() })
+        end: { $0.end() },
+        needsAnswer: UserDefaults.standard.bool(forKey: Self.workoutNeedsAnswerKey),
+        save: { UserDefaults.standard.set($0, forKey: Self.workoutNeedsAnswerKey) })
+
+    /// `WorkoutRecovery.needsAnswer`, kept because the next launch has no recording to go on
+    /// with and so would not ask.
+    private static let workoutNeedsAnswerKey = "recorder.workoutNeedsAnswer"
 
     /// Whether a workout session of this recorder's exists or is on its way.
     var holdsWorkout: Bool { state != .idle || workout != nil || prepared != nil || prepareID != nil }

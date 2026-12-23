@@ -25,7 +25,9 @@ These never change:
   before the transfer activates at launch. If HealthKit has no workout for it, or it can't go
   on, it is sent as an interrupted recording, without `endedAt`. Only a recording marked as
   running (`.live-session.json`) is held back: any other unfinished one may already be on its
-  way, so it is never reopened.
+  way, so it is never reopened. If HealthKit never answered, or answered with an error, the
+  workout may still run: the app asks again when it becomes active, only to end it (#422,
+  `WorkoutRecovery`).
 - Raw format files are never changed. Parts are copies.
 - The watch never calls the API.
 

@@ -310,6 +310,14 @@ final class SessionController {
             }
         }
 
+        /// Ends a workout left over from before the app stopped, if HealthKit did not say in
+        /// time whether there is one (#422). The recording it belonged to was sent by then and
+        /// is not reopened. Nothing waits for this: a session can start meanwhile.
+        func appBecameActive() {
+            guard !DemoFeed.isEnabled, WorkoutSource.isAvailable else { return }
+            Task { await recorder.workoutRecovery.appBecameActive() }
+        }
+
         private func recover(_ folder: URL) async -> Bool {
             var workout: HKWorkoutSession?
             if DemoFeed.isEnabled {
