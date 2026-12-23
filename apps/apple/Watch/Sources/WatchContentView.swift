@@ -9,6 +9,8 @@ import WaterKit
 /// iPhone and removed once delivered.
 struct WatchContentView: View {
     @State private var controller = SessionController.shared
+    /// The pages open over the root, whichever it is.
+    @State private var path: [WatchPage] = []
     @State private var waiting: [RecordingStore.Entry] = []
     @State private var summary: Summary?
     @State private var manOverboard = ManOverboard.shared
@@ -27,30 +29,32 @@ struct WatchContentView: View {
     private var recorder: SessionRecorder { controller.recorder }
 
     var body: some View {
-        NavigationStack {
-            if let countdown = controller.countdown {
-                CountdownView(controller: controller, countdown: countdown)
-            } else {
-                switch recorder.state {
-                case .idle where manOverboard.isActive:
-                    // An active mark outlives the session (and relaunches) until cleared.
-                    ManOverboardPage(
-                        manOverboard: manOverboard, sport: controller.sport ?? .sailing,
-                        newSession: {
-                            AnyView(StartScreen(controller: controller, waiting: waiting, showsAbout: false))
-                        }
-                    )
-                    .onAppear { manOverboard.startOwnUpdates() }
-                    .onDisappear { manOverboard.stopOwnUpdates() }
-                case .idle:
-                    StartScreen(controller: controller, waiting: waiting)
-                case .starting, .stopping:
-                    ProgressView()
-                case .recording(_, let startedAt, let sport):
-                    SessionPages(recorder: recorder, startedAt: startedAt, sport: sport)
-                        .uiTestAlwaysOn()
+        NavigationStack(path: $path) {
+            Group {
+                if let countdown = controller.countdown {
+                    CountdownView(controller: controller, countdown: countdown)
+                } else {
+                    switch recorder.state {
+                    case .idle where manOverboard.isActive:
+                        // An active mark outlives the session (and relaunches) until cleared.
+                        ManOverboardPage(
+                            manOverboard: manOverboard, sport: controller.sport ?? .sailing, offersNewSession: true
+                        )
+                        .onAppear { manOverboard.startOwnUpdates() }
+                        .onDisappear { manOverboard.stopOwnUpdates() }
+                    case .idle:
+                        StartScreen(controller: controller, waiting: waiting, path: $path)
+                    case .starting, .stopping:
+                        ProgressView()
+                    case .recording(_, let startedAt, let sport):
+                        SessionPages(recorder: recorder, startedAt: startedAt, sport: sport)
+                            .uiTestAlwaysOn()
+                    }
                 }
             }
+            // Here, not on the start screen: an open page stays when a session or a
+            // man-overboard mark takes that screen's place.
+            .navigationDestination(for: WatchPage.self) { destination($0) }
         }
         .uiTestHooks()
         .sheet(item: $summary) { summary in
@@ -86,6 +90,26 @@ struct WatchContentView: View {
         }
     }
 
+    @ViewBuilder private func destination(_ page: WatchPage) -> some View {
+        switch page {
+        case .sportSettings(let sport): SportSettingsForm(sport: sport)
+        case .alertsAndCues(let sport): AlertsAndCuesForm(sport: sport)
+        case .targetBound(let bound): TargetBoundPage(bound: bound)
+        case .newSession: StartScreen(controller: controller, waiting: waiting, showsAbout: false, path: $path)
+        case .about: WatchAboutView(waiting: waiting.count)
+        case .transferDiagnostics: TransferDiagnosticsView()
+        #if MADEGOOD_VOYAGES
+            case .route:
+                ScrollView { RouteGlanceView(model: .shared) }
+                    .navigationTitle("Route")
+            case .voyage:
+                ScrollView { VoyageGlanceView(model: .shared) }
+                    .navigationTitle("Voyage")
+            case .voyageLog(let voyageID): VoyageQuickLogPage(voyageID: voyageID, model: .shared)
+        #endif
+        }
+    }
+
     private func reload() {
         waiting = RecordingStore.list()
     }
@@ -100,14 +124,11 @@ private struct StartScreen: View {
     let waiting: [RecordingStore.Entry]
     /// Off when pushed from the man-overboard page, where the corner holds Back.
     var showsAbout = true
+    @Binding var path: [WatchPage]
+    /// A sport was tapped on New session. The page closes once the countdown or the session
+    /// is up, which it would cover; a start that fails leaves it open, with the error.
+    @State private var isStarting = false
     @State private var store = SettingsStore.shared
-    @State private var settingsSport: Sport?
-    #if MADEGOOD_VOYAGES
-        /// A glance from the iPhone opened from its card. One destination for both: two
-        /// `navigationDestination(isPresented:)` on one view open only one of them.
-        enum Glance: Hashable { case route, voyage }
-        @State private var glance: Glance?
-    #endif
     @State private var titleScale: CGFloat = 1
 
     var body: some View {
@@ -116,13 +137,18 @@ private struct StartScreen: View {
                 #if MADEGOOD_VOYAGES
                     // The voyage the iPhone records (#126) and the route it follows (#381),
                     // above the sports.
-                    VoyageGlanceCard(model: .shared) { glance = .voyage }
-                    RouteGlanceCard(model: .shared) { glance = .route }
+                    VoyageGlanceCard(model: .shared) { open(.voyage) }
+                    RouteGlanceCard(model: .shared) { open(.route) }
                 #endif
                 ForEach(store.startList(), id: \.self) { sport in
                     SportCard(
                         sport: sport, detail: detail(for: sport), countdownMinutes: store[sport].countdownMinutes,
-                        titleScale: titleScale, start: { controller.begin(sport) }, openSettings: { settingsSport = sport })
+                        titleScale: titleScale,
+                        start: {
+                            isStarting = !showsAbout
+                            controller.begin(sport)
+                        },
+                        openSettings: { open(.sportSettings(sport)) })
                 }
                 if let error = controller.recorder.lastError {
                     Text(error).font(.footnote).foregroundStyle(.red)
@@ -157,9 +183,7 @@ private struct StartScreen: View {
         .toolbar {
             if showsAbout {
                 ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink {
-                        WatchAboutView(waiting: waiting.count)
-                    } label: {
+                    NavigationLink(value: WatchPage.about) {
                         Image(systemName: "info")
                     }
                     .accessibilityLabel("About and permissions")
@@ -167,21 +191,18 @@ private struct StartScreen: View {
                 }
             }
         }
-        .navigationDestination(item: $settingsSport) { sport in
-            SportSettingsForm(sport: sport)
+        .onChange(of: isStarting && (controller.countdown != nil || controller.recorder.isRecording)) { _, isUp in
+            if isUp { path = [] }
         }
-        #if MADEGOOD_VOYAGES
-            .navigationDestination(item: $glance) { glance in
-                switch glance {
-                case .route:
-                    ScrollView { RouteGlanceView(model: .shared) }
-                        .navigationTitle("Route")
-                case .voyage:
-                    ScrollView { VoyageGlanceView(model: .shared) }
-                        .navigationTitle("Voyage")
-                }
-            }
-        #endif
+        .onChange(of: controller.isBusy) { _, isBusy in
+            if !isBusy { isStarting = false }
+        }
+    }
+
+    /// Sets the path, not adds to it: a second tap while a page is still coming, on this card
+    /// or another, must not open two.
+    private func open(_ page: WatchPage) {
+        path = (showsAbout ? [] : [.newSession]) + [page]
     }
 
     private func detail(for sport: Sport) -> String? {
@@ -540,9 +561,7 @@ private struct WatchAboutView: View {
                 Text("MadeGood asks the first time you start a session. Change access in the Settings app.")
             }
             Section("iPhone") {
-                NavigationLink {
-                    TransferDiagnosticsView()
-                } label: {
+                NavigationLink(value: WatchPage.transferDiagnostics) {
                     LabeledContent("Waiting to send", value: "\(waiting)")
                 }
                 .accessibilityIdentifier("about.transferDiagnostics")
@@ -1856,7 +1875,7 @@ struct ManOverboardPage: View {
     let manOverboard: ManOverboard
     let sport: Sport
     /// Shown outside a session: lets the user record again without clearing the mark.
-    var newSession: (() -> AnyView)?
+    var offersNewSession = false
     /// The mark (or waiting press) shown when Clear was tapped: what the confirmation
     /// clears. Set while the confirmation is open.
     @State private var clearing: Clearing?
@@ -1944,8 +1963,8 @@ struct ManOverboardPage: View {
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("mob.markedAt")
                     }
-                    if let newSession {
-                        NavigationLink("New session") { newSession() }
+                    if offersNewSession {
+                        NavigationLink("New session", value: WatchPage.newSession)
                             .accessibilityIdentifier("mob.newSession")
                     }
                     // A wet sleeve or a wave can press it: the mark is the way back, so ask.
