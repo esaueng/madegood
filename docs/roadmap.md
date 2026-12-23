@@ -10,32 +10,45 @@ Legend: ✅ done · 🟡 partly done · ⬜ not started
 
 ## Summary
 
-The code for Phases 0–3 is merged, and 1.0.0 is scoped for the App Store (Phase 4) with
-Voyages hidden in Release (#138). Phase 3 changed (#336): MadeGood dropped its Cloudflare
+The code for Phases 0–3 and 5 is merged. TestFlight is at 1.2.1; nothing is on the App
+Store yet (Phase 4). The first App Store release was scoped without Voyages (#138), but
+Release builds have had them since TestFlight 1.1 (#416), so whether it includes them is
+open again. Phase 3 changed (#336): MadeGood dropped its Cloudflare
 backend and web app for on-device storage, and end-to-end encrypted sync between the
 user's own devices merged in five parts (#337–#340, #342). It ships in Release builds.
-Before 1.0.0, a design overhaul (iPhone #172–#185), design-review fixes (#225, #229,
+Along the way, a design overhaul (iPhone #172–#185), design-review fixes (#225, #229,
 #232), a metric accuracy pass (#219, #221, #223, #224, #226–#228, #231), a recording and
 Record screen refresh (#325, #328, #331–#333, #335) and a website redesign (#363–#366)
 merged.
 
-What stands between the phases and their exit criteria is real-world verification and
-App Store work, which only the owner can do:
+Since then the work has been on the watch and on releasing it: TestFlight takes its version
+from what merged (#412) and refuses to upload unless the Watch UI tests passed for the same
+code (#419, #427); a crash when the iPhone answered a message is fixed (#420); a session
+goes on after a crash or relaunch (#421); and a freeze opening Alerts and cues or the voyage
+log is fixed (#430). Those three app fixes are
+**unverified** on a physical watch.
 
-1. Record real paddles and sails, anonymize and label them (the labeling tool is in
-   #177), and publish them to the fixture bucket (fixtures/README.md). The Phase 0 and
+What stands between the phases and their exit criteria is real-world verification and
+App Store work, which only the owner can do. In this order, because one real outing on the
+current TestFlight build covers part of the first three:
+
+1. Record real paddles and sails (#106), anonymize and label them (the labeling tool is in
+   #177), and publish them to the fixture bucket (#107, fixtures/README.md). The Phase 0 and
    Phase 2 exit criteria need them. The fixture manifest is still empty.
-2. Ten TestFlight sessions and a 3-hour watch battery run (Phase 1).
-3. Watch → iPhone handoff on physical devices. Simulators drop WatchConnectivity file
-   transfers, so the handoff cannot be checked there. Transfers were reworked in
+2. Ten TestFlight sessions and a 3-hour watch battery run (Phase 1, #108).
+3. Watch → iPhone handoff on physical devices (#110). Simulators drop WatchConnectivity
+   file transfers, so the handoff cannot be checked there. Transfers were reworked in
    #165–#170, #176 and #222 and still need a device check.
-4. The anchor alarm on a locked physical iPhone over several hours.
+4. The anchor alarm on a locked physical iPhone over several hours (#112).
 5. Device sync's exit check on real devices (Phase 3, #115): a watch session on a
    second iPhone or iPad within a minute, over iCloud and nearby. TestFlight builds use
-   the CloudKit production environment, so deploy the schema there first.
-6. App Store submission: the export compliance answer for sync's encryption, a public
-   TestFlight link, the App Store Connect listing and the remaining items in
-   docs/app-store.md (Phase 4).
+   the CloudKit production environment, so confirm the schema is deployed there first.
+6. Decide whether the first App Store release has Voyages. With them, the listing, review
+   notes and screenshots must describe them; without them, hide them in Release again
+   (docs/app-store.md, item 12).
+7. App Store submission: the export compliance answer for sync's encryption (#369), the
+   credential rotation (#370), a public TestFlight link (#119), the App Store Connect
+   listing (#120) and the remaining items in docs/app-store.md (Phase 4).
 
 Next for the sports already in the app: the [sport additions](#sport-additions). The
 first wave has merged: spoken cues, back to launch, paddling targets and windsurf run
@@ -50,8 +63,11 @@ The watch companion (#126) has merged too (#399–#401), so Phase 5's code is do
 device checks remain, and TestFlight builds have Voyages since 1.1 so they can be done on
 the water (docs/releasing.md, "Voyages"). Phase 6 started with instrument parsing and log anonymizing (#403,
 #404) and the iPhone's connection and dashboard readings (#405, #407), which are behind
-the Voyages flag, and is paused for now. Next in code: the open bugs below, starting with
-#244.
+the Voyages flag, and is paused for now.
+
+Next in code: the open bugs below, starting with #397 (a synced record can go back to an
+older version after a crash), then the crash recovery follow-ups #422 and #423. New sport
+additions wait for real recordings to check them against.
 
 ## Phase 0: Foundations
 
@@ -87,12 +103,13 @@ Fixture hosting is decided (PLAN §10): a public R2 bucket with checksums pinned
 | 5. HealthKit save (workout, route, HR) | ✅ | #28; pauses and workout ownership: #220 |
 | 6. iPhone history and session detail | ✅ | #26, #49, #50, #51, #88; overhaul: #172, #174, #179, #181, #182, #185; Recently Deleted: #189, #191, #198, #218; statistics: #180; design review: #232 |
 | 7. GPX export, units settings | ✅ | #24, #39; stored metrics match replay and GPX: #219 |
-| 8. TestFlight pipeline | ✅ | #35, #46, #73, #94; `MADEGOOD_API_URL` configured (#109); version 1.0.0: #203 |
+| 8. TestFlight pipeline | ✅ | #35, #46, #73, #94; `MADEGOOD_API_URL` configured (#109); version 1.0.0: #203; version from the merged pull requests: #412; Watch UI tests required before an upload: #419, #427 |
 
 Also merged: watch complication (#32), appearance setting (#43), sport icons and rows
 (#41, #44), start countdown keep-awake (#40), 32-bit watch recording fix (#68), start
 screen reordering and conditions (#75, #90; pull-to-refresh waits for the fetch: #155),
-brand and app icon (#83), one confirmation card instead of system dialogs (#200).
+brand and app icon (#83), one confirmation card instead of system dialogs (#200), going
+on with a watch session after a crash or relaunch (#421).
 
 **Left**
 
@@ -150,8 +167,10 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
   **Unverified**: CloudKit and Bonjour need signed builds on real devices
   (docs/device-sync.md, "Trying it with real iCloud" and "Trying nearby sync on two
   iPhones").
-- ⬜ Deploy the CloudKit schema to the production environment before the first
-  TestFlight build with sync (docs/device-sync.md; owner, in the CloudKit console).
+- ⬜ Confirm the CloudKit schema is deployed to the production environment, which the
+  TestFlight builds use (docs/device-sync.md; owner, in the CloudKit console).
+  **Unverified**: the repository cannot show it.
+- ⬜ A synced record can go back to an older version after a crash (#397).
 - ⬜ Rare edge cases the merges left open: iCloud (#341) and nearby (#344).
 
 ## Phase 4: Public launch (Sessions)
@@ -162,20 +181,21 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
 | Docs: own builds, metrics, App Store review materials | ✅ | #70, #133 |
 | Roadmap for contributors | ✅ | this file; issues created (#106–#132) |
 | Privacy policy, privacy manifests, purpose strings | ✅ | #82, #93, #133, #135, #149; rewritten for on-device storage in Phase 3 task 1 |
-| App Store screenshots & Release scoping | ✅ | Voyages hidden in Release (#138); repeatable iPhone + Watch screenshots (#139, #204); sharing off (#202); version 1.0.0 (#203) |
+| App Store screenshots & Release scoping | 🟡 | Voyages hidden in Release (#138), then included again since TestFlight 1.1 (#416), so the scope is to decide; repeatable iPhone + Watch screenshots (#139, #204); sharing off (#202); version 1.0.0 (#203) |
 
 **Left** (details in docs/app-store.md, "Open items")
 
+- ⬜ Decide whether the first App Store release has Voyages (owner; app-store.md item 12).
 - ⬜ Public TestFlight link (#119), then add the App Store link to `site/public/index.html`
-  once 1.0.0 is on sale (app-store.md item 18).
+  once the first release is on sale (app-store.md item 18).
 - ⬜ App Store Connect listing, nutrition label, review notes, submission (owner; #120).
   Remaining app-store.md items: 14 (screen recording of a real session), 18 (the App
   Store link).
 - ⬜ Export compliance: `ITSAppUsesNonExemptEncryption` is still `false`, but sync seals
   records with AES-GCM and nearby sync uses TLS 1.2 with a pre-shared key (owner
   decision, #369, app-store.md item 19).
-- ⬜ The listing description and review notes leave out device sync, which ships in
-  1.0.0 (app-store.md item 20).
+- ⬜ The listing description and review notes leave out device sync, which the
+  build has (app-store.md item 20).
 - ⬜ Finish the App Store Connect and signing-credential rotation and name a release
   reviewer (#370, left open in #209).
 
@@ -218,8 +238,8 @@ windward mark's laylines last a fixed 5 minutes after the sailor sets the wind.
 | Motorboat | Speed limit alert | ⬜ | #264 |
 | Motorboat | Engine hours and service reminders | ⬜ | #265 |
 
-Suggested order now: calibrate the turnaround alert (#289) once real recordings exist,
-then the rest by sport. The accuracy
+Suggested order now: none until real recordings exist. Then calibrate the turnaround alert
+(#289), and the rest by sport. The accuracy
 checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #260 and
 #273, which rely on stroke, maneuver, run and speed numbers.
 
@@ -279,18 +299,26 @@ Paused: what has merged is in builds with Voyages (Voyages > Instruments, off un
 
 Outside the phase plan, open on `main`:
 
-- #244: stroke detection is slower after #178, and History waits on every session
-  (#243 builds WaterKit optimized in Debug as a stopgap).
+- #397: a synced record can go back to an older version after a crash. Next. Related
+  rare cases in sync: #341, #344, #375, and #398, to fix before voyages can be renamed.
+- #422: after a crash, a watch workout can keep running with nothing recording it if
+  HealthKit doesn't answer at launch (#421 follow-up).
+- #423: go on with an iPhone-only session after a crash or relaunch, as the watch does
+  since #421.
+- #402: a man-overboard mark from the watch can be lost if iOS ends the iPhone app
+  mid-update (#401 follow-up).
 - #230: a manual pause can overtake a GPS fix still on its way to the recorder.
 - #242: flaky `ManOverboardTests` unit test.
 - #271: live and replay disagree on a fix stamped before a manual pause that arrives
   after it.
 - #272: spoken cues activate the audio session on the main thread.
-- #274: the macOS WaterKit tests hit their 20-minute timeout on every push to `main`.
-- Recover an iPhone-only session after a crash or relaunch, as the watch does since #315.
 - #275: the Voyages availability UI test crashed the app once; not yet reproduced.
 - #320 and #321: iPhone UI tests that fail intermittently or at the test level. Since
-  #367 the simulator UI suites run only from Actions > CI > Run workflow.
+  #367 the simulator UI suites run only from Actions > CI > Run workflow. #415 collects
+  the flaky ones, on the watch too.
+- #424: a TestFlight upload can't record its version if main's workflows change while it
+  runs, so don't merge during an upload. #426: GitHub sometimes loses the Mac during the
+  Watch UI tests, and they must be run again.
 - #311, #314: Logbook period editor and "ask your logbook" follow-ups; #299: cold
   Siri totals can hit the intent time limit.
 
