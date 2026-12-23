@@ -140,8 +140,9 @@ final class PhoneVoyageUITests: XCTestCase {
         gpx.tap()
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForExistence(timeout: 20))
         attachDiagnostics("voyage GPX share sheet", app: app)
+        // The sheet's content comes after the sheet, seconds later the first time on a slow machine.
         let close = app.buttons["Close"]
-        if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+        if close.waitForExistence(timeout: 15) { close.tap() } else { app.swipeDown(velocity: .fast) }
         XCTAssertTrue(app.otherElements["ActivityListView"].waitForNonExistence(timeout: 10))
 
         // Saved legs are below the log.
