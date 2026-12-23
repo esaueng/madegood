@@ -2,7 +2,7 @@ import Foundation
 import WaterKit
 
 /// What a running session knows that its recording does not hold, kept beside the recording
-/// so a session recovered after a crash (#315) goes on where it was. A hidden file in the
+/// so a session recovered after a crash (#315, #423) goes on where it was. A hidden file in the
 /// recording's folder: not part of the raw format, never sent to the iPhone, and removed when
 /// the recording stops. Its presence also marks the recording as one that was running.
 struct SessionLiveState: Codable, Equatable, Sendable {
@@ -40,7 +40,9 @@ struct SessionLiveState: Codable, Equatable, Sendable {
     }
 
     /// The recording in `root` that was running when the app stopped: the newest one marked by
-    /// this file and never stopped cleanly. A mark left on any other recording is removed.
+    /// this file and never stopped cleanly. A mark left on any other recording is removed,
+    /// except one whose `meta.json` can't be read now: an iPhone launched after a restart, before
+    /// it is first unlocked, can read none.
     ///
     /// Only a marked recording: one without the mark (from an earlier version of the app, or
     /// whose mark could not be saved) may already be on its way to the iPhone.
@@ -48,7 +50,9 @@ struct SessionLiveState: Codable, Equatable, Sendable {
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
         let marked = folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(fileName).path) }
         let newest = marked.filter(RecordingContinuation.isUnfinished).max { startedAt($0) < startedAt($1) }
-        for folder in marked where folder != newest { remove(from: folder) }
+        for folder in marked where folder != newest && (try? RawSessionReader.readMeta(folder: folder)) != nil {
+            remove(from: folder)
+        }
         return newest
     }
 

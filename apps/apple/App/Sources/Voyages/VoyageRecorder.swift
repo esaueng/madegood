@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import HealthKitUI
 import Observation
 import SyncKit
 import UIKit
@@ -855,6 +856,19 @@ class VoyageLaunchDelegate: NSObject, UIApplicationDelegate {
             VoyageRecorder.shared.resumeAfterLaunch()
         }
         return true
+    }
+
+    /// iOS relaunches an app that crashed during a workout and asks it here to take the workout
+    /// back. Launching has already tried (`SessionController.recoverSession`), as not every
+    /// relaunch gets this.
+    func application(
+        _ application: UIApplication, configurationForConnecting session: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        if options.shouldHandleActiveWorkoutRecovery, DemoOffWater.storage == nil {
+            SessionController.shared.recoverSession(requested: true)
+        }
+        return UISceneConfiguration(name: nil, sessionRole: session.role)
     }
 
     static func restoreActiveLeg(isReplayDemo: Bool, using restore: () -> Void) {

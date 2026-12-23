@@ -148,7 +148,8 @@ authorization (`NSLocationWhenInUseUsageDescription`); nothing requests Always. 
 background use is started by the user and holds a `CLBackgroundActivitySession`, so iOS
 shows the background location indicator throughout:
 
-- **A recording** (`SessionRecorder`), from Start to Stop.
+- **A recording** (`SessionRecorder`), from Start to Stop. One cut short by a crash is taken
+  back at launch if HealthKit still runs its workout.
 - **A voyage leg** (`VoyageRecorder`), from its start (by hand, or by itself when auto
   departure is on) to its end, with low-power location while moored between legs
   ([voyage-recording.md](voyage-recording.md)). A leg cut short by a relaunch resumes at

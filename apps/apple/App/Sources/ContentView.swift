@@ -77,6 +77,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: RecordingTransfer.didReceiveFile)) { _ in
             library.reload()
         }
+        .onReceive(NotificationCenter.default.publisher(for: SessionController.didReleaseRecording)) { _ in
+            library.reload()
+        }
         // Sessions added, edited or deleted on the person's other devices.
         .onReceive(NotificationCenter.default.publisher(for: SyncModel.didApplyChanges)) { _ in
             library.reload()
@@ -163,10 +166,11 @@ private struct RecordView: View {
     @State private var manOverboard = ManOverboard.shared
     @State private var showingManOverboard = false
 
-    /// With no session or countdown, an active mark fills the tab instead of a sheet.
+    /// With no session or countdown, an active mark fills the tab instead of a sheet; also
+    /// while the app finds out whether a session goes on after a crash.
     private var showsManOverboardInline: Bool {
-        controller.countdown == nil && controller.recorder.state == .idle && controller.watchWorkout == nil
-            && manOverboard.isActive
+        controller.countdown == nil && (controller.recorder.state == .idle || controller.isRecovering)
+            && controller.watchWorkout == nil && manOverboard.isActive
     }
 
     var body: some View {
@@ -214,6 +218,19 @@ private struct RecordView: View {
                         StartView(
                             controller: controller, library: library, showHistory: showHistory,
                             showManOverboard: showManOverboard)
+                    }
+                case .starting where controller.isRecovering:
+                    if manOverboard.isActive {
+                        ManOverboardScreen(manOverboard: manOverboard, sport: controller.sport ?? .sailing)
+                            .navigationTitle("Man Overboard")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } else {
+                        RecoveringSessionView(controller: controller)
+                            .safeAreaInset(edge: .bottom, spacing: 0) {
+                                if showManOverboardButton {
+                                    PhoneManOverboardControl(show: showManOverboard).padding()
+                                }
+                            }
                     }
                 case .starting, .stopping:
                     ProgressView()
@@ -275,6 +292,40 @@ private struct RecordView: View {
         // session, or none), guidance uses ManOverboard's own location updates.
         .onChange(of: manOverboard.isActive && !controller.recorder.isRecording, initial: true) { _, needed in
             manOverboard.setOwnUpdates(needed, owner: "record")
+        }
+    }
+}
+
+/// After the app stopped mid-session, while HealthKit is asked for its workout and the
+/// recording is read back (`SessionController.recoverSession`): normally a moment, but
+/// HealthKit can take half a minute to answer or fail to.
+private struct RecoveringSessionView: View {
+    let controller: SessionController
+    @State private var isSlow = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+            Text("Resuming your session…")
+                .font(.headline)
+                .accessibilityIdentifier("recovery.status")
+            if isSlow, controller.isWaitingForWorkout {
+                Text("If it can’t go on, what was recorded so far stays in History.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Don’t Resume") { controller.stopWaitingForWorkout() }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("recovery.stop")
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { isSlow = true }
         }
     }
 }
@@ -1343,7 +1394,9 @@ private struct LiveView: View {
     private func localStatus(_ readings: LiveReadings) -> some View {
         let pause = LiveDisplay.pauseLabel(readings.pauseState)
         let status = HStack(spacing: 0) {
-            RecordingStatusBadge(text: pause ?? "Recording", paused: pause != nil)
+            // A resumed session says so until its first position (`positionNote`).
+            let note = pause ?? recorder?.positionNote
+            RecordingStatusBadge(text: note ?? "Recording", paused: note != nil)
                 .accessibilityIdentifier(pause == nil ? "recordingBadge" : "pauseBadge")
             if let recorder {
                 LiveCueStatus(recorder: recorder)

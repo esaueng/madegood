@@ -4,6 +4,10 @@ import HealthKit
 import Observation
 import WaterKit
 
+#if os(iOS)
+    import UIKit
+#endif
+
 /// Records a raw session (docs/formats.md) on whichever device runs it: GPS, 50 Hz
 /// device motion, heart rate, heading, clock anchors, and manual events. GPS and heart
 /// rate also feed WaterKit's `SessionEngine` for the live metrics on screen.
@@ -109,6 +113,8 @@ final class SessionRecorder {
     var onFinish: ((URL) -> Void)?
 
     private let healthStore = HKHealthStore()
+    /// Answers `workoutRecovery` in HealthKit's place, in tests.
+    private let askForWorkout: (@Sendable (@escaping WorkoutRecovery<HKWorkoutSession>.Reply) -> Void)?
     private var writers: [RawFormat.Stream: RawStreamWriter] = [:]
     private var meta: RawFormat.Meta?
     private var folder: URL?
@@ -124,6 +130,25 @@ final class SessionRecorder {
     private var serviceSession: CLServiceSession?
     #if os(iOS)
         private var backgroundActivity: CLBackgroundActivitySession?
+        /// The session was resumed before the app was on screen, where Core Location may not let
+        /// `backgroundActivity` take effect: a new one is made once it is.
+        private var renewsBackgroundActivity = false
+        /// A resumed session has no position yet, and why that may last.
+        private enum PositionWait {
+            case waiting
+            /// Core Location holds positions back until the app is opened.
+            case notInUse
+        }
+        private var positionWait: PositionWait?
+        /// Shown instead of "Recording" until a resumed session's first position (#423): after a
+        /// relaunch in the background there may be none until the app is opened.
+        var positionNote: String? {
+            switch positionWait {
+            case .waiting: "Waiting for GPS"
+            case .notInUse: "Open MadeGood for GPS"
+            case nil: nil
+            }
+        }
     #endif
     private var loops: [Task<Void, Never>] = []
     /// A workout failure reported while `start()` was still running.
@@ -278,19 +303,14 @@ final class SessionRecorder {
     private var markTracker: WindwardMarkTracker?
     /// Finishes a ping whose window ends without a fix to close it.
     private var pingTimer: Task<Void, Never>?
-    /// What a recovery needs besides the recording (#315), kept in its folder as it changes;
-    /// nil where sessions are not recovered (`recoversSessions`).
+    /// What a recovery needs besides the recording (#315, #423), kept in its folder as it
+    /// changes; nil for an iPhone session with no workout, which HealthKit can't hand back.
     @ObservationIgnored private var liveState: SessionLiveState?
     /// Lines in the recording before this launch, for `counts`.
     @ObservationIgnored private var recoveredCounts = Counts()
-    /// Whether this device goes on with a session after a crash: the watch, whose recordings
-    /// have a HealthKit workout to go on with.
-    nonisolated static var recoversSessions: Bool {
-        #if os(watchOS)
-            true
-        #else
-            false
-        #endif
+
+    init(askForWorkout: (@Sendable (@escaping WorkoutRecovery<HKWorkoutSession>.Reply) -> Void)? = nil) {
+        self.askForWorkout = askForWorkout
     }
 
     var isRecording: Bool {
@@ -513,11 +533,9 @@ final class SessionRecorder {
         startAlerts(
             sport: sport, settings: UserSettings.settings(for: sport),
             records: { PersonalRecordsStore.shared.records(for: sport) })
-        if Self.recoversSessions {
-            // Before the workout starts: from then on HealthKit can hand it back.
-            liveState = SessionLiveState(turnaroundBudget: turnaround?.budget)
-            liveState?.save(to: folder)
-        }
+        // Before the workout starts: from then on HealthKit can hand it back.
+        liveState = SessionLiveState(turnaroundBudget: turnaround?.budget)
+        liveState?.save(to: folder)
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -557,6 +575,12 @@ final class SessionRecorder {
                 workout = nil
                 abandonStart(folder: folder)
                 return
+            }
+            // Health access refused, say: after a crash there is nothing to go on with, so the
+            // recording is not held back to ask.
+            if workout == nil, !demo {
+                liveState = nil
+                SessionLiveState.remove(from: folder)
             }
         #endif
         #if os(watchOS)
@@ -618,6 +642,11 @@ final class SessionRecorder {
                 onIssue: { issue in
                     // MOB surfaces say why fixes stopped (PLAN §5).
                     Task { @MainActor in ManOverboard.shared.setRecorderLocationIssue(issue) }
+                },
+                onNotInUse: { [weak self] notInUse in
+                    #if os(iOS)
+                        Task { @MainActor in self?.positionsHeldBack(notInUse, session: session) }
+                    #endif
                 })
             location.start()
             self.location = location
@@ -634,7 +663,7 @@ final class SessionRecorder {
         }
     }
 
-    // MARK: Recovery (#315)
+    // MARK: Recovery (#315, #423)
 
     /// Holds the recorder while HealthKit is asked for the workout of a session the app was
     /// recording when it stopped, so nothing else starts. `recover` or `endRecovery` follows.
@@ -644,17 +673,72 @@ final class SessionRecorder {
         startupInterruption = nil
         lastError = nil
         state = .starting
+        #if os(iOS)
+            holdLocation()
+        #endif
         return true
     }
+
+    #if os(iOS)
+        /// Takes the location sessions the app had when it stopped back at once, before
+        /// HealthKit is asked: Core Location ends a background activity session that is not
+        /// resumed immediately at the next launch, and then no position arrives until the app
+        /// is opened. Not before the user has allowed location: that would ask.
+        private func holdLocation() {
+            guard !DemoFeed.isEnabled, Self.isLocationAuthorized else { return }
+            serviceSession = CLServiceSession(authorization: .whenInUse)
+            backgroundActivity = CLBackgroundActivitySession()
+        }
+
+        private func releaseLocation() {
+            backgroundActivity?.invalidate()
+            backgroundActivity = nil
+            serviceSession?.invalidate()
+            serviceSession = nil
+        }
+
+        private static var isLocationAuthorized: Bool {
+            [.authorizedAlways, .authorizedWhenInUse].contains(CLLocationManager().authorizationStatus)
+        }
+
+        private func renewBackgroundActivity() {
+            let old = backgroundActivity
+            backgroundActivity = CLBackgroundActivitySession()
+            old?.invalidate()
+        }
+
+        /// Core Location holds a resumed session's positions back, or no longer does.
+        private func positionsHeldBack(_ held: Bool, session: UUID) {
+            guard session == liveSession, positionWait != nil else { return }
+            positionWait = held ? .notInUse : .waiting
+        }
+
+        /// What a session resumed in the background could not have yet.
+        func appBecameActive() {
+            guard case .recording(_, let startedAt, let sport) = state else { return }
+            if renewsBackgroundActivity {
+                renewsBackgroundActivity = false
+                renewBackgroundActivity()
+            }
+            liveActivity.appBecameActive(metrics, sport: sport, startedAt: startedAt, note: positionNote)
+        }
+
+        /// Ends the Live Activity of a session that does not go on.
+        func endLeftoverActivities() { liveActivity.endLeftovers() }
+    #endif
 
     /// The workout HealthKit kept running. A countdown's prepared one, or one about to be,
     /// is in use too.
     @ObservationIgnored private(set) lazy var workoutRecovery = WorkoutRecovery<HKWorkoutSession>(
-        ask: { [healthStore] answer in WorkoutSource.askForActiveSession(store: healthStore, answer: answer) },
+        ask: { [healthStore, askForWorkout] answer in
+            if let askForWorkout { return askForWorkout(answer) }
+            // `-demoRecoverWaits`: no answer.
+            if !DemoFeed.isEnabled { WorkoutSource.askForActiveSession(store: healthStore, answer: answer) }
+        },
         isInUse: { [weak self] in self?.holdsWorkout ?? false },
         end: { $0.end() },
         needsAnswer: UserDefaults.standard.bool(forKey: Self.workoutNeedsAnswerKey),
-        save: { UserDefaults.standard.set($0, forKey: Self.workoutNeedsAnswerKey) })
+        save: { if !DemoFeed.isEnabled { UserDefaults.standard.set($0, forKey: Self.workoutNeedsAnswerKey) } })
 
     /// `WorkoutRecovery.needsAnswer`, kept because the next launch has no recording to go on
     /// with and so would not ask.
@@ -665,6 +749,9 @@ final class SessionRecorder {
 
     func endRecovery() {
         guard state == .starting else { return }
+        #if os(iOS)
+            releaseLocation()
+        #endif
         state = .idle
     }
 
@@ -690,6 +777,11 @@ final class SessionRecorder {
                 guard workout.isWorkout(startedAt: startedAt) else { throw RecoveryError.anotherWorkout }
                 try checkRunning(workout)
             }
+            #if os(iOS)
+                // Turning location off for the app is one way iOS ends it. Nothing would be
+                // measured from here on.
+                if sensors, !DemoFeed.isEnabled, !Self.isLocationAuthorized { throw RecoveryError.noLocation }
+            #endif
             let settings = UserSettings.settings(for: meta.sport)
             let saved = SessionLiveState.load(from: folder)
             // The budget the session started with. A recording with no saved state (from an
@@ -750,6 +842,7 @@ final class SessionRecorder {
         /// HealthKit's workout is not this recording's.
         case anotherWorkout
         case workoutEnded(String)
+        case noLocation
     }
 
     /// `startRecording` for a session that is already part recorded.
@@ -761,7 +854,20 @@ final class SessionRecorder {
         let (sessionId, sport) = (meta.sessionId, meta.sport)
         let startedAt = Date(timeIntervalSince1970: meta.startedAt)
         let clock = rebuilt.clock
-        if sensors, !DemoFeed.isEnabled { serviceSession = CLServiceSession(authorization: .whenInUse) }
+        if sensors, !DemoFeed.isEnabled {
+            #if os(iOS)
+                // `beginRecovery` took them back at launch.
+                if serviceSession == nil { serviceSession = CLServiceSession(authorization: .whenInUse) }
+                if UIApplication.shared.applicationState == .active {
+                    renewBackgroundActivity()
+                } else {
+                    if backgroundActivity == nil { backgroundActivity = CLBackgroundActivitySession() }
+                    renewsBackgroundActivity = true
+                }
+            #else
+                serviceSession = CLServiceSession(authorization: .whenInUse)
+            #endif
+        }
 
         let writers = Dictionary(
             uniqueKeysWithValues: RawFormat.Stream.allCases.map {
@@ -811,11 +917,16 @@ final class SessionRecorder {
             }
             self.workout = workout
         }
+        #if os(iOS)
+            positionWait = sensors ? .waiting : nil
+        #endif
         if sensors { startSensors(session: sessionId, sport: sport, clock: clock, resumedAt: resumed.mono) }
         startLoops()
         state = .recording(sessionId: sessionId, startedAt: startedAt, sport: sport)
         liveSport = sport
-        #if os(watchOS)
+        #if os(iOS)
+            liveActivity.resume(metrics, sport: sport, startedAt: startedAt, note: positionNote)
+        #elseif os(watchOS)
             if let primary = workout?.sessionForMirroring {
                 startMirroring(primary, sessionID: sessionId, sport: sport)
             }
@@ -1176,6 +1287,9 @@ final class SessionRecorder {
     private func ingestFix(_ line: RawFormat.GPSLine, session: UUID) {
         let t = (line.mono ?? line.ts) - startUnix
         guard session == liveSession, engine != nil, RecorderStop.isUpToTheStop(t, stoppedAt: stoppedAt) else { return }
+        #if os(iOS)
+            if positionWait != nil { positionWait = nil }
+        #endif
         heldFixes.hold(.fix(line), at: t)
         releaseFixes()
     }
@@ -1319,7 +1433,7 @@ final class SessionRecorder {
             judgeAlerts(snapshot, accepted: accepted)
         }
         #if os(iOS)
-            if let liveSport { liveActivity.update(metrics, sport: liveSport) }
+            if let liveSport { liveActivity.update(metrics, sport: liveSport, note: positionNote) }
         #endif
     }
 
@@ -1476,7 +1590,7 @@ final class SessionRecorder {
         refreshBackToLaunch()
         refreshWindwardMark()
         #if os(iOS)
-            if let liveSport { liveActivity.update(metrics, sport: liveSport) }
+            if let liveSport { liveActivity.update(metrics, sport: liveSport, note: positionNote) }
         #endif
     }
 
@@ -1659,8 +1773,9 @@ final class SessionRecorder {
             ingestDelivered: { if let liveSession { ingestDeliveredHeartRate(session: liveSession) } },
             ingestStop: { ingest(.event(SessionEvent(t: stopped.mono - startUnix, type: .stop))) })
         #if os(iOS)
-            backgroundActivity?.invalidate()
-            backgroundActivity = nil
+            releaseLocation()
+            renewsBackgroundActivity = false
+            positionWait = nil
         #endif
         serviceSession?.invalidate()
         serviceSession = nil

@@ -1,3 +1,4 @@
+import HealthKit
 import Synchronization
 import XCTest
 
@@ -391,8 +392,89 @@ final class WorkoutRecoveryTests: XCTestCase {
     }
 
     func testAnErrorFromHealthKitIsNotNone() {
-        XCTAssertThrowsError(try WorkoutSource.activeSession(nil, CocoaError(.fileNoSuchFile)).get())
-        XCTAssertNil(try WorkoutSource.activeSession(nil, nil).get())
+        let noSession: HKWorkoutSession? = nil
+        XCTAssertThrowsError(try WorkoutSource.activeSession(noSession, CocoaError(.fileNoSuchFile)).get())
+        XCTAssertNil(try WorkoutSource.activeSession(noSession, nil).get())
+    }
+
+    // MARK: The iPhone (#423)
+
+    /// A session as HealthKit hands one back.
+    private struct FakeSession: RecoverableWorkout {
+        var name: String
+        var type: HKWorkoutSessionType = .primary
+        var state: HKWorkoutSessionState = .running
+    }
+
+    func testOnlyThisDevicesRunningWorkoutIsHandedOver() throws {
+        let own = try WorkoutSource.activeSession(FakeSession(name: "own"), nil).get()
+        XCTAssertEqual(own?.name, "own")
+        let paused = FakeSession(name: "own", state: .paused)
+        XCTAssertEqual(try WorkoutSource.activeSession(paused, nil).get()?.name, "own")
+        XCTAssertNil(try WorkoutSource.activeSession(FakeSession(name: "own", state: .ended), nil).get())
+        for state in [HKWorkoutSessionState.running, .paused, .ended] {
+            let mirrored = FakeSession(name: "watch", type: .mirrored, state: state)
+            XCTAssertThrowsError(try WorkoutSource.activeSession(mirrored, nil).get(), "\(state.rawValue)") {
+                XCTAssertTrue($0 is WorkoutSource.MirroredWorkout)
+            }
+        }
+    }
+
+    /// The watch is recording, and HealthKit hands its mirrored session to the iPhone's
+    /// recovery: at launch, when iOS asks for one, and each time the app becomes active.
+    func testTheWatchsMirroredWorkoutIsNeitherTakenNorEnded() async {
+        var ended: [String] = []
+        let answers = Mutex<[FakeSession?]>([])
+        let mirrored = FakeSession(name: "watch", type: .mirrored)
+        let recovery = WorkoutRecovery<FakeSession>(
+            ask: { reply in
+                let next = answers.withLock { $0.isEmpty ? mirrored : $0.removeFirst() }
+                reply(WorkoutSource.activeSession(next, nil))
+            }, isInUse: { false }, end: { ended.append($0.name) })
+        let taken = await recovery.session(attempts: 3, timeout: .seconds(10), pause: .milliseconds(1))
+        XCTAssertNil(taken)
+        await recovery.endUnused(attempts: 3, timeout: .seconds(10), pause: .milliseconds(1))
+        await recovery.appBecameActive(attempts: 3, timeout: .seconds(10), pause: .milliseconds(1))
+        XCTAssertEqual(ended, [])
+        // The iPhone's own may still be there: asked for again, and found behind the watch's.
+        XCTAssertTrue(recovery.needsAnswer)
+        answers.withLock { $0 = [mirrored, FakeSession(name: "phone")] }
+        let own = await recovery.session(attempts: 3, timeout: .seconds(10), pause: .milliseconds(1))
+        XCTAssertEqual(own?.name, "phone")
+        XCTAssertEqual(ended, [])
+    }
+
+    /// "Don't Resume": the wait ends at once, with no further attempt, and a workout that comes
+    /// later is ended unless a new session has one.
+    func testTheUserCanStopWaiting() async {
+        for startsAnother in [false, true] {
+            ended = []
+            saved = false
+            inUse = true
+            let request = health.asked
+            let recovery = makeRecovery()
+            let started = ContinuousClock.now
+            let waiting = Task { await recovery.session() }
+            await wait { health.asked == request + 1 }
+            recovery.stopWaiting()
+            let workout = await waiting.value
+            XCTAssertNil(workout)
+            XCTAssertLessThan(ContinuousClock.now - started, .seconds(5))
+            XCTAssertEqual(health.asked, request + 1)
+            inUse = startsAnother
+            await health.answer(request, "workout")
+            XCTAssertEqual(ended, startsAnother ? [] : ["workout"])
+        }
+    }
+
+    func testStoppingAWaitDoesNotStopTheNext() async {
+        let recovery = makeRecovery()
+        recovery.stopWaiting()
+        let waiting = Task { await recovery.session() }
+        await wait { health.asked == 1 }
+        await health.answer(0, "workout")
+        let workout = await waiting.value
+        XCTAssertEqual(workout, "workout")
     }
 
     func testAnOldRequestsNoneOrErrorDoesNotEndANewerWait() async {
