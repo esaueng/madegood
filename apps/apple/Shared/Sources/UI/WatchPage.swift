@@ -1,4 +1,5 @@
 #if os(watchOS)
+    import Foundation
     import WaterKit
 
     /// Every page the watch opens over its start, session or way-back screen, on the one path of
@@ -17,7 +18,8 @@
         #if MADEGOOD_VOYAGES
             case route
             case voyage
-            case voyageLog
+            /// The log of the voyage with this ID, never of the one after it.
+            case voyageLog(UUID)
         #endif
     }
 #endif

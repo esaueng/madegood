@@ -259,7 +259,8 @@ extension View {
     /// (presentations don't inherit them). `-uiTestActionButton` adds a button for the
     /// Action button, which UI tests can't press, with `id`; `-uiTestOutsidePresses` adds one
     /// for its first press, which starts a session, and one for a man-overboard mark, as Siri
-    /// or a control sets it, both over any open page; `-uiTestLargestText` sets the largest
+    /// or a control sets it, both over any open page; `-uiTestVoyageChanges` adds one that ends
+    /// the iPhone's voyage and one that starts its next; `-uiTestLargestText` sets the largest
     /// accessibility text size, for layout tests.
     @ViewBuilder
     func uiTestHooks(actionButtonID id: String = "debug.actionButton") -> some View {
@@ -284,6 +285,18 @@ extension View {
                     .font(.caption2)
                     .buttonStyle(.plain)
                 }
+                #if MADEGOOD_VOYAGES
+                    if arguments.contains("-uiTestVoyageChanges") {
+                        HStack {
+                            Button("End") { VoyageGlanceDemo.end() }
+                                .accessibilityIdentifier("debug.voyageEnd")
+                            Button("Next") { VoyageGlanceDemo.startNext() }
+                                .accessibilityIdentifier("debug.voyageNext")
+                        }
+                        .font(.caption2)
+                        .buttonStyle(.plain)
+                    }
+                #endif
             }
             // Every size, as without it, unless asked for the largest.
             .dynamicTypeSize((arguments.contains("-uiTestLargestText") ? .accessibility5 : .xSmall) ... .accessibility5)

@@ -105,7 +105,7 @@ struct WatchContentView: View {
             case .voyage:
                 ScrollView { VoyageGlanceView(model: .shared) }
                     .navigationTitle("Voyage")
-            case .voyageLog: VoyageQuickLogPage(model: .shared)
+            case .voyageLog(let voyageID): VoyageQuickLogPage(voyageID: voyageID, model: .shared)
         #endif
         }
     }
@@ -125,6 +125,9 @@ private struct StartScreen: View {
     /// Off when pushed from the man-overboard page, where the corner holds Back.
     var showsAbout = true
     @Binding var path: [WatchPage]
+    /// A sport was tapped on New session. The page closes once the countdown or the session
+    /// is up, which it would cover; a start that fails leaves it open, with the error.
+    @State private var isStarting = false
     @State private var store = SettingsStore.shared
     @State private var titleScale: CGFloat = 1
 
@@ -140,7 +143,11 @@ private struct StartScreen: View {
                 ForEach(store.startList(), id: \.self) { sport in
                     SportCard(
                         sport: sport, detail: detail(for: sport), countdownMinutes: store[sport].countdownMinutes,
-                        titleScale: titleScale, start: { controller.begin(sport) },
+                        titleScale: titleScale,
+                        start: {
+                            isStarting = !showsAbout
+                            controller.begin(sport)
+                        },
                         openSettings: { open(.sportSettings(sport)) })
                 }
                 if let error = controller.recorder.lastError {
@@ -183,6 +190,12 @@ private struct StartScreen: View {
                     .accessibilityIdentifier("start.about")
                 }
             }
+        }
+        .onChange(of: isStarting && (controller.countdown != nil || controller.recorder.isRecording)) { _, isUp in
+            if isUp { path = [] }
+        }
+        .onChange(of: controller.isBusy) { _, isBusy in
+            if !isBusy { isStarting = false }
         }
     }
 

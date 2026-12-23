@@ -183,25 +183,19 @@
         }
     }
 
-    /// `VoyageQuickLogList` for the voyage the iPhone last sent.
+    /// `VoyageQuickLogList` for one voyage, as the iPhone last sent it. It closes once that
+    /// voyage ended or another took its place: an entry must not go to the next one.
     struct VoyageQuickLogPage: View {
+        let voyageID: UUID
         let model: VoyageGlanceModel
+        @Environment(\.dismiss) private var dismiss
 
         var body: some View {
-            if let glance = model.glance {
+            if let glance = model.glance, glance.voyageID == voyageID {
                 VoyageQuickLogList(glance: glance, model: .shared)
             } else {
-                NoVoyageText()
+                Color.clear.onAppear { dismiss() }
             }
-        }
-    }
-
-    private struct NoVoyageText: View {
-        var body: some View {
-            Text("No voyage recording on iPhone.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("voyage.none")
         }
     }
 
@@ -267,7 +261,10 @@
                     content(glance, now: context.date)
                 }
             } else {
-                NoVoyageText()
+                Text("No voyage recording on iPhone.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("voyage.none")
             }
         }
 
@@ -340,7 +337,7 @@
                         .foregroundStyle(statusColor(status))
                         .accessibilityIdentifier("voyage.log.status")
                 }
-                NavigationLink(value: WatchPage.voyageLog) {
+                NavigationLink(value: WatchPage.voyageLog(glance.voyageID)) {
                     Label("Log Entry", systemImage: "square.and.pencil")
                 }
                 .accessibilityIdentifier("voyage.log")
@@ -433,6 +430,16 @@
                     glance.fixAt = nil
                     model.receive(.glance(glance))
                 }
+            }
+
+            /// The voyage ends, or another takes its place, over any open page.
+            static func end(_ model: VoyageGlanceModel = .shared) { model.receive(.ended) }
+            static func startNext(_ model: VoyageGlanceModel = .shared) {
+                model.receive(
+                    .glance(
+                        VoyageGlance(
+                            voyageID: UUID(), voyageName: "Next passage", phase: .watching, status: "Moored",
+                            engineRunning: false)))
             }
 
             /// The phone saved `entry`: its glance shows it as the latest.
