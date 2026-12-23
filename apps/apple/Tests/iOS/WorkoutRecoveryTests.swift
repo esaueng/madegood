@@ -22,6 +22,11 @@ final class WorkoutRecoveryTests: XCTestCase {
 
         func answer(_ numbers: [Int], _ workout: String?) async { await reply(numbers, .success(workout)) }
 
+        /// Answers without waiting for the answer to reach the main actor.
+        func answerOnly(_ request: Int, _ workout: String?) {
+            requests.withLock { $0[request] }(.success(workout))
+        }
+
         func fail(_ request: Int) async { await reply([request], .failure(Unreachable())) }
 
         private func reply(_ numbers: [Int], _ result: Result<String?, any Error>) async {
@@ -465,6 +470,54 @@ final class WorkoutRecoveryTests: XCTestCase {
             await health.answer(request, "workout")
             XCTAssertEqual(ended, startsAnother ? [] : ["workout"])
         }
+    }
+
+    /// Review of #435: a workout that came just as the user stopped the wait was handed over
+    /// all the same. It is not, and it is not forgotten: it is ended, without asking HealthKit
+    /// again, unless a new session or countdown has one by then.
+    func testAWorkoutThatComesAsTheUserStopsWaitingIsDeclinedAndEnded() async {
+        for answersFirst in [true, false] {
+            for startsAnother in [false, true] {
+                ended = []
+                saved = false
+                // The recorder is held while it recovers.
+                inUse = true
+                let request = health.asked
+                let recovery = makeRecovery()
+                let waiting = Task { await recovery.session() }
+                await wait { health.asked == request + 1 }
+                // Both are due before the wait goes on.
+                if answersFirst {
+                    health.answerOnly(request, "workout")
+                    recovery.stopWaiting()
+                } else {
+                    recovery.stopWaiting()
+                    health.answerOnly(request, "workout")
+                }
+                let workout = await waiting.value
+                XCTAssertNil(workout, "resumed all the same")
+                for _ in 0..<20 { await Task.yield() }
+                XCTAssertEqual(ended, [], "the recorder still holds it")
+                XCTAssertTrue(saved)
+                inUse = startsAnother
+                let ending = Task { await recovery.endUnused() }
+                // Answered after the wait had ended, there is no handle to end: asked for again.
+                try? await Task.sleep(for: .milliseconds(20))
+                if health.asked > request + 1 { await health.answer(request + 1, "workout") }
+                await ending.value
+                if answersFirst { XCTAssertEqual(health.asked, request + 1) }
+                XCTAssertEqual(ended, startsAnother ? [] : ["workout"])
+                XCTAssertEqual(saved, startsAnother, "asked for again after that session")
+            }
+        }
+    }
+
+    /// A countdown's workout may not be prepared yet, or could not be.
+    func testACountdownCountsAsUsingAWorkout() {
+        let recorder = SessionRecorder()
+        XCTAssertFalse(recorder.holdsWorkout)
+        recorder.isCountingDown = { true }
+        XCTAssertTrue(recorder.holdsWorkout)
     }
 
     func testStoppingAWaitDoesNotStopTheNext() async {

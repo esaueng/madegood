@@ -47,9 +47,24 @@ final class SessionController {
 
     private var ticker: Task<Void, Never>?
 
-    /// Tests make their own, around a recorder with a stand-in for HealthKit.
-    init(recorder: SessionRecorder = SessionRecorder()) {
-        self.recorder = recorder
+    #if os(iOS)
+        private let protectedData: ProtectedData
+
+        /// Tests make their own, around a recorder with a stand-in for HealthKit.
+        init(recorder: SessionRecorder = SessionRecorder(), protectedData: ProtectedData = ProtectedData()) {
+            self.recorder = recorder
+            self.protectedData = protectedData
+            observeRecorder()
+            recorder.isCountingDown = { [weak self] in self?.countdown != nil }
+        }
+    #else
+        private init() {
+            recorder = SessionRecorder()
+            observeRecorder()
+        }
+    #endif
+
+    private func observeRecorder() {
         recorder.onFinish = { [weak self] folder in
             guard let self, let sport = self.sport else { return }
             let metrics = self.recorder.metrics
@@ -279,8 +294,9 @@ final class SessionController {
     private(set) var isRecovering = false
     /// HealthKit has not answered yet (`stopWaitingForWorkout`).
     private(set) var isWaitingForWorkout = false
-    /// The system asked for a recovery while one was running.
-    private var isRequested = false
+    /// The workout is to be ended if the recording can't go on: the system asked for a recovery,
+    /// so there is one, or the user declined to go on with it.
+    private var endsUnusedWorkout = false
 
     #if os(iOS)
         /// Posted once a recording held back by `recoverSession` can't go on: History lists it
@@ -302,9 +318,16 @@ final class SessionController {
     /// A watch session the iPhone starts to mirror meanwhile changes nothing: the iPhone's own
     /// recording goes on as one the mirror joined later would, or the mirror shows once it is
     /// released.
+    ///
+    /// An iPhone launched after a restart, before it is first unlocked, can't read which recording
+    /// it is: all marked ones are held back, and nothing is ended, until it can (`ProtectedData`).
     func recoverSession(requested: Bool = false) {
-        if isRecovering, requested { isRequested = true }
+        if isRecovering, requested { endsUnusedWorkout = true }
         guard !isRecovering, !isBusyLocally else { return }
+        #if os(iOS)
+            let locked = SessionLiveState.locked(in: RecordingStore.root)
+            if !locked.isEmpty { return recoverOnceUnlocked(locked, requested: requested) }
+        #endif
         guard let folder = SessionLiveState.takeInterrupted(in: RecordingStore.root) else {
             #if os(iOS)
                 recorder.endLeftoverActivities()
@@ -312,31 +335,63 @@ final class SessionController {
             if requested { Task { await recorder.workoutRecovery.endUnused() } }
             return
         }
-        guard recorder.beginRecovery() else { return }
+        guard beginRecovery(of: [folder], requested: requested) else { return }
+        Task { await goOn(with: folder) }
+    }
+
+    #if os(iOS)
+        /// Holds `folders` back until they can be read, and only then finds the one to go on with.
+        /// One that still can't be is damaged, and is released like any other.
+        private func recoverOnceUnlocked(_ folders: [URL], requested: Bool) {
+            guard beginRecovery(of: folders, requested: requested) else { return }
+            Task {
+                await protectedData.waitUntilAvailable()
+                let folder = SessionLiveState.takeInterrupted(in: RecordingStore.root)
+                let others = folders.filter { $0.lastPathComponent != folder?.lastPathComponent }
+                for other in others { RecordingTransfer.shared.markActive(other, false) }
+                if !others.isEmpty { NotificationCenter.default.post(name: Self.didReleaseRecording, object: nil) }
+                await goOn(with: folder)
+            }
+        }
+    #endif
+
+    /// Holds the recorder and `folders` while a recovery is undecided.
+    private func beginRecovery(of folders: [URL], requested: Bool) -> Bool {
+        guard recorder.beginRecovery() else { return false }
         isRecovering = true
-        isRequested = requested
-        RecordingTransfer.shared.markActive(folder, true)
-        Task {
-            let recovered = await recover(folder)
-            isRecovering = false
-            guard !recovered else { return }
-            recorder.endRecovery()
+        endsUnusedWorkout = requested
+        for folder in folders { RecordingTransfer.shared.markActive(folder, true) }
+        return true
+    }
+
+    /// Goes on with the recording in `folder`, or releases it and the recorder. Nil: there is none.
+    private func goOn(with folder: URL?) async {
+        var recovered = false
+        if let folder { recovered = await recover(folder) }
+        isRecovering = false
+        guard !recovered else { return }
+        recorder.endRecovery()
+        if let folder {
             SessionLiveState.remove(from: folder)
             RecordingTransfer.shared.markActive(folder, false)
-            #if os(watchOS)
-                RecordingTransfer.shared.sendAllPending()
-            #else
-                recorder.endLeftoverActivities()
-                NotificationCenter.default.post(name: Self.didReleaseRecording, object: nil)
-            #endif
-            // There is a workout, if HealthKit did not hand it over in time.
-            if isRequested { await recorder.workoutRecovery.endUnused() }
         }
+        #if os(watchOS)
+            RecordingTransfer.shared.sendAllPending()
+        #else
+            recorder.endLeftoverActivities()
+            NotificationCenter.default.post(name: Self.didReleaseRecording, object: nil)
+        #endif
+        // HealthKit may not have handed it over in time. Not one a new session or countdown uses.
+        if endsUnusedWorkout { await recorder.workoutRecovery.endUnused() }
     }
 
     /// The user would rather start a new session than wait for HealthKit: the recording is kept
-    /// as an interrupted one. Too late once HealthKit has answered.
-    func stopWaitingForWorkout() { recorder.workoutRecovery.stopWaiting() }
+    /// as an interrupted one and its workout ended. Too late once HealthKit's workout is taken.
+    func stopWaitingForWorkout() {
+        guard isWaitingForWorkout else { return }
+        endsUnusedWorkout = true
+        recorder.workoutRecovery.stopWaiting()
+    }
 
     /// Ends a workout left over from before the app stopped, if HealthKit did not say in
     /// time whether there is one (#422). The recording it belonged to was sent or listed by then

@@ -121,7 +121,9 @@ on with a session after a crash or relaunch, on the watch (#421) and on the iPho
   the phone is unlocked; if not, the session must say "Waiting for GPS" or "Open MadeGood for
   GPS". Then swipe the app away in the app switcher during a session and open it again. In the
   simulator HealthKit keeps the workout and the session goes on; Apple does not say what an
-  iPhone does. If the workout has ended, the recording must be in History as it was.
+  iPhone does. If the workout has ended, the recording must be in History as it was. Last,
+  restart the iPhone during a session, wait a few minutes before unlocking it, and open the app:
+  the session must go on or be in History, whichever way iOS launched the app.
 - ⬜ Watch → iPhone handoff on physical devices (#110). **Unverified**: simulators
   report file transfers as finished but never deliver them.
 

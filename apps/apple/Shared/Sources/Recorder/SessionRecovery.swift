@@ -40,21 +40,40 @@ struct SessionLiveState: Codable, Equatable, Sendable {
     }
 
     /// The recording in `root` that was running when the app stopped: the newest one marked by
-    /// this file and never stopped cleanly. A mark left on any other recording is removed,
-    /// except one whose `meta.json` can't be read now: an iPhone launched after a restart, before
-    /// it is first unlocked, can read none.
+    /// this file and never stopped cleanly. A mark left on any other recording is removed.
+    /// Not to be asked while the marked ones may only be locked (`locked`).
     ///
     /// Only a marked recording: one without the mark (from an earlier version of the app, or
     /// whose mark could not be saved) may already be on its way to the iPhone.
     static func takeInterrupted(in root: URL) -> URL? {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-        let marked = folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(fileName).path) }
+        let marked = marked(in: root)
         let newest = marked.filter(RecordingContinuation.isUnfinished).max { startedAt($0) < startedAt($1) }
-        for folder in marked where folder != newest && (try? RawSessionReader.readMeta(folder: folder)) != nil {
-            remove(from: folder)
-        }
+        for folder in marked where folder != newest { remove(from: folder) }
         return newest
     }
+
+    private static func marked(in root: URL) -> [URL] {
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return folders.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent(fileName).path) }
+    }
+
+    #if os(iOS)
+        /// Every marked recording in `root` if any can't be read, so that nothing can be decided
+        /// yet: an iPhone launched after a restart, before it is first unlocked, sees the files but
+        /// reads none. Empty when all can be, or are damaged: a missing or broken `meta.json` stays so.
+        static func locked(in root: URL) -> [URL] {
+            let marked = marked(in: root)
+            let isLocked = marked.contains { folder in
+                do {
+                    _ = try RawSessionReader.readMeta(folder: folder)
+                    return false
+                } catch {
+                    return !(error is RawSessionReader.Error)
+                }
+            }
+            return isLocked ? marked : []
+        }
+    #endif
 
     private static func startedAt(_ folder: URL) -> Double {
         (try? RawSessionReader.readMeta(folder: folder))?.startedAt ?? 0

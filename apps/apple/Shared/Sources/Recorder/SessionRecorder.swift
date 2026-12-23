@@ -745,7 +745,13 @@ final class SessionRecorder {
     private static let workoutNeedsAnswerKey = "recorder.workoutNeedsAnswer"
 
     /// Whether a workout session of this recorder's exists or is on its way.
-    var holdsWorkout: Bool { state != .idle || workout != nil || prepared != nil || prepareID != nil }
+    var holdsWorkout: Bool {
+        state != .idle || workout != nil || prepared != nil || prepareID != nil || isCountingDown()
+    }
+
+    /// Whether a countdown runs, whose workout may not be prepared yet or could not be. Set on
+    /// the iPhone by `SessionController`.
+    @ObservationIgnored var isCountingDown: () -> Bool = { false }
 
     func endRecovery() {
         guard state == .starting else { return }

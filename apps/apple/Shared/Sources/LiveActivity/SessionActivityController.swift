@@ -26,7 +26,7 @@
         /// the process mid-session) whose session does not go on.
         func endLeftovers() {
             guard activity == nil else { return }
-            enqueue { await Self.endAll(except: nil) }
+            endOthers()
         }
 
         /// Goes on with the activity an earlier run of the app left for the session that started
@@ -47,8 +47,7 @@
             activity = left
             lastState = nil
             lastUpdate = .distantPast
-            let id = left.id
-            enqueue { await Self.endAll(except: id) }
+            endOthers(than: left.id)
             update(metrics, sport: sport, note: note)
         }
 
@@ -74,8 +73,7 @@
                 self.activity = activity
                 lastState = state
                 lastUpdate = Date()
-                let id = activity.id
-                enqueue { await Self.endAll(except: id) }
+                endOthers(than: activity.id)
             } catch {
                 print("SessionActivityController: could not start: \(error)")
             }
@@ -115,17 +113,24 @@
             }
         }
 
-        private func enqueue(_ operation: @escaping @Sendable () async -> Void) {
+        /// Ends the activities there are now, except `keep`. Chosen here and not when the queue
+        /// gets to it: a session can have started its own by then.
+        private func endOthers(than keep: String? = nil) {
+            let others = Set(Activity<SessionActivityAttributes>.activities.map(\.id).filter { $0 != keep })
+            guard !others.isEmpty else { return }
+            enqueue {
+                for activity in Activity<SessionActivityAttributes>.activities where others.contains(activity.id) {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+
+        /// Internal for tests, which hold the queue up.
+        func enqueue(_ operation: @escaping @Sendable () async -> Void) {
             let previous = queue
             queue = Task.detached {
                 await previous?.value
                 await operation()
-            }
-        }
-
-        private nonisolated static func endAll(except keep: String?) async {
-            for activity in Activity<SessionActivityAttributes>.activities where activity.id != keep {
-                await activity.end(nil, dismissalPolicy: .immediate)
             }
         }
 

@@ -124,7 +124,10 @@ iPhone (live view / standalone session)   │ on finish: post-analysis (WaterKit
 - The **iPhone can run sessions alone** (`HKWorkoutSession` on iOS 26), which matters
   for motorboating and phone-in-a-drybag use. Such a session goes on after a crash as a watch
   session does, if it has a HealthKit workout. Until HealthKit answers, the recording is not
-  listed, synced or analyzed; if it can't go on, it stays in History as an interrupted one. A
+  listed, synced or analyzed; if it can't go on, it stays in History as an interrupted one. An
+  iPhone launched after a restart can't read the recording before the first unlock, so nothing
+  is decided or ended until then. A user who chooses Don't Resume keeps the recording, and the
+  app ends the workout unless a new session or countdown has begun. A
   session mirrored from the watch is the watch's: the phone never takes it over or ends it.
 - **Device-generated UUIDs** for sessions, so sync is idempotent and retryable.
 

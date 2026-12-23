@@ -1,6 +1,7 @@
 import ActivityKit
 import HealthKit
 import Synchronization
+import UIKit
 import WaterKit
 import XCTest
 
@@ -415,7 +416,9 @@ final class SessionRecoveryTests: XCTestCase {
 
     /// A phone launched after it stopped mid-session: the recording is in the app's own library,
     /// as `RecordingTransfer`, `SessionLibrary` and `SyncModel` read it.
-    private func relaunched(marked: Bool = true) throws -> (SessionController, Health, Recording) {
+    private func relaunched(
+        marked: Bool = true, protectedData: ProtectedData = ProtectedData()
+    ) throws -> (SessionController, Health, Recording) {
         let key = "recorder.workoutNeedsAnswer"
         let needsAnswer = UserDefaults.standard.object(forKey: key)
         let library = RecordingStore.root
@@ -429,7 +432,8 @@ final class SessionRecoveryTests: XCTestCase {
             try? FileManager.default.removeItem(at: folder)
         }
         let health = Health()
-        let controller = SessionController(recorder: SessionRecorder(askForWorkout: { health.ask($0) }))
+        let controller = SessionController(
+            recorder: SessionRecorder(askForWorkout: { health.ask($0) }), protectedData: protectedData)
         return (controller, health, recording)
     }
 
@@ -493,6 +497,146 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertFalse(controller.isWaitingForWorkout)
         XCTAssertTrue(isListed(recording))
         XCTAssertTrue(controller.recorder.workoutRecovery.needsAnswer, "its workout may still run")
+        // The user declined it, so it is asked for at once to be ended, not at the next activation.
+        await wait { health.asked == 2 }
+    }
+
+    /// Makes `meta.json` as unreadable as a protected file is before the first unlock.
+    private func lock(_ recording: Recording, _ isLocked: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: isLocked ? 0 : 0o644],
+            ofItemAtPath: recording.folder.appendingPathComponent("meta.json").path)
+    }
+
+    private typealias SessionActivity = Activity<SessionActivityAttributes>
+
+    private func requestActivity(startedAt: Date) throws -> SessionActivity {
+        do {
+            return try SessionActivity.request(
+                attributes: SessionActivityAttributes(
+                    sportName: Sport.kayak.displayName, sportIcon: Sport.kayak.iconName, startedAt: startedAt),
+                content: ActivityContent(
+                    state: SessionActivityController.state(nil, sport: .kayak), staleDate: nil))
+        } catch {
+            throw XCTSkip("This simulator starts no Live Activity: \(error)")
+        }
+    }
+
+    private func isRunning(_ activity: SessionActivity) -> Bool {
+        SessionActivity.activities.contains {
+            $0.id == activity.id && [.active, .stale].contains($0.activityState)
+        }
+    }
+
+    /// Review of #435: launched after a restart, before the first unlock, the app took a
+    /// recording it could not read for none, so it ended the Live Activity and the workout.
+    func testNothingIsDecidedBeforeTheFirstUnlock() async throws {
+        for requested in [false, true] {
+            var isAvailable = false
+            let center = NotificationCenter()
+            let (controller, health, recording) = try relaunched(
+                protectedData: ProtectedData(isAvailable: { isAvailable }, center: center))
+            let activity = try requestActivity(startedAt: Date(timeIntervalSince1970: recording.start))
+            try lock(recording, true)
+            controller.recoverSession()
+            if requested { controller.recoverSession(requested: true) }
+            for _ in 0..<2 {
+                XCTAssertTrue(controller.isRecovering)
+                XCTAssertTrue(controller.recorder.holdsWorkout, "a workout it is handed now is left alone")
+                XCTAssertTrue(RecordingTransfer.shared.isRecording(recording.folder))
+                XCTAssertFalse(isListed(recording))
+                XCTAssertEqual(health.asked, 0)
+                XCTAssertTrue(isRunning(activity))
+                try await Task.sleep(for: .milliseconds(200))
+            }
+
+            try lock(recording, false)
+            isAvailable = true
+            center.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            await wait { health.asked == 1 }
+            XCTAssertTrue(controller.isWaitingForWorkout)
+            XCTAssertFalse(isListed(recording))
+            XCTAssertTrue(isRunning(activity))
+            for request in 1...3 {
+                await wait { health.asked == request }
+                health.answerNone()
+            }
+            await wait { !controller.isRecovering }
+            XCTAssertTrue(isListed(recording))
+            await wait { !isRunning(activity) }
+            // The system's request is still remembered: its workout is asked for once more, to end it.
+            if requested { await wait { health.asked == 4 } }
+            try await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(health.asked, requested ? 4 : 3)
+        }
+    }
+
+    /// The other side of it: what can't be read on an unlocked iPhone never will be.
+    func testADamagedRecordingIsNotHeldBackForEver() async throws {
+        let damage: [(Recording) throws -> Void] = [
+            { try Data("{".utf8).write(to: $0.folder.appendingPathComponent("meta.json")) },
+            { try FileManager.default.removeItem(at: $0.folder.appendingPathComponent("meta.json")) },
+            { try self.lock($0, true) },
+        ]
+        for (index, damage) in damage.enumerated() {
+            let (controller, health, recording) = try relaunched(
+                protectedData: ProtectedData(isAvailable: { true }, center: NotificationCenter()))
+            try damage(recording)
+            controller.recoverSession()
+            // Damaged or missing says so at any time; only the last one is looked at again.
+            XCTAssertEqual(controller.isRecovering, index == 2)
+            await wait { !controller.isRecovering }
+            XCTAssertEqual(controller.recorder.state, .idle)
+            XCTAssertFalse(RecordingTransfer.shared.isRecording(recording.folder))
+            XCTAssertNil(SessionLiveState.load(from: recording.folder))
+            XCTAssertEqual(health.asked, 0)
+        }
+    }
+
+    func testTheUnlockIsNotMissedWhileTheAppIsSuspended() async {
+        var isAvailable = false
+        let center = NotificationCenter()
+        let protectedData = ProtectedData(isAvailable: { isAvailable }, center: center)
+        var isDone = false
+        let waiting = Task {
+            await protectedData.waitUntilAvailable()
+            isDone = true
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(isDone)
+        isAvailable = true
+        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        await wait { isDone }
+        await waiting.value
+    }
+
+    /// Review of #435: the cleanup listed the activities when its turn came, and ended the one
+    /// of a session started since.
+    func testADelayedCleanupLeavesANewSessionsLiveActivity() async throws {
+        for resumes in [false, true] {
+            let start = Date(timeIntervalSinceNow: -600)
+            let own = try requestActivity(startedAt: start)
+            let leftover = try requestActivity(startedAt: start.addingTimeInterval(-7_200))
+            let controller = SessionActivityController()
+            // Something before it in the queue takes its time.
+            let (gate, open) = AsyncStream.makeStream(of: Void.self)
+            controller.enqueue { for await _ in gate {} }
+            if resumes {
+                controller.resume(nil, sport: .kayak, startedAt: start)
+            } else {
+                controller.endLeftovers()
+            }
+            let new = try requestActivity(startedAt: Date())
+            open.finish()
+            await wait { !isRunning(leftover) }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(isRunning(new), "ended the new session's")
+            XCTAssertEqual(isRunning(own), resumes)
+            SessionActivityController().endLeftovers()
+            await wait { !isRunning(new) && !isRunning(own) }
+        }
     }
 
     /// A launch with nothing to go on with asks HealthKit nothing and holds nothing: the
@@ -592,15 +736,20 @@ final class SessionRecoveryTests: XCTestCase {
         XCTAssertFalse(belongs(.kayak, after: 60))
     }
 
-    /// An iPhone restarted and not yet unlocked can't read the recording: it stays marked for
-    /// a launch that can.
-    func testAMarkedRecordingThatCannotBeReadKeepsItsMark() throws {
-        let recording = try Recording(in: root)
-        SessionLiveState().save(to: recording.folder)
-        let meta = recording.folder.appendingPathComponent("meta.json")
-        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: meta.path)
-        XCTAssertNil(SessionLiveState.takeInterrupted(in: root))
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: meta.path)
+    /// An iPhone restarted and not yet unlocked can't read the recording: none is chosen or
+    /// loses its mark until it can.
+    func testMarkedRecordingsThatCannotBeReadAreLocked() throws {
+        let older = try Recording(in: root, start: 1_800_000_000)
+        let recording = try Recording(in: root, start: 1_800_010_000)
+        _ = try Recording(in: root, start: 1_800_020_000)
+        for marked in [older, recording] { SessionLiveState().save(to: marked.folder) }
+        func locked() -> Set<String> { Set(SessionLiveState.locked(in: root).map(\.lastPathComponent)) }
+        XCTAssertEqual(locked(), [])
+        try lock(recording, true)
+        XCTAssertEqual(locked(), [older.folder.lastPathComponent, recording.folder.lastPathComponent])
+        XCTAssertNotNil(SessionLiveState.load(from: recording.folder))
+        try lock(recording, false)
+        XCTAssertEqual(locked(), [])
         XCTAssertEqual(
             SessionLiveState.takeInterrupted(in: root)?.lastPathComponent, recording.folder.lastPathComponent)
     }
