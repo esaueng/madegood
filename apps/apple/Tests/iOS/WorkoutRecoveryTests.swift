@@ -288,7 +288,7 @@ final class WorkoutRecoveryTests: XCTestCase {
     /// handed over the workout, in the pause before the next attempt.
     func testAWorkoutLeftAloneAfterANewerNoneIsAskedForAgain() async {
         let recovery = await makeUnansweredRecovery()
-        let retry = activate(recovery, attempts: 2, pause: .milliseconds(300))
+        let retry = activate(recovery, attempts: 2, pause: .seconds(2))
         await wait { health.asked == 2 }
         guard health.asked == 2 else { return retry.cancel() }
         await health.answer(1, nil)
