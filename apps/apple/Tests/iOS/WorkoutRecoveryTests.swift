@@ -10,18 +10,24 @@ final class WorkoutRecoveryTests: XCTestCase {
     /// HealthKit, answering when the test says so, on a background queue. Every answer is
     /// another handle on the same workout.
     private final class Health: Sendable {
-        private let requests = Mutex<[@Sendable (String?) -> Void]>([])
+        private struct Unreachable: Error {}
+
+        private let requests = Mutex<[WorkoutRecovery<String>.Reply]>([])
         var asked: Int { requests.withLock { $0.count } }
 
-        func ask(_ answer: @escaping @Sendable (String?) -> Void) { requests.withLock { $0.append(answer) } }
+        func ask(_ answer: @escaping WorkoutRecovery<String>.Reply) { requests.withLock { $0.append(answer) } }
 
         func answer(_ request: Int, _ workout: String?) async { await answer([request], workout) }
 
-        func answer(_ numbers: [Int], _ workout: String?) async {
+        func answer(_ numbers: [Int], _ workout: String?) async { await reply(numbers, .success(workout)) }
+
+        func fail(_ request: Int) async { await reply([request], .failure(Unreachable())) }
+
+        private func reply(_ numbers: [Int], _ result: Result<String?, any Error>) async {
             let answers = requests.withLock { requests in numbers.map { requests[$0] } }
             await withCheckedContinuation { done in
                 DispatchQueue.global().async {
-                    for answer in answers { answer(workout) }
+                    for answer in answers { answer(result) }
                     done.resume()
                 }
             }
@@ -35,10 +41,37 @@ final class WorkoutRecoveryTests: XCTestCase {
     private var inUse = false
     private var ended: [String] = []
 
-    private func makeRecovery() -> WorkoutRecovery<String> {
+    /// What is kept for the next launch.
+    private var saved = false
+
+    private func makeRecovery(isInUse: (() -> Bool)? = nil) -> WorkoutRecovery<String> {
         WorkoutRecovery(
-            ask: { [health] in health.ask($0) }, isInUse: { [unowned self] in inUse },
-            end: { [unowned self] in ended.append($0) })
+            ask: { [health] in health.ask($0) }, isInUse: isInUse ?? { [unowned self] in inUse },
+            end: { [unowned self] in ended.append($0) }, needsAnswer: saved, save: { [unowned self] in saved = $0 })
+    }
+
+    /// A recovery at launch that gave up: HealthKit never answered request 0.
+    private func makeUnansweredRecovery(isInUse: (() -> Bool)? = nil) async -> WorkoutRecovery<String> {
+        let recovery = makeRecovery(isInUse: isInUse)
+        let workout = await recovery.session(attempts: 2, timeout: .milliseconds(20), pause: .milliseconds(1))
+        XCTAssertNil(workout)
+        XCTAssertEqual(health.asked, 1)
+        return recovery
+    }
+
+    /// The app becomes active.
+    private func activate(
+        _ recovery: WorkoutRecovery<String>, attempts: Int = 1, timeout: Duration = .seconds(10),
+        pause: Duration = .milliseconds(1)
+    ) -> Task<Void, Never> {
+        Task { await recovery.appBecameActive(attempts: attempts, timeout: timeout, pause: pause) }
+    }
+
+    /// Becomes active and expects HealthKit not to be asked.
+    private func activateWithoutAsking(_ recovery: WorkoutRecovery<String>, line: UInt = #line) async {
+        let asked = health.asked
+        await activate(recovery, timeout: .milliseconds(20)).value
+        XCTAssertEqual(health.asked, asked, line: line)
     }
 
     private func wait(until condition: () -> Bool) async {
@@ -160,6 +193,244 @@ final class WorkoutRecoveryTests: XCTestCase {
         let recovered = await workout.value
         XCTAssertEqual(recovered, "workout")
         XCTAssertEqual(ended, [])
+    }
+
+    // MARK: Asking again (#422)
+
+    func testAWorkoutLeftOverIsEndedWhenTheAppBecomesActive() async {
+        let recovery = await makeUnansweredRecovery()
+        // Still no answer the first time.
+        await activate(recovery, timeout: .milliseconds(20)).value
+        XCTAssertEqual(health.asked, 2)
+        let retry = activate(recovery)
+        await wait { health.asked == 3 }
+        guard health.asked == 3 else { return retry.cancel() }
+        await health.answer(2, "workout")
+        await retry.value
+        XCTAssertEqual(ended, ["workout"])
+        await activateWithoutAsking(recovery)
+    }
+
+    func testNoneEndsTheAsking() async {
+        let recovery = await makeUnansweredRecovery()
+        let retry = activate(recovery)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        await health.answer(1, nil)
+        await retry.value
+        XCTAssertEqual(ended, [])
+        await activateWithoutAsking(recovery)
+    }
+
+    /// The request given up is answered while the app is not active.
+    func testALateAnswerEndsTheAsking() async {
+        for workout in ["workout", nil] {
+            ended = []
+            saved = false
+            let request = health.asked
+            let recovery = makeRecovery()
+            _ = await recovery.session(attempts: 1, timeout: .milliseconds(20))
+            XCTAssertTrue(recovery.needsAnswer)
+            await health.answer(request, workout)
+            XCTAssertEqual(ended, workout.map { [$0] } ?? [])
+            await activateWithoutAsking(recovery)
+        }
+    }
+
+    func testARecoveryThatWasAnsweredIsNotAskedAgain() async {
+        let recovery = makeRecovery()
+        // Never asked: an ordinary launch.
+        await activateWithoutAsking(recovery)
+        let workout = Task { await recovery.session() }
+        await wait { health.asked == 1 }
+        await health.answer(0, "workout")
+        let recovered = await workout.value
+        XCTAssertEqual(recovered, "workout")
+        await activateWithoutAsking(recovery)
+        XCTAssertEqual(ended, [])
+    }
+
+    func testOneRequestAtATime() async {
+        let recovery = await makeUnansweredRecovery()
+        let retry = activate(recovery)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        await activateWithoutAsking(recovery)
+        await health.answer(1, "workout")
+        await retry.value
+        XCTAssertEqual(ended, ["workout"])
+    }
+
+    /// The workout may be the session's own, or the one left over, which outlives a countdown
+    /// that is canceled.
+    func testASessionStartedWhileAskingAgainIsLeftAlone() async {
+        let recovery = await makeUnansweredRecovery()
+        let retry = activate(recovery)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        inUse = true
+        await health.answer(1, "workout")
+        await retry.value
+        XCTAssertEqual(ended, [])
+        // Not while the session goes on, and once after it.
+        await activateWithoutAsking(recovery)
+        inUse = false
+        let after = activate(recovery)
+        await wait { health.asked == 3 }
+        guard health.asked == 3 else { return after.cancel() }
+        await health.answer(2, nil)
+        await after.value
+        XCTAssertEqual(ended, [])
+        await activateWithoutAsking(recovery)
+    }
+
+    /// Review of #434: the newer request's "none" had ended the asking when the older one
+    /// handed over the workout, in the pause before the next attempt.
+    func testAWorkoutLeftAloneAfterANewerNoneIsAskedForAgain() async {
+        let recovery = await makeUnansweredRecovery()
+        let retry = activate(recovery, attempts: 2, pause: .seconds(2))
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        await health.answer(1, nil)
+        // A countdown begins.
+        inUse = true
+        await health.answer(0, "workout")
+        await retry.value
+        XCTAssertEqual(health.asked, 2)
+        XCTAssertEqual(ended, [])
+        await endsTheWorkoutOnceUnused(recovery)
+    }
+
+    /// The other order: the newer request was given up, and says "none" only afterwards.
+    func testALateNoneDoesNotTakeBackAWorkoutLeftAlone() async {
+        let recovery = await makeUnansweredRecovery()
+        await activate(recovery, timeout: .milliseconds(20)).value
+        XCTAssertEqual(health.asked, 2)
+        inUse = true
+        await health.answer(0, "workout")
+        await health.answer(1, nil)
+        XCTAssertEqual(ended, [])
+        await endsTheWorkoutOnceUnused(recovery)
+    }
+
+    /// The countdown is canceled: the next activation, request 2, ends the workout.
+    private func endsTheWorkoutOnceUnused(_ recovery: WorkoutRecovery<String>) async {
+        XCTAssertTrue(saved)
+        inUse = false
+        let after = activate(recovery)
+        await wait { health.asked == 3 }
+        guard health.asked == 3 else { return after.cancel() }
+        await health.answer(2, "workout")
+        await after.value
+        XCTAssertEqual(ended, ["workout"])
+        await activateWithoutAsking(recovery)
+    }
+
+    /// With the recorder's own word for a workout in use.
+    func testNothingIsAskedOrEndedWhileTheRecorderRecovers() async {
+        let recorder = SessionRecorder()
+        let recovery = await makeUnansweredRecovery { recorder.holdsWorkout }
+        XCTAssertTrue(recorder.beginRecovery())
+        await activateWithoutAsking(recovery)
+        await health.answer(0, "workout")
+        XCTAssertEqual(ended, [])
+        recorder.endRecovery()
+        let retry = activate(recovery)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        await health.answer(1, "workout")
+        await retry.value
+        XCTAssertEqual(ended, ["workout"])
+    }
+
+    /// The next launch finds no recording to go on with, so only this makes it ask.
+    func testTheNextLaunchAsksAgain() async {
+        _ = await makeUnansweredRecovery()
+        XCTAssertTrue(saved)
+        let relaunched = makeRecovery()
+        let retry = activate(relaunched)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return retry.cancel() }
+        await health.answer(1, "workout")
+        await retry.value
+        XCTAssertEqual(ended, ["workout"])
+        XCTAssertFalse(saved)
+    }
+
+    /// An error does not say there is no workout, and HealthKit can work again after any
+    /// number of them.
+    func testErrorsDoNotEndTheAsking() async {
+        let recovery = await makeUnansweredRecovery()
+        for request in 1...5 {
+            let retry = activate(recovery)
+            await wait { health.asked == request + 1 }
+            guard health.asked == request + 1 else { return retry.cancel() }
+            await health.fail(request)
+            await retry.value
+        }
+        XCTAssertEqual(ended, [])
+        let retry = activate(recovery)
+        await wait { health.asked == 7 }
+        guard health.asked == 7 else { return retry.cancel() }
+        await health.answer(6, "workout")
+        await retry.value
+        XCTAssertEqual(ended, ["workout"])
+    }
+
+    /// As before #422: within one call an error is asked again, like none.
+    func testAnErrorIsAskedAgainWithinOneRecovery() async {
+        let recovery = makeRecovery()
+        let workout = Task { await recovery.session(attempts: 2, timeout: .seconds(10), pause: .milliseconds(1)) }
+        await wait { health.asked == 1 }
+        await health.fail(0)
+        await wait { health.asked == 2 }
+        guard health.asked == 2 else { return workout.cancel() }
+        await health.answer(1, "workout")
+        let recovered = await workout.value
+        XCTAssertEqual(recovered, "workout")
+    }
+
+    func testAnErrorFromHealthKitIsNotNone() {
+        XCTAssertThrowsError(try WorkoutSource.activeSession(nil, CocoaError(.fileNoSuchFile)).get())
+        XCTAssertNil(try WorkoutSource.activeSession(nil, nil).get())
+    }
+
+    func testAnOldRequestsNoneOrErrorDoesNotEndANewerWait() async {
+        for fails in [false, true] {
+            let old = health.asked
+            let recovery = makeRecovery()
+            _ = await recovery.session(attempts: 1, timeout: .milliseconds(20))
+            let next = Task { await recovery.session(attempts: 1, timeout: .seconds(10)) }
+            await wait { health.asked == old + 2 }
+            guard health.asked == old + 2 else { return next.cancel() }
+            if fails { await health.fail(old) } else { await health.answer(old, nil) }
+            XCTAssertTrue(recovery.needsAnswer)
+            await health.answer(old + 1, "workout")
+            let workout = await next.value
+            XCTAssertEqual(workout, "workout")
+        }
+    }
+
+    /// The newer request found none, or is still out: the workout is the same live one.
+    func testAnOldRequestsWorkoutIsEnded() async {
+        for newerAnswered in [false, true] {
+            ended = []
+            saved = false
+            let old = health.asked
+            let recovery = makeRecovery()
+            _ = await recovery.session(attempts: 1, timeout: .milliseconds(20))
+            let retry = activate(recovery)
+            await wait { health.asked == old + 2 }
+            guard health.asked == old + 2 else { return retry.cancel() }
+            if newerAnswered {
+                await health.answer(old + 1, nil)
+                await retry.value
+            }
+            await health.answer(old, "workout")
+            await retry.value
+            XCTAssertEqual(ended, ["workout"])
+            await activateWithoutAsking(recovery)
+        }
     }
 
     /// What the recorder counts as a workout of its own.

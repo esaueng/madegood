@@ -119,7 +119,8 @@ iPhone (live view / standalone session)   │ on finish: post-analysis (WaterKit
   HealthKit workout mirroring (`startMirroringToCompanionDevice`, `sendToRemoteWorkoutSession`).
 - A watch session **survives a crash**: the relaunched app takes back the HealthKit workout
   (`recoverActiveWorkoutSession`) and goes on with the same recording
-  ([formats.md](formats.md), "Continuing a recording").
+  ([formats.md](formats.md), "Continuing a recording"). If HealthKit doesn't answer in time,
+  the recording is sent as an interrupted one, and the app asks again later to end the workout.
 - The **iPhone can run sessions alone** (`HKWorkoutSession` on iOS 26), which matters
   for motorboating and phone-in-a-drybag use.
 - **Device-generated UUIDs** for sessions, so sync is idempotent and retryable.

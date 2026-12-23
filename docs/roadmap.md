@@ -65,9 +65,8 @@ the water (docs/releasing.md, "Voyages"). Phase 6 started with instrument parsin
 #404) and the iPhone's connection and dashboard readings (#405, #407), which are behind
 the Voyages flag, and is paused for now.
 
-Next in code: the open bugs below, starting with #397 (a synced record can go back to an
-older version after a crash), then the crash recovery follow-ups #422 and #423. New sport
-additions wait for real recordings to check them against.
+Next in code: the open bugs below, starting with #423 (go on with an iPhone-only session
+after a crash). New sport additions wait for real recordings to check them against.
 
 ## Phase 0: Foundations
 
@@ -170,8 +169,8 @@ the user's own devices (PLAN §7). Settings sync between watch and iPhone (#62) 
 - ⬜ Confirm the CloudKit schema is deployed to the production environment, which the
   TestFlight builds use (docs/device-sync.md; owner, in the CloudKit console).
   **Unverified**: the repository cannot show it.
-- ⬜ A synced record can go back to an older version after a crash (#397).
-- ⬜ Rare edge cases the merges left open: iCloud (#341) and nearby (#344).
+- ⬜ Rare edge cases the merges left open: iCloud (#341), nearby (#344) and after a crash
+  (#433). An older version replacing a newer one after a crash (#397) is fixed (#432).
 
 ## Phase 4: Public launch (Sessions)
 
@@ -249,7 +248,7 @@ checks with real recordings (Phases 0 and 2) still matter most for #250, #256, #
 |---|---|---|
 | 1. Voyage/leg models, multi-day recording, auto departure/arrival | 🟡 | offline leg recording with recovery: #53. Adaptive sampling policy and departure/arrival detector in WaterKit (docs/voyage-recording.md): #217. Legs that start and end by themselves, low-power moored mode, in the iPhone recorder: #216 (device checks open). Voyages were hidden in Release for 1.0 (#138) and are in TestFlight builds since 1.1 for the device checks |
 | 2. Log entry UI, hourly entries, barometer, stats, PDF/CSV | ✅ | typed and spoken log entries, behind the Voyages flag: #310. One-tap and hourly entries with the iPhone barometer: #393. Voyage stats: #394. Log as PDF and CSV, track as GPX: #122 |
-| 3. Voyages through device sync (voyage, log and leg-journal records) | ✅ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342. Voyages, finished legs and log entries: #123 (follow-ups #397, #398) |
+| 3. Voyages through device sync (voyage, log and leg-journal records) | ✅ | the server-based private voyage sync (#55) was removed in Phase 3 task 1; device sync for sessions: #338, #340, #342. Voyages, finished legs and log entries: #123 (#397 fixed in #432; follow-ups #398, #433) |
 | 4. Routes and waypoints, navigation data, charts, offline regions | ✅ | planned in [voyage-navigation.md](voyage-navigation.md) (six tasks, tracked in #124). WaterKit route models, GPX routes, `RouteFollower` and magnetic declination: #376. iPhone route library, planner and GPX import/export: #377. Following a route (dashboard, alarms, Live Activity, true or magnetic): #378. Route and waypoint sync: #379, with orphaned waypoints and edits cut short by a crash: #386. Offline NOAA chart regions: #380. Next-waypoint glance and route alarms on the watch: #381. Device checks are listed in voyage-navigation.md, "Still to verify"; on-device ENC rendering: #387 |
 | 5. Watch companion | ✅ | next-waypoint glance and route alarms: #381. Voyage glance (leg time and distance, SOG and COG, latest entry), one-tap log entries and man overboard during a voyage from the watch: #126 |
 
@@ -299,12 +298,10 @@ Paused: what has merged is in builds with Voyages (Voyages > Instruments, off un
 
 Outside the phase plan, open on `main`:
 
-- #397: a synced record can go back to an older version after a crash. Next. Related
-  rare cases in sync: #341, #344, #375, and #398, to fix before voyages can be renamed.
-- #422: after a crash, a watch workout can keep running with nothing recording it if
-  HealthKit doesn't answer at launch (#421 follow-up).
 - #423: go on with an iPhone-only session after a crash or relaunch, as the watch does
-  since #421.
+  since #421. Next.
+- Rare cases in sync: #341, #344, #375, #433, and #398, to fix before voyages can be
+  renamed.
 - #402: a man-overboard mark from the watch can be lost if iOS ends the iPhone app
   mid-update (#401 follow-up).
 - #230: a manual pause can overtake a GPS fix still on its way to the recorder.
