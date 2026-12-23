@@ -38,7 +38,9 @@ struct SyncSnapshot: Equatable, Sendable {
 ///
 /// Every record goes through SyncKit: `Envelope.seal` on the way out, `Envelope.open` and
 /// `SyncLedger.decide` on the way in, then the write through the app's stores under the
-/// storage lock, then `commit`, so the ledger never claims a version that isn't on disk.
+/// storage lock, then `commit`, so the ledger never claims a version that isn't on disk. The
+/// version is written down before that write (`SyncStateStore.noteReceived`), so a crash
+/// before the ledger is saved can't leave content on disk that the ledger doesn't know (#397).
 /// Nothing is logged about records, keys or content.
 actor SessionSync: SyncTransportDelegate {
     typealias Deleted = @Sendable ([RecordingStore.Entry]) -> Void
@@ -561,6 +563,10 @@ actor SessionSync: SyncTransportDelegate {
     /// Only once this device has compared its library with what others hold: the zone's
     /// first fetch since starting over, or (with iCloud sync off) an exchange with a nearby
     /// device (`afterPeerExchange`), whose tombstones have been applied by then.
+    ///
+    /// A record with a received version still waiting to be written (`unapplied`) is left to
+    /// that version: a crash may have come after its content was written here (#397), which
+    /// is then another device's, not this one's.
     @discardableResult
     private func scanLibrary(afterPeerExchange: Bool = false) -> Bool {
         let recovered = recoverInterruptedEdits()
@@ -572,9 +578,10 @@ actor SessionSync: SyncTransportDelegate {
         let stamped = storage.lock.withLock {
             var sessions = storage.localSessions(isRecording: isRecording)
             let ledger = store.state.ledger
+            let waiting = store.state.waitingRecords
             for (index, session) in sessions.enumerated() where session.deletedAt == nil {
-                guard let entry = ledger.entry(for: .init(.sessionRecording, session.sessionId)), entry.isTombstone
-                else { continue }
+                let id = SyncRecordID(.sessionRecording, session.sessionId)
+                guard let entry = ledger.entry(for: id), entry.isTombstone, !waiting.contains(id) else { continue }
                 let deletedAt = Date(timeIntervalSince1970: Double(entry.stamp.revision) / 1000)
                 // If it can't move now, the next scan tries again.
                 guard let moved = try? storage.returnToRecentlyDeleted(session.sessionId, deletedAt: deletedAt)
@@ -585,7 +592,7 @@ actor SessionSync: SyncTransportDelegate {
             return store.update { state in
                 var stamped = false
                 func stamp(_ id: SyncRecordID, tombstone: Bool = false, at time: Double) {
-                    guard state.ledger.entry(for: id) == nil else { return }
+                    guard state.ledger.entry(for: id) == nil, !waiting.contains(id) else { return }
                     state.ledger.recordLocalChange(to: id, isTombstone: tombstone, now: time)
                     state.pending.insert(id)
                     stamped = true
@@ -603,7 +610,7 @@ actor SessionSync: SyncTransportDelegate {
                     // syncs: nothing elsewhere holds it.
                     if session.deletedAt == nil {
                         let id = SyncRecordID(.sessionRecording, session.sessionId)
-                        if state.ledger.entry(for: id) == nil {
+                        if state.ledger.entry(for: id) == nil, !waiting.contains(id) {
                             let ended = min(session.endedAt?.timeIntervalSince1970 ?? now, now)
                             let revision = max(
                                 0, Int64(max(0, ended * 1000).rounded(.down)) - SyncClock.maximumDrift)
@@ -630,7 +637,8 @@ actor SessionSync: SyncTransportDelegate {
         let stampedRoutes = storage.routes.lock.withLock {
             guard let routes = storage.routes.storeForScan() else { return false }
             return store.update { state in
-                let changes = RouteRepository.unstamped(in: routes, ledger: state.ledger)
+                let changes = RouteRepository.unstamped(
+                    in: routes, ledger: state.ledger, waiting: state.waitingRecords)
                 guard state.ledger.recordLocalChanges(changes, now: now) != nil else { return false }
                 state.pending.formUnion(changes.keys)
                 return true
@@ -645,8 +653,10 @@ actor SessionSync: SyncTransportDelegate {
                         state.voyagesFromSync = state.voyagesFromSync.filter { id in
                             state.ledger.entry(for: SyncRecordID(.voyage, id)) == nil
                         }
+                        let waiting = state.waitingRecords
                         let changes = VoyageRepository.unstamped(
-                            in: library, ledger: state.ledger, fromSync: state.voyagesFromSync)
+                            in: library, ledger: state.ledger, fromSync: state.voyagesFromSync
+                        ).filter { !waiting.contains($0.key) }
                         guard state.ledger.recordLocalChanges(changes, now: now) != nil else { return false }
                         state.pending.formUnion(changes.keys)
                         return true
@@ -761,8 +771,10 @@ actor SessionSync: SyncTransportDelegate {
     /// sync running or nearby on (they share one key).
     private func retryWaiting() async {
         guard let key = phase == .running ? key : nearbyKeyInUse else { return }
+        guard !store.state.unapplied.isEmpty else { return }
+        // An edit the app stopped in was made after them.
+        recoverInterruptedEdits()
         let unapplied = store.state.unapplied
-        guard !unapplied.isEmpty else { return }
         for relay in [false, true] {
             let waiting = unapplied.filter { $0.value.relay == relay }
                 .map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
@@ -873,7 +885,7 @@ actor SessionSync: SyncTransportDelegate {
             return ra != rb ? ra : a.offset < b.offset
         }
         for (_, item) in ordered {
-            switch merge(item.record, name: item.name, retrying: retrying, relay: relay) {
+            switch merge(item.record, keptAs: item.waiting, name: item.name, retrying: retrying) {
             case .applied(let deleted, let restamped):
                 batch.changed = true
                 batch.deleted += deleted
@@ -891,6 +903,7 @@ actor SessionSync: SyncTransportDelegate {
             case .none:
                 forget(item.name, upTo: item.waiting.stamp)
             }
+            store.settleReceived(item.name)
         }
         return batch
     }
@@ -915,10 +928,7 @@ actor SessionSync: SyncTransportDelegate {
 
     /// Keeps a received version to apply later, unless a newer one is kept already.
     private func keep(_ waiting: SyncLocalState.WaitingRecord, named name: String) {
-        store.update(persist: false) { state in
-            if let kept = state.unapplied[name], kept.stamp > waiting.stamp { return }
-            state.unapplied[name] = waiting
-        }
+        store.update(persist: false) { $0.keepUnapplied(waiting, named: name) }
     }
 
     /// Lets go of a kept version once one at least as new has been dealt with.
@@ -938,8 +948,12 @@ actor SessionSync: SyncTransportDelegate {
         case none
     }
 
-    /// decide → apply → commit, under the record's storage lock.
-    private func merge(_ record: SyncRecord, name: String, retrying: Bool, relay: Bool) -> MergeResult {
+    /// note → decide → apply → commit, under the record's storage lock. `waiting`: the version
+    /// as it came, sealed, which is written down before anything of it is written here
+    /// (`SyncStateStore.noteReceived`, #397): the commit is only saved with the batch.
+    private func merge(
+        _ record: SyncRecord, keptAs waiting: SyncLocalState.WaitingRecord, name: String, retrying: Bool
+    ) -> MergeResult {
         let time = now().timeIntervalSince1970
         return storage.lock(for: record.id).withLock {
             // A trim or details of a session deleted here for good isn't written, kept or
@@ -949,6 +963,15 @@ actor SessionSync: SyncTransportDelegate {
                 recordingIsGone(session)
             {
                 return .none
+            }
+            var isNoted = false
+            let state = store.state
+            if SyncLedger.decision(local: state.ledger.entry(for: record.id)?.stamp, incoming: record.stamp) == .apply {
+                // A newer version is already waiting to be written here (one a crash cut
+                // short may be written already): this one is out of date.
+                if let kept = state.unapplied[name], kept.stamp > record.stamp { return .none }
+                // Before the ledger notes its stamp, so that is never saved without it.
+                isNoted = (try? store.noteReceived(waiting, named: name)) != nil
             }
             let decision = store.update(persist: false) {
                 $0.ledger.decide(incoming: record.stamp, for: record.id, now: time)
@@ -960,6 +983,8 @@ actor SessionSync: SyncTransportDelegate {
                 // exists: it isn't to be sent. (Until this one is written, `sealedRecord`
                 // refuses older versions too.)
                 store.update(persist: false) { _ = $0.pending.remove(record.id) }
+                // It couldn't be written down (a full disk, say): kept, and tried again.
+                guard isNoted else { return .failed }
                 // A recording that brings back a session deleted here for good (or never
                 // here): its trim and details are to be pulled.
                 let restoresSession =
@@ -1021,7 +1046,7 @@ actor SessionSync: SyncTransportDelegate {
                     if restoresSession { state.startPull(session) }
                     // From a nearby device: iCloud may not have it yet. If it does, the save
                     // meets the same version there and stops.
-                    if relay { state.pending.insert(record.id) }
+                    if waiting.relay { state.pending.insert(record.id) }
                 }
                 if change == .none, restamp.isEmpty, collected.isEmpty { return .none }
                 return .applied(

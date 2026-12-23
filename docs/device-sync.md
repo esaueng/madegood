@@ -22,7 +22,7 @@ iPhone app links `packages/SyncKit`.
 | `RouteRepository` | `App/Sources/Sync/RouteRepository.swift` | The route library as the planner and sync share it, under its own lock: records each local edit with one stamp, gives route and waypoint bodies, and applies incoming ones by the merge rules in formats.md. |
 | `VoyageRepository` | `App/Sources/Sync/VoyageRepository.swift` | The voyage library as the recorder and sync share it, under its own lock: records each edit that syncs with one stamp, gives voyage, leg and log entry bodies, and applies incoming ones by the merge rules in formats.md. |
 | `RecordingContainer` | `App/Sources/Sync/RecordingContainer.swift` | Packs a recording folder into one deterministic body. |
-| `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
+| `SyncStateStore` | `App/Sources/Sync/SyncStateStore.swift` | The ledger, pinned key ID, pending records, last sync and problem, in `Application Support/Sync/state.json`; received versions being written here, still sealed, in `received/` (#397); CKSyncEngine's state in `engine-state.json`; change tags in `cloudkit-records.plist`. All written atomically and excluded from backups. |
 | `KeychainSyncKeyStore` | `App/Sources/Sync/SyncKeyStore.swift` | The key in the iCloud Keychain: synchronizable generic passwords, after first unlock, service `app.madegood.sync-key`, account = key ID hex. |
 | `NearbyService` | `App/Sources/Sync/NearbyService.swift` | Nearby: Bonjour advertising and browsing, connections, rotation of the advertised name, status for Settings. |
 | `NearbyConnection` | `App/Sources/Sync/NearbyConnection.swift` | `NearbyTLS` (the TLS-PSK parameters and the post-handshake check), `NWFrameChannel` (frames over one `NWConnection`), `NearbyListener`. |
@@ -95,7 +95,7 @@ iPhone app links `packages/SyncKit`.
     stamp.
   A note for an edit that never wrote changes nothing, so it can't give an old version a
   newer stamp than another device's edit. An incoming version can be cut short the same
-  way: written to `routes.json`, not to the ledger. Sent again, a route deletion then finds
+  way ("Versions cut short", below). Applied again, a route deletion then finds
   nothing to remove and no waypoint to collect. So a version that collects waypoints
   first writes its collected deletions down (`collecting`), and the same pass commits and
   sends those whose waypoint is gone (`RouteRepository.recoverCollections`). A waypoint is
@@ -130,8 +130,28 @@ iPhone app links `packages/SyncKit`.
   `.refused` and `.alreadyCurrent` do nothing. A tombstone moves the session to Recently
   Deleted with the tombstone's time, so undo works for the same 30 days everywhere. A
   version whose write fails is kept, still sealed, in `state.json` (`unapplied`) and
-  written on the next pass; Settings counts it as still syncing. Recordings in a batch
-  apply before trims and details.
+  written on the next pass; Settings counts it as still syncing. Until then an older
+  version of that record is ignored, and the library scan doesn't stamp the record.
+  Recordings in a batch apply before trims and details.
+- **Versions cut short (#397).** The ledger is saved once per batch, after the content of
+  every version in it was written. So that a crash in between can't leave newer content
+  under an older stamp (which a third version between the two would then replace), each
+  version `.apply` is about to write is first written down, sealed as it came, in its own
+  file, `received/<opaque name>` (`SyncStateStore.noteReceived`). Its file goes once a
+  saved state says what became of it: committed, kept in `unapplied`, or skipped. At launch
+  `SyncStateStore` takes a file left there over as a version whose write failed: into
+  `unapplied`, with its stamp pending in the ledger. From there nothing is special. It is
+  applied again before the next exchange (applying a version twice changes nothing), a
+  local edit made meanwhile orders after it and wins, and this device's older version isn't
+  sent. The retry records edits cut short (#386) first, as they were made after it.
+  - The whole version is written down, not only its stamp. A stamp alone would hold back a
+    record this device doesn't have, and the only nearby device that has it may be gone.
+  - If it can't be written down (storage full), it isn't applied: it is kept as after any
+    failed write.
+  - It costs one small file per applied version, not a rewrite of `state.json`. Within a
+    batch the state is saved after every 8 MB written down
+    (`SyncStateStore.receivedByteLimit`), so a first sync doesn't hold a second copy of
+    every recording. An older build ignores the folder.
 - **Keys.** `KeyCheck.resolve` with every key in the keychain (the pinned one first):
   generate → store in the keychain → publish the check with a conditional save; a lost
   race resolves again and waits for the winning key; `keyChanged` and `invalidCheck` seal
@@ -248,6 +268,10 @@ No iCloud account is needed for the automated tests:
   an in-memory zone that behaves like CloudKit where sync depends on it: change tags and
   conflicts, conditional creation of the key check, and zone deletion seen by every device.
   Add a scenario there for any change to merge, apply or key handling.
+- `Tests/iOS/SyncInterruptedMergeTests.swift` stops a simulated iPhone at each point of
+  merging a received version (before and after it is written down, before and after its
+  content is written, before the state is saved) and relaunches it, for every kind of
+  record. Add a case there for a new kind of record.
 - `Tests/iOS/SyncFormatTests.swift` checks the CloudKit record mapping (only the opaque
   name and one envelope field), the container and body formats, the demo flag and the
   Keychain store.

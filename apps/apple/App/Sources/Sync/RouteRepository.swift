@@ -165,13 +165,19 @@ final class RouteRepository: @unchecked Sendable {
     /// Routes the ledger doesn't know (made before sync was set up here), with the waypoints
     /// they use that it doesn't know or holds deleted, to stamp as this device's. Waypoints
     /// of routes it knows are left alone: one that came with its route waits for its own
-    /// record.
-    static func unstamped(in store: RouteStore, ledger: SyncLedger) -> [SyncRecordID: Bool] {
+    /// record. So are records in `waiting`, whose version from another device is still to be
+    /// written (or was, just before a crash).
+    static func unstamped(
+        in store: RouteStore, ledger: SyncLedger, waiting: Set<SyncRecordID> = []
+    ) -> [SyncRecordID: Bool] {
         var changes: [SyncRecordID: Bool] = [:]
-        for route in store.routes where ledger.entry(for: SyncRecordID(.route, route.id)) == nil {
-            changes[SyncRecordID(.route, route.id)] = false
+        for route in store.routes {
+            let routeID = SyncRecordID(.route, route.id)
+            guard ledger.entry(for: routeID) == nil, !waiting.contains(routeID) else { continue }
+            changes[routeID] = false
             for waypoint in route.waypointIDs {
                 let id = SyncRecordID(.waypoint, waypoint)
+                if waiting.contains(id) { continue }
                 if ledger.entry(for: id).map(\.isTombstone) ?? true { changes[id] = false }
             }
         }

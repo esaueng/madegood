@@ -44,8 +44,10 @@ struct SyncLocalState: Codable, Sendable, Equatable {
     /// local session the zone doesn't know is new (not one deleted elsewhere since).
     var hasFetchedZone = false
     /// Versions received from another device that couldn't be written here yet (a failed
-    /// write), by record name, still sealed. Tried again on every pass until written; until
-    /// then this device sends no older version of those records over them.
+    /// write), or whose write a crash cut short before it was committed (#397,
+    /// `SyncStateStore.noteReceived`), by record name, still sealed. Tried again on every
+    /// pass until written; until then this device neither sends nor takes an older version of
+    /// those records.
     var unapplied: [String: WaitingRecord] = [:]
     /// Sessions that became live again here (an undo here, or a recording that brought back
     /// a session deleted here for good): their trim and details are fetched from the zone by
@@ -141,6 +143,15 @@ struct SyncLocalState: Codable, Sendable, Equatable {
         voyagesFromSync = (try? container.decodeIfPresent(Set<UUID>.self, forKey: .voyagesFromSync)) ?? []
     }
 
+    /// The records with a received version waiting to be written here.
+    var waitingRecords: Set<SyncRecordID> { Set(unapplied.values.map(\.id)) }
+
+    /// Keeps a received version to apply later, unless a newer one is kept already.
+    mutating func keepUnapplied(_ waiting: WaitingRecord, named name: String) {
+        if let kept = unapplied[name], kept.stamp > waiting.stamp { return }
+        unapplied[name] = waiting
+    }
+
     /// Forgets a trim or details this device dropped, with everything kept for it: its ledger
     /// entry (never a tombstone), its pending mark, any received version still waiting to be
     /// written (sealed, so it would keep the name and notes), and the session's pull.
@@ -217,6 +228,20 @@ final class SyncStateStore: @unchecked Sendable {
     private var dirty = false
     private var writeFailed = false
     private var unsavedEngineState: Data?
+    /// The received versions written down in `receivedDirectory`, by record name.
+    private var received: [String: ReceivedNote] = [:]
+
+    /// A received version written down before it is applied (`noteReceived`).
+    private struct ReceivedNote {
+        var byteCount: Int
+        /// The state says what became of it, so its file goes once that state is saved.
+        var isSettled: Bool
+    }
+
+    /// Received versions written down since the last save, in bytes, after which the state is
+    /// saved within a batch too: so a first sync's recordings aren't all kept twice until
+    /// the batch ends, and a crash leaves no more than about this to apply again.
+    static let receivedByteLimit = 8 << 20
 
     init(directory: URL) {
         self.directory = directory
@@ -231,6 +256,7 @@ final class SyncStateStore: @unchecked Sendable {
 
     private var stateURL: URL { directory.appendingPathComponent("state.json") }
     private var engineStateURL: URL { directory.appendingPathComponent("engine-state.json") }
+    private var receivedDirectory: URL { directory.appendingPathComponent("received", isDirectory: true) }
 
     /// Whether sync was ever set up on this device: only then do local changes go in the ledger.
     var exists: Bool {
@@ -399,6 +425,69 @@ final class SyncStateStore: @unchecked Sendable {
         update { $0.forgetDropped(id) }
     }
 
+    // MARK: Received versions
+
+    /// Writes down a received version, still sealed, in its own small file, before anything
+    /// of it is written to the app's stores (#397). If the app stops before the state that
+    /// commits it is saved, the next launch finds it here and keeps it as one whose write
+    /// failed (`SyncLocalState.unapplied`), so it is applied again, and neither an older
+    /// version nor a local change can be ordered wrongly around it. The whole version is
+    /// kept, not only its stamp: a stamp without its record would hold back versions this
+    /// device couldn't write or relay. Throws when it can't be written: the version isn't to
+    /// be applied then. Call `settleReceived` once the state says what became of it.
+    func noteReceived(_ waiting: SyncLocalState.WaitingRecord, named name: String) throws {
+        try lock.withLock {
+            _ = loadLocked()
+            // An earlier version under this name is replaced only once the state that says
+            // what became of it is saved.
+            if received[name] != nil, !writeLocked() { throw JournalUnsaved() }
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            let data = try encoder.encode(waiting)
+            try save(data, to: receivedDirectory.appendingPathComponent(name))
+            received[name] = ReceivedNote(byteCount: data.count, isSettled: false)
+        }
+    }
+
+    /// The version written down under `name` was committed, kept in `unapplied` or refused,
+    /// and the state says so: its file goes with the next save of the state.
+    func settleReceived(_ name: String) {
+        lock.withLock {
+            guard received[name] != nil else { return }
+            received[name]?.isSettled = true
+            if received.values.reduce(0, { $0 + $1.byteCount }) >= Self.receivedByteLimit { writeLocked() }
+        }
+    }
+
+    /// Takes over the received versions a stop left written down: one newer than what the
+    /// ledger holds waits in `unapplied`, with its stamp noted in the ledger, as after a
+    /// failed write. The files go once this state is saved.
+    private func takeOverReceivedLocked(into state: inout SyncLocalState) {
+        let files = try? FileManager.default.contentsOfDirectory(
+            at: receivedDirectory, includingPropertiesForKeys: nil)
+        for file in files ?? [] {
+            let name = file.lastPathComponent
+            guard let data = try? Data(contentsOf: file) else { continue }
+            received[name] = ReceivedNote(byteCount: data.count, isSettled: true)
+            // Anything else is a file a stop left half written, or another version's.
+            guard SyncKey.isOpaqueName(name),
+                let waiting = try? PropertyListDecoder().decode(SyncLocalState.WaitingRecord.self, from: data),
+                state.ledger.decide(incoming: waiting.stamp, for: waiting.id, now: Date.now.timeIntervalSince1970)
+                    == .apply
+            else { continue }
+            state.keepUnapplied(waiting, named: name)
+        }
+    }
+
+    /// Removes the files of received versions the saved state accounts for.
+    private func removeSettledLocked() {
+        for name in received.filter(\.value.isSettled).keys {
+            // One that can't be removed is taken over again at the next launch: harmless.
+            try? FileManager.default.removeItem(at: receivedDirectory.appendingPathComponent(name))
+            received[name] = nil
+        }
+    }
+
     // MARK: Sync engine state
 
     var engineState: Data? {
@@ -450,7 +539,7 @@ final class SyncStateStore: @unchecked Sendable {
 
     private func loadLocked() -> SyncLocalState {
         if let cached { return cached }
-        let loaded: SyncLocalState
+        var loaded: SyncLocalState
         if let data = try? Data(contentsOf: stateURL) {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .secondsSince1970
@@ -467,19 +556,29 @@ final class SyncStateStore: @unchecked Sendable {
             loaded = SyncLocalState(device: UUID().uuidString.lowercased())
             dirty = true
         }
+        let saved = loaded
+        takeOverReceivedLocked(into: &loaded)
+        if loaded != saved { dirty = true }
         cached = loaded
         return loaded
     }
 
-    /// Writes the state if it changed. Returns whether it is now saved.
+    /// Writes the state if it changed, then removes the received versions it accounts for.
+    /// Returns whether it is now saved.
     @discardableResult
     private func writeLocked() -> Bool {
-        guard dirty, let cached else { return true }
+        guard dirty, let cached else {
+            removeSettledLocked()
+            return true
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .secondsSince1970
         let saved = (try? encoder.encode(cached)).map { write($0, to: stateURL) } ?? false
-        if saved { dirty = false }
+        if saved {
+            dirty = false
+            removeSettledLocked()
+        }
         writeFailed = !saved
         return saved
     }
@@ -487,16 +586,21 @@ final class SyncStateStore: @unchecked Sendable {
     @discardableResult
     private func write(_ data: Data, to url: URL) -> Bool {
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var excluded = URLResourceValues()
-            excluded.isExcludedFromBackup = true
-            var folder = directory
-            try? folder.setResourceValues(excluded)
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try save(data, to: url)
             return true
         } catch {
             print("SyncStateStore: could not save the sync state: \(error.localizedDescription)")
             return false
         }
+    }
+
+    private func save(_ data: Data, to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var excluded = URLResourceValues()
+        excluded.isExcludedFromBackup = true
+        var folder = directory
+        try? folder.setResourceValues(excluded)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
