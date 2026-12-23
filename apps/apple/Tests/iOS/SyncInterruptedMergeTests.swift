@@ -29,10 +29,10 @@ final class SyncInterruptedMergeTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func phone() -> Phone {
+    private func phone(keys: MemorySyncKeyStore? = nil, lock: NSLock = NSLock()) -> Phone {
         Phone(
-            directory: root.appendingPathComponent("A"), cloud: cloud, keys: keychain, clock: clock,
-            retryBase: .seconds(3600))
+            directory: root.appendingPathComponent("A"), cloud: cloud, keys: keys ?? keychain, clock: clock,
+            retryBase: .seconds(3600), lock: lock)
     }
 
     // MARK: Records
@@ -491,6 +491,328 @@ final class SyncInterruptedMergeTests: XCTestCase {
         XCTAssertEqual(receivedFiles(again), [])
     }
 
+    // MARK: Saves in between
+
+    /// The version can't be written down but the state can be saved, and another thread saves
+    /// it the moment the merge lets go of the record's lock. What that saves is never a stamp
+    /// without its version (#396's trap): after a crash there the version is applied, though
+    /// nobody sends it again, and passed on.
+    func testAStateSavedRightAfterAFailedNoteHoldsTheVersionWithItsStamp() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let lock = HookedLock()
+        let phone = self.phone(lock: lock)
+        try phone.addRecording(session, track: "a session")
+        let key = try await phone.nearbyOn()
+        await phone.sync.receivedFromPeer([try sealed(kind, 1, key: key)], key: key)
+
+        let received = phone.store.directory.appendingPathComponent("received")
+        let file = phone.store.directory.appendingPathComponent("state.json")
+        let saved = root.appendingPathComponent("saved.json")
+        lock.afterNextUnlock {
+            phone.store.update { $0.nextPullGeneration += 1 }
+            try? FileManager.default.copyItem(at: file, to: saved)
+        }
+        try await phone.withReadOnly(received) {
+            await phone.sync.receivedFromPeer([try sealed(kind, 3, key: key)], key: key)
+        }
+        XCTAssertEqual(try kind.held(phone), 1, "not written")
+
+        // The app stopped right after that save.
+        try Data(contentsOf: saved).write(to: file)
+        let relaunched = self.phone()
+        let state = relaunched.store.state
+        XCTAssertEqual(state.ledger.entry(for: kind.id)?.stamp, stamp(1))
+        XCTAssertEqual(state.ledger.pending[kind.id], stamp(3))
+        XCTAssertEqual(state.unapplied.values.map(\.stamp), [stamp(3)], "the stamp has its version")
+        _ = await relaunched.sync.activateNearby()
+        await relaunched.sync.receivedFromPeer([try sealed(kind, 2, key: key)], key: key)
+        XCTAssertEqual(try kind.held(relaunched), 1, "version 3 is waiting")
+        await connect(relaunched, key: key)
+        try assertSettled(relaunched, kind, at: 3)
+        XCTAssertTrue(relaunched.store.state.pending.contains(kind.id), "on its way to iCloud")
+        let name = key.opaqueName(for: kind.id)
+        let inventory = await relaunched.sync.nearbyInventory(key: key)
+        XCTAssertEqual(inventory?[name], stamp(3))
+        let sent = await relaunched.sync.sealForPeer(named: name, key: key)
+        XCTAssertEqual(try Envelope.open(try XCTUnwrap(sent).envelope, named: name, with: key).stamp, stamp(3))
+    }
+
+    // MARK: Starting over before the retry
+
+    /// A phone syncing both ways, stopped after version 3 of every kind from a nearby phone
+    /// was written and before it was saved.
+    private func stoppedWithICloud(_ session: UUID, _ kinds: [Kind]) async throws -> (Phone, SyncKey) {
+        let phone = self.phone()
+        try phone.addRecording(session, track: "both ways")
+        await phone.sync.turnOn()
+        let key = try await phone.nearbyOn()
+        await phone.sync.receivedFromPeer(try kinds.map { try sealed($0, 1, key: key) }, key: key)
+        await phone.syncNow()
+        let relaunched = try await crashing(phone) {
+            await phone.sync.receivedFromPeer(try kinds.map { try sealed($0, 3, key: key) }, key: key)
+        }
+        return (relaunched, key)
+    }
+
+    /// The zone names another key at the relaunch, and holds version 2 under it. Starting
+    /// over with that key doesn't forget version 3, which is on disk.
+    func testAKeyChangeAtTheRelaunchDoesNotForgetTheVersionCutShort() async throws {
+        let session = UUID()
+        let kinds = everyKind(session)
+        let (relaunched, _) = try await stoppedWithICloud(session, kinds)
+        let other = SyncKey.generate()
+        await cloud.deleteZone()
+        await cloud.createZone()
+        _ = try await cloud.createKeyCheck(KeyCheck(key: other).serialized)
+        try keychain.save(other)
+        for kind in kinds {
+            let older = try sealed(kind, 2, key: other)
+            await cloud.inject(name: older.name, envelope: older.envelope)
+        }
+
+        await relaunched.sync.start()
+        let status = await relaunched.status.status
+        XCTAssertEqual(status, .keyChanged)
+        await relaunched.sync.acceptKeyChange()
+        await relaunched.syncNow()
+        for kind in kinds {
+            try assertSettled(relaunched, kind, at: 3)
+            let name = other.opaqueName(for: kind.id)
+            let stored = await cloud.records[name]?.envelope
+            XCTAssertEqual(
+                try Envelope.open(try XCTUnwrap(stored), named: name, with: other).stamp, stamp(3), kind.label)
+        }
+    }
+
+    /// The zone is gone at the relaunch: sync turns off and starts over.
+    func testAZoneRemovedAtTheRelaunchDoesNotForgetTheVersionCutShort() async throws {
+        let session = UUID()
+        let kinds = everyKind(session)
+        let (relaunched, key) = try await stoppedWithICloud(session, kinds)
+        await cloud.deleteZone()
+        await relaunched.sync.start()
+        XCTAssertFalse(relaunched.store.state.isEnabled)
+        XCTAssertEqual(relaunched.store.state.notice, .removedFromICloud)
+        await connect(relaunched, key: key)
+        await relaunched.sync.receivedFromPeer(try kinds.map { try sealed($0, 2, key: key) }, key: key)
+        for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
+    }
+
+    /// Only nearby sync is on, and the person pairs with another key before any phone
+    /// connects.
+    func testPairingWithAnotherKeyDoesNotForgetTheVersionCutShort() async throws {
+        let session = UUID()
+        let kinds = everyKind(session)
+        let (phone, key) = try await phoneHolding(session, kinds)
+        let relaunched = try await crashing(phone) {
+            await phone.sync.receivedFromPeer(try kinds.map { try sealed($0, 3, key: key) }, key: key)
+        }
+        await relaunched.sync.start()
+        for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
+        let paired = SyncKey.generate()
+        try keychain.save(paired)
+        await relaunched.sync.adoptPairedKey(paired)
+        await connect(relaunched, key: paired)
+        await relaunched.sync.receivedFromPeer(try kinds.map { try sealed($0, 2, key: paired) }, key: paired)
+        for kind in kinds { try assertSettled(relaunched, kind, at: 3) }
+    }
+
+    /// The key isn't in the keychain at the relaunch: the version waits, sealed, and is
+    /// applied once the key is there. With another key in use instead, it is dropped: this
+    /// phone's older version isn't sent, and a newer one is taken as usual.
+    func testAVersionNoKeyHereOpensWaitsForItsKey() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let (phone, key) = try await phoneHolding(session, [kind])
+        _ = try await crashing(phone) {
+            await phone.sync.receivedFromPeer([try sealed(kind, 3, key: key)], key: key)
+        }
+        let empty = MemorySyncKeyStore()
+        let relaunched = self.phone(keys: empty)
+        await relaunched.sync.start()
+        XCTAssertEqual(relaunched.store.state.unapplied.count, 1, "kept")
+        relaunched.store.flush()
+        try empty.save(key)
+        await relaunched.sync.start()
+        try assertSettled(relaunched, kind, at: 3)
+
+        _ = try await crashing(relaunched) {
+            _ = await relaunched.sync.activateNearby()
+            await relaunched.sync.receivedFromPeer([try sealed(kind, 4, key: key)], key: key)
+        }
+        let other = SyncKey.generate()
+        let without = self.phone(keys: MemorySyncKeyStore([other]))
+        await without.sync.adoptPairedKey(other)
+        await connect(without, key: other)
+        XCTAssertTrue(without.store.state.unapplied.isEmpty, "dropped")
+        _ = await without.sync.nearbyInventory(key: other)
+        let sent = await without.sync.sealForPeer(named: other.opaqueName(for: kind.id), key: other)
+        XCTAssertNil(sent, "version 3 isn't sent with content that may be version 4's")
+        await without.sync.receivedFromPeer([try sealed(kind, 5, key: other)], key: other)
+        try assertSettled(without, kind, at: 5)
+    }
+
+    /// Sync turned off for both ways since: nothing changes here until it is on again.
+    func testAVersionCutShortWaitsWhileSyncIsOff() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let (phone, key) = try await phoneHolding(session, [kind])
+        let relaunched = try await crashing(phone) {
+            try await phone.withReadOnly(phone.detailsDirectory) {
+                await phone.sync.receivedFromPeer([try sealed(kind, 3, key: key)], key: key)
+            }
+        }
+        await relaunched.sync.setNearbyEnabled(false)
+        await relaunched.sync.start()
+        XCTAssertEqual(try kind.held(relaunched), 1)
+        XCTAssertEqual(relaunched.store.state.unapplied.count, 1)
+        await relaunched.sync.turnOn()
+        try assertSettled(relaunched, kind, at: 3)
+    }
+
+    // MARK: Edits cut short over a version cut short
+
+    /// A phone holding `session` whose version 3 (a deletion, or with `deleted` false an undo
+    /// of the deletion it held) was written just before a crash.
+    private func stoppedAfterVersion3(of session: UUID, deleted: Bool) async throws -> (Phone, SyncKey) {
+        let (phone, key) = try await phoneHolding(session, [])
+        let recording = SyncRecordID(.sessionRecording, session)
+        let live = SyncRecord.Body.data(
+            try XCTUnwrap(phone.storage.lock.withLock { try phone.storage.body(for: recording) }))
+        let (before, after) = deleted ? (live, .tombstone) : (SyncRecord.Body.tombstone, live)
+        await phone.sync.receivedFromPeer([try sealed(recording, 1, before, key: key)], key: key)
+        let relaunched = try await crashing(phone) {
+            await phone.sync.receivedFromPeer([try sealed(recording, 3, after, key: key)], key: key)
+        }
+        XCTAssertEqual(relaunched.storage.deletedEntry(for: session) != nil, deleted)
+        return (relaunched, key)
+    }
+
+    private func moveToRecentlyDeleted(_ session: UUID, on phone: Phone) throws {
+        try phone.storage.lock.withLock {
+            let folder = try XCTUnwrap(phone.storage.historyFolder(for: session))
+            _ = try phone.storage.recentlyDeleted.moveIn(folder, now: clock.now)
+        }
+    }
+
+    private func moveBackToHistory(_ session: UUID, on phone: Phone) throws {
+        try phone.storage.lock.withLock {
+            let entry = try XCTUnwrap(phone.storage.deletedEntry(for: session))
+            try phone.storage.recentlyDeleted.restore(entry, to: phone.storage.recordingsRoot)
+        }
+    }
+
+    /// A received deletion cut short, then the person's undo of it cut short after its move,
+    /// before the deletion was applied again: the undo stays.
+    func testAnUndoCutShortOverADeletionCutShortStays() async throws {
+        let session = UUID()
+        let recording = SyncRecordID(.sessionRecording, session)
+        let (phone, key) = try await stoppedAfterVersion3(of: session, deleted: true)
+        clock.advance(10)
+        try phone.intend(recording, deletes: false)
+        try moveBackToHistory(session, on: phone)
+
+        let relaunched = self.phone()
+        await connect(relaunched, key: key)
+        XCTAssertNotNil(relaunched.storage.historyFolder(for: session), "still undone")
+        let entry = try XCTUnwrap(relaunched.store.state.ledger.entry(for: recording))
+        XCTAssertFalse(entry.isTombstone)
+        XCTAssertGreaterThan(entry.stamp, stamp(3))
+        XCTAssertEqual(relaunched.store.state.toPull, [session])
+        XCTAssertTrue(relaunched.store.state.unapplied.isEmpty)
+    }
+
+    /// The same with the launch's own retry done first: the ledger holds the deletion before
+    /// the person undoes it.
+    func testAnUndoCutShortAfterTheLaunchAppliedTheDeletionStays() async throws {
+        let session = UUID()
+        let recording = SyncRecordID(.sessionRecording, session)
+        let (phone, _) = try await stoppedAfterVersion3(of: session, deleted: true)
+        await phone.sync.start()
+        XCTAssertEqual(phone.store.state.ledger.entry(for: recording), .init(stamp: stamp(3), isTombstone: true))
+        clock.advance(10)
+        try phone.intend(recording, deletes: false)
+        try moveBackToHistory(session, on: phone)
+        let relaunched = self.phone()
+        await relaunched.sync.start()
+        await relaunched.sync.recoverInterruptedEdits()
+        XCTAssertNotNil(relaunched.storage.historyFolder(for: session))
+        XCTAssertEqual(relaunched.store.state.ledger.entry(for: recording)?.isTombstone, false)
+    }
+
+    /// The opposite: a deletion here cut short before its move, with the received deletion
+    /// waiting, isn't taken for an undo.
+    func testADeletionThatNeverMovedIsNotTakenForAnUndo() async throws {
+        let session = UUID()
+        let recording = SyncRecordID(.sessionRecording, session)
+        let (phone, key) = try await phoneHolding(session, [])
+        await phone.sync.peerExchangeFinished(key: key, answered: [:])
+        let stopped = try await crashing(phone) {
+            let recordings = phone.storage.recordingsRoot
+            try await phone.withReadOnly(recordings) {
+                await phone.sync.receivedFromPeer([try sealed(recording, 3, .tombstone, key: key)], key: key)
+            }
+        }
+        XCTAssertNotNil(stopped.storage.historyFolder(for: session), "the deletion wasn't written")
+        try stopped.intend(recording, deletes: true)
+        let relaunched = self.phone()
+        await connect(relaunched, key: key)
+        XCTAssertNil(relaunched.storage.historyFolder(for: session))
+        XCTAssertNotNil(relaunched.storage.deletedEntry(for: session))
+        XCTAssertEqual(
+            relaunched.store.state.ledger.entry(for: recording), .init(stamp: stamp(3), isTombstone: true))
+    }
+
+    /// The mirror image: a received undo cut short, then the person's deletion cut short after
+    /// its move: it stays deleted. One cut short before its move leaves the undo.
+    func testADeletionCutShortOverAnUndoCutShortStays() async throws {
+        for moved in [true, false] {
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("A"))
+            let session = UUID()
+            let recording = SyncRecordID(.sessionRecording, session)
+            let (phone, key) = try await stoppedAfterVersion3(of: session, deleted: false)
+            clock.advance(10)
+            try phone.intend(recording, deletes: true)
+            if moved { try moveToRecentlyDeleted(session, on: phone) }
+
+            let relaunched = self.phone()
+            await connect(relaunched, key: key)
+            XCTAssertEqual(relaunched.storage.historyFolder(for: session) == nil, moved)
+            let entry = try XCTUnwrap(relaunched.store.state.ledger.entry(for: recording))
+            XCTAssertEqual(entry.isTombstone, moved)
+            if moved { XCTAssertGreaterThan(entry.stamp, stamp(3)) } else { XCTAssertEqual(entry.stamp, stamp(3)) }
+        }
+    }
+
+    /// Details new to this phone, cut short, then edited here in an edit cut short: the edit
+    /// stays, though the ledger doesn't know the record yet.
+    func testAnEditCutShortOverNewDetailsCutShortStays() async throws {
+        let session = UUID()
+        let kind = details(session)
+        let (phone, key) = try await phoneHolding(session, [])
+        let stopped = try await crashing(phone) {
+            await phone.sync.receivedFromPeer([try sealed(kind, 3, key: key)], key: key)
+        }
+        try stopped.intend(kind.id)
+        try stopped.storage.details.save(SessionDetails(name: "Edited 9"), sessionId: session)
+        let relaunched = self.phone()
+        await connect(relaunched, key: key)
+        XCTAssertEqual(try kind.held(relaunched), 9)
+        XCTAssertGreaterThan(try XCTUnwrap(relaunched.store.state.ledger.entry(for: kind.id)).stamp, stamp(3))
+    }
+
+    /// A note from before `deletes` still loads.
+    func testANoteWithoutItsDirectionStillLoads() throws {
+        let old = Data(#"{"at": 1750000000}"#.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let note = try decoder.decode(SyncEditIntent.self, from: old)
+        XCTAssertEqual(note, SyncEditIntent(at: clock.now))
+    }
+
+    // MARK: Files
+
     /// A session deleted for good after the crash keeps no sealed copy of its name.
     func testDeletingForGoodDropsAVersionACrashCutShort() async throws {
         let session = UUID()
@@ -535,5 +857,32 @@ final class SyncInterruptedMergeTests: XCTestCase {
         let third = try note("c")
         store.flush()
         XCTAssertEqual(try files(), [third], "still being applied")
+
+        // One that can't be removed goes with a later save.
+        store.settleReceived(third)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        store.update { $0.nextPullGeneration += 1 }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        XCTAssertEqual(try files(), [third])
+        store.update { $0.nextPullGeneration += 1 }
+        XCTAssertEqual(try files(), [])
+    }
+}
+
+/// A lock that runs something once, right after it is next let go: what another thread could
+/// do there.
+final class HookedLock: NSLock, @unchecked Sendable {
+    private let hook = NSLock()
+    private var action: (() -> Void)?
+
+    func afterNextUnlock(_ action: @escaping () -> Void) { hook.withLock { self.action = action } }
+
+    override func unlock() {
+        super.unlock()
+        let action = hook.withLock { () -> (() -> Void)? in
+            defer { self.action = nil }
+            return self.action
+        }
+        action?()
     }
 }

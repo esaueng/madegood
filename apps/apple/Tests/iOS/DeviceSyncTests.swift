@@ -1945,7 +1945,7 @@ final class Phone: @unchecked Sendable {
 
     init(
         directory: URL, cloud: FakeCloud, keys: MemorySyncKeyStore, clock: TestClock, retryBase: Duration,
-        voyages: Bool = true
+        voyages: Bool = true, lock: NSLock = NSLock()
     ) {
         store = SyncStateStore(directory: directory.appendingPathComponent("Sync"))
         var storage = SessionSyncStorage(
@@ -1953,7 +1953,7 @@ final class Phone: @unchecked Sendable {
             recentlyDeleted: RecentlyDeleted(directory: directory.appendingPathComponent("RecentlyDeleted")),
             trims: SessionTrimStore(directory: directory.appendingPathComponent("Trims")),
             details: SessionDetailsStore(directory: directory.appendingPathComponent("Details")),
-            staging: directory.appendingPathComponent("Sync/Incoming"), lock: NSLock(),
+            staging: directory.appendingPathComponent("Sync/Incoming"), lock: lock,
             routes: RouteRepository(root: directory.appendingPathComponent("Routes"), sync: store))
         if voyages {
             storage.voyages = VoyageRepository(root: directory.appendingPathComponent("Voyages"), sync: store)
@@ -2076,9 +2076,9 @@ final class Phone: @unchecked Sendable {
 
     /// Writes down an edit about to change `id`, as `SessionLibrary.journalingSyncChange`
     /// does before its write.
-    func intend(_ id: SyncRecordID) throws {
+    func intend(_ id: SyncRecordID, deletes: Bool? = nil) throws {
         let body: Data? = try id.kind == .sessionRecording ? nil : storage.lock.withLock { try storage.body(for: id) }
-        XCTAssertTrue(try store.intend(id, at: clock.now, bodyBefore: body))
+        XCTAssertTrue(try store.intend(id, at: clock.now, bodyBefore: body, deletes: deletes))
     }
 
     func editDetails(_ session: UUID, name: String, notes: String) async throws {

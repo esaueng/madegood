@@ -80,17 +80,21 @@ iPhone app links `packages/SyncKit`.
   ledger. So that a crash between the two can't leave an edit that is never sent, each edit
   first writes down in `state.json` what it is about to change, and when. For a session's
   trim, details, deletion or undo (`SessionLibrary.journalingSyncChange`) that is the
-  record, with a digest of a trim's or details' body before the edit (`intents`), and the
-  same for a voyage edit's log entries and the leg it ends. For a
+  record, with a digest of a trim's or details' body before the edit, or whether a recording
+  is deleted or brought back (`intents`), and the same for a voyage edit's log entries and
+  the leg it ends. For a
   route edit it is the whole library as it was (`routeEdit`). If `state.json` can't be
   saved, the edit isn't made. The update that records the change clears the note, and an
   edit that throws before writing clears it too. A note left behind is recorded before the
   next fetch or nearby exchange, and at every scan (`SessionSync.recoverInterruptedEdits`),
   and for routes and voyages also before the next edit, at the time of the edit:
-  - A session record gets a new version as it is now, only if the edit happened: a
-    tombstone at the deletion time for a recording in Recently Deleted that the ledger
+  - A session record gets a new version as it is now, only if the edit happened (for a
+    recording: it is where the edit was to put it): a tombstone at the deletion time for a
+    recording in Recently Deleted that the ledger
     holds live, a new data version and a pull for one back in History that it holds
     deleted, or a new version of a trim or details whose body differs from the digest.
+    An edit made over a received version that still waits (below) is recorded too, after that version,
+    even where the ledger seems to agree with it already.
   - A route edit records what changed since the library that was written down, with one
     stamp.
   A note for an edit that never wrote changes nothing, so it can't give an old version a
@@ -141,13 +145,22 @@ iPhone app links `packages/SyncKit`.
   saved state says what became of it: committed, kept in `unapplied`, or skipped. At launch
   `SyncStateStore` takes a file left there over as a version whose write failed: into
   `unapplied`, with its stamp pending in the ledger. From there nothing is special. It is
-  applied again before the next exchange (applying a version twice changes nothing), a
+  applied again at launch and before every connection (applying a version twice changes
+  nothing), a
   local edit made meanwhile orders after it and wins, and this device's older version isn't
   sent. The retry records edits cut short (#386) first, as they were made after it.
   - The whole version is written down, not only its stamp. A stamp alone would hold back a
     record this device doesn't have, and the only nearby device that has it may be gone.
   - If it can't be written down (storage full), it isn't applied: it is kept as after any
-    failed write.
+    failed write, in the same update of the state that notes its stamp.
+  - It is applied again before the zone's key is resolved, with whichever key in the
+    keychain opens it. So starting over (a changed key, a removed zone), which drops what
+    waits, and pairing with another key find nothing waiting. What starting over can still
+    drop is a version whose write fails again at that moment. With no key here that opens it, it stays,
+    sealed, until its key arrives; once sync runs with another key it is dropped: the
+    record isn't sent from here until it is edited or a newer version replaces it, and an
+    older version from elsewhere can be taken meanwhile. While iCloud and nearby sync are
+    both off it waits.
   - It costs one small file per applied version, not a rewrite of `state.json`. Within a
     batch the state is saved after every 8 MB written down
     (`SyncStateStore.receivedByteLimit`), so a first sync doesn't hold a second copy of

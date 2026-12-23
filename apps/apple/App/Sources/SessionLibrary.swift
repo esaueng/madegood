@@ -365,7 +365,9 @@ final class SessionLibrary {
                     throw EditError.recordingChanged
                 }
                 let id = item.entry.meta.map { SyncRecordID(.sessionRecording, $0.sessionId) }
-                let moved = try Self.journalingSyncChange(id) { try RecentlyDeleted.shared.moveIn(item.entry.folder) }
+                let moved = try Self.journalingSyncChange(id, deletes: true) {
+                    try RecentlyDeleted.shared.moveIn(item.entry.folder)
+                }
                 // A tombstone at the deletion time: the session moves to Recently Deleted on
                 // the person's other devices too, with the same 30 days to undo it.
                 if let id { Self.recordSyncChange(id, isTombstone: true, at: moved.deletedAt) }
@@ -412,7 +414,7 @@ final class SessionLibrary {
         // Under the transfer's lock, so a file from the watch can't start the same folder.
         try RecordingTransfer.storageLock.withLock {
             let sessionId = item.entry.meta?.sessionId
-            try Self.journalingSyncChange(sessionId.map { SyncRecordID(.sessionRecording, $0) }) {
+            try Self.journalingSyncChange(sessionId.map { SyncRecordID(.sessionRecording, $0) }, deletes: false) {
                 try RecentlyDeleted.shared.restore(item.entry, to: RecordingStore.root)
             }
             // A newer version than the tombstone: it comes back on the other devices too,
@@ -431,9 +433,12 @@ final class SessionLibrary {
     /// a crash between the write and `recordSyncChange` (or `recordSyncRecovery`), which
     /// clear it, still records the change at the next scan, and only if the write happened
     /// (`SessionSync`, #386). A write that throws changed nothing. Throws without writing
-    /// when the note can't be saved, or a trim's or details' body can't be read. Call under
+    /// when the note can't be saved, or a trim's or details' body can't be read. `deletes`:
+    /// for a recording, whether the write deletes it or brings it back. Call under
     /// `RecordingTransfer.storageLock`.
-    nonisolated static func journalingSyncChange<T>(_ id: SyncRecordID?, _ write: () throws -> T) throws -> T {
+    nonisolated static func journalingSyncChange<T>(
+        _ id: SyncRecordID?, deletes: Bool? = nil, _ write: () throws -> T
+    ) throws -> T {
         var journaled = false
         if let id, !isDemoLibrary, SyncModel.syncs(arguments: ProcessInfo.processInfo.arguments) {
             let before: Data? = try id.entity.flatMap { session in
@@ -443,7 +448,7 @@ final class SessionLibrary {
                 default: nil
                 }
             }
-            journaled = try SyncStateStore.app.intend(id, at: .now, bodyBefore: before)
+            journaled = try SyncStateStore.app.intend(id, at: .now, bodyBefore: before, deletes: deletes)
         }
         do {
             return try write()

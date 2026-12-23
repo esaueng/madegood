@@ -201,6 +201,11 @@ struct SyncEditIntent: Codable, Sendable, Equatable {
     /// write changed nothing. Nil for a recording, whose place (History or Recently
     /// Deleted) says whether it changed.
     var bodyBefore: String?
+    /// For a recording, whether the edit deletes it (true) or undoes its deletion (false):
+    /// where it is now then says whether the edit happened, also while a received deletion
+    /// or undo that the ledger doesn't have yet waits (#397). Nil for other records, and in
+    /// notes from before this field.
+    var deletes: Bool?
 
     static func digest(_ body: Data) -> String {
         SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
@@ -323,13 +328,16 @@ final class SyncStateStore: @unchecked Sendable {
     struct JournalUnsaved: Error {}
 
     /// Writes down, before a local edit's write, that it is about to change `id`, if sync
-    /// was ever set up here (`intents`): when (`at`), and for a trim or details the body it
-    /// has before the edit. Returns whether it did. Throws, leaving nothing written down,
+    /// was ever set up here (`intents`): when (`at`), for a trim or details the body it has
+    /// before the edit, and for a recording whether it is deleted or restored. Returns whether it did. Throws, leaving nothing written down,
     /// when the state can't be saved: the edit isn't to be made then.
     @discardableResult
-    func intend(_ id: SyncRecordID, at date: Date, bodyBefore: Data?) throws -> Bool {
+    func intend(_ id: SyncRecordID, at date: Date, bodyBefore: Data?, deletes: Bool? = nil) throws -> Bool {
         guard exists else { return false }
-        try journal { $0.intents[id] = SyncEditIntent(at: date, bodyBefore: bodyBefore.map(SyncEditIntent.digest)) }
+        try journal {
+            $0.intents[id] = SyncEditIntent(
+                at: date, bodyBefore: bodyBefore.map(SyncEditIntent.digest), deletes: deletes)
+        }
         return true
     }
 
@@ -482,9 +490,10 @@ final class SyncStateStore: @unchecked Sendable {
     /// Removes the files of received versions the saved state accounts for.
     private func removeSettledLocked() {
         for name in received.filter(\.value.isSettled).keys {
-            // One that can't be removed is taken over again at the next launch: harmless.
-            try? FileManager.default.removeItem(at: receivedDirectory.appendingPathComponent(name))
-            received[name] = nil
+            let file = receivedDirectory.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: file)
+            // One that can't be removed now goes with a later save.
+            if !FileManager.default.fileExists(atPath: file.path) { received[name] = nil }
         }
     }
 

@@ -141,7 +141,10 @@ actor SessionSync: SyncTransportDelegate {
     func start() async {
         storage.removeStaging()
         publish()
-        guard store.exists, store.state.isEnabled else { return }
+        guard store.exists else { return }
+        // Also with only nearby sync on: nothing is left waiting when its key changes.
+        await retryWaiting()
+        guard store.state.isEnabled else { return }
         await connect()
     }
 
@@ -282,6 +285,11 @@ actor SessionSync: SyncTransportDelegate {
         let mine = attempt
         phase = .connecting
         publish()
+        // Before anything here can start over (`SyncLocalState.startOver` drops what waits):
+        // a version a crash cut short may be on disk already, which only applying it tells
+        // the ledger (#397).
+        await retryWaiting()
+        guard isCurrent(mine) else { return }
         do {
             let hasAccount = try await transport.accountIsAvailable()
             guard isCurrent(mine) else { return }
@@ -514,14 +522,19 @@ actor SessionSync: SyncTransportDelegate {
                     switch id.kind {
                     case .sessionRecording:
                         state.intents[id] = nil
+                        // The recording isn't where the edit was to put it: it never happened.
+                        if let deletes = intent.deletes, deletes != (session.deletedAt != nil) { continue }
+                        // The edit happened, after a received version that still waits: the
+                        // ledger, which doesn't have that one yet, may seem to agree with it.
+                        let isAfterWaiting = intent.deletes != nil && state.ledger.pending[id] != nil
                         if let deletedAt = session.deletedAt {
                             // Deleted here: a tombstone at the deletion time, as `delete` records.
-                            guard entry.map({ !$0.isTombstone }) ?? false else { continue }
+                            guard isAfterWaiting || (entry.map { !$0.isTombstone } ?? false) else { continue }
                             state.ledger.recordLocalChange(
                                 to: id, isTombstone: true, now: deletedAt.timeIntervalSince1970)
                         } else {
                             // Back from Recently Deleted here, as `recordRecovery` records.
-                            guard entry?.isTombstone == true else { continue }
+                            guard isAfterWaiting || entry?.isTombstone == true else { continue }
                             state.ledger.recordLocalChange(to: id, now: at)
                             state.startPull(session.sessionId)
                         }
@@ -531,7 +544,8 @@ actor SessionSync: SyncTransportDelegate {
                         state.intents[id] = nil
                         // A trim or details saved in History: their new version, as it is, if
                         // the save happened.
-                        guard session.deletedAt == nil, entry != nil, let before = intent.bodyBefore,
+                        guard session.deletedAt == nil, entry != nil || state.ledger.pending[id] != nil,
+                            let before = intent.bodyBefore,
                             SyncEditIntent.digest(body) != before
                         else { continue }
                         state.ledger.recordLocalChange(to: id, now: at)
@@ -767,20 +781,33 @@ actor SessionSync: SyncTransportDelegate {
         await finish(process(records, retrying: false, key: key, relay: false))
     }
 
-    /// Writes what couldn't be written before: versions whose write failed. With iCloud
-    /// sync running or nearby on (they share one key).
+    /// Writes what couldn't be written before: versions whose write failed, or was cut short
+    /// by a crash. With iCloud or nearby sync on, connected or not: each is opened with
+    /// whichever key held here it was sealed with. One no key here opens stays, sealed, until
+    /// a key is in use; it is dropped then, as nothing more can come of it.
     private func retryWaiting() async {
-        guard let key = phase == .running ? key : nearbyKeyInUse else { return }
-        guard !store.state.unapplied.isEmpty else { return }
+        guard store.state.isEnabled || store.state.nearbyEnabled, !store.state.unapplied.isEmpty else { return }
         // An edit the app stopped in was made after them.
         recoverInterruptedEdits()
-        let unapplied = store.state.unapplied
-        for relay in [false, true] {
-            let waiting = unapplied.filter { $0.value.relay == relay }
-                .map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
-            guard !waiting.isEmpty else { continue }
-            await finish(process(waiting, retrying: true, key: key, relay: relay))
+        let state = store.state
+        let inUse = phase == .running ? key : nearbyKeyInUse
+        let held = try? keyStore.keys(preferring: inUse?.id ?? state.pinnedKey ?? state.nearbyKey)
+        var keys = held ?? []
+        if let inUse, !keys.contains(inUse) { keys.insert(inUse, at: 0) }
+        var unopened = state.unapplied
+        for key in keys {
+            let sealed = unopened.filter { $0.key == key.opaqueName(for: $0.value.id) }
+            for name in sealed.keys { unopened[name] = nil }
+            for relay in [false, true] {
+                let waiting = sealed.filter { $0.value.relay == relay }
+                    .map { TransportRecord(name: $0.key, envelope: $0.value.envelope) }
+                guard !waiting.isEmpty else { continue }
+                await finish(process(waiting, retrying: true, key: key, relay: relay))
+            }
         }
+        // Not while the keychain can't be read: the key may be there.
+        guard held != nil, inUse != nil, !unopened.isEmpty else { return }
+        store.update { state in for name in unopened.keys { state.unapplied[name] = nil } }
     }
 
     /// Fetches the trim and details of sessions that became live again here (`toPull`) from
@@ -973,8 +1000,12 @@ actor SessionSync: SyncTransportDelegate {
                 // Before the ledger notes its stamp, so that is never saved without it.
                 isNoted = (try? store.noteReceived(waiting, named: name)) != nil
             }
-            let decision = store.update(persist: false) {
-                $0.ledger.decide(incoming: record.stamp, for: record.id, now: time)
+            let decision = store.update(persist: false) { state in
+                let decision = state.ledger.decide(incoming: record.stamp, for: record.id, now: time)
+                // Not written down: kept in the same update that notes its stamp, as another
+                // thread's change may save the state at any time.
+                if decision == .apply, !isNoted { state.keepUnapplied(waiting, named: name) }
+                return decision
             }
             switch decision {
             case .apply:
@@ -983,7 +1014,7 @@ actor SessionSync: SyncTransportDelegate {
                 // exists: it isn't to be sent. (Until this one is written, `sealedRecord`
                 // refuses older versions too.)
                 store.update(persist: false) { _ = $0.pending.remove(record.id) }
-                // It couldn't be written down (a full disk, say): kept, and tried again.
+                // It couldn't be written down (a full disk, say): tried again later.
                 guard isNoted else { return .failed }
                 // A recording that brings back a session deleted here for good (or never
                 // here): its trim and details are to be pulled.
