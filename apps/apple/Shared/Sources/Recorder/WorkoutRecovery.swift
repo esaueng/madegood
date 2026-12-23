@@ -37,13 +37,12 @@ final class WorkoutRecovery<Session: Sendable> {
     private(set) var needsAnswer: Bool {
         didSet { if needsAnswer != oldValue { save(needsAnswer) } }
     }
-    /// How many calls in this launch ended with an error from HealthKit.
-    private var failedCalls = 0
-    /// An error can be permanent (Health restricted, say), so asking again stops after these.
-    private static var maxFailedCalls: Int { 3 }
 
     /// The number of the latest request.
     private var latest = 0
+    /// The latest request when a workout was last left alone. "None" from it or an older one
+    /// does not take that workout back.
+    private var leftAlone = 0
     /// The latest request is out and not given up.
     private var isAsking = false
     /// `take()` is running.
@@ -91,14 +90,18 @@ final class WorkoutRecovery<Session: Sendable> {
     func appBecameActive(
         attempts: Int = 3, timeout: Duration = .seconds(10), pause: Duration = .seconds(1)
     ) async {
-        guard needsAnswer, failedCalls < Self.maxFailedCalls, !isInUse() else { return }
+        guard needsAnswer, !isInUse() else { return }
         await endUnused(attempts: attempts, timeout: timeout, pause: pause)
     }
 
     /// Left alone while the app has a workout. It may be that one or the one left over (a
-    /// countdown that is canceled ends only its own), so `needsAnswer` stays as it is.
+    /// countdown that is canceled ends only its own), so HealthKit is asked again after it.
     private func endIfUnused(_ session: Session) {
-        guard !isInUse() else { return }
+        guard !isInUse() else {
+            needsAnswer = true
+            leftAlone = latest
+            return
+        }
         end(session)
         needsAnswer = false
     }
@@ -112,22 +115,18 @@ final class WorkoutRecovery<Session: Sendable> {
             // to this one that still comes goes to whoever waits then if it is a workout, or
             // ends the workout if it is unused.
             isAsking = false
-            // Another handle on the workout returned.
+            // At most another handle on the workout returned, whose fate it shares.
             early = nil
         }
-        var last = Answer.timedOut
         for attempt in 1...attempts {
-            last = await answer(within: timeout)
-            switch last {
+            switch await answer(within: timeout) {
             case .workout(let session): return session
             case .noWorkout, .failed: if attempt < attempts { try? await Task.sleep(for: pause) }
             case .timedOut: break
             }
         }
         // It came just as the last wait ended.
-        if let early { last = early }
-        if case .workout(let session) = last { return session }
-        if case .failed = last { failedCalls += 1 }
+        if case .workout(let session)? = early { return session }
         return nil
     }
 
@@ -171,7 +170,7 @@ final class WorkoutRecovery<Session: Sendable> {
             var answer = Answer.failed
             if case .success = result {
                 answer = .noWorkout
-                needsAnswer = false
+                if request > leftAlone { needsAnswer = false }
             }
             if waiter != nil {
                 resume(answer)
