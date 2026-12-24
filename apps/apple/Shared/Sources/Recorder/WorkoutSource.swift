@@ -130,13 +130,19 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
     }
 
     /// HealthKit gives neither a session nor an error when there is no workout. An error says
-    /// nothing about whether there is one.
-    static func activeSession(
-        _ session: HKWorkoutSession?, _ error: (any Error)?
-    ) -> Result<HKWorkoutSession?, any Error> {
-        if session == nil, let error { return .failure(error) }
-        return .success(session?.state == .ended ? nil : session)
+    /// nothing about whether there is one. Nor does a session mirrored from the watch, which the
+    /// iPhone can also hold: it is the watch's to run and to end (`WatchWorkoutMirror`), so it
+    /// never leaves here.
+    static func activeSession<Session: RecoverableWorkout>(
+        _ session: Session?, _ error: (any Error)?
+    ) -> Result<Session?, any Error> {
+        guard let session else { return error.map { .failure($0) } ?? .success(nil) }
+        guard session.type == .primary else { return .failure(MirroredWorkout()) }
+        return .success(session.state == .ended ? nil : session)
     }
+
+    /// HealthKit handed over the watch's workout, not this device's.
+    struct MirroredWorkout: Error {}
 
     /// Takes over a recovered session. Apple asks for the builder's data source and both
     /// delegates to be set again as soon as it is received. Heart rate is delivered from
@@ -444,3 +450,11 @@ final class WorkoutSource: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBuil
         onRemoteData(data)
     }
 }
+
+/// What `WorkoutSource.activeSession` reads of a session HealthKit hands back.
+protocol RecoverableWorkout {
+    var state: HKWorkoutSessionState { get }
+    var type: HKWorkoutSessionType { get }
+}
+
+extension HKWorkoutSession: RecoverableWorkout {}

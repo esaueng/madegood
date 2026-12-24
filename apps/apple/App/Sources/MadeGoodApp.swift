@@ -36,6 +36,9 @@ struct MadeGoodApp: App {
         CueSpeaker.shared.isAnchorAlarmSounding = { AnchorWatch.shared.ownsAudio }
         // Staging copies of an interrupted transfer are never part of a recording.
         RecordingStore.removeStaleStagingFiles()
+        // Before anything reads the library: a session still running is not a finished
+        // recording (#423).
+        SessionController.shared.recoverSession()
         // Prepared copies for sharing of recordings deleted since (or by an older build).
         Task.detached(priority: .utility) {
             ZipExport.prunePrepared(keeping: Set(RecordingStore.list().map(\.folder.lastPathComponent)))
@@ -68,6 +71,7 @@ struct MadeGoodApp: App {
                                 AppleWeatherAttribution.prune()
                                 LocalWeather.shared.prune()
                                 AnchorWatch.shared.becameActive()
+                                SessionController.shared.appBecameActive()
                                 // Removes deleted sessions from Spotlight, retrying any that failed.
                                 SessionSpotlight.shared.requestPass()
                                 // Catch up with other devices; a key may have arrived.

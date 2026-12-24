@@ -234,10 +234,12 @@ precision. Version 3 uses the same steps.
 
 ### Continuing a recording
 
-When the watch app crashes or is terminated during a session and HealthKit still runs its
-workout, the relaunched app goes on with the same recording (#315): the same folder,
-`sessionId`, `meta.json` and version, appended to. No field or version is needed for it, and
-readers do nothing special. `RecordingContinuation` in WaterKit is the reference.
+When the watch or iPhone app crashes or is terminated during a session it records itself and
+HealthKit still runs its workout, the relaunched app goes on with the same recording (#315,
+#423): the same folder, `sessionId`, `meta.json` and version, appended to. No field or version
+is needed for it, and readers do nothing special. `RecordingContinuation` in WaterKit is the
+reference. A recording with no workout (Health access refused, or no Health data on the device)
+is not continued: it stays an interrupted recording, without `endedAt`.
 
 - **Torn writes.** A gzip member cut off by the crash is removed from the end of its stream,
   and the complete lines it held are written again as a new member. Without that, a reader
@@ -263,10 +265,11 @@ readers do nothing special. `RecordingContinuation` in WaterKit is the reference
   and the recording is not continued. If even that fails, the recording still opens: it ends
   with the gap, so its elapsed time runs to the relaunch, and nothing else changes.
 
-While the watch records, its folder also holds `.live-session.json`: the turnaround alert's
-budget and answers, whether a safety alert has fired, and how often the session was
-recovered. It is local bookkeeping, not part of the raw format: it is never sent, and it is
-removed when the recording stops.
+While a device records, the recording's folder also holds `.live-session.json`: the turnaround
+alert's budget and answers, whether a safety alert has fired, and how often the session was
+recovered. It is local bookkeeping, not part of the raw format: it is never sent, synced or
+exported, and it is removed when the recording stops. An iPhone recording with no workout has
+none.
 
 ### Which version a device writes
 

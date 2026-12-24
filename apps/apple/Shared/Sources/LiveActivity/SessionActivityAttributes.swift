@@ -12,7 +12,8 @@
             var speedNumber: String
             var distance: String
             var movingTime: String
-            /// "Paused" or "Auto-paused", or nil while moving.
+            /// "Paused" or "Auto-paused", or why a resumed session has no position yet
+            /// (`SessionRecorder.positionNote`); nil while moving.
             var pauseLabel: String?
             /// Man-overboard guidance ("120 m · 245°", "Waiting for GPS", or a location
             /// problem) while a mark is set or a press waits, else nil. The fields below are

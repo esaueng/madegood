@@ -26,6 +26,11 @@ enum DemoFeed {
         isEnabled && ProcessInfo.processInfo.arguments.contains("-demoRecover")
     }
 
+    /// With `-demoRecoverWaits`, HealthKit never answers the relaunched app.
+    static var recoveryWaits: Bool {
+        isEnabled && ProcessInfo.processInfo.arguments.contains("-demoRecoverWaits")
+    }
+
     // Metrics and trim tests can bypass the simulator's MapKit renderer. Map interaction
     // tests and screenshots still use the basemap.
     static var omitMapKit: Bool {

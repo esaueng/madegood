@@ -218,6 +218,13 @@ final class SessionLibrary {
         return SessionDetailsStore(directory: details)
     }
 
+    /// The recordings on this phone except the one it is recording, or may go on with after a
+    /// crash (`SessionController.recoverSession`): that one can't be shown, edited, deleted or
+    /// analyzed as a session until it stops.
+    nonisolated static func stoppedRecordings() -> [RecordingStore.Entry] {
+        RecordingStore.list().filter { !RecordingTransfer.shared.isRecording($0.folder) }
+    }
+
     private var cache: [URL: (key: Source, summary: Summary)] = [:]
     private var inFlight: Set<Source> = []
 
@@ -232,7 +239,7 @@ final class SessionLibrary {
             }
             return item
         }
-        let entries = RecordingStore.list()
+        let entries = Self.stoppedRecordings()
         let folders = Set(entries.map(\.folder))
         cache = cache.filter { folders.contains($0.key) }
         let currentKeys = Self.sources(for: entries)
@@ -269,7 +276,7 @@ final class SessionLibrary {
     }
 
     private func deliver(_ results: [(Source, Summary?)]) {
-        let current = RecordingStore.list()
+        let current = Self.stoppedRecordings()
         let currentKeys = Self.sources(for: current)
         // A recording, setting or trim can change while the replay is running.
         for (key, summary) in results {
@@ -594,7 +601,7 @@ final class SessionLibrary {
     }
 
     nonisolated static func source(for folder: URL) -> Source? {
-        RecordingStore.list().first { $0.folder == folder }.flatMap(source(for:))
+        stoppedRecordings().first { $0.folder == folder }.flatMap(source(for:))
     }
 
     private nonisolated static func sources(for entries: [RecordingStore.Entry]) -> [URL: Source] {

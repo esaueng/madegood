@@ -16,23 +16,28 @@ final class LocationSource: Sendable {
     private let notBefore: Double
     private let onFix: @Sendable (RawFormat.GPSLine) -> Void
     private let onIssue: @Sendable (ManOverboard.LocationIssue?) -> Void
+    private let onNotInUse: @Sendable (Bool) -> Void
     private let task = Mutex<Task<Void, Never>?>(nil)
 
     /// `onFix` receives every line written, on a background task, for live analysis.
     /// `onIssue` receives Core Location's diagnostics (denied, restricted, approximate,
     /// unavailable, or nil when fine) whenever they change.
+    /// `onNotInUse` receives whether fixes are held back because the app doesn't count as in
+    /// use, whenever that changes.
     /// `notBefore`: a fix measured before this monotonic time is left out. A recovered
     /// session's gap ends there, and Core Location may start with a fix from inside it.
     init(
         writer: RawStreamWriter, clock: RecorderClock, notBefore: Double = -.infinity,
         onFix: @escaping @Sendable (RawFormat.GPSLine) -> Void = { _ in },
-        onIssue: @escaping @Sendable (ManOverboard.LocationIssue?) -> Void = { _ in }
+        onIssue: @escaping @Sendable (ManOverboard.LocationIssue?) -> Void = { _ in },
+        onNotInUse: @escaping @Sendable (Bool) -> Void = { _ in }
     ) {
         self.writer = writer
         self.clock = clock
         self.notBefore = notBefore
         self.onFix = onFix
         self.onIssue = onIssue
+        self.onNotInUse = onNotInUse
     }
 
     func start() {
@@ -41,8 +46,10 @@ final class LocationSource: Sendable {
         let notBefore = notBefore
         let onFix = onFix
         let onIssue = onIssue
+        let onNotInUse = onNotInUse
         let newTask = Task.detached(priority: .userInitiated) {
             var lastIssue: ManOverboard.LocationIssue?
+            var wasNotInUse = false
             do {
                 for try await update in CLLocationUpdate.liveUpdates(.fitness) {
                     if Task.isCancelled { break }
@@ -50,6 +57,10 @@ final class LocationSource: Sendable {
                     if issue != lastIssue {
                         lastIssue = issue
                         onIssue(issue)
+                    }
+                    if update.insufficientlyInUse != wasNotInUse {
+                        wasNotInUse = update.insufficientlyInUse
+                        onNotInUse(wasNotInUse)
                     }
                     guard let location = update.location, var line = Self.line(for: location) else { continue }
                     let mono = clock.sampleTime(unix: line.ts)

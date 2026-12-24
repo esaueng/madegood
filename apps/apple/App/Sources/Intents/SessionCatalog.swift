@@ -133,7 +133,9 @@ struct SessionCatalog: Sendable {
     /// History's session IDs, read under the lock History deletes and recovers under, so the
     /// set is History at one instant.
     static func liveMembership() -> Set<UUID> {
-        RecordingTransfer.storageLock.withLock { Set(RecordingStore.list().compactMap { $0.meta?.sessionId }) }
+        RecordingTransfer.storageLock.withLock {
+            Set(SessionLibrary.stoppedRecordings().compactMap { $0.meta?.sessionId })
+        }
     }
 
     /// The folder is still in the recordings folder with the same session.
@@ -159,7 +161,7 @@ struct SessionCatalog: Sendable {
 
     /// The phone's History.
     static let live = SessionCatalog(
-        entries: { RecordingStore.list() }, digest: { DigestCache.shared.digest(for: $0) },
+        entries: { SessionLibrary.stoppedRecordings() }, digest: { DigestCache.shared.digest(for: $0) },
         membership: { SessionCatalog.liveMembership() })
 
     /// The matching sessions, newest first, up to `limit`. Sessions are analyzed only when

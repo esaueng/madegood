@@ -18,25 +18,62 @@
         /// Activity operations run one after another, in the order the recorder made them.
         private var queue: Task<Void, Never>?
 
+        /// A resumed session whose activity could not be taken over or started yet: iOS starts
+        /// one only for an app on screen.
+        private var isMissing = false
+
         /// Ends activities left by an earlier run of the app (for example after iOS ended
-        /// the process mid-session): a session never resumes after a relaunch.
-        init() {
-            enqueue { await Self.endAll(except: nil) }
+        /// the process mid-session) whose session does not go on.
+        func endLeftovers() {
+            guard activity == nil else { return }
+            endOthers()
         }
 
-        func start(sport: Sport, startedAt: Date) {
+        /// Goes on with the activity an earlier run of the app left for the session that started
+        /// at `startedAt` (#423), whose timer therefore still counts from the session's start;
+        /// starts one when it left none. Any other is ended.
+        func resume(_ metrics: LiveMetrics?, sport: Sport, startedAt: Date, note: String? = nil) {
+            guard activity == nil else { return }
+            let left = Activity<SessionActivityAttributes>.activities.first {
+                ($0.activityState == .active || $0.activityState == .stale)
+                    && Self.belongs($0.attributes, to: sport, startedAt: startedAt)
+            }
+            guard let left else {
+                start(metrics, sport: sport, startedAt: startedAt, note: note)
+                isMissing = activity == nil
+                return
+            }
+            isMissing = false
+            activity = left
+            lastState = nil
+            lastUpdate = .distantPast
+            endOthers(than: left.id)
+            update(metrics, sport: sport, note: note)
+        }
+
+        /// The app is on screen: `resume` again if it had to go without an activity.
+        func appBecameActive(_ metrics: LiveMetrics?, sport: Sport, startedAt: Date, note: String?) {
+            if isMissing { resume(metrics, sport: sport, startedAt: startedAt, note: note) }
+        }
+
+        nonisolated static func belongs(
+            _ attributes: SessionActivityAttributes, to sport: Sport, startedAt: Date
+        ) -> Bool {
+            attributes.sportName == sport.displayName && abs(attributes.startedAt.timeIntervalSince(startedAt)) < 1
+        }
+
+        func start(_ metrics: LiveMetrics? = nil, sport: Sport, startedAt: Date, note: String? = nil) {
             guard ActivityAuthorizationInfo().areActivitiesEnabled, activity == nil else { return }
             let attributes = SessionActivityAttributes(
                 sportName: sport.displayName, sportIcon: sport.iconName, startedAt: startedAt)
-            let state = Self.state(nil, sport: sport)
+            let state = Self.state(metrics, sport: sport, note: note)
             do {
                 let content = ActivityContent(state: state, staleDate: Self.staleDate(for: state))
                 let activity = try Activity.request(attributes: attributes, content: content)
                 self.activity = activity
                 lastState = state
                 lastUpdate = Date()
-                let id = activity.id
-                enqueue { await Self.endAll(except: id) }
+                endOthers(than: activity.id)
             } catch {
                 print("SessionActivityController: could not start: \(error)")
             }
@@ -45,9 +82,9 @@
         /// Called with every new snapshot, including the recorder's 1 s tick, so a state
         /// held back by the throttle (or a speed blanked when GPS goes quiet) goes out on a
         /// later call.
-        func update(_ metrics: LiveMetrics?, sport: Sport) {
+        func update(_ metrics: LiveMetrics?, sport: Sport, note: String? = nil) {
             guard let activity else { return }
-            let state = Self.state(metrics, sport: sport)
+            let state = Self.state(metrics, sport: sport, note: note)
             let now = Date()
             guard Self.shouldSend(state, after: lastState, lastUpdate: lastUpdate, now: now) else { return }
             lastUpdate = now
@@ -63,6 +100,7 @@
         }
 
         func end(_ metrics: LiveMetrics?, sport: Sport) {
+            isMissing = false
             guard let activity else { return }
             self.activity = nil
             lastState = nil
@@ -75,7 +113,20 @@
             }
         }
 
-        private func enqueue(_ operation: @escaping @Sendable () async -> Void) {
+        /// Ends the activities there are now, except `keep`. Chosen here and not when the queue
+        /// gets to it: a session can have started its own by then.
+        private func endOthers(than keep: String? = nil) {
+            let others = Set(Activity<SessionActivityAttributes>.activities.map(\.id).filter { $0 != keep })
+            guard !others.isEmpty else { return }
+            enqueue {
+                for activity in Activity<SessionActivityAttributes>.activities where others.contains(activity.id) {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
+
+        /// Internal for tests, which hold the queue up.
+        func enqueue(_ operation: @escaping @Sendable () async -> Void) {
             let previous = queue
             queue = Task.detached {
                 await previous?.value
@@ -83,13 +134,10 @@
             }
         }
 
-        private nonisolated static func endAll(except keep: String?) async {
-            for activity in Activity<SessionActivityAttributes>.activities where activity.id != keep {
-                await activity.end(nil, dismissalPolicy: .immediate)
-            }
-        }
-
-        static func state(_ metrics: LiveMetrics?, sport: Sport) -> SessionActivityAttributes.ContentState {
+        /// `note`: why nothing is being measured, shown in the pause's place while not paused.
+        static func state(
+            _ metrics: LiveMetrics?, sport: Sport, note: String? = nil
+        ) -> SessionActivityAttributes.ContentState {
             let display = UserSettings.display(for: sport)
             return SessionActivityAttributes.ContentState(
                 speed: display.speed(metrics?.speed),
@@ -97,7 +145,7 @@
                     ?? "–",
                 distance: display.distance(metrics?.distance ?? 0),
                 movingTime: Formatting.elapsed(metrics?.movingTime ?? 0),
-                pauseLabel: metrics.flatMap { LiveDisplay.pauseLabel($0.pauseState) }
+                pauseLabel: metrics.flatMap { LiveDisplay.pauseLabel($0.pauseState) } ?? note
             )
             .withManOverboard(ManOverboard.shared, display: display)
         }

@@ -24,9 +24,9 @@ merged.
 Since then the work has been on the watch and on releasing it: TestFlight takes its version
 from what merged (#412) and refuses to upload unless the Watch UI tests passed for the same
 code (#419, #427); a crash when the iPhone answered a message is fixed (#420); a session
-goes on after a crash or relaunch (#421); and a freeze opening Alerts and cues or the voyage
-log is fixed (#430). Those three app fixes are
-**unverified** on a physical watch.
+goes on after a crash or relaunch, on the watch (#421) and on the iPhone (#423); and a freeze
+opening Alerts and cues or the voyage log is fixed (#430). Those app fixes are
+**unverified** on physical devices.
 
 What stands between the phases and their exit criteria is real-world verification and
 App Store work, which only the owner can do. In this order, because one real outing on the
@@ -65,8 +65,8 @@ the water (docs/releasing.md, "Voyages"). Phase 6 started with instrument parsin
 #404) and the iPhone's connection and dashboard readings (#405, #407), which are behind
 the Voyages flag, and is paused for now.
 
-Next in code: the open bugs below, starting with #423 (go on with an iPhone-only session
-after a crash). New sport additions wait for real recordings to check them against.
+Next in code: the open bugs below. New sport additions wait for real recordings to check
+them against.
 
 ## Phase 0: Foundations
 
@@ -108,12 +108,22 @@ Also merged: watch complication (#32), appearance setting (#43), sport icons and
 (#41, #44), start countdown keep-awake (#40), 32-bit watch recording fix (#68), start
 screen reordering and conditions (#75, #90; pull-to-refresh waits for the fetch: #155),
 brand and app icon (#83), one confirmation card instead of system dialogs (#200), going
-on with a watch session after a crash or relaunch (#421).
+on with a session after a crash or relaunch, on the watch (#421) and on the iPhone (#423).
 
 **Left**
 
 - ⬜ **Exit criterion:** 10 real sessions on TestFlight with no crashes or data loss,
   and a 3-hour watch session at ≤ 20 %/h battery (#108). **Unverified.**
+- ⬜ An iPhone-only session after a crash, on the water with a physical iPhone (#423).
+  **Unverified**: only simulators, never locked, have shown it. Record with the phone locked
+  in a dry bag and make the app crash. Check that iOS relaunches it by itself, that the same
+  session goes on with the Live Activity's timer unchanged, and that positions arrive before
+  the phone is unlocked; if not, the session must say "Waiting for GPS" or "Open MadeGood for
+  GPS". Then swipe the app away in the app switcher during a session and open it again. In the
+  simulator HealthKit keeps the workout and the session goes on; Apple does not say what an
+  iPhone does. If the workout has ended, the recording must be in History as it was. Last,
+  restart the iPhone during a session, wait a few minutes before unlocking it, and open the app:
+  the session must go on or be in History, whichever way iOS launched the app.
 - ⬜ Watch → iPhone handoff on physical devices (#110). **Unverified**: simulators
   report file transfers as finished but never deliver them.
 
@@ -298,8 +308,6 @@ Paused: what has merged is in builds with Voyages (Voyages > Instruments, off un
 
 Outside the phase plan, open on `main`:
 
-- #423: go on with an iPhone-only session after a crash or relaunch, as the watch does
-  since #421. Next.
 - Rare cases in sync: #341, #344, #375, #433, and #398, to fix before voyages can be
   renamed.
 - #402: a man-overboard mark from the watch can be lost if iOS ends the iPhone app

@@ -47,6 +47,10 @@ final class WorkoutRecovery<Session: Sendable> {
     private var isAsking = false
     /// `take()` is running.
     private var isWaiting = false
+    /// The user would rather not wait (`stopWaiting`).
+    private var hasStoppedWaiting = false
+    /// A workout that came as the user stopped waiting for it, for `endUnused`.
+    private var declined: Session?
     private var waiter: CheckedContinuation<Answer, Never>?
     private var timer: Task<Void, Never>?
     /// An answer that came while `take()` was between two waits.
@@ -75,13 +79,26 @@ final class WorkoutRecovery<Session: Sendable> {
         return session
     }
 
+    /// Ends the wait of `session()`, which then returns nil even if a workout has just come: the
+    /// user would rather start anew. `endUnused` ends the workout, which the caller asks for once
+    /// it no longer holds one itself.
+    func stopWaiting() {
+        guard isWaiting else { return }
+        hasStoppedWaiting = true
+        if waiter != nil { resume(.timedOut) }
+    }
+
     /// Ends a workout nothing records (the app stopped during a countdown, or its recording
     /// can't go on): nothing else would.
     func endUnused(
         attempts: Int = 3, timeout: Duration = .seconds(10), pause: Duration = .seconds(1)
     ) async {
-        guard let session = await take(attempts: attempts, timeout: timeout, pause: pause) else { return }
-        endIfUnused(session)
+        if declined == nil, let session = await take(attempts: attempts, timeout: timeout, pause: pause) {
+            return endIfUnused(session)
+        }
+        guard let declined else { return }
+        self.declined = nil
+        endIfUnused(declined)
     }
 
     /// Asks again for a workout to end, if HealthKit still owes an answer and the app has no
@@ -109,6 +126,8 @@ final class WorkoutRecovery<Session: Sendable> {
     private func take(attempts: Int, timeout: Duration, pause: Duration) async -> Session? {
         guard !isWaiting else { return nil }
         isWaiting = true
+        hasStoppedWaiting = false
+        declined = nil
         defer {
             isWaiting = false
             // The latest request may never be answered: a later call makes its own. An answer
@@ -118,15 +137,19 @@ final class WorkoutRecovery<Session: Sendable> {
             // At most another handle on the workout returned, whose fate it shares.
             early = nil
         }
-        for attempt in 1...attempts {
+        var found: Session?
+        for attempt in 1...attempts where found == nil && !hasStoppedWaiting {
             switch await answer(within: timeout) {
-            case .workout(let session): return session
+            case .workout(let session): found = session
             case .noWorkout, .failed: if attempt < attempts { try? await Task.sleep(for: pause) }
             case .timedOut: break
             }
         }
         // It came just as the last wait ended.
-        if case .workout(let session)? = early { return session }
+        if found == nil, case .workout(let session)? = early { found = session }
+        guard hasStoppedWaiting, found != nil else { return found }
+        declined = found
+        needsAnswer = true
         return nil
     }
 

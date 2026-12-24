@@ -77,8 +77,9 @@ final class PhoneRoutePlannerUITests: XCTestCase {
         let sheet = app.otherElements["ActivityListView"]
         XCTAssertTrue(sheet.waitForExistence(timeout: 10))
         attachDiagnostics("route export", app: app)
+        // The sheet's content comes after the sheet, seconds later the first time on a slow machine.
         let close = app.buttons["Close"]
-        if close.exists { close.tap() } else { app.swipeDown(velocity: .fast) }
+        if close.waitForExistence(timeout: 15) { close.tap() } else { app.swipeDown(velocity: .fast) }
 
         // A new route opens empty in the planner.
         app.navigationBars.buttons.firstMatch.tap()
