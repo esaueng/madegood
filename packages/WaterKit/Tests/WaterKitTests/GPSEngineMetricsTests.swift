@@ -255,9 +255,9 @@ import Testing
         engine.ingest(.event(SessionEvent(t: 3, type: .pause)))
         engine.ingest(.event(SessionEvent(t: 10, type: .resume)))
         for t in 6...8 { engine.ingest(.gps(Self.fix(Double(t), metres: 48 + 20 * Double(t - 6), speed: 20))) }
-        // Stamped before the resume the engine already has: too late to place, left out.
-        #expect(engine.snapshot.acceptedFixes == 3)
-        #expect(engine.snapshot.rejectedFixes == 3)
+        // Stamped before the resume the engine already has: paused, as the replay finds them.
+        #expect(engine.snapshot.acceptedFixes == 6)
+        #expect(engine.snapshot.rejectedFixes == 0)
         #expect(engine.snapshot.maxSpeed2s == 8)
         #expect(engine.snapshot.maxSpeed2sRange == 0...2)
         // Re-check regression: they added 40 m and 2 s of moving and engine time.
@@ -298,11 +298,11 @@ import Testing
             engine.ingest(.gps(Self.fix(t, metres: metres, speed: 20)))
         }
         let m = engine.snapshot
-        // 6–11 s arrived after the 12.9 s resume and are left out; 13 s starts afresh.
-        #expect(m.rejectedFixes == 5)
-        #expect(abs(m.distance - 36) < 1e-6)
-        #expect(m.movingTime == 3)
-        #expect(m.underWayTime == 3)
+        // 6–8 s are paused; 10–11 s lies between the pauses and counts; 13 s starts afresh.
+        #expect(m.rejectedFixes == 0)
+        #expect(abs(m.distance - 56) < 1e-6)
+        #expect(m.movingTime == 4)
+        #expect(m.underWayTime == 4)
         #expect(m.maxSpeed2s == 8)
         #expect(m.maxSpeed2sRange == 0...2)
     }
@@ -316,9 +316,12 @@ import Testing
         for t in 1...11 { engine.ingest(.gps(Self.fix(Double(t), metres: 10 * Double(t - 1), speed: 10))) }
         engine.ingest(.gps(Self.fix(13, metres: 110, speed: 0)))
         engine.ingest(.gps(Self.fix(15, metres: 116, speed: 6)))
-        #expect(engine.snapshot.acceptedFixes == 1)
+        // The leg is found in the pause, as the replay finds it, and adds nothing.
+        #expect(engine.snapshot.acceptedFixes == 13)
         #expect(engine.snapshot.maxSpeed2s == nil)
-        #expect(engine.transportIntervals.isEmpty)
+        #expect(engine.transportIntervals == [1...13])
+        #expect(engine.snapshot.movingTime == 0)
+        #expect(engine.snapshot.distance == 0)
     }
 
     /// Third re-check regression: late fixes were left out of the GPS filter too, so it
@@ -332,8 +335,8 @@ import Testing
         engine.ingest(.gps(Self.fix(7, metres: 70, speed: 0)))
         for t in 9...13 { engine.ingest(.gps(Self.fix(Double(t), metres: 70 + 2 * Double(t - 9), speed: 2))) }
         let m = engine.snapshot
-        #expect(m.rejectedFixes == 2)
-        #expect(m.acceptedFixes == 6)
+        #expect(m.rejectedFixes == 0)
+        #expect(m.acceptedFixes == 8)
         // The first fix after the resume starts afresh: 9 → 13 s, 8 m.
         #expect(abs(m.distance - 8) < 1e-6)
         #expect(m.movingTime == 4)

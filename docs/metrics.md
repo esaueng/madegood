@@ -43,13 +43,23 @@ km/h and km for kayak, canoe and SUP.
 | Rule | Default |
 |---|---|
 | Its time is before the session start (a cached fix delivered as recording begins) | — |
-| Live, its time is before a manual pause or resume the engine has already received (a fix delivered late): whether it was paused is unknown, so it counts for nothing, though the filter still tracks its position so the next fixes are judged against it. Replay sees samples in time order | — |
+| Live, its time is before a manual pause or resume and a fix from after that event has already come (fixes out of their own order): it counts for nothing, though the filter still tracks its position if it is newer than the last one it used. Replay sees samples in time order | — |
 | Its time is not finite, or not after the last accepted fix | — |
 | Latitude or longitude is missing or out of range | — |
 | Horizontal accuracy is missing or worse than the limit | 25 m |
 | Doppler speed is above the limit | 50 m/s (about 97 kn) |
 | Trusted Doppler speed (below) changed faster than the limit since the last accepted fix | 8 m/s² |
 | The position moved further than the Doppler speed allows | see below |
+
+**Fixes and taps.** A pause, resume or lap takes effect at the tap, while a fix reaches the
+engine up to a second or so after it was measured. What a fix counts for goes by its own
+time, not by when it came: one measured before the tap, or at the same moment, counts as
+before it. Live, a fix that comes after such a tap is put back in its place: the engine goes
+back to before the tap and reads the fix and the taps since again, in time order. So a pause
+is shown at once and the totals can still gain the last step before it when its fix comes,
+and live totals, laps and run callouts agree with replay, which reads every sample in time
+order. Fixes come in their own order, so this ends with the first fix from after the last
+tap.
 
 **Jumps.** The step from the last accepted fix may be at most
 `1.5 × max(speed now, speed before) × Δt + both accuracy radii + 20 m`. When neither
@@ -132,8 +142,8 @@ changes, which on a wrist are dominated by noise.
   GPS-filtered fixes count; `waterkit-replay` shows the same values. A single fix is
   never a max speed. Auto-pauses do not stop the windows; manual pauses do, as they stop
   distance and time, so a leg the user paused (a trailer, a tow) cannot set a max speed.
-  A fix stamped inside a pause but delivered after its resume is left out by GPS
-  cleaning (above).
+  A fix stamped inside a pause but delivered after its resume is still paused (see "GPS
+  cleaning", "Fixes and taps").
 
 ## Moving time and auto-pause
 

@@ -1276,6 +1276,13 @@ final class SessionRecorder {
 
     private func userEvent(_ type: EventType) {
         guard isRecording, let now = monotonicClock?.readNow() else { return }
+        userEvent(type, at: now)
+    }
+
+    /// The engine reads the event at once, or behind the fixes held for motion. It never waits
+    /// for a fix still on its way (from Core Location, or in `fixInbox`): one measured before
+    /// the tap goes back in its place when it comes (`SessionEngine.ingest`).
+    private func userEvent(_ type: EventType, at now: RawFormat.ClockAnchor) {
         writers[.events]?.append(RawFormat.EventLine(ts: now.unix, mono: now.mono, type: type))
         ingest(.event(SessionEvent(t: now.mono - startUnix, type: type)))
         if type == .pause || type == .resume {
@@ -1454,13 +1461,15 @@ final class SessionRecorder {
         writtenGeneratedEvents = generated.count
     }
 
-    /// Feeds an accepted fix to back to launch and the turnaround alert, with the pause state
-    /// shown (a pause tap still held behind fixes counts as paused) and the engine's moving
-    /// time (which says whether it bridged a gap, or how much of the step was paused).
+    /// Feeds an accepted fix to back to launch and the turnaround alert, with the engine's
+    /// pause state at the fix (a pause tapped after it does not count, as in a session rebuilt
+    /// after a crash) and its moving time (which says whether it bridged a gap, or how much of
+    /// the step was paused).
     private func updateReturnToLaunch(accepted fix: GPSFix) {
         guard isRecording, let metrics else { return }
-        returnToLaunch?.ingest(fix, pauseState: metrics.pauseState, movingTime: metrics.movingTime)
-        turnaround?.ingest(fix, pauseState: metrics.pauseState, movingTime: metrics.movingTime)
+        let pauseState = engine?.latestAcceptedPauseState ?? metrics.pauseState
+        returnToLaunch?.ingest(fix, pauseState: pauseState, movingTime: metrics.movingTime)
+        turnaround?.ingest(fix, pauseState: pauseState, movingTime: metrics.movingTime)
         checkTurnaround(at: max(fix.t, metrics.elapsed))
         refreshBackToLaunch()
     }
@@ -1891,7 +1900,7 @@ final class SessionRecorder {
 
         /// Tests: a recording of `sport` with `settings`, its alerts, latch and turnaround as
         /// `startRecording` sets them, but no sensors, files, workout or clock. Fed only by
-        /// `ingestForTesting` and `tickForTesting`, through the recorder's own paths. Its cues
+        /// the `ForTesting` calls below, through the recorder's own paths. Its cues
         /// speak through `speaker`; `liveRecordAlerts` as on the watch (true) or the iPhone.
         func startForTesting(
             sport: Sport, settings: SportSettings, records: @escaping @MainActor () -> [PersonalRecordKind: Double],
@@ -1902,6 +1911,7 @@ final class SessionRecorder {
             engine = SessionEngine(sport: sport)
             liveSession = sessionId
             heldFixes = FixHold()
+            fixInbox = DeliveryInbox()
             startUnix = 0
             stoppedAt = nil
             metrics = engine?.snapshot
@@ -1914,12 +1924,29 @@ final class SessionRecorder {
         /// A fix as the location source delivers it (`ingestFix`), at session time `fix.t`.
         func ingestForTesting(_ fix: GPSFix) {
             guard let liveSession else { return }
-            ingestFix(
-                RawFormat.GPSLine(
-                    ts: startUnix + fix.t, mono: startUnix + fix.t, lat: fix.latitude, lon: fix.longitude, alt: fix.altitude,
-                    hacc: fix.horizontalAccuracy, vacc: fix.verticalAccuracy, spd: fix.speed,
-                    spdacc: fix.speedAccuracy, crs: fix.course, crsacc: fix.courseAccuracy),
-                session: liveSession)
+            ingestFix(lineForTesting(fix), session: liveSession)
+        }
+
+        private func lineForTesting(_ fix: GPSFix) -> RawFormat.GPSLine {
+            RawFormat.GPSLine(
+                ts: startUnix + fix.t, mono: startUnix + fix.t, lat: fix.latitude, lon: fix.longitude, alt: fix.altitude,
+                hacc: fix.horizontalAccuracy, vacc: fix.verticalAccuracy, spd: fix.speed,
+                spdacc: fix.speedAccuracy, crs: fix.course, crsacc: fix.courseAccuracy)
+        }
+
+        /// The location source has delivered `fix`, off the main actor, and its hop there has
+        /// not run (`deliveredFixesArriveForTesting`).
+        func deliverForTesting(_ fix: GPSFix) { fixInbox.post(lineForTesting(fix)) }
+
+        /// The hop of the fixes delivered.
+        func deliveredFixesArriveForTesting() {
+            if let liveSession { ingestDeliveredFixes(session: liveSession) }
+        }
+
+        /// A pause, resume or lap (`userEvent`) tapped at session time `t`.
+        func userEventForTesting(_ type: EventType, at t: Double) {
+            guard isRecording else { return }
+            userEvent(type, at: RawFormat.ClockAnchor(unix: startUnix + t, mono: startUnix + t))
         }
 
         /// The once-a-second tick (`tick`), at session time `t`.
