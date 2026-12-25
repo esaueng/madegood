@@ -141,6 +141,10 @@ final class PhoneSessionUITests: XCTestCase {
         XCTAssertTrue(pause.isHittable)
         attachScreenshot("large text distance first")
 
+        // Within 50 m of launch the Back to launch card is one line ("Near launch"), and past
+        // that its full form pushes the metrics below it down, which undid the scroll before
+        // the position check (#415). The demo is there after 20 s: scroll the final layout.
+        XCTAssertTrue(element("launch.timeHome", in: app).waitForExistence(timeout: 45))
         reveal(course, above: lap, in: app)
         attachScreenshot("large text supporting metrics")
         let moreMetrics = app.buttons["More metrics"]
@@ -213,13 +217,15 @@ final class PhoneSessionUITests: XCTestCase {
         _ element: XCUIElement, above control: XCUIElement, in app: XCUIApplication,
         file: StaticString = #filePath, line: UInt = #line
     ) {
-        for _ in 0..<6 where !element.exists || element.frame.maxY > control.frame.minY - 12 {
+        // The reading that ends the loop is the check: a second one could find the layout above
+        // the element changed, as when the Back to launch card grows (#415).
+        for _ in 0..<7 {
+            if element.exists, element.frame.maxY <= control.frame.minY - 12 { return }
             let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.51))
             let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
         }
-        XCTAssertTrue(element.exists, file: file, line: line)
-        XCTAssertLessThanOrEqual(element.frame.maxY, control.frame.minY, file: file, line: line)
+        XCTFail("\(element) never cleared the controls", file: file, line: line)
     }
 }
 

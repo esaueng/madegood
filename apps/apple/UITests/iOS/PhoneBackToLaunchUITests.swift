@@ -122,7 +122,9 @@ final class PhoneBackToLaunchUITests: XCTestCase {
         send.tap()
         XCTAssertTrue(send.waitForNonExistence(timeout: 5))
         XCTAssertTrue(banner.waitForNonExistence(timeout: 15), "the banner outlived the watch's Heading back")
-        XCTAssertLessThan(Date().timeIntervalSince(shownAt), 20)
+        // Counted from before the tap that raised the banner, so its own timer can't have run
+        // out within 30 s. Slow queries used up a tighter limit on their own (#415).
+        XCTAssertLessThan(Date().timeIntervalSince(shownAt), 30, "the banner may have closed by itself")
         XCTAssertFalse(banner.waitForExistence(timeout: 3), "a banner after Heading back")
     }
 

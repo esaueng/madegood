@@ -1,4 +1,5 @@
 #if DEBUG && MADEGOOD_VOYAGES  // uses Debug-only demo fixtures
+    import MapKit
     import SQLite3
     import UIKit
     import XCTest
@@ -378,6 +379,41 @@
                 await library.checkForUpdatesIfDue(now: now.addingTimeInterval(60))
                 XCTAssertEqual(network.catalogRequests, expected, "\(failure)")
             }
+        }
+
+        /// Moving the camera while SwiftUI updates the chart reports the new bounds only
+        /// afterwards: the screens store them in `@State`, and MapKit calls the delegate from
+        /// inside `setCamera`, so reporting at once modified state during a view update (#415).
+        func testBoundsAreReportedAfterTheViewUpdate() async {
+            let library = ChartLibrary(root: directory.appending(path: "bounds"), network: CountingNetwork())
+            let map = MKMapView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+            let coordinator = VoyageChartView.Coordinator()
+            map.delegate = coordinator
+            // A chart in a window, laid out, as when the first position comes late.
+            let window = UIWindow(frame: map.frame)
+            window.addSubview(map)
+            window.isHidden = false
+            VoyageChartView(library: library).update(map, coordinator: coordinator)
+            map.layoutIfNeeded()
+
+            let reported = expectation(description: "bounds reported")
+            reported.assertForOverFulfill = false
+            var updating = false
+            var duringUpdate = 0
+            var last: ChartBounds?
+            var chart = VoyageChartView(library: library)
+            chart.follow = .init(latitude: 10, longitude: -30, heading: 0)
+            chart.onVisibleBoundsChange = { bounds in
+                if updating { duringUpdate += 1 }
+                last = bounds
+                if bounds.south < 10, bounds.north > 10 { reported.fulfill() }
+            }
+            updating = true
+            chart.update(map, coordinator: coordinator)
+            updating = false
+            XCTAssertEqual(duringUpdate, 0, "bounds reported during the view update")
+            await fulfillment(of: [reported], timeout: 5)
+            XCTAssertTrue(last.map { $0.west < -30 && $0.east > -30 } == true, "bounds: \(String(describing: last))")
         }
 
         /// The demo's synthetic charts, with NOAA listing a newer 99a.

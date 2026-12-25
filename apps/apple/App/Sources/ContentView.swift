@@ -98,7 +98,7 @@ struct ContentView: View {
             // A watch session from launch, with no phone recording (so no recent position).
             .onAppear {
                 let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("-demoWatchMOBAfterPress")
+                if arguments.contains("-demoWatchMOBOnRequest")
                     || (arguments.contains("-demoWatchTurnaround") && !arguments.contains("-demoTriggerWatchTurnaround"))
                 {
                     WatchWorkoutMirror.shared.seedDemoIfRequested()

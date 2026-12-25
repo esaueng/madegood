@@ -1,4 +1,5 @@
 import XCTest
+import notify
 
 /// Man-overboard on the iPhone (docs/PLAN.md §5, Phase 2 task 6): hold to mark, the way
 /// back, the mark kept across a relaunch until cleared, and a mark made on the watch.
@@ -222,6 +223,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertTrue(watchStatus.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["mob.card"].waitForExistence(timeout: 5))
         XCTAssertFalse(element("control.mob", in: app).exists)
+        waitForStaleWatchStatus(watchStatus)
         app.buttons["mob.card"].tap()
         XCTAssertTrue(distance.waitForExistence(timeout: 5))
 
@@ -301,7 +303,7 @@ final class PhoneManOverboardUITests: XCTestCase {
         attachScreenshot("13 marked during mirrored session")
         app.buttons["mob.done"].tap()
         XCTAssertTrue(app.buttons["mob.card"].waitForExistence(timeout: 5))
-        XCTAssertTrue(watchStatus.exists)
+        waitForStaleWatchStatus(watchStatus)
         app.buttons["mob.card"].tap()
         clearMark(app)
         XCTAssertTrue(app.buttons["mob.card"].waitForNonExistence(timeout: 10))
@@ -329,7 +331,7 @@ final class PhoneManOverboardUITests: XCTestCase {
     func testClearCardClosesWhenTheTargetChanges() {
         // The setting as an argument: the demo watch session covers the tabs from launch.
         let app = launchDemoApp(extraArguments: [
-            "-app.showManOverboardButton", "1", "-demoWatchMirror", "-demoWatchMOBAfterPress",
+            "-app.showManOverboardButton", "1", "-demoWatchMirror", "-demoWatchMOBOnRequest",
             "-demoLocationIssue", "denied", "-app.appearance", "dark",
         ])
         // The demo watch session starts at launch here, with no phone recording.
@@ -348,8 +350,10 @@ final class PhoneManOverboardUITests: XCTestCase {
         XCTAssertEqual(title.label, "Cancel this MOB press?")
         attachScreenshot("15 cancel press card dark")
 
-        // The watch marks 5 s after the press and becomes the target: the card closes by
-        // itself, and Clear now offers to clear the watch's mark.
+        // The watch marks now, with the card open, and its mark becomes the target: the card
+        // closes by itself, and Clear now offers to clear the watch's mark. (A mark a fixed time
+        // after the press could come before a slow machine had opened the card, #415.)
+        XCTAssertEqual(notify_post("app.madegood.demo.watchMOB"), UInt32(NOTIFY_STATUS_OK))
         XCTAssertTrue(title.waitForNonExistence(timeout: 15), "the card stayed open for a new target")
         let origin = app.staticTexts["mob.origin"]
         XCTAssertTrue(origin.waitForExistence(timeout: 5))
@@ -394,6 +398,15 @@ final class PhoneManOverboardUITests: XCTestCase {
         }
     }
 
+    /// The demo watch sends one snapshot, so 15 s later its status grows to "Status unknown"
+    /// and moves the mark's card below it. Wait for that: a tap found the card before it moved
+    /// and landed after (#415).
+    private func waitForStaleWatchStatus(_ status: XCUIElement) {
+        XCTAssertTrue(
+            waitUntil(status, NSPredicate(format: "label CONTAINS %@", "Status unknown"), timeout: 20),
+            "the watch status never went stale: \(status.exists ? status.label : "missing")")
+    }
+
     private func clearMark(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let clear = app.buttons["mob.clear"]
         if !clear.isHittable { scrollTo(clear, in: app, file: file, line: line) }
@@ -411,10 +424,8 @@ final class PhoneManOverboardUITests: XCTestCase {
     ) {
         let pattern =
             "Mark (behind you, relative to your course|1[5-9][0-9] degrees (left|right) of your course)"
-        let expectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label MATCHES %@", pattern), object: arrow)
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [expectation], timeout: 15), .completed,
+        XCTAssertTrue(
+            waitUntil(arrow, NSPredicate(format: "label MATCHES %@", pattern), timeout: 15),
             "arrow label: \(arrow.exists ? arrow.label : "missing")", file: file, line: line)
     }
 
