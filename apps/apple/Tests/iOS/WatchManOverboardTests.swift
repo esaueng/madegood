@@ -415,6 +415,96 @@
             }
         }
 
+        /// Second review of #437: a phone at the mark limit whose oldest mark's record was
+        /// dropped, as builds that kept 50 in all did, and whose next record is `next`'s.
+        private func phoneMissingARecord(link: UUID) throws -> (
+            oldest: ManOverboard.Mark, next: ManOverboard.Mark, manOverboard: ManOverboard
+        ) {
+            let taken = (0...ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            let before = relaunch([:])
+            receive(.init(link: link, sequence: 1, marks: Array(taken.dropLast()), cleared: []), before, defaults)
+            before.clear(confirmed: .mark(taken[ManOverboard.markLimit - 1].identity))
+            receive(
+                .init(link: link, sequence: 2, marks: [taken[ManOverboard.markLimit]], cleared: []), before, defaults)
+            let key = "manOverboard.adopted"
+            let records = try JSONDecoder().decode(
+                [ManOverboard.Adopted].self, from: XCTUnwrap(defaults.data(forKey: key)))
+            let kept = Array(records.suffix(ManOverboard.memoryLimit))
+            XCTAssertEqual(kept.first?.markID, taken[1].id)
+            defaults.set(try JSONEncoder().encode(kept), forKey: key)
+            let manOverboard = ManOverboard(defaults: defaults)
+            XCTAssertEqual(manOverboard.marks.count, ManOverboard.markLimit)
+            return (taken[0], taken[1], manOverboard)
+        }
+
+        /// Adding a missing record back doesn't cost another held mark its own, so the watch
+        /// clearing that one is followed, in the same snapshot and in a later one.
+        func testAddingARecordBackKeepsTheOtherHeldMarksRecords() throws {
+            let link = UUID()
+            let same = try phoneMissingARecord(link: link)
+            receive(
+                .init(link: link, sequence: 3, marks: [same.oldest], cleared: [same.next.identity]),
+                same.manOverboard, defaults)
+            XCTAssertFalse(same.manOverboard.marks.contains { $0.id == same.next.id }, "in the same snapshot")
+            XCTAssertTrue(same.manOverboard.marks.contains { $0.id == same.oldest.id })
+
+            let later = try phoneMissingARecord(link: link)
+            receive(
+                .init(link: link, sequence: 3, marks: [later.next, later.oldest], cleared: []),
+                later.manOverboard, defaults)
+            receive(
+                .init(link: link, sequence: 4, marks: [], cleared: [later.next.identity, later.oldest.identity]),
+                later.manOverboard, defaults)
+            XCTAssertFalse(later.manOverboard.marks.contains { $0.id == later.next.id }, "in a later one")
+            XCTAssertFalse(later.manOverboard.marks.contains { $0.id == later.oldest.id }, "the record added back")
+        }
+
+        /// The held marks' records don't push out that of a mark cleared here either: the watch
+        /// still sends it, and `cleared` forgets it after 50 more.
+        func testAMarkClearedHereLongAgoIsNotTakenAgain() throws {
+            let link = UUID()
+            let taken = (0..<ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            let extra = mark(at: 1_000_000)
+            let manOverboard = relaunch([:])
+            manOverboard.lastKnownPosition = { nil }
+            receive(.init(link: link, sequence: 1, marks: taken, cleared: []), manOverboard, defaults)
+            let clearedHere = taken[10]
+            manOverboard.clear(confirmed: .mark(clearedHere.identity))
+            manOverboard.update(.init(latitude: 10, longitude: -30, at: Date()))
+            for _ in 0..<ManOverboard.memoryLimit {
+                manOverboard.clear(confirmed: .mark(try XCTUnwrap(manOverboard.markNow()).identity))
+            }
+            XCTAssertFalse(manOverboard.clearedMarkIDs.contains(clearedHere.identity))
+            receive(.init(link: link, sequence: 2, marks: taken + [extra], cleared: []), manOverboard, defaults)
+            XCTAssertTrue(manOverboard.marks.contains { $0.id == extra.id })
+            manOverboard.clear(confirmed: .mark(taken[0].identity))
+            receive(.init(link: link, sequence: 3, marks: taken + [extra], cleared: []), manOverboard, defaults)
+            XCTAssertFalse(manOverboard.marks.contains { $0.id == clearedHere.id })
+        }
+
+        /// Second review of #437: the app ended while it took the watch's clear of a refused
+        /// mark. Completing it drops the mark for good, however many clears follow.
+        func testARefusedMarkTheWatchClearedStaysDroppedAfterTheAppEnded() throws {
+            let pressed = mark(at: 1_000_000)
+            let phone = try fullPhone(refusing: [pressed])
+            let clear = WatchManOverboardMarks(link: UUID(), sequence: 1, marks: [], cleared: [pressed.identity])
+            let states = try states(from: phone.saved) { receive(clear, $0, $1) }
+            for (step, saved) in states.enumerated().dropFirst() {
+                let manOverboard = relaunch(saved)
+                finish(manOverboard, defaults)
+                let mirror = UUID()
+                for sequence in UInt64(1)...4 {
+                    let others = (0..<ManOverboard.memoryLimit).map { _ in UUID() }
+                    manOverboard.applyMirrored([], clearedByWatch: others, sessionID: mirror, sequence: sequence)
+                }
+                manOverboard.clear(confirmed: .mark(phone.full[0].identity))
+                XCTAssertFalse(
+                    WatchManOverboardReceiver.retry(manOverboard: manOverboard, playHaptic: { _ in }),
+                    "ended after write \(step)")
+                XCTAssertFalse(manOverboard.marks.contains { $0.id == pressed.id }, "ended after write \(step)")
+            }
+        }
+
         /// The app ended after a mark was cleared and before the refused one was offered: no
         /// mark changes after the relaunch, so launching offers it.
         func testLaunchingOffersARefusedMarkAgain() throws {

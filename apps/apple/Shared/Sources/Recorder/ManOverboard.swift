@@ -26,7 +26,8 @@ final class ManOverboard {
     /// reported accuracy is this good or better, degrees.
     nonisolated static let minSpeedForCourse = 0.5
     nonisolated static let maxCourseAccuracy = 30.0
-    /// How many cleared and adopted mark records the phone remembers.
+    /// How many cleared mark records the phone remembers, and how many adopted ones of
+    /// marks it no longer holds.
     nonisolated static let memoryLimit = 50
     /// The most marks kept at once. A mark beyond it is refused, never evicting another.
     nonisolated static let markLimit = 50
@@ -1006,13 +1007,15 @@ final class ManOverboard {
     private func rememberWatchCleared(_ ids: [UUID]) {
         let known = Set(watchCleared)
         let new = ids.filter { !known.contains($0) }
-        guard !new.isEmpty else { return }
-        // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
-        watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
-        if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
+        if !new.isEmpty {
+            // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
+            watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
+            if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
+        }
         // A refused mark the watch cleared is never offered again, however many clears follow.
-        let newIDs = Set(new)
-        setRefused(refused.filter { $0.mark.id == nil || !newIDs.contains($0.mark.identity) })
+        // Also for clears known before: the app may have stopped between the two writes (#402).
+        let ids = Set(ids)
+        setRefused(refused.filter { $0.mark.id == nil || !ids.contains($0.mark.identity) })
     }
 
     /// Keeps, of a snapshot's new marks (`candidates`), those still not held: refused at
@@ -1057,8 +1060,14 @@ final class ManOverboard {
         }
     }
 
+    /// Keeps the record of every held mark, as a clear on the watch is followed only with
+    /// it, and the newest `memoryLimit` of the others: the watch may still send a mark
+    /// cleared here so long ago that `cleared` no longer lists it.
     private func rememberAdopted(_ record: Adopted) {
-        adopted = Array((adopted.filter { $0.markID != record.markID } + [record]).suffix(Self.memoryLimit))
+        let held = Set(marks.map(\.identity))
+        let records = adopted.filter { $0.markID != record.markID } + [record]
+        let others = Set(records.map(\.markID).filter { !held.contains($0) }.suffix(Self.memoryLimit))
+        adopted = records.filter { held.contains($0.markID) || others.contains($0.markID) }
         if let data = try? JSONEncoder().encode(adopted) { defaults.set(data, forKey: Key.adopted) }
     }
 }
