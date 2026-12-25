@@ -434,7 +434,6 @@ extension XCTestCase {
         return last ?? .null
     }
 
-    /// Waits until the element's label equals `label`.
     /// Waits until `predicate` holds for `element`. One slow accessibility query can use up
     /// the whole wait, and then it ends without looking at what the query found (#415). So
     /// look once more: false means the last reading was wrong too.
@@ -444,6 +443,7 @@ extension XCTestCase {
         return result == .completed || (result == .timedOut && element.exists && predicate.evaluate(with: element))
     }
 
+    /// Waits until the element's label equals `label`.
     func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 15) {
         XCTAssertTrue(
             waitUntil(element, NSPredicate(format: "label == %@", label), timeout: timeout),
