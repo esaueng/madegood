@@ -70,7 +70,7 @@ final class VoyageRecorder {
         }
     }
 
-    func openLibrary(_ manOverboard: ManOverboard = .shared) {
+    func openLibrary(_ manOverboard: ManOverboard = .shared, defaults: UserDefaults = .standard) {
         guard store == nil else { return }
         #if MADEGOOD_VOYAGES
             // Even if the library doesn't open: a watch mark refused at the limit is still
@@ -83,7 +83,9 @@ final class VoyageRecorder {
                     self?.logManOverboardMarks(manOverboard)
                 }
             }
-            // The app may have stopped after a mark was cleared and before this (#402).
+            // The app may have stopped while it took the watch's marks, or after a mark was
+            // cleared and before this (#402).
+            WatchManOverboardReceiver.finish(manOverboard: manOverboard, defaults: defaults)
             WatchManOverboardReceiver.retry(manOverboard: manOverboard)
         #endif
         do {

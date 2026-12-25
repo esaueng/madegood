@@ -240,8 +240,16 @@ final class ManOverboard {
         static let watchCleared = "manOverboard.watchCleared"
         static let refused = "manOverboard.refusedWatchMarks"
         static let awaitingSince = "manOverboard.awaitingFixSince"
-        static let all = [legacyMark, marks, cleared, adopted, watchCleared, refused, awaitingSince]
+        static let all = [
+            legacyMark, marks, cleared, adopted, watchCleared, refused, awaitingSince, unfinishedWatchSnapshotKey,
+        ]
     }
+
+    /// The watch's snapshot the iPhone is applying (`WatchManOverboardReceiver`), which
+    /// completes it at the next launch if the app stops (#402). Here so that
+    /// `-resetManOverboard` forgets it with the marks. The links' sequences stay, so a
+    /// snapshot still queued from before a reset is refused.
+    nonisolated static let unfinishedWatchSnapshotKey = "manOverboard.unfinishedWatchSnapshot"
 
     private let defaults: UserDefaults
     /// Every mark, in the order added; the last is the guidance target.
@@ -673,7 +681,7 @@ final class ManOverboard {
     ///
     /// Applying the same snapshot again changes nothing, also after the app stopped partway
     /// through (#402): a mark is saved before the record that it was taken, so the second
-    /// time takes only what the first didn't save.
+    /// time takes only what the first didn't save, and adds a record that is missing.
     @discardableResult
     func applyMirrored(
         _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
@@ -690,6 +698,14 @@ final class ManOverboard {
         keepRefused: Bool = false
     ) -> (adopted: Bool, refused: [Mark]) {
         rememberWatchCleared(clearedByWatch ?? [])
+        // The app may have stopped after a mark was saved and before the record that it was
+        // taken (#402). Without the record, a later clear on the watch isn't followed.
+        for mark in incoming ?? [] where mark.id != nil && !adopted.contains(where: { $0.markID == mark.identity }) {
+            guard let held = marks.first(where: { $0.identity == mark.identity }), held.origin == .watch,
+                held.recordingID == sessionID
+            else { continue }
+            rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
+        }
         let update = Self.mirrorUpdate(
             incoming: incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence,
             held: marks, adopted: adopted, cleared: cleared, watchCleared: Set(watchCleared))

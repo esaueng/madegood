@@ -171,14 +171,17 @@
         /// What `change` leaves saved if the app ends before it, after each of its writes, and
         /// after it: `change` runs on a relaunch from `saved`.
         private func states(
-            from saved: [String: Any], during change: (ManOverboard, UserDefaults) throws -> Void
+            from saved: [String: Any], writesExpected: Bool = true,
+            during change: (ManOverboard, UserDefaults) throws -> Void
         ) throws -> [[String: Any]] {
             let steps = try XCTUnwrap(StepDefaults(suiteName: "\(suite!).steps"))
             defer { steps.removePersistentDomain(forName: "\(suite!).steps") }
             for (key, value) in saved { steps.set(value, forKey: key) }
             steps.states = [steps.manOverboardState]
             try change(ManOverboard(defaults: steps), steps)
-            XCTAssertGreaterThan(steps.states.count, 2, "more than one write, or there is nothing to test")
+            if writesExpected {
+                XCTAssertGreaterThan(steps.states.count, 2, "more than one write, or there is nothing to test")
+            }
             return steps.states
         }
 
@@ -195,6 +198,11 @@
         ) -> Bool {
             WatchManOverboardReceiver.receive(
                 snapshot, manOverboard: manOverboard, defaults: defaults, playHaptic: { _ in })
+        }
+
+        @discardableResult
+        private func finish(_ manOverboard: ManOverboard, _ defaults: UserDefaults) -> Bool {
+            WatchManOverboardReceiver.finish(manOverboard: manOverboard, defaults: defaults, playHaptic: { _ in })
         }
 
         /// A phone at the mark limit that refused `pressed` from the watch.
@@ -289,6 +297,124 @@
             }
         }
 
+        /// Review of #437: the app ended while it took a snapshot. An older one that arrives
+        /// first is refused, so it can't bring back a mark whose clear the watch no longer
+        /// lists (it sends the last 50).
+        func testAnOlderSnapshotCantBringBackAMarkAfterTheAppEnded() throws {
+            let link = UUID()
+            let forgotten = mark(at: 1_000_000)
+            let new = mark(at: 1_000_020)
+            let older = WatchManOverboardMarks(link: link, sequence: 1, marks: [forgotten], cleared: [])
+            let newer = WatchManOverboardMarks(
+                link: link, sequence: 2, marks: [new], cleared: (0..<ManOverboard.memoryLimit).map { _ in UUID() })
+            let states = try states(from: [:]) { XCTAssertTrue(receive(newer, $0, $1)) }
+            // Before the first write nothing is accepted yet, and the older one is in order.
+            for (step, saved) in states.enumerated().dropFirst() {
+                let manOverboard = relaunch(saved)
+                XCTAssertFalse(receive(older, manOverboard, defaults), "ended after write \(step)")
+                XCTAssertEqual(manOverboard.marks.map(\.id), [new.id], "ended after write \(step)")
+            }
+        }
+
+        /// Review of #437: nor can it put a mark refused at the limit behind a newer one.
+        func testAnOlderSnapshotCantReorderTheRefusedMarksAfterTheAppEnded() throws {
+            let phone = try fullPhone(refusing: [])
+            let link = UUID()
+            let pressed = [mark(at: 1_000_000), mark(at: 1_000_020)]
+            let older = WatchManOverboardMarks(link: link, sequence: 1, marks: [pressed[0]], cleared: [])
+            let newer = WatchManOverboardMarks(link: link, sequence: 2, marks: pressed, cleared: [])
+            let states = try states(from: phone.saved) { receive(newer, $0, $1) }
+            for (step, saved) in states.enumerated().dropFirst() {
+                let manOverboard = relaunch(saved)
+                receive(older, manOverboard, defaults)
+                for (index, mark) in pressed.enumerated() {
+                    manOverboard.clear(confirmed: .mark(phone.full[index].identity))
+                    WatchManOverboardReceiver.retry(manOverboard: manOverboard, playHaptic: { _ in })
+                    XCTAssertEqual(manOverboard.marks.last?.id, mark.id, "ended after write \(step)")
+                }
+            }
+        }
+
+        /// An accepted snapshot is completed at launch with no other delivery, also when the
+        /// app ends again while completing it, whatever comes next.
+        func testAnAcceptedSnapshotIsCompletedWhereverTheAppEnds() throws {
+            let link = UUID()
+            let earlier = mark(at: 1_000_000)
+            let forgotten = mark(at: 1_000_010)
+            let new = [mark(at: 1_000_020), mark(at: 1_000_030)]
+            let last = mark(at: 1_000_040)
+            let first = try XCTUnwrap(
+                states(from: [:]) {
+                    receive(.init(link: link, sequence: 1, marks: [earlier], cleared: []), $0, $1)
+                }.last)
+            let older = WatchManOverboardMarks(link: link, sequence: 2, marks: [earlier, forgotten], cleared: [])
+            let snapshot = WatchManOverboardMarks(link: link, sequence: 3, marks: new, cleared: [earlier.identity])
+            let newer = WatchManOverboardMarks(
+                link: link, sequence: 4, marks: [new[1], last], cleared: [earlier.identity, new[0].identity])
+
+            let ended = try states(from: first) { XCTAssertTrue(receive(snapshot, $0, $1)) }
+            for (step, once) in ended.enumerated().dropFirst() {
+                let endedAgain = try states(from: once, writesExpected: false) { finish($0, $1) }
+                for (again, saved) in endedAgain.enumerated() {
+                    let at = "ended after write \(step), then \(again)"
+                    let launched = relaunch(saved)
+                    finish(launched, defaults)
+                    XCTAssertEqual(launched.marks.map(\.id), new.map(\.id), at)
+                    XCTAssertNil(defaults.object(forKey: ManOverboard.unfinishedWatchSnapshotKey), at)
+                    XCTAssertFalse(finish(launched, defaults), at)
+                    XCTAssertFalse(receive(snapshot, launched, defaults), at)
+                    XCTAssertEqual(relaunch(defaults.manOverboardState).marks, launched.marks, at)
+
+                    for next in [older, snapshot] {
+                        let manOverboard = relaunch(saved)
+                        receive(next, manOverboard, defaults)
+                        XCTAssertEqual(
+                            manOverboard.marks.map(\.id), new.map(\.id), "\(at), sequence \(next.sequence) first")
+                    }
+                    let followed = relaunch(saved)
+                    receive(newer, followed, defaults)
+                    XCTAssertEqual(followed.marks.map(\.id), [new[1].id, last.id], "\(at), a newer one first")
+
+                    let cleared = relaunch(saved)
+                    let held = cleared.marks.filter { $0.id != earlier.id }.map(\.id)
+                    for mark in cleared.marks { cleared.clear(confirmed: .mark(mark.identity)) }
+                    finish(cleared, defaults)
+                    XCTAssertEqual(
+                        cleared.marks.map(\.id), new.map(\.id).filter { !held.contains($0) }, "\(at), cleared")
+                }
+            }
+        }
+
+        func testLaunchingCompletesAnAcceptedSnapshot() throws {
+            let snapshot = WatchManOverboardMarks(
+                link: UUID(), sequence: 1, marks: [mark(at: 1_000_000)], cleared: [])
+            let states = try states(from: [:]) { receive(snapshot, $0, $1) }
+            // Ended right after the snapshot was saved, before its sequence.
+            let relaunched = relaunch(states[1])
+            XCTAssertTrue(relaunched.marks.isEmpty)
+            VoyageRecorder().openLibrary(relaunched, defaults: defaults)
+            XCTAssertEqual(relaunched.marks.map(\.id), snapshot.marks.map(\.id))
+        }
+
+        /// One that can't be read, or that a build without it left behind newer ones, goes
+        /// without a trace and holds up nothing.
+        func testAnUnfinishedSnapshotThatIsUnreadableOrOutdatedIsDropped() throws {
+            let link = UUID()
+            let outdated = WatchManOverboardMarks(link: link, sequence: 1, marks: [mark(at: 1_000_000)], cleared: [])
+            let key = ManOverboard.unfinishedWatchSnapshotKey
+            for unfinished: Any in [Data("no snapshot".utf8), "no data", try JSONEncoder().encode(outdated)] {
+                let manOverboard = relaunch([
+                    key: unfinished, WatchManOverboardReceiver.defaultsKey: [[link.uuidString, "2"]],
+                ])
+                XCTAssertFalse(finish(manOverboard, defaults))
+                XCTAssertNil(defaults.object(forKey: key))
+                XCTAssertTrue(manOverboard.marks.isEmpty)
+                let next = WatchManOverboardMarks(link: link, sequence: 3, marks: [mark(at: 1_000_100)], cleared: [])
+                XCTAssertTrue(receive(next, manOverboard, defaults))
+                XCTAssertEqual(manOverboard.marks.map(\.id), next.marks.map(\.id))
+            }
+        }
+
         /// The app ended after a mark was cleared and before the refused one was offered: no
         /// mark changes after the relaunch, so launching offers it.
         func testLaunchingOffersARefusedMarkAgain() throws {
@@ -297,7 +423,7 @@
             relaunch(phone.saved).clear(confirmed: .mark(phone.full[0].identity))
             let relaunched = ManOverboard(defaults: defaults)
             XCTAssertFalse(relaunched.marks.contains { $0.id == pressed.id })
-            VoyageRecorder().openLibrary(relaunched)
+            VoyageRecorder().openLibrary(relaunched, defaults: defaults)
             XCTAssertTrue(relaunched.marks.contains { $0.id == pressed.id })
         }
 

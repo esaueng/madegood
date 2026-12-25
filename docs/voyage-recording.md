@@ -198,8 +198,9 @@ The iPhone follows them as it follows a mirrored session's marks
 (`ManOverboard.applyMirrored`, `WatchManOverboardReceiver`): a new mark becomes its own,
 with the man-overboard haptic, and stays until cleared on the iPhone or the watch. The
 watch keeps one link ID and numbers its snapshots, and the iPhone drops one older than a
-snapshot it already applied, so a queued snapshot arriving late never brings back a
-cleared mark.
+snapshot it already accepted, so a queued snapshot arriving late never brings back a
+cleared mark. An accepted snapshot is saved until it is applied: if iOS ends the app in
+between, the next launch completes it.
 
 Every man-overboard mark made or taken on the iPhone while a leg records, or the voyage
 waits for its next leg, goes in that voyage's log (`VoyageManOverboardLog`): "Man

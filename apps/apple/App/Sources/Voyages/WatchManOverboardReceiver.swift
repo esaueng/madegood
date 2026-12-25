@@ -17,30 +17,72 @@
         static let linksKept = 8
 
         /// Applies `snapshot`. Returns whether it adopted a new mark.
+        ///
+        /// The app may stop after any write (#402), so an accepted snapshot is saved first,
+        /// then its sequence, then what it changes, and goes last. Older snapshots are refused
+        /// as soon as it is accepted, and `finish` completes it without another delivery.
         @discardableResult
         static func receive(
             _ snapshot: WatchManOverboardMarks, manOverboard: ManOverboard = .shared,
             defaults: UserDefaults = .standard,
             playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
         ) -> Bool {
-            let key = snapshot.link.uuidString
-            var seen = defaults.array(forKey: defaultsKey) as? [[String]] ?? []
-            if let last = seen.first(where: { $0.first == key }).flatMap({ $0.last }).flatMap(UInt64.init),
-                snapshot.sequence <= last
-            {
+            finish(manOverboard: manOverboard, defaults: defaults, playHaptic: playHaptic)
+            if let last = lastSequence(of: snapshot.link, in: defaults), snapshot.sequence <= last { return false }
+            if let data = try? JSONEncoder().encode(snapshot) {
+                defaults.set(data, forKey: ManOverboard.unfinishedWatchSnapshotKey)
+            }
+            return apply(snapshot, manOverboard: manOverboard, defaults: defaults, playHaptic: playHaptic)
+        }
+
+        /// Completes the snapshot the app stopped in the middle of, if any: at launch, before
+        /// the user can change a mark, and before the next snapshot is judged. What it had
+        /// saved is not done twice (`ManOverboard.applyMirrored`). One that can't be read is
+        /// dropped, and so is one older than the saved sequence, left while a build that
+        /// doesn't know it took newer ones. Returns whether it adopted a mark.
+        @discardableResult
+        static func finish(
+            manOverboard: ManOverboard = .shared, defaults: UserDefaults = .standard,
+            playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }
+        ) -> Bool {
+            let key = ManOverboard.unfinishedWatchSnapshotKey
+            guard let saved = defaults.object(forKey: key) else { return false }
+            guard let data = saved as? Data,
+                let snapshot = try? JSONDecoder().decode(WatchManOverboardMarks.self, from: data),
+                lastSequence(of: snapshot.link, in: defaults).map({ $0 <= snapshot.sequence }) ?? true
+            else {
+                defaults.removeObject(forKey: key)
                 return false
+            }
+            return apply(snapshot, manOverboard: manOverboard, defaults: defaults, playHaptic: playHaptic)
+        }
+
+        /// Applies a snapshot that is saved as unfinished.
+        private static func apply(
+            _ snapshot: WatchManOverboardMarks, manOverboard: ManOverboard, defaults: UserDefaults,
+            playHaptic: (Haptics.Event) -> Void
+        ) -> Bool {
+            if lastSequence(of: snapshot.link, in: defaults) != snapshot.sequence {
+                let key = snapshot.link.uuidString
+                let others = sequences(in: defaults).filter { $0.first != key }
+                defaults.set(
+                    Array((others + [[key, String(snapshot.sequence)]]).suffix(linksKept)), forKey: defaultsKey)
             }
             let adopted = manOverboard.applyMirroredMarks(
                 snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence,
                 keepRefused: true
             ).adopted
-            // Only once the marks are saved (#402): if the app stops before this, the same
-            // snapshot delivered again is applied again, which changes nothing it had saved.
-            seen.removeAll { $0.first == key }
-            seen.append([key, String(snapshot.sequence)])
-            defaults.set(Array(seen.suffix(linksKept)), forKey: defaultsKey)
+            defaults.removeObject(forKey: ManOverboard.unfinishedWatchSnapshotKey)
             if adopted { playHaptic(.manOverboard) }
             return adopted
+        }
+
+        private static func sequences(in defaults: UserDefaults) -> [[String]] {
+            defaults.array(forKey: defaultsKey) as? [[String]] ?? []
+        }
+
+        private static func lastSequence(of link: UUID, in defaults: UserDefaults) -> UInt64? {
+            sequences(in: defaults).first { $0.first == link.uuidString }.flatMap(\.last).flatMap(UInt64.init)
         }
 
         /// Offers again the marks refused at the limit, after the marks here changed and at
