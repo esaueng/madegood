@@ -59,7 +59,7 @@ back to before the tap and reads the fix and the taps since again, in time order
 is shown at once and the totals can still gain the last step before it when its fix comes,
 and live totals, laps and run callouts agree with replay, which reads every sample in time
 order. Fixes come in their own order, so this ends with the first fix from after the last
-tap.
+tap, or without GPS 5 min after the first tap.
 
 **Jumps.** The step from the last accepted fix may be at most
 `1.5 × max(speed now, speed before) × Δt + both accuracy radii + 20 m`. When neither

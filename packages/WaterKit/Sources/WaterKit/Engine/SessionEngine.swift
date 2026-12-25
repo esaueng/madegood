@@ -274,6 +274,10 @@ public struct SessionEngine: LiveAnalyzer {
     /// of those events can still come (`ingestLate`).
     private var engineBeforeEvents: [SessionEngine] = []
     private var samplesSinceEvents: [Sample] = []
+    /// How long after the first of those events they are kept, s: far longer than a fix takes
+    /// to come, so that heart rate does not pile up while there is no GPS. A fix even later
+    /// counts for nothing if it is from before a pause or resume.
+    static let lateFixTime = 300.0
     private var course: Double?
     /// While moving: totals when the speed first fell below the pause threshold.
     private var slow: Mark?
@@ -463,6 +467,9 @@ public struct SessionEngine: LiveAnalyzer {
         case .event(let event) where event.type == .stop:
             forgetEngineBeforeEvents()
         case .hr, .event:
+            if let first = samplesSinceEvents.first, sample.t - first.t > Self.lateFixTime {
+                forgetEngineBeforeEvents()
+            }
             if engineBeforeEvents.isEmpty, Self.changesAccounting(sample) { engineBeforeEvents = [self] }
             if !engineBeforeEvents.isEmpty { samplesSinceEvents.append(sample) }
         case .motion, .heading: break
@@ -507,6 +514,9 @@ public struct SessionEngine: LiveAnalyzer {
         (latestAcceptedGPS, latestAcceptedPauseState) = (accepted, pauseState)
         latestTime = max(latestTime, now)
     }
+
+    /// For tests: how many samples are kept for a late fix.
+    var samplesKeptForALateFix: Int { samplesSinceEvents.count }
 
     private mutating func forgetEngineBeforeEvents() {
         engineBeforeEvents.removeAll()

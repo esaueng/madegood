@@ -245,6 +245,36 @@ import Testing
         #expect(engine.snapshot.rejectedFixes == 6)
     }
 
+    // MARK: Without GPS
+
+    /// Heart rate goes on for hours after a tap with no fix: the samples kept for a late fix
+    /// stay few, and a tap later on can still be overtaken.
+    @Test func samplesKeptForALateFixStayFewWithoutGPS() {
+        let start = Self.route(to: 15) { _ in 8 }
+        for tap in [EventType.lap, .pause] {
+            var samples = start.map(Sample.gps) + [.event(SessionEvent(t: 15.4, type: tap))]
+            samples += (16...7_200).map { .hr(HRSample(t: Double($0), bpm: 120)) }
+            var engine = SessionEngine(sport: .motorboating)
+            var most = 0
+            for sample in samples {
+                engine.ingest(sample)
+                most = max(most, engine.samplesKeptForALateFix)
+            }
+            #expect(most > 200 && most <= 301)
+            #expect(engine.samplesKeptForALateFix == 0)
+
+            // GPS is back; the fix from 7,203 s comes after the tap at 7,203.4 s.
+            samples += (7_201...7_202).map { .gps(Self.fix(Double($0), metres: 8 * Double($0), speed: 8)) }
+            samples += [
+                .event(SessionEvent(t: 7_203.4, type: .resume)),
+                .gps(Self.fix(7_203, metres: 8 * 7_203, speed: 8)),
+                .gps(Self.fix(7_204, metres: 8 * 7_204, speed: 8)),
+            ]
+            Self.expectAgreement(
+                Self.live(.motorboating, samples), Self.replay(.motorboating, samples), "\(tap)")
+        }
+    }
+
     // MARK: Any order
 
     /// Seeded sessions of every sport: fixes up to 6 s late, still in their own order, among
