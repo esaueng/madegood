@@ -155,6 +155,10 @@ public struct SessionEngine: LiveAnalyzer {
     public private(set) var filter: GPSFilter
     /// The GPS decision and Doppler evidence used by the engine, for replay projection.
     private(set) var latestAcceptedGPS: (fix: GPSFix, isAnchor: Bool)?
+    /// The pause state at the fix just ingested, if it was accepted: for one delivered after a
+    /// pause tapped later than it, the state from before that pause. What follows the fixes
+    /// (back to launch, say) then sees what a rebuilt session shows it.
+    public private(set) var latestAcceptedPauseState: LiveMetrics.PauseState?
     /// Whether the latest accepted fix started a new GPS anchor (the first fix, a long gap,
     /// or recovering from rejected fixes): live aids that compare fixes rebase there.
     public var latestAcceptedIsAnchor: Bool { latestAcceptedGPS?.isAnchor ?? false }
@@ -263,9 +267,18 @@ public struct SessionEngine: LiveAnalyzer {
     private var lastSpeed: Double?
     /// `lastAccepted`'s Doppler reading, trusted or not: still the best bound for its step.
     private var lastReading: Double?
-    /// The latest manual pause or resume received. A fix stamped before it arrived too late
-    /// to know whether it was paused, so it is left out.
+    /// The latest manual pause or resume received.
     private var latestPauseEvent = -Double.infinity
+    /// This engine as it was before the first pause, resume or lap since the latest fix (empty
+    /// or one: a struct cannot hold itself), and the samples from that event on. A fix
+    /// measured before one of those events can still come (`ingestLate`).
+    private var engineBeforeEvents: [SessionEngine] = []
+    private var samplesSinceEvents: [Sample] = []
+    /// How long after one of those events a fix from before it is put back in its place, s:
+    /// far longer than a fix takes to come, and an end to what is kept while there is no GPS
+    /// (`forgetOldEvents`). A fix even later counts for nothing if it is from before a pause
+    /// or resume.
+    static let lateFixTime = 300.0
     private var course: Double?
     /// While moving: totals when the speed first fell below the pause threshold.
     private var slow: Mark?
@@ -396,6 +409,7 @@ public struct SessionEngine: LiveAnalyzer {
     /// Replay-only boundary between retained spans. Keep totals and winning speed
     /// windows, while starting the GPS and pause analysis afresh after the edit.
     mutating func skipRemovedInterval(_ interval: ClosedRange<Double>) {
+        forgetEngineBeforeEvents()
         if lapStart.since < interval.lowerBound {
             closeLap(at: interval.lowerBound, isAuto: false)
         }
@@ -440,10 +454,29 @@ public struct SessionEngine: LiveAnalyzer {
 
     public mutating func ingest(_ sample: Sample) {
         latestAcceptedGPS = nil
+        latestAcceptedPauseState = nil
         guard !finished, sample.t.isFinite else { return }
         latestTime = max(latestTime, sample.t)
         switch sample {
-        case .gps(let fix): ingestFix(fix)
+        case .gps(let fix):
+            if samplesSinceEvents.contains(where: { Self.changesAccounting($0) && $0.t >= fix.t }) {
+                ingestLate(fix)
+                return
+            }
+            // Fixes come in their own order, so none from before those events is still to come.
+            forgetEngineBeforeEvents()
+        case .event(let event) where event.type == .stop:
+            forgetEngineBeforeEvents()
+        case .hr, .event:
+            forgetOldEvents()
+            if engineBeforeEvents.isEmpty, Self.changesAccounting(sample) { engineBeforeEvents = [self] }
+            if !engineBeforeEvents.isEmpty { samplesSinceEvents.append(sample) }
+        case .motion, .heading: break
+        }
+        switch sample {
+        case .gps(let fix):
+            ingestFix(fix)
+            if latestAcceptedGPS != nil { latestAcceptedPauseState = pauseState }
         case .hr(let hr): ingestHeartRate(hr)
         case .event(let event): ingestEvent(event)
         case .motion, .heading: break
@@ -451,6 +484,60 @@ public struct SessionEngine: LiveAnalyzer {
         settleHeartRates()
         updateDistanceBests()
         logSettled()
+    }
+
+    /// A pause, resume or lap: what a fix counts for depends on which side of it the fix is.
+    private static func changesAccounting(_ sample: Sample) -> Bool {
+        guard case .event(let event) = sample else { return false }
+        return event.type == .pause || event.type == .resume || event.type == .lap
+    }
+
+    /// A fix delivered after a pause, resume or lap tapped at or after its own time: Core
+    /// Location hands a fix over up to a second or so after measuring it, and a tap does not
+    /// wait for it. Goes back to before those events and reads the samples again in time order,
+    /// as the replay does (at equal times, the fix first), so both say the same.
+    private mutating func ingestLate(_ fix: GPSFix) {
+        // Not after the last fix either: out of order among the fixes, which nothing here can
+        // put right. Not the filter's to count toward a new anchor.
+        if let last = filter.last, fix.t <= last.t {
+            rejectedFixes += 1
+            engineBeforeEvents[0].rejectedFixes += 1
+            return
+        }
+        let (now, samples) = (latestTime, samplesSinceEvents)
+        self = engineBeforeEvents[0]
+        for sample in samples where sample.t < fix.t { ingest(sample) }
+        ingest(.gps(fix))
+        let (accepted, pauseState) = (latestAcceptedGPS, latestAcceptedPauseState)
+        for sample in samples where sample.t >= fix.t { ingest(sample) }
+        (latestAcceptedGPS, latestAcceptedPauseState) = (accepted, pauseState)
+        latestTime = max(latestTime, now)
+    }
+
+    /// Drops the events a fix can no longer come late for (`lateFixTime`), so that heart rate
+    /// does not pile up while there is no GPS: the engine kept moves on to just before the
+    /// first event still recent, or goes with the last one.
+    private mutating func forgetOldEvents() {
+        guard let first = samplesSinceEvents.first, latestTime - first.t > Self.lateFixTime else { return }
+        guard
+            let next = samplesSinceEvents.firstIndex(where: {
+                Self.changesAccounting($0) && latestTime - $0.t <= Self.lateFixTime
+            })
+        else {
+            forgetEngineBeforeEvents()
+            return
+        }
+        for sample in samplesSinceEvents[..<next] { engineBeforeEvents[0].ingest(sample) }
+        engineBeforeEvents[0].forgetEngineBeforeEvents()
+        samplesSinceEvents.removeFirst(next)
+    }
+
+    /// For tests: how many samples are kept for a late fix.
+    var samplesKeptForALateFix: Int { samplesSinceEvents.count }
+
+    private mutating func forgetEngineBeforeEvents() {
+        engineBeforeEvents.removeAll()
+        samplesSinceEvents.removeAll()
     }
 
     /// The earliest time a later fix could roll the session back to, s (`SettledTotals`):
@@ -501,6 +588,8 @@ public struct SessionEngine: LiveAnalyzer {
             return SettledTotals(
                 through: latestTime, movingTime: movingTime, distance: distance, paddlingBests: distanceBests?.bests)
         }
+        // A late fix can still date an auto-pause back past a pause just tapped.
+        if let before = engineBeforeEvents.first { return before.settledTotals }
         guard let floor = settledFloor, let entry = settledLog.last(where: { $0.through <= floor }) else { return nil }
         return SettledTotals(
             through: floor, movingTime: entry.movingTime, distance: entry.distance,
@@ -557,6 +646,7 @@ public struct SessionEngine: LiveAnalyzer {
     /// Ignored without `SportProfile.activity`.
     public mutating func ingest(activity: PaddlingActivity) {
         guard profile.activity != nil else { return }
+        if !engineBeforeEvents.isEmpty { engineBeforeEvents[0].ingest(activity: activity) }
         Self.merge(activity.cycles, into: &pendingCycles, from: &nextCycle)
         Self.merge(activity.steps, into: &pendingSteps, from: &nextStep)
     }
@@ -661,11 +751,12 @@ public struct SessionEngine: LiveAnalyzer {
             rejectedFixes += 1
             return
         }
-        // Live, a fix can arrive after a manual pause or resume stamped later than it. Whether
-        // it was paused, and what it connects to, is then unknown, so it counts for nothing
-        // (no distance, time, speed window, lap or vehicle check). Replay sees samples in
-        // time order and never meets this. The GPS filter still sees it, so it keeps
-        // following the boat: fixes during a pause usually are where it moved to.
+        // A fix delivered after a manual pause or resume stamped later than it is put back in
+        // its place (`ingestLate`), unless a fix from after that event came first: out of order
+        // among the fixes themselves. What it connects to is then unknown, so it counts for
+        // nothing (no distance, time, speed window, lap or vehicle check). Replay sees samples
+        // in time order and never meets this. The GPS filter still sees it if it is newer than
+        // the last fix it has, so it keeps following the boat.
         guard fix.t >= latestPauseEvent else {
             // Only a fix newer than the filter's last one: an older one would count as a
             // rejection toward a false re-anchor.

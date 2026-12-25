@@ -310,10 +310,8 @@ Outside the phase plan, open on `main`:
 
 - Rare cases in sync: #341, #344, #375, #433, and #398, to fix before voyages can be
   renamed.
-- #230: a manual pause can overtake a GPS fix still on its way to the recorder.
+- #436: rare follow-ups to going on with an iPhone session after a crash (#423).
 - #242: flaky `ManOverboardTests` unit test.
-- #271: live and replay disagree on a fix stamped before a manual pause that arrives
-  after it.
 - #272: spoken cues activate the audio session on the main thread.
 - #275: the Voyages availability UI test crashed the app once; not yet reproduced.
 - #320 and #321: iPhone UI tests that fail intermittently or at the test level. Since
