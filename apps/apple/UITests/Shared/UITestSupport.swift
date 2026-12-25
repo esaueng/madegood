@@ -436,11 +436,17 @@ extension XCTestCase {
 
     /// Waits until `predicate` holds for `element`. One slow accessibility query can use up
     /// the whole wait, and then it ends without looking at what the query found (#415). So
-    /// look once more: false means the last reading was wrong too.
+    /// look once more: false means the last reading was wrong too. The Watch tests keep their
+    /// exact limits.
     func waitUntil(_ element: XCUIElement, _ predicate: NSPredicate, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
         let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
-        return result == .completed || (result == .timedOut && element.exists && predicate.evaluate(with: element))
+        #if os(watchOS)
+            return result == .completed
+        #else
+            return result == .completed
+                || (result == .timedOut && element.exists && predicate.evaluate(with: element))
+        #endif
     }
 
     /// Waits until the element's label equals `label`.

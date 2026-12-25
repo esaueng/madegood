@@ -18,8 +18,8 @@ final class PhoneWindwardMarkUITests: XCTestCase {
         let card = element("live.mark", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         // The readings go stale 10 s after the watch's one snapshot, which a slow machine can
-        // spend on a few queries (#415). So read the card once and check that reading.
-        let live = try card.snapshot()
+        // spend on a few queries (#415). So read the whole app once and check that reading.
+        let live = try app.snapshot()
         func shown(_ identifier: String) -> XCUIElementSnapshot? { live.firstMatch { $0.identifier == identifier } }
         let distance = try XCTUnwrap(shown("mark.distance"))
         let value = distance.value as? String ?? ""
