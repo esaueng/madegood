@@ -18,9 +18,9 @@ final class PhonePaddlingUITests: XCTestCase {
         XCTAssertTrue(rate.waitForExistence(timeout: 15))
         XCTAssertEqual(rate.label, "Stroke rate")
         let predicate = NSPredicate(format: "value MATCHES %@", "6[2-6] strokes per minute")
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: rate)], timeout: 30),
-            .completed, "stroke rate never settled; last value: \(rate.value ?? "missing")")
+        XCTAssertTrue(
+            waitUntil(rate, predicate, timeout: 30),
+            "stroke rate never settled; last value: \(rate.value ?? "missing")")
         let strokes = element("metric.strokes", in: app)
         XCTAssertGreaterThan(Int(strokes.value as? String ?? "") ?? 0, 0)
         let perStroke = element("metric.distancePerStroke", in: app)
@@ -69,9 +69,8 @@ final class PhonePaddlingUITests: XCTestCase {
             let primary = element("metric.speed", in: app)
             for metric in [rate, primary] {
                 let zone = NSPredicate(format: "value ENDSWITH %@", ", \(state)")
-                XCTAssertEqual(
-                    XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: zone, object: metric)], timeout: 45),
-                    .completed,
+                XCTAssertTrue(
+                    waitUntil(metric, zone, timeout: 45),
                     "\(name): \(metric.identifier) never showed its target; last value: \(metric.value ?? "missing")")
             }
             // The primary speed, with its larger badge, stays within the screen's width.

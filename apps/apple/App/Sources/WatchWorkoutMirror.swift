@@ -1,6 +1,7 @@
 import Foundation
 import HealthKit
 import Observation
+import notify
 import WaterKit
 
 /// Receives read-only live snapshots. The watch owns the recording and its lifecycle.
@@ -196,15 +197,13 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
                     }
                 }
             }
-            // `-demoWatchMOBAfterPress`: the watch marks 5 s after a MOB press on the phone,
-            // so a test can see a new target arrive while the phone's Clear card is open.
-            guard ProcessInfo.processInfo.arguments.contains("-demoWatchMOBAfterPress") else { return }
+            // `-demoWatchMOBOnRequest`: the watch marks when the test posts this Darwin
+            // notification, so a test can see a new target arrive while the phone's Clear card
+            // is open. The card covers the screen, so a button couldn't ask for it.
+            guard ProcessInfo.processInfo.arguments.contains("-demoWatchMOBOnRequest") else { return }
             let laterReadings = readings
             Task { [weak self] in
-                while ManOverboard.shared.awaitingFixSince == nil {
-                    try? await Task.sleep(for: .milliseconds(250))
-                }
-                try? await Task.sleep(for: .seconds(5))
+                await Self.demoRequest("app.madegood.demo.watchMOB")
                 let point = Geo.destination(
                     lat: DemoFeed.origin.lat, lon: DemoFeed.origin.lon, bearing: 0, distance: 150)
                 let mark = ManOverboard.Mark(
@@ -218,6 +217,19 @@ final class WatchWorkoutMirror: NSObject, HKWorkoutSessionDelegate {
                         from: connection)
                 }
             }
+        }
+
+        /// Returns when another process on this device posts the Darwin notification `name`.
+        private static func demoRequest(_ name: String) async {
+            var token = NOTIFY_TOKEN_INVALID
+            await withCheckedContinuation { continuation in
+                var waiting: CheckedContinuation<Void, Never>? = continuation
+                notify_register_dispatch(name, &token, .main) { _ in
+                    waiting?.resume()
+                    waiting = nil
+                }
+            }
+            notify_cancel(token)
         }
     #endif
 

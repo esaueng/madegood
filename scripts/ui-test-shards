@@ -26,9 +26,11 @@ suite; they default to iOS):
   scripts/ui-test-shards verify-enumerated <tests.json>
                                          Also fail unless every class in the built bundle
                                          (xcodebuild -enumerate-tests JSON) is in a shard.
-  scripts/ui-test-shards retry-launches <tests.json> <actions.json> <class>...
+  scripts/ui-test-shards retry-launches <tests.json> <actions.json> <ui-tests.log> <class>...
                                          Read xcresulttool tests JSON on stdin and list
-                                         only launch failures from a complete shard.
+                                         only launch failures from a complete shard. The
+                                         log must show that a launch Xcode timed out was
+                                         the first thing its test did.
   scripts/ui-test-shards verify-retry <case>...
                                          Check those cases passed in the new results.
   scripts/ui-test-shards self-test       Check the checks against synthetic cases.
@@ -562,14 +564,52 @@ def at_app_launch(issue):
 
 LAUNCH_ERROR = "Application 'app.madegood' does not have a process ID"
 
+# Xcode didn't start the app within XCTest's 60 s: seen only in the first test of a shard,
+# where a cold xcodebuild took 72 to 148 s to get to the launch (#415).
+LAUNCH_TIMEOUT = re.compile(
+    r"Failed to launch <XCUIApplicationImpl: 0x[0-9a-f]+ app\.madegood at /[^<>]*/MadeGood\.app> via Xcode: "
+    r"Timed out while launching application via Xcode\.")
+
+# All a test may have done before its first launch: `launchFresh` ending a copy that an
+# earlier test left running.
+STEP_RE = re.compile(r"^ +t = +[0-9.]+s +(.*)$")
+STEPS_BEFORE_LAUNCH = re.compile(
+    r"Start Test at .*|Set Up|Open app\.madegood|Terminate app\.madegood:[0-9]+"
+    r"|Wait for app\.madegood to become Not Running"
+    r"|Checking `Expect predicate `state != 1` for object Target Application 'app\.madegood'`"
+    r"|Capturing element debug description")
+
+
+def timed_out_first_launch(case, message, log):
+    """Match a timed-out launch that was the first thing `case` did, by its steps in the log."""
+    if log is None or not LAUNCH_TIMEOUT.fullmatch(message):
+        return False
+    name = f"-[{TARGET}.{case.replace('/', ' ').removesuffix('()')}]"
+    lines = log.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith(f"Test Case '{name}' started")]
+    if len(starts) != 1:
+        return False
+    steps = []
+    for line in lines[starts[0] + 1:]:
+        if line.endswith(f": error: {name} : {message}"):
+            return (steps[-1:] == ["Launch app.madegood"]
+                    and all(STEPS_BEFORE_LAUNCH.fullmatch(step) for step in steps[:-1]))
+        if line.startswith("Test Case '"):
+            return False
+        step = STEP_RE.match(line)
+        if step:
+            steps.append(step[1])
+    return False
+
 
 def check_actions(record, failures):
-    """A full case list does not rule out a separate runner or build error."""
+    """A full case list does not rule out a separate runner or build error. `failures` maps
+    each case to its message."""
     actions = record["actions"]["_values"]
     if len(actions) != 1 or actions[0]["schemeCommandName"]["_value"] != "Test":
         raise ConfigError("expected one test action")
     action = actions[0]
-    expected = sorted((case.replace("/", "."), LAUNCH_ERROR) for case in failures)
+    expected = sorted((case.replace("/", "."), message) for case, message in failures.items())
     for result, wanted in [(record, expected), (action["actionResult"], expected), (action["buildResult"], [])]:
         issues = result["issues"]
         if result["metrics"]["errorCount"]["_value"] != "0" or issues["errorSummaries"].get("_values"):
@@ -580,10 +620,12 @@ def check_actions(record, failures):
             raise ConfigError("Xcode action failures differ from launch failures")
 
 
-def launch_failures(tree, expected):
-    """Reject incomplete runs and anything other than XCTest losing the app at launch."""
+def launch_failures(tree, expected, log=None):
+    """Reject incomplete runs and anything other than XCTest losing the app at launch or,
+    if `log` shows the test had done nothing yet, Xcode timing out its launch. Returns each
+    case's message."""
     seen = set()
-    failures = []
+    failures = {}
 
     def visit(node):
         kind = node["nodeType"]
@@ -605,10 +647,10 @@ def launch_failures(tree, expected):
         if node["result"] == "Failed" and len(issues) == 1:
             issue = issues[0]
             if (issue["nodeType"] == "Failure Message"
-                    and issue["name"] == LAUNCH_ERROR
                     and at_app_launch(issue)
-                    and re.fullmatch(r"\w+/test\w+\(\)", case)):
-                failures.append(case)
+                    and re.fullmatch(r"\w+/test\w+\(\)", case)
+                    and (issue["name"] == LAUNCH_ERROR or timed_out_first_launch(case, issue["name"], log))):
+                failures[case] = issue["name"]
                 return
         raise ConfigError(f"{case} did not pass cleanly or fail at app launch")
 
@@ -616,6 +658,10 @@ def launch_failures(tree, expected):
         visit(root)
     if not expected or seen != expected:
         raise ConfigError(f"test results do not match selection: {sorted(seen ^ expected)}")
+    # A lost process ID is accepted at any launch, also one in the middle of a test (#440).
+    # Don't let a timed-out launch elsewhere in the shard make that one retryable.
+    if len({message == LAUNCH_ERROR for message in failures.values()}) > 1:
+        raise ConfigError("a launch timeout and a lost process ID in the same shard")
     return failures
 
 
@@ -924,8 +970,8 @@ def self_test():
     passed = {"nodeType": "Test Case", "nodeIdentifier": "PhoneTests/testOther()", "result": "Passed"}
     expected = {case, passed["nodeIdentifier"]}
     tree = {"testNodes": [failed, passed]}
-    expect("only the launch failure is retried", launch_failures(tree, expected) == [case])
-    expect("a complete passing retry is accepted", launch_failures({"testNodes": [passed]}, {passed["nodeIdentifier"]}) == [])
+    expect("only the launch failure is retried", list(launch_failures(tree, expected)) == [case])
+    expect("a complete passing retry is accepted", launch_failures({"testNodes": [passed]}, {passed["nodeIdentifier"]}) == {})
     for label, nodes in [
         ("missing test", [failed]), ("duplicate", [failed, failed, passed]),
         ("assertion", [dict(failed, children=[dict(issue, name="XCTAssertTrue failed")]), passed]),
@@ -943,9 +989,62 @@ def self_test():
     record = result([summary])
     action = {"schemeCommandName": {"_value": "Test"}, "actionResult": result([summary]), "buildResult": result([])}
     record["actions"] = {"_values": [action]}
-    expect("only matching action failures", raises(check_actions, record, [case]) is None)
+    expect("only matching action failures", raises(check_actions, record, {case: LAUNCH_ERROR}) is None)
+    expect("another case's message is not a match", raises(check_actions, record, {case: "Timed out"}) is not None)
     action["actionResult"]["issues"]["errorSummaries"]["_values"] = [{"message": {"_value": "runner crashed"}}]
-    expect("runner errors block launch recovery", raises(check_actions, record, [case]) is not None)
+    expect("runner errors block launch recovery", raises(check_actions, record, {case: LAUNCH_ERROR}) is not None)
+
+    timeout = ("Failed to launch <XCUIApplicationImpl: 0x106610f00 app.madegood at "
+               "/Users/runner/DerivedData/Build/Products/Debug-iphonesimulator/MadeGood.app> via Xcode: "
+               "Timed out while launching application via Xcode.")
+    name = f"-[{TARGET}.PhoneTests testAlarm]"
+
+    def section(message, *steps):
+        """The case's part of ui-tests.log, up to its failure."""
+        return "\n".join([
+            f"Test Case '-[{TARGET}.PhoneTests testOther]' started.", "    t =     3.10s     Tap Button",
+            f"Test Case '{name}' started.", "    t =     1.18s Start Test at 2026-01-01 10:00:00.000",
+            "    t =     3.39s Set Up", *(f"    t =    12.00s     {step}" for step in steps),
+            "xcodebuild[1:2] [MT] no debugger version", f"{support}:{launch}: error: {name} : {message}",
+            "    t =   236.65s Tear Down", f"Test Case '{name}' failed (238.128 seconds)."])
+
+    first = ("Open app.madegood", "Launch app.madegood")
+    settle = ("Terminate app.madegood:29636", "Wait for app.madegood to become Not Running",
+              "Checking `Expect predicate `state != 1` for object Target Application 'app.madegood'`",
+              "Capturing element debug description")
+    elsewhere = {"filePath": str(support), "lineNumber": launch + 1}
+    crashed = timeout.replace("Timed out while launching application via Xcode.", "The application crashed.")
+    for label, message, steps, change, accepted in [
+        ("a launch Xcode timed out", timeout, first, {}, True),
+        ("the same after ending an old copy", timeout, settle + first, {}, True),
+        ("a crash at launch", crashed, first, {}, False),
+        ("text after the timeout", timeout + " It crashed.", first, {}, False),
+        ("text before the timeout", "Retry: " + timeout, first, {}, False),
+        ("another app", timeout.replace("app.madegood", "app.other"), first, {}, False),
+        ("a timeout at another line", timeout, first, {"sourceLocation": elsewhere}, False),
+        ("a relaunch", timeout, first + first, {}, False),
+        ("a launch after a tap", timeout, ("Tap Button",) + first, {}, False),
+        ("a tap after the launch", timeout, first + ("Tap Button",), {}, False),
+        ("no launch step", timeout, first[:1], {}, False),
+    ]:
+        nodes = [dict(failed, children=[dict(issue, name=message, **change)]), passed]
+        arguments = {"testNodes": nodes}, expected, section(message, *steps)
+        found = raises(launch_failures, *arguments)
+        expect(f"{label} is {'retried' if accepted else 'not retried'}",
+               launch_failures(*arguments) == {case: message} if accepted else found is not None, found or "")
+    late = dict(failed, children=[dict(issue, name=timeout)])
+    log = section(timeout, *first)
+    lost = dict(failed, nodeIdentifier=passed["nodeIdentifier"])
+    expect("no launch recovery for a timeout and a lost process ID together",
+           "same shard" in (raises(launch_failures, {"testNodes": [late, lost]}, expected, log) or ""))
+    for label, nodes, text in [
+        ("with another failure", [dict(late, children=late["children"] + [dict(issue, name="XCTAssertTrue failed")]), passed], log),
+        ("without a log", [late, passed], None),
+        ("missing from the log", [late, passed], ""),
+        ("of a test the log has twice", [late, passed], log + "\n" + log),
+    ]:
+        expect(f"no launch recovery for a timeout {label}",
+               raises(launch_failures, {"testNodes": nodes}, expected, text) is not None)
     return all(results)
 
 
@@ -985,13 +1084,14 @@ def main(argv):
             shards, _ = plan(discover(target=suite.target), suite)
             print("\n".join(shards[index - 1]))
             return 0
-        if command == "retry-launches" and len(argv) >= 5:
+        if command == "retry-launches" and len(argv) >= 6:
             data = json.loads(Path(argv[2]).read_text(encoding="utf-8"))
             enumerated_classes(data)
             expected = {test["identifier"].split("/", 1)[1]
                         for value in data["values"] for test in value["enabledTests"]
-                        if test["identifier"].startswith(TARGET + "/") and test["identifier"].split("/")[1] in argv[4:]}
-            failures = launch_failures(json.load(sys.stdin), expected)
+                        if test["identifier"].startswith(TARGET + "/") and test["identifier"].split("/")[1] in argv[5:]}
+            failures = launch_failures(json.load(sys.stdin), expected,
+                                       Path(argv[4]).read_text(encoding="utf-8", errors="replace"))
             if not failures:
                 raise ConfigError("no launch failures to retry")
             check_actions(json.loads(Path(argv[3]).read_text(encoding="utf-8")), failures)

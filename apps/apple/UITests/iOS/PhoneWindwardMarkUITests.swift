@@ -10,23 +10,27 @@ final class PhoneWindwardMarkUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    func testMirroredMarkCardThenStale() {
+    @MainActor
+    func testMirroredMarkCardThenStale() throws {
         let app = launchDemoApp(extraArguments: [
             "-demoWatchMirror", "-demoWatchMirrorAfter", "1", "-demoWatchMark", "-app.appearance", "light",
         ])
         let card = element("live.mark", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 15))
-        let distance = element("mark.distance", in: app)
-        XCTAssertTrue(distance.waitForExistence(timeout: 5))
+        // The readings go stale 10 s after the watch's one snapshot, which a slow machine can
+        // spend on a few queries (#415). So read the whole app once and check that reading.
+        let live = try app.snapshot()
+        func shown(_ identifier: String) -> XCUIElementSnapshot? { live.firstMatch { $0.identifier == identifier } }
+        let distance = try XCTUnwrap(shown("mark.distance"))
         let value = distance.value as? String ?? ""
         // Course-relative wording, never "of the bow" (as back to launch).
         XCTAssertTrue(value.contains("40 degrees right of your course"), "distance: \(value)")
         XCTAssertEqual(
-            element("mark.bearing", in: app).value as? String, "40 degrees true, arrow relative to your course")
-        XCTAssertTrue(element("mark.laylinesOnWatch", in: app).exists)
-        XCTAssertFalse(element("mark.layline", in: app).exists)
-        XCTAssertFalse(app.staticTexts["Port layline"].exists)
-        XCTAssertTrue(element("mark.notForNavigation", in: app).exists)
+            shown("mark.bearing")?.value as? String, "40 degrees true, arrow relative to your course")
+        XCTAssertNotNil(shown("mark.laylinesOnWatch"))
+        XCTAssertNil(shown("mark.layline"))
+        XCTAssertNil(live.firstMatch { $0.label == "Port layline" })
+        XCTAssertNotNil(shown("mark.notForNavigation"))
         attachScreenshot("windward mark")
 
         // No newer snapshot arrives, so the readings are withdrawn rather than left looking live.

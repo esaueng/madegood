@@ -27,12 +27,41 @@ extension XCTestCase {
     /// Core Location relaunches it in the background. XCUITest did not launch that copy, so
     /// `launch()` does not terminate it and the test ends up driving a process without its
     /// arguments (no demo mode, the real voyage library). Terminate any running copy first.
+    ///
+    /// The system can also start its copy in the middle of `launch()`: the end of a Live
+    /// Activity that an earlier process left does it (`liveactivitiesd`, #415). The two
+    /// launches then become one process, without the arguments. So check what the process was
+    /// started with, and launch again only if it was started without them.
     func launchFresh(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         #if os(iOS)
-            if app.state != .notRunning { terminateAndSettle(app, file: file, line: line) }
+            // Xcode copies the app's log to its standard error, and XCTest logs several lines
+            // for every element a query reads, from the app's main thread: over 100 MB for one
+            // CI shard. When xcodebuild reads it slowly, each line waits, so queries took tens
+            // of seconds or timed out (#415). The simulator's own log keeps every line.
+            if app.launchEnvironment["OS_ACTIVITY_DT_MODE"] == nil {
+                app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+            }
         #endif
-        // On watchOS, let XCTest coordinate termination and launch with the simulator.
-        app.launch()
+        for attempt in 1...3 {
+            #if os(iOS)
+                if app.state != .notRunning { terminateAndSettle(app, file: file, line: line) }
+            #endif
+            // On watchOS, let XCTest coordinate termination and launch with the simulator.
+            app.launch()
+            #if os(iOS)
+                guard let started = SimulatorProcess.arguments(ofAppNamed: "MadeGood"),
+                    !started.contains(app.launchArguments)
+                else { return }
+                // Visible in the result bundle: this was the system's launch, not the test's.
+                let note = XCTAttachment(string: "Launch \(attempt) started with \(started)")
+                note.name = "The system started the app without the test's arguments"
+                note.lifetime = .keepAlways
+                add(note)
+            #else
+                return
+            #endif
+        }
+        XCTFail("The system kept starting the app without the test's arguments", file: file, line: line)
     }
 
     /// Terminates `app` and makes sure it stays stopped: if the system starts it again
@@ -405,12 +434,25 @@ extension XCTestCase {
         return last ?? .null
     }
 
+    /// Waits until `predicate` holds for `element`. One slow accessibility query can use up
+    /// the whole wait, and then it ends without looking at what the query found (#415). So
+    /// look once more: false means the last reading was wrong too. The Watch tests keep their
+    /// exact limits.
+    func waitUntil(_ element: XCUIElement, _ predicate: NSPredicate, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
+        #if os(watchOS)
+            return result == .completed
+        #else
+            return result == .completed
+                || (result == .timedOut && element.exists && predicate.evaluate(with: element))
+        #endif
+    }
+
     /// Waits until the element's label equals `label`.
     func waitForLabel(_ element: XCUIElement, _ label: String, timeout: TimeInterval = 15) {
-        let predicate = NSPredicate(format: "label == %@", label)
-        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
-        XCTAssertEqual(
-            XCTWaiter().wait(for: [expectation], timeout: timeout), .completed,
+        XCTAssertTrue(
+            waitUntil(element, NSPredicate(format: "label == %@", label), timeout: timeout),
             "\(element) never showed \(label); last label: \(element.exists ? element.label : "missing")")
     }
 
@@ -463,9 +505,8 @@ extension XCTestCase {
             let prefix = "\(sessions)\u{00A0}\(sessions == 1 ? "session" : "sessions")\u{00A0}· "
             let predicate = NSPredicate(
                 format: "label BEGINSWITH %@ AND NOT (label CONTAINS %@)", prefix, "awaiting metrics")
-            let expectation = XCTNSPredicateExpectation(predicate: predicate, object: totals)
-            XCTAssertEqual(
-                XCTWaiter().wait(for: [expectation], timeout: timeout), .completed,
+            XCTAssertTrue(
+                waitUntil(totals, predicate, timeout: timeout),
                 "History never counted \(sessions) analyzed sessions; last totals: \(totals.exists ? totals.label : "missing")")
             return totals
         }
@@ -485,18 +526,18 @@ extension XCTestCase {
     }
 }
 
-#if os(watchOS)
-    extension XCUIElementSnapshot {
-        @MainActor
-        func firstMatch(where matches: (XCUIElementSnapshot) -> Bool) -> XCUIElementSnapshot? {
-            if matches(self) { return self }
-            for child in children {
-                if let result = child.firstMatch(where: matches) { return result }
-            }
-            return nil
+extension XCUIElementSnapshot {
+    @MainActor
+    func firstMatch(where matches: (XCUIElementSnapshot) -> Bool) -> XCUIElementSnapshot? {
+        if matches(self) { return self }
+        for child in children {
+            if let result = child.firstMatch(where: matches) { return result }
         }
+        return nil
     }
+}
 
+#if os(watchOS)
     extension XCTestCase {
         /// A single existence query can outlast a five-second cue on a slow runner.
         /// Detect it and sample its bounds in the same pass, retaining the settled page.
@@ -522,6 +563,57 @@ extension XCTestCase {
             } while ContinuousClock.now < deadline
             XCTFail("No settled \(identifier) inside \(window)", file: file, line: line)
             throw CancellationError()
+        }
+    }
+#endif
+
+#if os(iOS)
+    /// Reads how a process in this simulator was started, which XCUITest does not tell.
+    enum SimulatorProcess {
+        /// The arguments after the executable's path of the running app `name`, or nil when it
+        /// is not running or can't be read (as on a device).
+        static func arguments(ofAppNamed name: String) -> [String]? {
+            // Other simulators on the same Mac can run the app too: only this one's.
+            guard let device = ProcessInfo.processInfo.environment["SIMULATOR_UDID"] else { return nil }
+            for pid in processIDs() {
+                guard let (path, arguments) = commandLine(of: pid) else { continue }
+                if path.contains("/\(device)/"), path.hasSuffix("/\(name).app/\(name)") { return arguments }
+            }
+            return nil
+        }
+
+        /// This user's process IDs, the newest process first.
+        private static func processIDs() -> [pid_t] {
+            var query = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(getuid())]
+            var size = 0
+            guard sysctl(&query, 4, nil, &size, nil, 0) == 0 else { return [] }
+            // Room for processes that start between the two calls.
+            var processes = [kinfo_proc](repeating: kinfo_proc(), count: size / MemoryLayout<kinfo_proc>.stride + 64)
+            size = processes.count * MemoryLayout<kinfo_proc>.stride
+            guard sysctl(&query, 4, &processes, &size, nil, 0) == 0 else { return [] }
+            return processes.prefix(size / MemoryLayout<kinfo_proc>.stride)
+                .sorted { $0.kp_proc.p_starttime.tv_sec > $1.kp_proc.p_starttime.tv_sec }
+                .map(\.kp_proc.p_pid)
+        }
+
+        /// The executable's path and the arguments after it. KERN_PROCARGS2 is the argument
+        /// count, the path, padding zeros, then each argument ended by a zero.
+        private static func commandLine(of pid: pid_t) -> (path: String, arguments: [String])? {
+            var query = [CTL_KERN, KERN_PROCARGS2, pid]
+            var size = 0
+            guard sysctl(&query, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+            var bytes = [UInt8](repeating: 0, count: size)
+            guard sysctl(&query, 3, &bytes, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+            let count = bytes.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+            var rest = bytes[MemoryLayout<Int32>.size..<size]
+            func next() -> String {
+                let text = String(decoding: rest.prefix { $0 != 0 }, as: UTF8.self)
+                rest = rest.drop { $0 != 0 }.dropFirst()
+                return text
+            }
+            let path = next()
+            rest = rest.drop { $0 == 0 }
+            return (path, (0..<max(Int(count), 0)).map { _ in next() }.dropFirst().map { $0 })
         }
     }
 #endif

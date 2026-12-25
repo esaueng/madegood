@@ -55,7 +55,12 @@
         }
 
         func updateUIView(_ map: MKMapView, context: Context) {
-            let coordinator = context.coordinator
+            update(map, coordinator: context.coordinator)
+        }
+
+        func update(_ map: MKMapView, coordinator: Coordinator) {
+            coordinator.isUpdating = true
+            defer { coordinator.isUpdating = false }
             coordinator.onVisibleBoundsChange = onVisibleBoundsChange
             coordinator.palette = palette
             coordinator.night = night
@@ -140,6 +145,9 @@
             var boat: BoatAnnotation?
             var followed: Follow?
             var didPlace = false
+            /// During `update`. MapKit reports a region change from inside `setCamera`, and
+            /// whoever listens may not change SwiftUI state during a view update.
+            var isUpdating = false
             var onVisibleBoundsChange: (ChartBounds) -> Void = { _ in }
 
             func mapView(_ mapView: MKMapView, rendererFor overlay: any MKOverlay) -> MKOverlayRenderer {
@@ -183,6 +191,13 @@
 
             func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
                 turnBoat(in: mapView)
+                guard isUpdating else { return reportVisibleBounds(of: mapView) }
+                Task { [weak self, weak mapView] in
+                    if let mapView { self?.reportVisibleBounds(of: mapView) }
+                }
+            }
+
+            private func reportVisibleBounds(of mapView: MKMapView) {
                 let region = mapView.region
                 onVisibleBoundsChange(
                     ChartBounds.visible(

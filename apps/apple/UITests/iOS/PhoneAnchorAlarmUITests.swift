@@ -27,8 +27,7 @@ final class PhoneAnchorAlarmUITests: XCTestCase {
 
         let arm = app.buttons["anchor.arm"]
         scrollTo(arm, in: app)
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: arm)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(arm, NSPredicate(format: "isEnabled == true"), timeout: 10), "the alarm can't be armed")
         arm.tap()
 
         let status = app.staticTexts["anchor.status"]
@@ -89,8 +88,7 @@ final class PhoneAnchorAlarmUITests: XCTestCase {
         open.tap()
         let arm = app.buttons["anchor.arm"]
         scrollTo(arm, in: app)
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: arm)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed)
+        XCTAssertTrue(waitUntil(arm, NSPredicate(format: "isEnabled == true"), timeout: 10), "the alarm can't be armed")
         arm.tap()
         waitForLabel(app.staticTexts["anchor.status"], "Armed", timeout: 10)
 
