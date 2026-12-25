@@ -670,6 +670,10 @@ final class ManOverboard {
     /// Applies the marks from an accepted mirrored watch snapshot (`mirrorUpdate`).
     /// Returns whether it adopted a new mark. A waiting press on this device is never
     /// touched: it still becomes its own mark at its first fix.
+    ///
+    /// Applying the same snapshot again changes nothing, also after the app stopped partway
+    /// through (#402): a mark is saved before the record that it was taken, so the second
+    /// time takes only what the first didn't save.
     @discardableResult
     func applyMirrored(
         _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
@@ -943,11 +947,15 @@ final class ManOverboard {
 
     private func setMarks(_ marks: [Mark]) {
         self.marks = marks
-        defaults.removeObject(forKey: Key.legacyMark)
+        // The mark from the earlier format goes only once the list that replaces it is
+        // saved, and before an empty list goes: the app stopping between the two writes
+        // neither loses it nor brings it back (#402).
         if marks.isEmpty {
+            defaults.removeObject(forKey: Key.legacyMark)
             defaults.removeObject(forKey: Key.marks)
         } else if let data = try? JSONEncoder().encode(marks) {
             defaults.set(data, forKey: Key.marks)
+            defaults.removeObject(forKey: Key.legacyMark)
         }
         #if MADEGOOD_VOYAGES
             marksDidChange?()
@@ -1005,17 +1013,20 @@ final class ManOverboard {
     /// `keepRefused`), after a mark here was cleared. One the phone holds, took before or
     /// cleared, or the watch has cleared since, is not taken (`mirrorUpdate`). Returns
     /// whether it adopted a mark.
+    ///
+    /// The saved queue changes once, after the marks taken are saved, so the app stopping
+    /// at any point loses none (#402). One then both held and queued goes at the next offer.
     @discardableResult
     func retryRefused() -> Bool {
         guard marks.count < Self.markLimit, !refused.isEmpty else { return false }
-        let offered = refused
-        setRefused([])
         var adoptedAny = false
-        for item in offered {
-            let result = applyMirroredMarks(
-                [item.mark], sessionID: item.sessionID, sequence: item.sequence, keepRefused: true)
+        var kept: [Refused] = []
+        for item in refused {
+            let result = applyMirroredMarks([item.mark], sessionID: item.sessionID, sequence: item.sequence)
             adoptedAny = adoptedAny || result.adopted
+            if !result.refused.isEmpty { kept.append(item) }
         }
+        setRefused(kept)
         return adoptedAny
     }
 

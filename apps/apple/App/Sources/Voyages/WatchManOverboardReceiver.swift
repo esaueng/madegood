@@ -30,19 +30,22 @@
             {
                 return false
             }
-            seen.removeAll { $0.first == key }
-            seen.append([key, String(snapshot.sequence)])
-            defaults.set(Array(seen.suffix(linksKept)), forKey: defaultsKey)
             let adopted = manOverboard.applyMirroredMarks(
                 snapshot.marks, clearedByWatch: snapshot.cleared, sessionID: snapshot.link, sequence: snapshot.sequence,
                 keepRefused: true
             ).adopted
+            // Only once the marks are saved (#402): if the app stops before this, the same
+            // snapshot delivered again is applied again, which changes nothing it had saved.
+            seen.removeAll { $0.first == key }
+            seen.append([key, String(snapshot.sequence)])
+            defaults.set(Array(seen.suffix(linksKept)), forKey: defaultsKey)
             if adopted { playHaptic(.manOverboard) }
             return adopted
         }
 
-        /// Offers again the marks refused at the limit, after the marks here changed
-        /// (`ManOverboard.retryRefused`). Returns whether it adopted a mark.
+        /// Offers again the marks refused at the limit, after the marks here changed and at
+        /// launch, as the app may have stopped before it did (`ManOverboard.retryRefused`).
+        /// Returns whether it adopted a mark.
         @discardableResult
         static func retry(
             manOverboard: ManOverboard = .shared, playHaptic: (Haptics.Event) -> Void = { Haptics.play($0) }

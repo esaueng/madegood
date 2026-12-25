@@ -70,18 +70,21 @@ final class VoyageRecorder {
         }
     }
 
-    func openLibrary() {
+    func openLibrary(_ manOverboard: ManOverboard = .shared) {
         guard store == nil else { return }
         #if MADEGOOD_VOYAGES
             // Even if the library doesn't open: a watch mark refused at the limit is still
             // taken once one is cleared here.
-            ManOverboard.shared.marksDidChange = { [weak self] in
+            manOverboard.marksDidChange = { [weak self, weak manOverboard] in
                 // After the press or the watch's mark has done its work: logging writes.
                 Task { @MainActor in
-                    WatchManOverboardReceiver.retry()
-                    self?.logManOverboardMarks()
+                    guard let manOverboard else { return }
+                    WatchManOverboardReceiver.retry(manOverboard: manOverboard)
+                    self?.logManOverboardMarks(manOverboard)
                 }
             }
+            // The app may have stopped after a mark was cleared and before this (#402).
+            WatchManOverboardReceiver.retry(manOverboard: manOverboard)
         #endif
         do {
             let repository = VoyageRepository.app

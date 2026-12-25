@@ -166,6 +166,153 @@
             XCTAssertFalse(relaunched.marks.contains { $0.id == pressed.id })
         }
 
+        // MARK: The app ending between two writes (#402)
+
+        /// What `change` leaves saved if the app ends before it, after each of its writes, and
+        /// after it: `change` runs on a relaunch from `saved`.
+        private func states(
+            from saved: [String: Any], during change: (ManOverboard, UserDefaults) throws -> Void
+        ) throws -> [[String: Any]] {
+            let steps = try XCTUnwrap(StepDefaults(suiteName: "\(suite!).steps"))
+            defer { steps.removePersistentDomain(forName: "\(suite!).steps") }
+            for (key, value) in saved { steps.set(value, forKey: key) }
+            steps.states = [steps.manOverboardState]
+            try change(ManOverboard(defaults: steps), steps)
+            XCTAssertGreaterThan(steps.states.count, 2, "more than one write, or there is nothing to test")
+            return steps.states
+        }
+
+        /// The app launched again with `saved`.
+        private func relaunch(_ saved: [String: Any]) -> ManOverboard {
+            defaults.removePersistentDomain(forName: suite)
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+            return ManOverboard(defaults: defaults)
+        }
+
+        @discardableResult
+        private func receive(
+            _ snapshot: WatchManOverboardMarks, _ manOverboard: ManOverboard, _ defaults: UserDefaults
+        ) -> Bool {
+            WatchManOverboardReceiver.receive(
+                snapshot, manOverboard: manOverboard, defaults: defaults, playHaptic: { _ in })
+        }
+
+        /// A phone at the mark limit that refused `pressed` from the watch.
+        private func fullPhone(refusing pressed: [ManOverboard.Mark]) throws -> (
+            full: [ManOverboard.Mark], saved: [String: Any]
+        ) {
+            let full = (0..<ManOverboard.markLimit).map { mark(at: 900_000 + Double($0)) }
+            let last = try XCTUnwrap(
+                states(from: [:]) { manOverboard, defaults in
+                    XCTAssertTrue(manOverboard.applyMirrored(full, sessionID: UUID(), sequence: 1))
+                    receive(.init(link: UUID(), sequence: 1, marks: pressed, cleared: []), manOverboard, defaults)
+                }.last)
+            return (full, last)
+        }
+
+        /// Wherever the app ends while the refused marks are offered again, each one is still
+        /// held or offered later, once; one cleared since isn't brought back.
+        func testOfferingRefusedMarksAgainLosesNoneIfTheAppEnds() throws {
+            let pressed = (0..<3).map { mark(at: 1_000_000 + Double($0)) }
+            let phone = try fullPhone(refusing: pressed)
+            let freed = relaunch(phone.saved)
+            for mark in phone.full.prefix(2) { freed.clear(confirmed: .mark(mark.identity)) }
+            let states = try states(from: defaults.manOverboardState) { manOverboard, _ in
+                XCTAssertTrue(WatchManOverboardReceiver.retry(manOverboard: manOverboard, playHaptic: { _ in }))
+                XCTAssertEqual(manOverboard.marks.suffix(2).map(\.id), pressed.prefix(2).map(\.id))
+            }
+            for (step, saved) in states.enumerated() {
+                let manOverboard = relaunch(saved)
+                for mark in phone.full { manOverboard.clear(confirmed: .mark(mark.identity)) }
+                WatchManOverboardReceiver.retry(manOverboard: manOverboard, playHaptic: { _ in })
+                XCTAssertEqual(manOverboard.marks.map(\.id), pressed.map(\.id), "ended after write \(step)")
+
+                let cleared = relaunch(saved)
+                let held = cleared.marks.filter { mark in pressed.contains { $0.id == mark.id } }
+                for mark in held + phone.full { cleared.clear(confirmed: .mark(mark.identity)) }
+                WatchManOverboardReceiver.retry(manOverboard: cleared, playHaptic: { _ in })
+                XCTAssertEqual(
+                    cleared.marks.map(\.id), pressed.map(\.id).filter { id in !held.contains { $0.id == id } },
+                    "cleared, ended after write \(step)")
+            }
+        }
+
+        /// Wherever the app ends while it takes a snapshot, the same snapshot delivered again
+        /// completes it: each mark once, none the watch or the user cleared, also when an
+        /// older snapshot comes first.
+        func testASnapshotDeliveredAgainAfterTheAppEndedIsCompleted() throws {
+            let link = UUID()
+            let earlier = mark(at: 1_000_000)
+            let neverSeen = mark(at: 1_000_010)
+            let new = [mark(at: 1_000_020), mark(at: 1_000_030)]
+            let first = try XCTUnwrap(
+                states(from: [:]) {
+                    receive(.init(link: link, sequence: 1, marks: [earlier], cleared: []), $0, $1)
+                }.last)
+            let older = WatchManOverboardMarks(link: link, sequence: 2, marks: [earlier, neverSeen], cleared: [])
+            let snapshot = WatchManOverboardMarks(
+                link: link, sequence: 3, marks: new, cleared: [earlier.identity, neverSeen.identity])
+            let states = try states(from: first) { XCTAssertTrue(receive(snapshot, $0, $1)) }
+            for (step, saved) in states.enumerated() {
+                let again = relaunch(saved)
+                receive(snapshot, again, defaults)
+                XCTAssertEqual(again.marks.map(\.id), new.map(\.id), "ended after write \(step)")
+                XCTAssertFalse(receive(snapshot, again, defaults), "taken once")
+                XCTAssertEqual(relaunch(defaults.manOverboardState).marks, again.marks)
+
+                let late = relaunch(saved)
+                receive(older, late, defaults)
+                receive(snapshot, late, defaults)
+                XCTAssertEqual(late.marks.map(\.id), new.map(\.id), "older first, ended after write \(step)")
+
+                let cleared = relaunch(saved)
+                let held = cleared.marks.filter { $0.id != earlier.id }.map(\.id)
+                for mark in cleared.marks { cleared.clear(confirmed: .mark(mark.identity)) }
+                receive(snapshot, cleared, defaults)
+                XCTAssertEqual(
+                    cleared.marks.map(\.id), new.map(\.id).filter { !held.contains($0) },
+                    "cleared, ended after write \(step)")
+            }
+        }
+
+        /// The same at the mark limit, where the snapshot's marks are kept for later.
+        func testARefusedSnapshotDeliveredAgainAfterTheAppEndedIsKept() throws {
+            let phone = try fullPhone(refusing: [])
+            let snapshot = WatchManOverboardMarks(
+                link: UUID(), sequence: 1, marks: [mark(at: 1_000_000)], cleared: [])
+            for (step, saved) in try states(from: phone.saved, during: { receive(snapshot, $0, $1) }).enumerated() {
+                let manOverboard = relaunch(saved)
+                receive(snapshot, manOverboard, defaults)
+                manOverboard.clear(confirmed: .mark(phone.full[0].identity))
+                WatchManOverboardReceiver.retry(manOverboard: manOverboard, playHaptic: { _ in })
+                XCTAssertEqual(manOverboard.marks.last?.id, snapshot.marks[0].id, "ended after write \(step)")
+            }
+        }
+
+        /// The app ended after a mark was cleared and before the refused one was offered: no
+        /// mark changes after the relaunch, so launching offers it.
+        func testLaunchingOffersARefusedMarkAgain() throws {
+            let pressed = mark(at: 1_000_000)
+            let phone = try fullPhone(refusing: [pressed])
+            relaunch(phone.saved).clear(confirmed: .mark(phone.full[0].identity))
+            let relaunched = ManOverboard(defaults: defaults)
+            XCTAssertFalse(relaunched.marks.contains { $0.id == pressed.id })
+            VoyageRecorder().openLibrary(relaunched)
+            XCTAssertTrue(relaunched.marks.contains { $0.id == pressed.id })
+        }
+
+        /// A mark saved by a build before marks were a list stays while the list that takes
+        /// its place is saved.
+        func testAMarkInTheEarlierFormatStaysIfTheAppEndsWhileAnotherIsTaken() throws {
+            let saved = mark(at: 900_000)
+            let states = try states(from: ["manOverboard.mark": JSONEncoder().encode(saved)]) {
+                receive(.init(link: UUID(), sequence: 1, marks: [mark(at: 1_000_000)], cleared: []), $0, $1)
+            }
+            for (step, state) in states.enumerated() {
+                XCTAssertEqual(relaunch(state).marks.first?.id, saved.id, "ended after write \(step)")
+            }
+        }
+
         func testMarksDuringTheVoyageGoInItsLog() throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -220,6 +367,27 @@
                 VoyageManOverboardLog.changes(
                     for: [refined], in: try XCTUnwrap(store.voyages.first), logged: [entry.id]),
                 .init())
+        }
+    }
+
+    /// Keeps what is saved after each write, as a relaunch would find it if the app ended there.
+    private final class StepDefaults: UserDefaults, @unchecked Sendable {
+        var states: [[String: Any]] = []
+
+        override func set(_ value: Any?, forKey defaultName: String) {
+            super.set(value, forKey: defaultName)
+            states.append(manOverboardState)
+        }
+
+        override func removeObject(forKey defaultName: String) {
+            super.removeObject(forKey: defaultName)
+            states.append(manOverboardState)
+        }
+    }
+
+    extension UserDefaults {
+        fileprivate var manOverboardState: [String: Any] {
+            dictionaryRepresentation().filter { $0.key.hasPrefix("manOverboard.") }
         }
     }
 #endif
