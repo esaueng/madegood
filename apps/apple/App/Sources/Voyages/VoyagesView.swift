@@ -87,7 +87,7 @@ struct VoyagesView: View {
                     }
                 #endif
                 if !recorder.isAvailable {
-                    Button("Retry Opening Voyages", action: recorder.openLibrary)
+                    Button("Retry Opening Voyages") { recorder.openLibrary() }
                 } else if recorder.voyages.isEmpty {
                     ContentUnavailableView(
                         "No Voyages", systemImage: "sailboat",
