@@ -26,7 +26,8 @@ final class ManOverboard {
     /// reported accuracy is this good or better, degrees.
     nonisolated static let minSpeedForCourse = 0.5
     nonisolated static let maxCourseAccuracy = 30.0
-    /// How many cleared and adopted mark records the phone remembers.
+    /// How many cleared mark records the phone remembers, and how many adopted ones of
+    /// marks it no longer holds.
     nonisolated static let memoryLimit = 50
     /// The most marks kept at once. A mark beyond it is refused, never evicting another.
     nonisolated static let markLimit = 50
@@ -240,8 +241,16 @@ final class ManOverboard {
         static let watchCleared = "manOverboard.watchCleared"
         static let refused = "manOverboard.refusedWatchMarks"
         static let awaitingSince = "manOverboard.awaitingFixSince"
-        static let all = [legacyMark, marks, cleared, adopted, watchCleared, refused, awaitingSince]
+        static let all = [
+            legacyMark, marks, cleared, adopted, watchCleared, refused, awaitingSince, unfinishedWatchSnapshotKey,
+        ]
     }
+
+    /// The watch's snapshot the iPhone is applying (`WatchManOverboardReceiver`), which
+    /// completes it at the next launch if the app stops (#402). Here so that
+    /// `-resetManOverboard` forgets it with the marks. The links' sequences stay, so a
+    /// snapshot still queued from before a reset is refused.
+    nonisolated static let unfinishedWatchSnapshotKey = "manOverboard.unfinishedWatchSnapshot"
 
     private let defaults: UserDefaults
     /// Every mark, in the order added; the last is the guidance target.
@@ -670,6 +679,10 @@ final class ManOverboard {
     /// Applies the marks from an accepted mirrored watch snapshot (`mirrorUpdate`).
     /// Returns whether it adopted a new mark. A waiting press on this device is never
     /// touched: it still becomes its own mark at its first fix.
+    ///
+    /// Applying the same snapshot again changes nothing, also after the app stopped partway
+    /// through (#402): a mark is saved before the record that it was taken, so the second
+    /// time takes only what the first didn't save, and adds a record that is missing.
     @discardableResult
     func applyMirrored(
         _ incoming: [Mark]?, clearedByWatch: [UUID]? = nil, sessionID: UUID, sequence: UInt64
@@ -686,6 +699,14 @@ final class ManOverboard {
         keepRefused: Bool = false
     ) -> (adopted: Bool, refused: [Mark]) {
         rememberWatchCleared(clearedByWatch ?? [])
+        // The app may have stopped after a mark was saved and before the record that it was
+        // taken (#402). Without the record, a later clear on the watch isn't followed.
+        for mark in incoming ?? [] where mark.id != nil && !adopted.contains(where: { $0.markID == mark.identity }) {
+            guard let held = marks.first(where: { $0.identity == mark.identity }), held.origin == .watch,
+                held.recordingID == sessionID
+            else { continue }
+            rememberAdopted(Adopted(markID: mark.identity, sessionID: sessionID, sequence: sequence))
+        }
         let update = Self.mirrorUpdate(
             incoming: incoming, clearedByWatch: clearedByWatch, sessionID: sessionID, sequence: sequence,
             held: marks, adopted: adopted, cleared: cleared, watchCleared: Set(watchCleared))
@@ -943,11 +964,15 @@ final class ManOverboard {
 
     private func setMarks(_ marks: [Mark]) {
         self.marks = marks
-        defaults.removeObject(forKey: Key.legacyMark)
+        // The mark from the earlier format goes only once the list that replaces it is
+        // saved, and before an empty list goes: the app stopping between the two writes
+        // neither loses it nor brings it back (#402).
         if marks.isEmpty {
+            defaults.removeObject(forKey: Key.legacyMark)
             defaults.removeObject(forKey: Key.marks)
         } else if let data = try? JSONEncoder().encode(marks) {
             defaults.set(data, forKey: Key.marks)
+            defaults.removeObject(forKey: Key.legacyMark)
         }
         #if MADEGOOD_VOYAGES
             marksDidChange?()
@@ -982,13 +1007,15 @@ final class ManOverboard {
     private func rememberWatchCleared(_ ids: [UUID]) {
         let known = Set(watchCleared)
         let new = ids.filter { !known.contains($0) }
-        guard !new.isEmpty else { return }
-        // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
-        watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
-        if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
+        if !new.isEmpty {
+            // As many as one snapshot can carry (`WatchManOverboardMarks.read`).
+            watchCleared = Array((watchCleared + new).suffix(4 * Self.memoryLimit))
+            if let data = try? JSONEncoder().encode(watchCleared) { defaults.set(data, forKey: Key.watchCleared) }
+        }
         // A refused mark the watch cleared is never offered again, however many clears follow.
-        let newIDs = Set(new)
-        setRefused(refused.filter { $0.mark.id == nil || !newIDs.contains($0.mark.identity) })
+        // Also for clears known before: the app may have stopped between the two writes (#402).
+        let ids = Set(ids)
+        setRefused(refused.filter { $0.mark.id == nil || !ids.contains($0.mark.identity) })
     }
 
     /// Keeps, of a snapshot's new marks (`candidates`), those still not held: refused at
@@ -1005,17 +1032,20 @@ final class ManOverboard {
     /// `keepRefused`), after a mark here was cleared. One the phone holds, took before or
     /// cleared, or the watch has cleared since, is not taken (`mirrorUpdate`). Returns
     /// whether it adopted a mark.
+    ///
+    /// The saved queue changes once, after the marks taken are saved, so the app stopping
+    /// at any point loses none (#402). One then both held and queued goes at the next offer.
     @discardableResult
     func retryRefused() -> Bool {
         guard marks.count < Self.markLimit, !refused.isEmpty else { return false }
-        let offered = refused
-        setRefused([])
         var adoptedAny = false
-        for item in offered {
-            let result = applyMirroredMarks(
-                [item.mark], sessionID: item.sessionID, sequence: item.sequence, keepRefused: true)
+        var kept: [Refused] = []
+        for item in refused {
+            let result = applyMirroredMarks([item.mark], sessionID: item.sessionID, sequence: item.sequence)
             adoptedAny = adoptedAny || result.adopted
+            if !result.refused.isEmpty { kept.append(item) }
         }
+        setRefused(kept)
         return adoptedAny
     }
 
@@ -1030,8 +1060,14 @@ final class ManOverboard {
         }
     }
 
+    /// Keeps the record of every held mark, as a clear on the watch is followed only with
+    /// it, and the newest `memoryLimit` of the others: the watch may still send a mark
+    /// cleared here so long ago that `cleared` no longer lists it.
     private func rememberAdopted(_ record: Adopted) {
-        adopted = Array((adopted.filter { $0.markID != record.markID } + [record]).suffix(Self.memoryLimit))
+        let held = Set(marks.map(\.identity))
+        let records = adopted.filter { $0.markID != record.markID } + [record]
+        let others = Set(records.map(\.markID).filter { !held.contains($0) }.suffix(Self.memoryLimit))
+        adopted = records.filter { held.contains($0.markID) || others.contains($0.markID) }
         if let data = try? JSONEncoder().encode(adopted) { defaults.set(data, forKey: Key.adopted) }
     }
 }

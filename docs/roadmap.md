@@ -310,8 +310,6 @@ Outside the phase plan, open on `main`:
 
 - Rare cases in sync: #341, #344, #375, #433, and #398, to fix before voyages can be
   renamed.
-- #402: a man-overboard mark from the watch can be lost if iOS ends the iPhone app
-  mid-update (#401 follow-up).
 - #230: a manual pause can overtake a GPS fix still on its way to the recorder.
 - #242: flaky `ManOverboardTests` unit test.
 - #271: live and replay disagree on a fix stamped before a manual pause that arrives
