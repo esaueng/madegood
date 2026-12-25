@@ -658,6 +658,10 @@ def launch_failures(tree, expected, log=None):
         visit(root)
     if not expected or seen != expected:
         raise ConfigError(f"test results do not match selection: {sorted(seen ^ expected)}")
+    # A lost process ID is accepted at any launch, also one in the middle of a test (#440).
+    # Don't let a timed-out launch elsewhere in the shard make that one retryable.
+    if len({message == LAUNCH_ERROR for message in failures.values()}) > 1:
+        raise ConfigError("a launch timeout and a lost process ID in the same shard")
     return failures
 
 
@@ -1030,6 +1034,9 @@ def self_test():
                launch_failures(*arguments) == {case: message} if accepted else found is not None, found or "")
     late = dict(failed, children=[dict(issue, name=timeout)])
     log = section(timeout, *first)
+    lost = dict(failed, nodeIdentifier=passed["nodeIdentifier"])
+    expect("no launch recovery for a timeout and a lost process ID together",
+           "same shard" in (raises(launch_failures, {"testNodes": [late, lost]}, expected, log) or ""))
     for label, nodes, text in [
         ("with another failure", [dict(late, children=late["children"] + [dict(issue, name="XCTAssertTrue failed")]), passed], log),
         ("without a log", [late, passed], None),
