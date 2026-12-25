@@ -275,6 +275,65 @@ import Testing
         }
     }
 
+    /// From the review of #438: an old tap going must not take one just made with it. The lap
+    /// at 15.4 s is too old at 315.5 s, the pause at 315.2 s is not.
+    @Test func anOldTapDoesNotTakeARecentOneWithIt() {
+        let start = Self.route(to: 15) { _ in 8 }.map(Sample.gps)
+        let heartRate = (16...315).map { Sample.hr(HRSample(t: Double($0), bpm: 120)) }
+        let late = [315, 316].map { Sample.gps(Self.fix(Double($0), metres: 8 * Double($0), speed: 8)) }
+        for next in [Sample.hr(HRSample(t: 315.5, bpm: 120)), .event(SessionEvent(t: 315.5, type: .lap))] {
+            let samples =
+                start + [.event(SessionEvent(t: 15.4, type: .lap))] + heartRate
+                + [.event(SessionEvent(t: 315.2, type: .pause)), next] + late
+            let engine = Self.live(.motorboating, samples)
+            #expect(engine.snapshot.movingTime == 315)
+            Self.expectAgreement(engine, Self.replay(.motorboating, samples), "\(next)")
+        }
+    }
+
+    /// Readings that repeat an old time are dropped by the session clock.
+    @Test func readingsWithAnOldTimeDoNotPileUp() {
+        var engine = Self.live(.motorboating, Self.route(to: 15) { _ in 8 }.map(Sample.gps))
+        engine.ingest(.event(SessionEvent(t: 15.4, type: .pause)))
+        for t in 16...2_000 {
+            engine.advance(to: Double(t))
+            engine.ingest(.hr(HRSample(t: 16, bpm: 120)))
+        }
+        #expect(engine.samplesKeptForALateFix == 0)
+    }
+
+    /// Seeded sessions with GPS outages and taps at any time in them, on either side of the
+    /// limit, each overtaking the fixes of the last seconds before it.
+    @Test func seededOutagesAgree() {
+        var random = SplitMix(state: 438)
+        for seed in 0..<60 {
+            let sport = Sport.allCases[seed % Sport.allCases.count]
+            let all = Self.route(to: 1_500) { _ in sport.isPaddling ? 2 : 9 }
+            var gpsFrom = 20.0
+            var fixes = Array(all[...20])
+            while let back = Optional(gpsFrom + Double.random(in: 200...500, using: &random)), back < 1_450 {
+                fixes += all[Int(back)...Int(back) + 20]
+                gpsFrom = (back + 20).rounded(.down)
+            }
+            var events: [SessionEvent] = []
+            var t = 0.0
+            while true {
+                t += Double.random(in: 0.2...150, using: &random)
+                guard t < 1_490 else { break }
+                events.append(
+                    SessionEvent(t: t, type: [.pause, .resume, .resume, .lap].randomElement(using: &random)!))
+            }
+            let delays = all.map { _ in Double.random(in: 0...5, using: &random) }
+            var samples = Self.arrivals(fixes, events) { delays[Int($0)] }
+            for t in stride(from: 1_490, through: 5, by: -5) {
+                let index = samples.firstIndex { $0.t > Double(t) } ?? samples.endIndex
+                samples.insert(.hr(HRSample(t: Double(t) - 0.5, bpm: 100 + Double(t % 40))), at: index)
+            }
+            samples.append(.event(SessionEvent(t: 1_510, type: .stop)))
+            Self.expectAgreement(Self.live(sport, samples), Self.replay(sport, samples), "seed \(seed), \(sport)")
+        }
+    }
+
     // MARK: Any order
 
     /// Seeded sessions of every sport: fixes up to 6 s late, still in their own order, among
