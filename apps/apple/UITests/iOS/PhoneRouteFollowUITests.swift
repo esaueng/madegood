@@ -42,6 +42,14 @@ final class PhoneRouteFollowUITests: XCTestCase {
         let magnetic = app.buttons["Magnetic"]
         XCTAssertTrue(magnetic.waitForExistence(timeout: 5))
         magnetic.tap()
+        // XCTest can put the tap at the menu's edge, just below the item (#415). Then the menu
+        // stays open, and the tap on Done only closes it. So choose again while it is open.
+        if !magnetic.waitForNonExistence(timeout: 5) { magnetic.tap() }
+        XCTAssertTrue(magnetic.waitForNonExistence(timeout: 5), "the Bearings menu did not close")
+        XCTAssertTrue(
+            waitUntil(
+                reference, NSPredicate(format: "label CONTAINS 'Magnetic' OR value CONTAINS 'Magnetic'"), timeout: 5),
+            "Bearings reads \(reference.label), \(String(describing: reference.value))")
         app.buttons["Done"].tap()
         waitForLabel(bearing, containing: "°M", timeout: 10)
         element("follow.orientation", in: app).tap()
