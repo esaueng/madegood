@@ -33,15 +33,13 @@ extension XCTestCase {
     /// launches then become one process, without the arguments. So check what the process was
     /// started with, and launch again only if it was started without them.
     func launchFresh(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        #if os(iOS)
-            // Xcode copies the app's log to its standard error, and XCTest logs several lines
-            // for every element a query reads, from the app's main thread: over 100 MB for one
-            // CI shard. When xcodebuild reads it slowly, each line waits, so queries took tens
-            // of seconds or timed out (#415). The simulator's own log keeps every line.
-            if app.launchEnvironment["OS_ACTIVITY_DT_MODE"] == nil {
-                app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
-            }
-        #endif
+        // Xcode copies the app's log to its standard error, and XCTest logs several lines
+        // for every element a query reads, from the app's main thread: over 100 MB for one
+        // CI shard. When xcodebuild reads it slowly, each line waits, so queries took tens
+        // of seconds or timed out (#415). The simulator's own log keeps every line.
+        if app.launchEnvironment["OS_ACTIVITY_DT_MODE"] == nil {
+            app.launchEnvironment["OS_ACTIVITY_DT_MODE"] = "NO"
+        }
         for attempt in 1...3 {
             #if os(iOS)
                 if app.state != .notRunning { terminateAndSettle(app, file: file, line: line) }
@@ -436,17 +434,11 @@ extension XCTestCase {
 
     /// Waits until `predicate` holds for `element`. One slow accessibility query can use up
     /// the whole wait, and then it ends without looking at what the query found (#415). So
-    /// look once more: false means the last reading was wrong too. The Watch tests keep their
-    /// exact limits.
+    /// look once more: false means the last reading was wrong too.
     func waitUntil(_ element: XCUIElement, _ predicate: NSPredicate, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
         let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
-        #if os(watchOS)
-            return result == .completed
-        #else
-            return result == .completed
-                || (result == .timedOut && element.exists && predicate.evaluate(with: element))
-        #endif
+        return result == .completed || (result == .timedOut && element.exists && predicate.evaluate(with: element))
     }
 
     /// Waits until the element's label equals `label`.
