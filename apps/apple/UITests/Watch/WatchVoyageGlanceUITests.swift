@@ -29,9 +29,7 @@ final class WatchVoyageGlanceUITests: XCTestCase {
         attachScreenshot("1 under way")
 
         // A new entry on the phone.
-        let reefed = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "Reefed"), object: entry)
-        XCTAssertEqual(XCTWaiter().wait(for: [reefed], timeout: 15), .completed, entry.label)
+        XCTAssertTrue(waitUntil(entry, NSPredicate(format: "label CONTAINS %@", "Reefed"), timeout: 15), entry.label)
         attachScreenshot("2 new entry")
 
         // Arrived: moored, waiting for the next leg; no leg figures.
