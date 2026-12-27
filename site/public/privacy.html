@@ -6,7 +6,7 @@
     <title>Privacy policy · MadeGood</title>
     <meta
       name="description"
-      content="MadeGood keeps your sessions on your own devices: no accounts, no MadeGood server, no analytics."
+      content="MadeGood keeps your sessions on your own devices: no accounts, no MadeGood server, no analytics in the apps."
     >
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f5f2">
@@ -14,6 +14,11 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="/styles.css">
+    <script
+      defer
+      crossorigin="anonymous"
+      src="https://glimpse.esau.app/t/gl_f075a89fe2ab94ca.js"
+    ></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
@@ -39,11 +44,12 @@
         <h1>Privacy policy</h1>
         <p class="lead">
           MadeGood records your time on the water for you, on your own devices. There are no
-          MadeGood accounts and no MadeGood server, no ads, no analytics and no tracking, and
-          MadeGood never sells or shares your data.
+          MadeGood accounts and no MadeGood server, no ads and no tracking, and MadeGood never sells
+          or shares your data. The apps have no analytics. This website counts visits, as totals
+          only.
         </p>
         <p class="fine">
-          Last updated 22 December 2026 ·
+          Last updated 26 December 2026 ·
           <a href="https://github.com/esaueng/madegood/commits/main/site/public/privacy.html"
             >history of this policy</a
           >
@@ -81,8 +87,9 @@
               Backup or a computer), when backups are on.
             </li>
             <li>
-              MadeGood has no analytics, advertising or tracking code, in the apps or on this
-              website, and sets no cookies.
+              The apps have no analytics, advertising or tracking code. This website has no
+              advertising, tracking or cookies; it <a href="#statistics">counts visits</a> as daily
+              totals, which you can switch off.
             </li>
             <li>
               Data leaves your devices only to Apple (for weather, maps and Apple Health, as
@@ -240,14 +247,46 @@
 
           <h2 id="website">This website</h2>
           <p>
-            madegood.app is a set of static pages. It has no sign-in, no scripts, no cookies, no
-            analytics and no forms, and it loads nothing from other sites. It is served by
-            Cloudflare, MadeGood’s hosting provider, which processes your IP address and the address
-            you request in order to deliver the pages and protect the site from abuse. Cloudflare
-            may keep a sample of requests for security analysis for up to 31 days (<a
+            madegood.app is a set of static pages. It has no sign-in, no cookies and no forms, and
+            its only script counts visits, as described below. It is served by Cloudflare,
+            MadeGood’s hosting provider, which processes your IP address and the address you request
+            in order to deliver the pages and protect the site from abuse. Cloudflare may keep a
+            sample of requests for security analysis for up to 31 days (<a
               href="https://developers.cloudflare.com/waf/analytics/security-analytics/"
               >Cloudflare’s documentation</a
             >). MadeGood keeps no logs of its own.
+          </p>
+          <h3 id="statistics">Counting visits</h3>
+          <p>
+            This website, not the apps, counts visits with Glimpse, a statistics tool the MadeGood
+            maintainers run themselves on Cloudflare. It keeps daily totals, not which pages a
+            person saw. It counts which pages are viewed, which website or campaign link a visit
+            came from, the country, the kind of browser, system and device, how long the website is
+            in view in total, and how many visitors and visits there are.
+          </p>
+          <p>
+            To count each visitor once a day, limit floods of requests and look up the country,
+            Glimpse uses your IP address and your browser’s identification text for a moment and
+            doesn’t store them. It makes a nameless code from them with a random number that changes
+            every day. Until the day ends, Glimpse keeps beside that code when it was last seen, to
+            within five minutes, how many visits it made and whether a visit went beyond its first
+            page, but not which pages. All of this is deleted in the first hour after midnight UTC,
+            and nothing links one day to the next. The totals are kept for 25 months. Deleted data
+            can remain in Cloudflare’s database backups for up to 30 days.
+          </p>
+          <p>
+            Glimpse sets no cookies. It saves something in your browser only when you make a choice
+            about counting. You can <a href="#glimpse">switch visitor statistics on or off</a> here,
+            and Global Privacy Control or Do Not Track in your browser also switches them off.
+            <a href="https://glimpse.esau.app/t/gl_f075a89fe2ab94ca"
+              >What is counted now, and what has changed</a
+            >
+            is on a public page.
+          </p>
+          <p>
+            With counting off, your browser still loads the script from Glimpse, but the script
+            reports nothing. Like the requests above, that one can stay in Cloudflare’s security
+            records, with your IP address, for up to 31 days.
           </p>
 
           <h2 id="control">Your control</h2>
