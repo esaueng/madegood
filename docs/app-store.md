@@ -98,8 +98,8 @@ devices. The developer cannot read them (end-to-end encrypted, opaque names) and
 access to a user's private CloudKit database, so they are not collected. `/privacy`
 describes both transports.
 
-**The website** (madegood.app) is static: no scripts, cookies, analytics or forms
-([site.md](site.md)). Cloudflare serves it and keeps sampled security records, as
+**The website** (madegood.app) is static: no cookies or forms, and one script, which
+counts visits as daily totals ([site.md](site.md)). Cloudflare serves it and keeps sampled security records, as
 `/privacy` says. It is not part of the app, so it does not change the label.
 
 ## HealthKit

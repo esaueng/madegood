@@ -1,13 +1,13 @@
 # The website (madegood.app)
 
 madegood.app is a static site: plain HTML and CSS in `site/public/` (landing page,
-`/privacy`, `/support` and a 404 page), with no build step, scripts, cookies,
-analytics or third-party requests. Cloudflare serves it as static assets of an
+`/privacy`, `/support` and a 404 page), with no build step or cookies.
+Its one script counts visits (see [Visitor statistics](#visitor-statistics)). Cloudflare serves it as static assets of an
 assets-only Worker named **`madegood-site`** (`site/wrangler.jsonc`): no Worker code,
 bindings, routes or account IDs. MadeGood has no API or server (docs/PLAN.md, #336).
 
 `site/public/_headers` sets the security headers (a `default-src 'none'` Content
-Security Policy, no referrer, no framing). `/privacy` serves `privacy.html`, and
+Security Policy that lets in only the site's own files and the visitor statistics, no referrer, no framing). `/privacy` serves `privacy.html`, and
 `/privacy.html` redirects to `/privacy`. The iPhone app's Settings → About → Privacy
 Policy opens `<MADEGOOD_SITE_URL>/privacy` (`apps/apple/Config/MadeGood.xcconfig`).
 
@@ -55,6 +55,15 @@ timelines a little differently, and `styles.css` notes where that matters.
 Keep the privacy policy (`site/public/privacy.html`) in step with what the apps do, and
 with the App Store privacy answers in [app-store.md](app-store.md). Its page history on
 GitHub is the policy's version history.
+
+### Visitor statistics
+
+Every page but the 404 loads the script of [Glimpse](https://github.com/esaueng/glimpse),
+which the maintainers run themselves. It counts visits as daily totals, without cookies; the
+apps have nothing like it. The 404 page is left out because its address is whatever was
+typed. What Glimpse counts is set there, for the hostname `madegood.app` only, so previews
+and local copies are not counted. After a change to it, update "Counting visits" in
+`privacy.html`. `scripts/check-site` refuses any other script.
 
 ## Deploying from GitHub Actions
 
@@ -155,6 +164,8 @@ does not invalidate a copied key.
 ## Forks
 
 A fork can serve its own copy: change `name` in `site/wrangler.jsonc` (and
-`NAME` in `scripts/check-site-config`), the GitHub and contact links in the pages, and
+`NAME` in `scripts/check-site-config`), the GitHub and contact links in the pages, remove the
+visitor statistics (the `<script>` in the pages, its two addresses in `_headers`,
+"Counting visits" in `privacy.html` and the check in `scripts/check-site`), and
 set `MADEGOOD_SITE_URL` in the app's `Local.xcconfig` to the fork's site. Any static
 host works; the files need no server.
