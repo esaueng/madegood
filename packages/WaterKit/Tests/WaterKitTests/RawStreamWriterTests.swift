@@ -70,4 +70,48 @@ import Testing
         #expect(writer.status.dropped == 1)
         #expect(writer.status.lines == 0)
     }
+
+    @Test func writesAStreamOfAnotherAppsOwn() throws {
+        struct PressureLine: Codable, Equatable {
+            var ts: Double
+            var pa: Double
+        }
+        let folder = try TempFolder()
+        let writer = RawStreamWriter(name: "pressure", folder: folder.url)
+        #expect(writer.url.lastPathComponent == "pressure.ndjson.gz")
+        #expect(RawStreamWriter(stream: .hr, folder: folder.url).name == "hr")
+        writer.append(PressureLine(ts: 1, pa: 98_000.5))
+        #expect(writer.flushAndWait())
+        writer.append(PressureLine(ts: 2, pa: 97_990))
+        #expect(writer.flushAndWait())
+
+        // A write cut off by a crash is repaired as in any other stream.
+        let handle = try FileHandle(forWritingTo: writer.url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Gzip.compress(Data("{}\n".utf8)).prefix(12))
+        try handle.close()
+        try RawStreamRepair.repair(writer.url)
+        let text = String(decoding: try Gzip.decompress(Data(contentsOf: writer.url)), as: UTF8.self)
+        let lines = try text.split(separator: "\n").map {
+            try JSONDecoder().decode(PressureLine.self, from: Data($0.utf8))
+        }
+        #expect(lines == [PressureLine(ts: 1, pa: 98_000.5), PressureLine(ts: 2, pa: 97_990)])
+    }
+
+    @Test func onlyPlainNamesAreStreamNames() {
+        for name in RawFormat.Stream.allCases.map(\.rawValue) + ["pressure", "air-pressure_2"] {
+            #expect(RawFormat.isStreamName(name), "\(name)")
+        }
+        // The first would be deleted as what a repair left behind.
+        for name in [RawStreamRepair.temporaryPrefix + "pressure", "", ".hidden", "../gps", "a/b", "air pressure", "é"]
+        {
+            #expect(!RawFormat.isStreamName(name), "\(name)")
+        }
+    }
+
+    @Test func aNameTheRepairWouldDeleteIsRefused() async {
+        await #expect(processExitsWith: .failure) {
+            _ = RawStreamWriter(name: ".repair-pressure", folder: FileManager.default.temporaryDirectory)
+        }
+    }
 }

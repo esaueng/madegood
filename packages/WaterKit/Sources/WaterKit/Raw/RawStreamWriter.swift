@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Buffers NDJSON lines for one raw-format stream and appends them to `<stream>.ndjson.gz`, one gzip
+/// Buffers NDJSON lines for one stream and appends them to `<name>.ndjson.gz`, one gzip
 /// member per flush. A crash or dead battery loses at most the lines since the last flush;
 /// everything already flushed stays readable (docs/formats.md).
 ///
@@ -24,7 +24,8 @@ public final class RawStreamWriter: Sendable {
     /// Default limit on unwritten data kept for retry; beyond it, lines are dropped.
     public static let defaultMaxRetainedBytes = 32 * 1024 * 1024
 
-    public let stream: RawFormat.Stream
+    /// The stream's name: that of a `RawFormat.Stream`, or another app's own.
+    public let name: String
     public let url: URL
     /// The raw format version of the recording; it decides the shape of motion lines.
     public let version: Int
@@ -33,16 +34,28 @@ public final class RawStreamWriter: Sendable {
     private let state = Mutex(Status())
     private let io: DispatchQueue
 
-    public init(
+    /// A stream of the raw recording format.
+    public convenience init(
         stream: RawFormat.Stream, folder: URL, version: Int = RawFormat.version,
         maxRetainedBytes: Int = defaultMaxRetainedBytes
     ) {
+        self.init(name: stream.rawValue, folder: folder, version: version, maxRetainedBytes: maxRetainedBytes)
+    }
+
+    /// A stream by its name, for an app that keeps recordings of its own in the same kind of
+    /// files. One that is not a `RawFormat.Stream` is not part of the raw recording format:
+    /// no reader of a MadeGood recording looks at it, and it must not be put into one.
+    /// The name must be a plain one (`RawFormat.isStreamName`).
+    public init(
+        name: String, folder: URL, version: Int = RawFormat.version, maxRetainedBytes: Int = defaultMaxRetainedBytes
+    ) {
         precondition(RawFormat.writableVersions.contains(version), "Raw format \(version) is not writable")
-        self.stream = stream
-        self.url = folder.appendingPathComponent(stream.gzippedFileName)
+        precondition(RawFormat.isStreamName(name), "\(name) is not a stream name")
+        self.name = name
+        self.url = folder.appendingPathComponent(RawFormat.gzippedFileName(ofStream: name))
         self.version = version
         self.maxRetainedBytes = maxRetainedBytes
-        self.io = DispatchQueue(label: "app.madegood.rawstream.\(stream.rawValue)", qos: .utility)
+        self.io = DispatchQueue(label: "app.madegood.rawstream.\(name)", qos: .utility)
     }
 
     public var status: Status { state.withLock { $0 } }
