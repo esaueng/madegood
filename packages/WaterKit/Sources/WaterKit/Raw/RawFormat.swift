@@ -33,8 +33,11 @@ public enum RawFormat {
         case gps, motion, hr, heading, events, clock
 
         public var fileName: String { "\(rawValue).ndjson" }
-        public var gzippedFileName: String { "\(rawValue).ndjson.gz" }
+        public var gzippedFileName: String { RawFormat.gzippedFileName(ofStream: rawValue) }
     }
+
+    /// The file `RawStreamWriter` writes a stream of this name to.
+    public static func gzippedFileName(ofStream name: String) -> String { "\(name).ndjson.gz" }
 
     // MARK: meta.json
 
