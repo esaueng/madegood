@@ -103,7 +103,8 @@ import Testing
             #expect(RawFormat.isStreamName(name), "\(name)")
         }
         // The first would be deleted as what a repair left behind.
-        for name in [RawStreamRepair.temporaryPrefix + "pressure", "", ".hidden", "../gps", "a/b", "air pressure", "é"] {
+        for name in [RawStreamRepair.temporaryPrefix + "pressure", "", ".hidden", "../gps", "a/b", "air pressure", "é"]
+        {
             #expect(!RawFormat.isStreamName(name), "\(name)")
         }
     }
