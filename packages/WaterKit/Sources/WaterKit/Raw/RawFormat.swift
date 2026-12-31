@@ -39,6 +39,22 @@ public enum RawFormat {
     /// The file `RawStreamWriter` writes a stream of this name to.
     public static func gzippedFileName(ofStream name: String) -> String { "\(name).ndjson.gz" }
 
+    /// Whether a stream can have this name: letters, digits, "-" and "_", and a letter or digit
+    /// first. So its file stays in the recording's folder, and is never taken for the copy a
+    /// repair makes (`RawStreamRepair.temporaryPrefix`), which is removed.
+    public static func isStreamName(_ name: String) -> Bool {
+        let isPlain = { (byte: UInt8) in
+            switch byte {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                UInt8(ascii: "0")...UInt8(ascii: "9"):
+                true
+            default: false
+            }
+        }
+        guard let first = name.utf8.first, isPlain(first) else { return false }
+        return name.utf8.allSatisfy { isPlain($0) || $0 == UInt8(ascii: "-") || $0 == UInt8(ascii: "_") }
+    }
+
     // MARK: meta.json
 
     public struct Meta: Sendable, Hashable, Codable {

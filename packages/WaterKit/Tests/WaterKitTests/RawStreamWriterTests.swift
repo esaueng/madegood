@@ -97,4 +97,20 @@ import Testing
         }
         #expect(lines == [PressureLine(ts: 1, pa: 98_000.5), PressureLine(ts: 2, pa: 97_990)])
     }
+
+    @Test func onlyPlainNamesAreStreamNames() {
+        for name in RawFormat.Stream.allCases.map(\.rawValue) + ["pressure", "air-pressure_2"] {
+            #expect(RawFormat.isStreamName(name), "\(name)")
+        }
+        // The first would be deleted as what a repair left behind.
+        for name in [RawStreamRepair.temporaryPrefix + "pressure", "", ".hidden", "../gps", "a/b", "air pressure", "é"] {
+            #expect(!RawFormat.isStreamName(name), "\(name)")
+        }
+    }
+
+    @Test func aNameTheRepairWouldDeleteIsRefused() async {
+        await #expect(processExitsWith: .failure) {
+            _ = RawStreamWriter(name: ".repair-pressure", folder: FileManager.default.temporaryDirectory)
+        }
+    }
 }

@@ -45,10 +45,12 @@ public final class RawStreamWriter: Sendable {
     /// A stream by its name, for an app that keeps recordings of its own in the same kind of
     /// files. One that is not a `RawFormat.Stream` is not part of the raw recording format:
     /// no reader of a MadeGood recording looks at it, and it must not be put into one.
+    /// The name must be a plain one (`RawFormat.isStreamName`).
     public init(
         name: String, folder: URL, version: Int = RawFormat.version, maxRetainedBytes: Int = defaultMaxRetainedBytes
     ) {
         precondition(RawFormat.writableVersions.contains(version), "Raw format \(version) is not writable")
+        precondition(RawFormat.isStreamName(name), "\(name) is not a stream name")
         self.name = name
         self.url = folder.appendingPathComponent(RawFormat.gzippedFileName(ofStream: name))
         self.version = version
